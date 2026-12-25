@@ -48,10 +48,55 @@ const send = (request: FastifyRequest, reply: FastifyReply, answer: DeviceAnswer
 };
 
 /**
+ * What a route does, with whatever it fails with kept from Fastify.
+ *
+ * A route is handed things that are not this module's: storage, a way to find
+ * out who is calling, somewhere to put entries on record. Any of them can fail
+ * with an error that carries more than a message. One from an HTTP client or
+ * an SDK often has the status it was answered with (`status`, `statusCode`)
+ * and that answer's headers, and Fastify reads those off an error it is handed
+ * as how to answer the request. A 403 from a service behind this one was then
+ * this service's 403 to its own caller.
+ *
+ * So what failed is written to this process's errors here, as it is, for
+ * whoever runs the service. Fastify is handed an error that says nothing in
+ * its place: no status, no headers, no code and no cause. It answers that as
+ * it answers any failure, with a 500. Whatever writes down the errors Fastify
+ * is handed writes that one too: a line that says a request failed, after the
+ * one that says why.
+ */
+const contained = async <Answer>(route: () => Promise<Answer>): Promise<Answer> => {
+  try {
+    return await route();
+  } catch (cause) {
+    // Guarded: a value can be made that fails when it is printed, and what it
+    // failed with would leave here in place of what is meant to.
+    try {
+      console.error(cause);
+    } catch {
+      console.error("A route failed with something that could not be printed.");
+    }
+
+    throw new Error("Internal Server Error");
+  }
+};
+
+/**
  * A body as text, counted as it arrives and kept no further once it is over
  * the limit: then `TOO_LARGE`. Reading all of it first and measuring it after
  * would hold whatever was sent in memory, which is what a limit is there to
  * prevent. A length the request states is not asked for: it is only a claim.
+ *
+ * What is over the limit is not kept, and is still taken off the connection
+ * for as long as the client sends it, so that the answer can be read by a
+ * client that sends all of a body first. Ending that is for whatever serves
+ * the app: it should close the connection an answer went out on before its
+ * request's body was read to the end. A project formation creates does, with
+ * the `closing` listener of its `src/timeout.ts`. Under a server of your own
+ * that has no such listener, a refused body is read and dropped until the
+ * client stops, or until Node gives up on the request (`requestTimeout`:
+ * five minutes on a server Node was left to make, and no limit at all on one
+ * Fastify made, unless either was told another).
  */
 const textOf = async (payload: IncomingMessage): Promise<string | typeof TOO_LARGE> => {
   const chunks = payload.iterator({ destroyOnReturn: false });
@@ -91,19 +136,38 @@ const outOfTime = (cause: unknown): boolean =>
   (("code" in cause && cause.code === "ETIMEDOUT") || ("cause" in cause && outOfTime(cause.cause)));
 
 /**
+ * What a request says its body is: its `Content-Type`, where it has one line
+ * of it, out of every header line of the request as Node's HTTP server took
+ * it in (`rawHeaders`: a name, its value, the next name, and so on).
+ *
+ * `undefined` for a request with two such lines, whatever they say and even
+ * where they agree. Node keeps the first and says nothing of the second, and
+ * whatever stood in front of this service may have gone by the last: one
+ * body, taken for two types. A server that hands on both (the one a project
+ * on Hono is served by does) hands on no media type at all, and the body is
+ * refused there. So two are none, here too, and the body is not read.
+ */
+const contentTypeOf = (raw: readonly string[]): string | undefined => {
+  const said = raw.filter((_, at) => at % 2 === 1 && raw[at - 1]?.toLowerCase() === "content-type");
+
+  return said.length === 1 ? said[0] : undefined;
+};
+
+/**
  * A request's body as JSON, read off the request as Node has it when this is
  * called and not before. In its place, `TOO_LARGE` for a body over the limit,
  * `TIMED_OUT` for one the request ran out of time before reading, and
  * `MALFORMED` for one that is not JSON or was not sent: what each is answered
  * with is the handlers' to say.
  *
- * Only a body the request says is JSON (`sendsJson`). Any other is not read
- * at all, and `UNSUPPORTED` is passed in its place: asked first, before a
- * byte of it is taken, so that a body a page of another site had a browser
- * send, which cannot be called JSON, is never parsed.
+ * Only a body the request says is JSON (`sendsJson`), and says once
+ * (`contentTypeOf`). Any other is not read at all, and `UNSUPPORTED` is
+ * passed in its place: asked first, before a byte of it is taken, so that a
+ * body a page of another site had a browser send, which cannot be called
+ * JSON, is never parsed.
  */
 const bodyOf = async (payload: IncomingMessage): Promise<unknown> => {
-  if (!sendsJson(payload.headers["content-type"])) return UNSUPPORTED;
+  if (!sendsJson(contentTypeOf(payload.rawHeaders))) return UNSUPPORTED;
 
   try {
     const text = await textOf(payload);
@@ -469,8 +533,10 @@ const arrival = (request: FastifyRequest, reply: FastifyReply): Arrived => {
  *
  * What each one answers is decided in `./handlers`, which has no Fastify in it.
  * This module hands it a request's parts and sends back what it says. A
- * handler that rejects (a database that is down, say) goes to Fastify's own
- * error handling.
+ * handler that rejects (a database that is down, say) is a 500 from whatever
+ * answers a failure in the app these routes are registered on. What it
+ * rejected with is written down here first, and kept from Fastify: see
+ * `contained`.
  *
  * One answer is Fastify's and not a handler's: a path it cannot decode
  * (`/devices/%zz`) finds no route, and Fastify answers it with a 400.
@@ -501,64 +567,74 @@ export const createDeviceRoutes =
       },
     );
 
-    app.get("/", async (request, reply) => {
-      // One address with two answers, JSON and CSV, chosen by `Accept`: whatever
-      // keeps answers must keep them apart by it. Added to what the answer varies
-      // by already, where a hook before this route said so: taken off, a
-      // `Vary: Origin` would be an answer for one origin kept for every other.
-      const varies = reply.getHeader("vary");
+    app.get("/", (request, reply) =>
+      contained(async () => {
+        // One address with two answers, JSON and CSV, chosen by `Accept`: whatever
+        // keeps answers must keep them apart by it. Added to what the answer varies
+        // by already, where a hook before this route said so: taken off, a
+        // `Vary: Origin` would be an answer for one origin kept for every other.
+        const varies = reply.getHeader("vary");
 
-      void reply.header(
-        "vary",
-        varies === undefined ? "Accept" : `${[varies].flat().join(", ")}, Accept`,
-      );
+        void reply.header(
+          "vary",
+          varies === undefined ? "Accept" : `${[varies].flat().join(", ")}, Accept`,
+        );
 
-      return send(request, reply, await handlers.list(request.url, request.headers.accept));
-    });
-    app.get<{ Params: Readonly<{ deviceKey: string }> }>("/:deviceKey", async (request, reply) =>
-      send(request, reply, await handlers.read(request.params.deviceKey)),
+        return send(request, reply, await handlers.list(request.url, request.headers.accept));
+      }),
     );
-    app.post("/", async (request, reply) =>
-      send(
-        request,
-        reply,
-        sendsCsv(request.headers["content-type"])
-          ? await handlers.createFromCsv(() => fileOf(request.raw), arrival(request, reply))
-          : await handlers.create(() => bodyOf(request.raw), arrival(request, reply)),
-      ),
+    app.get<{ Params: Readonly<{ deviceKey: string }> }>("/:deviceKey", (request, reply) =>
+      contained(async () => send(request, reply, await handlers.read(request.params.deviceKey))),
     );
-    app.put<{ Params: Readonly<{ deviceKey: string }> }>("/:deviceKey", async (request, reply) =>
-      send(
-        request,
-        reply,
-        await handlers.update(
-          request.params.deviceKey,
-          () => bodyOf(request.raw),
-          request.headers["if-match"],
-          arrival(request, reply),
+    app.post("/", (request, reply) =>
+      contained(async () =>
+        send(
+          request,
+          reply,
+          sendsCsv(contentTypeOf(request.raw.rawHeaders))
+            ? await handlers.createFromCsv(() => fileOf(request.raw), arrival(request, reply))
+            : await handlers.create(() => bodyOf(request.raw), arrival(request, reply)),
         ),
       ),
     );
-    app.patch<{ Params: Readonly<{ deviceKey: string }> }>("/:deviceKey", async (request, reply) =>
-      send(
-        request,
-        reply,
-        await handlers.revise(
-          request.params.deviceKey,
-          () => bodyOf(request.raw),
-          request.headers["if-match"],
-          arrival(request, reply),
+    app.put<{ Params: Readonly<{ deviceKey: string }> }>("/:deviceKey", (request, reply) =>
+      contained(async () =>
+        send(
+          request,
+          reply,
+          await handlers.update(
+            request.params.deviceKey,
+            () => bodyOf(request.raw),
+            request.headers["if-match"],
+            arrival(request, reply),
+          ),
         ),
       ),
     );
-    app.delete<{ Params: Readonly<{ deviceKey: string }> }>("/:deviceKey", async (request, reply) =>
-      send(
-        request,
-        reply,
-        await handlers.remove(
-          request.params.deviceKey,
-          request.headers["if-match"],
-          arrival(request, reply),
+    app.patch<{ Params: Readonly<{ deviceKey: string }> }>("/:deviceKey", (request, reply) =>
+      contained(async () =>
+        send(
+          request,
+          reply,
+          await handlers.revise(
+            request.params.deviceKey,
+            () => bodyOf(request.raw),
+            request.headers["if-match"],
+            arrival(request, reply),
+          ),
+        ),
+      ),
+    );
+    app.delete<{ Params: Readonly<{ deviceKey: string }> }>("/:deviceKey", (request, reply) =>
+      contained(async () =>
+        send(
+          request,
+          reply,
+          await handlers.remove(
+            request.params.deviceKey,
+            request.headers["if-match"],
+            arrival(request, reply),
+          ),
         ),
       ),
     );

@@ -122,6 +122,62 @@ characters that unfold past the limit, in each way a fragment can be asked for a
 refused within 10,001 visits, and fragments written inside one another are gone into
 twelve deep and no deeper.
 
+**GraphQL is answered the same beside Hono, Express and Fastify**
+(`src/graphql-bindings.test.ts`). `guarded/` is made three times by `pnpm generate`, with
+nothing different but `api`: on Hono at its root, on Express in `guarded/express/` and on
+Fastify in `guarded/fastify/`. One list of requests is written to a socket of each, as the
+bytes it is, and each request is held to one answer from all three: the status, the body
+to the byte, `Content-Type` as a media type, `Cache-Control`, `WWW-Authenticate`, an
+`X-Request-Id`, and the entries on record. In the list are a query that is run, each kind
+of refusal, a body over the limit (with its length said, in chunks, and one that never
+ends, which is answered all the same), a `Content-Length` that says less than is sent,
+chunks of one byte, a `Content-Type` that is not JSON in each way one can be, a charset
+and a `Content-Encoding` that are not obeyed, no body, a prototype key, a caller nobody
+can identify, an `identify` and a handler that throw, every other method, headers that
+name another method, and the address with a slash, in other letters and with more after
+it. Also two `Content-Type` lines, in each order and both JSON, which are a 415 from all
+three; a request line that gives the address whole, and one with a fragment; and a body
+of nothing but names a request does not have, which is told the first eight and how many
+more.
+
+A body that stops arriving is ended by the listener a created project puts in front of
+its app (`answeredWithin`, from the template's `src/timeout.ts`), told a tenth of a second
+where a project gives thirty. That limit is the one thing injected. The caller is sent
+the same 408 by all three, and each binding is seen to hand the graph the mark for a
+request out of time: the graph module is the real one with a note taken of every request
+it is handed, since nobody outside sees what a binding does once its connection is closed.
+
+Where the three still differ is pinned in the same file: the words of a 404 and of a 500
+are each framework's own, Express and Fastify say `; charset=utf-8` after
+`application/json`, Express adds an `ETag`, Express does not take `/%67raphql` for the
+address, and only what serves Hono works out an address with a step that goes nowhere
+(`/./graphql`). The Express route in an app that is not the generated one is asked too: it
+answers where its mount path ends in `/graphql`, and it uses a body as a parser listed
+ahead of it left it, only where the request said JSON, parsing text or bytes itself.
+
+The Hono side is Node's own server handing each request to the app as
+`@hono/node-server` does (`handing`, in `src/serving.ts`): every header line as it
+arrived, and an address a request line gives whole taken as it is. It is not that
+package, which this example does not install, so what that server answers before the
+app is asked (a `Host` that is no host name, say) is not held here.
+
+**A failure is a 500 whatever it carries** (the same file). A repository, `identify` and
+the audit sink are each made to reject with an error that has a `status` of 403, a
+`statusCode` of 404, a status with headers to send, and the code of Fastify's own refusal
+of a `Content-Type`. Each is asked for on a resource's route and on `/graphql` (and
+`identify` on `/whoami`), under all three, and held to the answer a plain `Error` gets
+there, to the byte and the header, with nothing of the failure in it and the failure
+written to standard error once by each. The same again with the Express and Fastify
+routes mounted on a bare app and a bare instance, which have no error handling of
+formation's.
+
+**A resource's routes refuse a body under two `Content-Type` lines** (the same file), as
+`/graphql` does: a 415 from all three, for a JSON body and for a file of records.
+
+**An answer is not many times its request** (the same file). A body at the limit made of
+names a request does not have, ten thousand short ones and then eight as long as can
+be, is answered with at most twice the names said back and under 2,000 bytes more.
+
 **The client keeps its word** (`src/client.test.ts`). No method rejects, whatever throws
 on the way to a request, and no reply is typed as something it is not: a 422 or a 200
 from something other than these routes is `unexpected`.

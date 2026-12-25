@@ -59,6 +59,10 @@ export type DiagnosticCode =
   | "run/unexpected"
   | "run/replaced"
   | "run/left-in-place"
+  // `--help` or `--version` beside `--json`: nothing was run, and nothing
+  // was misspelt either. It had the code of an unknown option, so a caller
+  // going by codes could not tell asking for help from a typo.
+  | "run/answered-in-text"
   // Resource: a schema read as a stored entity, and the server code for it
   | "resource/no-fields"
   | "resource/key-unusable"

@@ -125,6 +125,97 @@ describe("a project that answers GraphQL", () => {
       );
     }));
 
+  // Beside each framework a service may be created on. What is written for the
+  // key is the same three modules, and the one that reaches the graph is the
+  // framework's own, mounted the way that framework mounts a resource's routes.
+  it.each([
+    {
+      api: "hono",
+      mounted: (handed: string) => `app.route("/graphql", createGraphRoutes(${handed}));`,
+      made: 'import { Hono } from "hono";',
+      answers: 'app.post("/", async (c) => {',
+    },
+    {
+      api: "express",
+      mounted: (handed: string) => `app.use("/graphql", createGraphRoutes(${handed}));`,
+      made: 'import { Router } from "express";',
+      answers: 'router.post("/", (request, response) =>\n    contained(async () => {',
+    },
+    {
+      api: "fastify",
+      mounted: (handed: string) =>
+        `void app.register(createGraphRoutes(${handed}), { prefix: "/graphql" });`,
+      made: 'import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";',
+      answers: 'app.post("/", { prefixTrailingSlash: "no-slash" }, answered);',
+    },
+  ])(
+    "writes the route and mounts it beside --api $api, handed what the project has",
+    async ({ api, mounted, made, answers }) => {
+      const written = (ran: RunResult): void => {
+        expect(errors(ran)).toEqual([]);
+        expect(changed(ran)).toEqual(expect.arrayContaining(["src/app.ts", ...MODULES]));
+        // The binding is this framework's, and it asks the one module that
+        // answers, which has no framework in it.
+        expect(contentOf(ran, "src/graphql/routes.ts")).toContain(made);
+        expect(contentOf(ran, "src/graphql/routes.ts")).toContain(answers);
+        expect(contentOf(ran, "src/graphql/routes.ts")).toContain('} from "./graph";');
+        expect(contentOf(ran, "src/graphql/graph.ts")).not.toMatch(/from "(hono|express|fastify)/);
+        expect(contentOf(ran, "src/app.ts")).toContain(
+          'import { createGraphRoutes } from "./graphql/routes";',
+        );
+      };
+
+      // How a line is laid out is the formatter's to say, and a long one is
+      // broken where it has to be: the mount is looked for without its layout.
+      const tight = (text: string): string => text.replace(/\s+/g, "").replace(/,\}/g, "}");
+      const mounts = (ran: RunResult, handed: string): void =>
+        expect(tight(contentOf(ran, "src/app.ts"))).toContain(tight(mounted(handed)));
+
+      // Open to anyone: the repositories alone.
+      await inService({ api }, async ({ saying }) => {
+        const open = await saying(graphed);
+
+        written(open);
+        mounts(open, "repositories");
+      });
+      // And with who is calling, and then the record, where the project has them.
+      await inService({ api, auth: "oidc" }, async ({ saying }) => {
+        const asking = await saying(graphed);
+        const keeping = await saying((given) => ({
+          ...given,
+          server: { ...given.server, graphql: "graph", audit: "reads-and-writes" },
+        }));
+
+        written(asking);
+        written(keeping);
+        mounts(asking, "repositories, identify");
+        mounts(keeping, "repositories, identify, audit");
+      });
+    },
+  );
+
+  it("writes the one module that answers the same beside every framework, to the letter", async () => {
+    const written = async (api: string): Promise<readonly string[]> => {
+      const kept: string[] = [];
+
+      await inService({ api, auth: "oidc" }, async ({ saying }) => {
+        const ran = await saying((given) => ({
+          ...given,
+          server: { ...given.server, graphql: "graph", audit: "reads-and-writes" },
+        }));
+
+        kept.push(contentOf(ran, "src/graphql/graph.ts"), contentOf(ran, "src/graphql/schema.ts"));
+      });
+
+      return kept;
+    };
+    const [hono, express, fastify] = await Promise.all(["hono", "express", "fastify"].map(written));
+
+    expect(hono?.[0]).toContain("export const createGraph");
+    expect(express).toEqual(hono);
+    expect(fastify).toEqual(hono);
+  });
+
   it("says that the package is not among the project's dependencies, until it is", () =>
     inService({}, async ({ root, saying }) => {
       const missing = (result: RunResult) =>
@@ -231,13 +322,13 @@ describe("a project that answers GraphQL", () => {
       expect(errors(without)).toEqual([]);
     }));
 
-  it("refuses the key beside any other framework, and says where it is built", () =>
+  it("refuses the key beside Axum, and says where it is built", () =>
     inService({ template: "rust-service" }, async ({ saying }) => {
       const ran = await saying(graphed);
 
       expect(ran.ok).toBe(false);
       expect(errors(ran).map((diagnostic) => diagnostic.message)).toEqual([
-        'graphql "graph" is built beside --api hono, where it answers reads and the record a reference points at. Beside --api axum it is on the roadmap but not implemented yet.',
+        'graphql "graph" is built beside --api hono, express or fastify, where it answers reads and the record a reference points at. Beside --api axum it is on the roadmap but not implemented yet.',
       ]);
     }));
 });

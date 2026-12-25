@@ -34,14 +34,24 @@ const smokeWeb = fileURLToPath(new URL("./smoke-web.mjs", import.meta.url));
 const apps = [
   { directory: "examples/golden-app", name: "@formationjs/example-golden-app", options: [] },
   {
+    // On Express, and answering GraphQL there: created with `--graphql graph`,
+    // as the app that asks who is calling below is, which says why. The route
+    // that reaches the graph is each framework's own, so each framework has an
+    // app that mounts it, serves it and is asked over it by its own tests.
+    // This one asks nobody and keeps no read on record, which is the route at
+    // its barest, handed the repositories alone. With both turned on it is the
+    // route the faults in `graphFaultsOf` are made in.
     directory: "examples/golden-app-express",
     name: "@formationjs/example-golden-app-express",
-    options: ["--api", "express"],
+    options: ["--api", "express", "--graphql", "graph"],
+    graph: true,
   },
   {
+    // The same on Fastify.
     directory: "examples/golden-app-fastify",
     name: "@formationjs/example-golden-app-fastify",
-    options: ["--api", "fastify"],
+    options: ["--api", "fastify", "--graphql", "graph"],
+    graph: true,
   },
   {
     // The other choice of the other option: a project that asks who is
@@ -58,15 +68,16 @@ const apps = [
     // here is the output with reads on record, and every other app is the
     // output with the setting left out.
     //
-    // And it is the one app that answers GraphQL, turned on the same way and
-    // for the same reason: no option creates a project with it yet. The
-    // package is added to its dependencies and "graphql": "graph" to its
-    // config before that sync (see `answeringGraphQL`). Here, because what a
-    // query is answered turns on who asks and on what is put on record, and
-    // this is the app that has both.
+    // And it answers GraphQL, which a create is asked for: `--graphql graph`
+    // writes the key, lists the package and generates `src/graphql/`. What is
+    // put in afterwards is the test of it (see `answeringGraphQL`). Here,
+    // because what a query is answered turns on who asks and on what is put
+    // on record, and this is the app that has both as it is created. It is on
+    // Hono. The apps on Express and on Fastify answer GraphQL too, each
+    // through its own framework's route.
     directory: "examples/golden-app-oidc",
     name: "@formationjs/example-golden-app-oidc",
-    options: ["--auth", "oidc"],
+    options: ["--auth", "oidc", "--graphql", "graph"],
     reads: true,
     graph: true,
   },
@@ -88,9 +99,15 @@ const apps = [
     // a person from the button, through an identity provider, to a page, with
     // the project's own service checking that provider's tokens. One web
     // framework is enough for it, for the reason given above.
+    //
+    // And it is the one app whose pages read and write through a cache
+    // (`--data tanstack-query`). Here, because whose a cache is turns on who
+    // is signed in, and this is the app that signs somebody in and can have
+    // their sign-in run out. Every other full-stack app is the output with
+    // the key left out, where each page keeps what it was answered.
     directory: "examples/golden-app-fullstack-oidc",
     name: "@formationjs/example-golden-app-fullstack-oidc",
-    options: ["--template", "fullstack", "--auth", "oidc"],
+    options: ["--template", "fullstack", "--auth", "oidc", "--data", "tanstack-query"],
   },
   {
     // The other way of asking: a proxy in front checks the caller's
@@ -472,50 +489,28 @@ const withReadsTheOtherWay = (config) => {
 };
 
 /**
- * The package a project that answers GraphQL depends on, and the range it is
- * asked for at: read from the one place that says it, so that the example is
- * never left on a version the generator has moved on from.
- */
-const graphDependency = () => {
-  const said = /GRAPH_DEPENDENCY = \{ name: "([^"]+)", range: "([^"]+)" \}/.exec(
-    readFileSync(join(root, "packages", "server-kit", "src", "emit-graph.ts"), "utf8"),
-  );
-
-  if (said === null) {
-    throw new Error(
-      "packages/server-kit/src/emit-graph.ts no longer says which package a project that answers GraphQL depends on (GRAPH_DEPENDENCY). Change this to read it where it is now.",
-    );
-  }
-
-  return { name: said[1], range: said[2] };
-};
-
-/**
- * Turns GraphQL on in a project, as a person does it: the package among its
- * dependencies, and the key in its config. The next sync writes
- * `src/graphql/` and mounts it. And puts the test of it beside the app's own
+ * Puts the test of a project's GraphQL beside the app's own
  * (`scripts/graphql-in-app.ts`), which is what notices the faults in
- * `graphFaults`.
+ * `graphFaultsOf`, with the way that test finds a caller: by the project's
+ * own check of a token where it was created with one, and by taking a caller
+ * at their word where it was created asking nobody and has no check to go
+ * through. The surface itself the create wrote (`--graphql graph`): the key,
+ * the package among the dependencies, and `src/graphql/`. No template has a
+ * test of it, since no template has the surface.
  */
 const answeringGraphQL = (directory) => {
-  const { name, range } = graphDependency();
-
-  rewriteJson(join(directory, "package.json"), (manifest) => ({
-    ...manifest,
-    // In the order of their names, as the template's own are.
-    dependencies: Object.fromEntries(
-      Object.entries({ ...manifest.dependencies, [name]: range }).sort(([one], [other]) =>
-        one < other ? -1 : 1,
-      ),
-    ),
-  }));
-  rewriteJson(join(directory, "formation.config.json"), (config) => ({
-    ...config,
-    server: { ...config.server, graphql: "graph" },
-  }));
   copyFileSync(
     join(root, "scripts", "graphql-in-app.ts"),
     join(directory, "test", "graphql.test.ts"),
+  );
+
+  const { auth } = JSON.parse(
+    readFileSync(join(directory, "formation.config.json"), "utf8"),
+  ).server;
+
+  copyFileSync(
+    join(root, "scripts", `graphql-callers-by-${auth === "oidc" ? "token" : "name"}.ts`),
+    join(directory, "test", "graphql-callers.ts"),
   );
 };
 
@@ -1849,14 +1844,31 @@ const ARRIVES = {
   "examples/golden-app-express": {
     kept: "    refusingElsewhere(server);\n",
     left: "    void refusingElsewhere;\n",
-    asked: 'sendsJson(request.get("Content-Type"))',
+    asked: "sendsJson(contentTypeOf(request.rawHeaders))",
   },
   "examples/golden-app-fastify": {
     kept: "  refusingElsewhere(app.server);\n",
     left: "  void refusingElsewhere;\n",
-    asked: 'sendsJson(payload.headers["content-type"])',
+    asked: "sendsJson(contentTypeOf(payload.rawHeaders))",
   },
 };
+
+/**
+ * What a route asks in place of `asked`, for a body to be read as JSON
+ * whatever the request calls it.
+ *
+ * Still asked, so that the fault compiles, and of a type that is always the
+ * right one. Where the routes read the type off the header lines as they
+ * arrived, the lines are still read too, and are always one line that says
+ * JSON: the function that reads them is declared in the module, and one
+ * nothing calls is one the compiler refuses. A module with one other caller
+ * of it would compile either way, and the route that answers GraphQL on
+ * Fastify has none.
+ */
+const alwaysJson = (asked) =>
+  asked.includes("contentTypeOf(")
+    ? 'sendsJson(contentTypeOf(["Content-Type", "application/json"]))'
+    : 'sendsJson("application/json")';
 
 /**
  * The two that are a framework's: the rule left off what the service listens
@@ -1874,12 +1886,10 @@ const arrivingFaults = (how) => [
     caught: [NOTICES.listener, NOTICES.sibling, NOTICES.origin],
   },
   {
-    // Still asked, so that the fault compiles, and of a type that is always
-    // the right one.
     name: "a body read as JSON whatever the request calls it",
     file: ROUTES,
     from: how.asked,
-    to: 'sendsJson("application/json")',
+    to: alwaysJson(how.asked),
     caught: [NOTICES.type],
   },
 ];
@@ -1928,16 +1938,29 @@ const crossSiteFaults = [
 // request has only on a real connection, which are its id sent back and the
 // address it came from.
 //
-// They are made in the app that answers GraphQL, as it was created, and each
-// names the tests of `scripts/graphql-in-app.ts` that are written for it.
+// They are made under each web framework, in the app that answers GraphQL
+// there, and each names the tests of `scripts/graphql-in-app.ts` that are
+// written for it. The route that reaches the graph is the framework's own
+// (`GRAPH_BINDINGS`), so a fault found under one is not a fault found under
+// another.
+//
+// The app on Hono asks who is calling and keeps every read as it is created,
+// so all of them are made in it as it is. The apps on Express and on Fastify
+// are created asking nobody and keeping no read: the two faults that need
+// neither are made in them as they are, and the four in what the route is
+// handed are made with both turned on first (`askingAndKeeping`), which is
+// the config the `reads-the-other-way` variant holds to its tests. The
+// seventh, the rule left off what the service listens with, is one fault
+// under every framework: `arrivingFaults` makes it in each app, and where
+// the app answers GraphQL the test of a query from another site has to be
+// among the ones that notice.
 
 const GRAPH_ROUTES = "src/graphql/routes.ts";
 const GRAPH = "src/graphql/graph.ts";
-const MOUNTED = '  app.route("/graphql", createGraphRoutes(repositories, identify, audit));\n';
 
 const GRAPH_NOTICES = {
   answers: "answers a query at POST /graphql with what the routes answer the same caller",
-  who: "asks who is calling as the routes do, by the project's own check of a token",
+  who: "asks who is calling as the routes do, by the way the app was handed to find out",
   elsewhere:
     "refuses a query a page of another site had a browser send, before the app hears of it",
   type: "reads no body that is not said to be JSON, which is all a page of another site can send unasked",
@@ -1946,51 +1969,86 @@ const GRAPH_NOTICES = {
   refusal: "puts a query refused for what it asks on record as a refusal, and asks storage nothing",
 };
 
-const graphFaults = [
+/**
+ * How each framework's app mounts the route at an address and hands it
+ * something, how its route asks what a body says it is, and the line that
+ * sends a request's id back, with what is left of it when it does not.
+ *
+ * Under Express and Fastify that line is the one use of a parameter, so it is
+ * still read, for the fault to compile.
+ */
+const GRAPH_BINDINGS = {
+  "examples/golden-app-oidc": {
+    mounted: (address, handed) => `  app.route("${address}", createGraphRoutes(${handed}));\n`,
+    asked: 'sendsJson(c.req.header("Content-Type"))',
+    told: '  c.header("X-Request-Id", arrived.request);\n',
+    untold: "",
+  },
+  "examples/golden-app-express": {
+    mounted: (address, handed) => `  app.use("${address}", createGraphRoutes(${handed}));\n`,
+    asked: "sendsJson(contentTypeOf(payload.rawHeaders))",
+    told: '  response.set("X-Request-Id", arrived.request);\n',
+    untold: "  void response;\n",
+  },
+  "examples/golden-app-fastify": {
+    mounted: (address, handed) =>
+      `    void app.register(createGraphRoutes(${handed}), { prefix: "${address}" });\n`,
+    asked: "sendsJson(contentTypeOf(payload.rawHeaders))",
+    told: '  void reply.header("X-Request-Id", arrived.request);\n',
+    untold: "  void reply;\n",
+  },
+};
+
+/** What the route is handed in an app that asks who is calling and keeps every read. */
+const ALL_HANDED = "repositories, identify, audit";
+
+/**
+ * The faults in the route alone, which any app that answers GraphQL can have:
+ * `how` is the framework's entry in `GRAPH_BINDINGS`, and `handed` what the app
+ * hands the route as it stands.
+ */
+const graphRouteFaults = (how, handed) => [
   {
     name: "an app that answers queries at some other address",
     file: "src/app.ts",
-    from: MOUNTED,
-    to: '  app.route("/graph", createGraphRoutes(repositories, identify, audit));\n',
+    from: how.mounted("/graphql", handed),
+    to: how.mounted("/graph", handed),
     caught: [GRAPH_NOTICES.answers],
   },
+  {
+    name: "a query read as JSON whatever the request calls its body",
+    file: GRAPH_ROUTES,
+    from: how.asked,
+    to: alwaysJson(how.asked),
+    caught: [GRAPH_NOTICES.type],
+  },
+];
+
+/**
+ * The faults in what the route is handed, and in what it does with it: made
+ * where the app asks who is calling and keeps every read.
+ */
+const graphHandedFaults = (how) => [
   {
     // The routes beside it go on asking, so a test of them notices nothing.
     name: "a query answered as somebody, whoever sent it",
     file: "src/app.ts",
-    from: MOUNTED,
-    to: `  app.route("/graphql", createGraphRoutes(repositories, async () => (${SOMEBODY}), audit));\n`,
+    from: how.mounted("/graphql", ALL_HANDED),
+    to: how.mounted("/graphql", `repositories, async () => (${SOMEBODY}), audit`),
     caught: [GRAPH_NOTICES.who],
   },
   {
     name: "what a query reads kept off the record the app was given",
     file: "src/app.ts",
-    from: MOUNTED,
-    to: '  app.route("/graphql", createGraphRoutes(repositories, identify));\n',
+    from: how.mounted("/graphql", ALL_HANDED),
+    to: how.mounted("/graphql", "repositories, identify"),
     caught: [GRAPH_NOTICES.record, GRAPH_NOTICES.refusal],
-  },
-  {
-    // The name is still read, so that the fault compiles.
-    name: "a query from another site handed on to the app",
-    file: "src/listen.ts",
-    from: "    refusingElsewhere(server);\n",
-    to: "    void refusingElsewhere;\n",
-    caught: [GRAPH_NOTICES.elsewhere],
-  },
-  {
-    // Still asked, so that the fault compiles, and of a type that is always
-    // the right one.
-    name: "a query read as JSON whatever the request calls its body",
-    file: GRAPH_ROUTES,
-    from: 'sendsJson(c.req.header("Content-Type"))',
-    to: 'sendsJson("application/json")',
-    caught: [GRAPH_NOTICES.type],
   },
   {
     name: "a query whose caller is never told the id its entries are under",
     file: GRAPH_ROUTES,
-    from: '  c.header("X-Request-Id", arrived.request);\n',
-    to: "",
+    from: how.told,
+    to: how.untold,
     caught: [GRAPH_NOTICES.record],
   },
   {
@@ -2001,6 +2059,103 @@ const graphFaults = [
     from: "handlers.tasks.read(caller, key, arrived),",
     to: "handlers.tasks.read(caller, key, { request: arrived.request }),",
     caught: [GRAPH_NOTICES.record],
+  },
+];
+
+/**
+ * The rule against a query from another site, left off what the service
+ * listens with: in the app on Hono, which no other list of faults is made in
+ * with that rule in mind. Under Express and Fastify it is `arrivingFaults`'
+ * own, with this test added to the ones that have to notice.
+ */
+const graphListenerFault = {
+  // The name is still read, so that the fault compiles.
+  name: "a query from another site handed on to the app",
+  file: "src/listen.ts",
+  from: "    refusingElsewhere(server);\n",
+  to: "    void refusingElsewhere;\n",
+  caught: [GRAPH_NOTICES.elsewhere],
+};
+
+/** The apps that answer GraphQL and are created asking nobody and keeping no read: one to a framework. */
+const GRAPH_BARE = ["examples/golden-app-express", "examples/golden-app-fastify"];
+
+/**
+ * Turns on, in a copy of an app created with neither, the asking of callers
+ * and the keeping of reads, which is where the route is handed everything it
+ * can be. The config the `reads-the-other-way` variant comes to before it adds
+ * a resource, and holds to the project's own tests.
+ */
+const askingAndKeeping = (copy) => {
+  rewriteJson(join(copy, "formation.config.json"), (config) =>
+    withReadsTheOtherWay(withCallersTheOtherWay(config)),
+  );
+  execFileSync(process.execPath, [cli, "sync"], { cwd: copy, stdio: "inherit" });
+};
+
+// ---- What the pages keep, and whose it is -----------------------------------------
+//
+// A project created with `--data` has its pages read and write through one
+// cache for whoever is looking. The modules that hold it are generated
+// (`src/web/data.tsx`, and `queries.ts` in each resource's folder) and are
+// run against the library where the generator is held
+// (`examples/golden/src/data-layer.test.tsx`). What is left to go wrong is
+// the wiring a whole app depends on: whose a cache is, and when
+// what it holds goes. Each fault below takes one of those away, in the app
+// that was created with the cache, and names the test of the project's own
+// `test/web.test.tsx` that is written for it.
+//
+// The first two are the two things that empty a cache, each by itself. An app
+// that stops drawing pages when a sign-in runs out is covered by either, so
+// a test of that app as a whole would be passed by one of them alone: the
+// tests named here ask each of them where the other does not reach.
+
+const CACHED = "examples/golden-app-fullstack-oidc";
+const CACHE = "src/web/data.tsx";
+const QUERIES = "src/resources/tasks/queries.ts";
+
+const CACHE_NOTICES = {
+  undrawn:
+    "is in one cache for whoever is looking, and is gone from it when the app stops drawing pages for them",
+  next: "is not drawn for the next person, where the app sends their requests with the same function",
+  unknown: "is dropped when the routes stop knowing who is asking, though a page is still drawn",
+};
+
+const cacheFaults = [
+  {
+    // Still read, so that the fault compiles. What somebody was answered
+    // then stays in memory after they have signed out, or after the app has
+    // been told their sign-in ran out and has stopped drawing their pages.
+    name: "what the cache held kept when no page is drawn under it any more: a sign-out, or a sign-in that has run out",
+    file: CACHE,
+    from: "          if ((drawing.get(cache) ?? 0) === 0) cache.clear();\n",
+    to: "          if ((drawing.get(cache) ?? 0) === 0) void cache;\n",
+    caught: [CACHE_NOTICES.undrawn],
+  },
+  {
+    // Asked of a key no reply is ever the answer to, so that the fault
+    // compiles and the drop is never made.
+    name: "a sign-in that has run out no longer dropping what the cache held, where pages go on being drawn",
+    file: QUERIES,
+    from: '  if (reply.kind === "unauthenticated") {\n',
+    to: '  if (reply.kind === "unauthenticated" && answering === EVERY) {\n',
+    caught: [CACHE_NOTICES.unknown],
+  },
+  {
+    name: "a cache found by where the API is, whoever is looking",
+    file: CACHE,
+    from: '  JSON.stringify([api.url, viewer.kind === "signed-in" ? [viewer.subject, viewer.roles] : null]);\n',
+    to: '  JSON.stringify([api.url, viewer.kind === "signed-in" ? [] : null]);\n',
+    caught: [CACHE_NOTICES.next],
+  },
+  {
+    // The cache is the next person's and empty, and the page above it was
+    // never started again: it goes on showing the rows it had.
+    name: "pages left drawn as they were when the cache under them becomes somebody else's",
+    file: CACHE,
+    from: "    <QueryClientProvider key={turn} client={cache}>\n",
+    to: "    <QueryClientProvider client={cache}>\n",
+    caught: [CACHE_NOTICES.next],
   },
 ];
 
@@ -2069,7 +2224,9 @@ apps
 
     if (graph === true) answeringGraphQL(join(root, directory));
 
-    if (reads === true || graph === true) {
+    // Only for the config changed above: what a create is asked for with a
+    // flag it has written already.
+    if (reads === true) {
       execFileSync(process.execPath, [cli, "sync"], {
         cwd: join(root, directory),
         stdio: "inherit",
@@ -2358,10 +2515,35 @@ BY_FRAMEWORK.filter(chosen).forEach((directory) =>
     },
   ),
 );
-// And in the app that answers GraphQL, as it was created: see the note over
-// `graphFaults`. Numbered from three hundred, for the reason given below.
-(chosen(IDENTIFYING) ? graphFaults : []).forEach((fault, position) =>
-  checkFault(IDENTIFYING, fault, 300 + position),
+// And in the app that answers GraphQL on Hono, as it was created: see the
+// note over `GRAPH_BINDINGS`. Numbered from three hundred, for the reason
+// given below.
+(chosen(IDENTIFYING)
+  ? [
+      ...graphRouteFaults(GRAPH_BINDINGS[IDENTIFYING], ALL_HANDED),
+      graphListenerFault,
+      ...graphHandedFaults(GRAPH_BINDINGS[IDENTIFYING]),
+    ]
+  : []
+).forEach((fault, position) => checkFault(IDENTIFYING, fault, 300 + position));
+// And in the apps that answer it on Express and on Fastify: the faults in the
+// route alone as each was created, and the faults in what the route is handed
+// with the asking and the keeping turned on. Twenty apart, so that a fault
+// added under one framework moves none of another's.
+GRAPH_BARE.filter(chosen).forEach((directory, at) => {
+  const how = GRAPH_BINDINGS[directory];
+  const first = 320 + 20 * at;
+  const bare = graphRouteFaults(how, "repositories");
+
+  bare.forEach((fault, position) => checkFault(directory, fault, first + position));
+  graphHandedFaults(how).forEach((fault, position) =>
+    checkFault(directory, fault, first + bare.length + position, askingAndKeeping),
+  );
+});
+// And in the app whose pages read through a cache, as it was created: see
+// the note over `cacheFaults`. Numbered from four hundred.
+(chosen(CACHED) ? cacheFaults : []).forEach((fault, position) =>
+  checkFault(CACHED, fault, 400 + position),
 );
 // And in the whole app that goes by a certificate, as it was created: see
 // the note over `crossSiteFaults`. Numbered from a hundred, past every fault
@@ -2370,10 +2552,17 @@ BY_FRAMEWORK.filter(chosen).forEach((directory) =>
   checkFault(CERTIFIED, fault, 100 + position),
 );
 // And the two of them that are a framework's, under each, as it was created.
+// Where the app answers GraphQL, a query from another site comes in by the
+// same door: with the rule left off what the service listens with, the test
+// of that has to be among the ones that fail.
 BY_FRAMEWORK.filter(chosen).forEach((directory) =>
-  arrivingFaults(ARRIVES[directory]).forEach((fault, position) =>
-    checkFault(directory, fault, 200 + position),
-  ),
+  arrivingFaults(ARRIVES[directory])
+    .map((fault) =>
+      fault.file === "src/listen.ts" && GRAPH_BARE.includes(directory)
+        ? { ...fault, caught: [...fault.caught, GRAPH_NOTICES.elsewhere] }
+        : fault,
+    )
+    .forEach((fault, position) => checkFault(directory, fault, 200 + position)),
 );
 // And in the full-stack app, as it was created: see the note over `pageFaults`.
 (chosen(FULL_STACK) ? pageFaults : []).forEach((fault, position) =>

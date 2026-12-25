@@ -1,4 +1,4 @@
-import { composeAppWith } from "@formationjs/server-kit";
+import { CONTAINED, composeAppWith, contained } from "@formationjs/server-kit";
 
 /**
  * The module that mounts a project's resources on one Fastify instance.
@@ -37,6 +37,13 @@ import { composeAppWith } from "@formationjs/server-kit";
  * what a database said of a statement went to whoever sent the request, and
  * the operator was told nothing. That is the wrong way round, and it is an
  * instance's to say, as the two options are.
+ *
+ * The handler lets through an error that carries a 4xx, which is how Fastify
+ * raises a refusal of its own. It cannot tell such an error from a failure of
+ * somebody's code that carries the same, and is not what keeps one from being
+ * answered as the other: each generated route is, by handing on an error that
+ * carries nothing (`contained`, from the kit, which this module has for the
+ * one route of its own that asks `identify`).
  */
 export const composeApp = composeAppWith({
   imports: [
@@ -92,6 +99,9 @@ export const composeApp = composeAppWith({
     "// operator's to read, so it is written to this process's output, and the",
     "// answer is Fastify's own without it. A refusal of Fastify's own (a 4xx: a",
     "// body in a type it does not read, say) is answered as Fastify words it.",
+    "// So is an error with a 4xx that a route of your own raises. What a route",
+    "// generated here fails with never comes with one: it is written down where",
+    "// it failed, and what arrives here in its place carries nothing.",
     "app.setErrorHandler((error: unknown, _request, reply) => {",
     `const status = typeof error === "object" && error !== null && "statusCode" in error ? error.statusCode : undefined;`,
     "",
@@ -104,15 +114,20 @@ export const composeApp = composeAppWith({
   ],
   json: (path, expression) => [`app.get(${JSON.stringify(path)}, async () => (${expression}));`],
   caller: (path) => [
-    `app.get(${JSON.stringify(path)}, async (request, reply) => {`,
+    `app.get(${JSON.stringify(path)}, (request, reply) =>`,
+    "// Whatever `identify` fails with is kept from Fastify, as it is in every",
+    "// resource's routes.",
+    `${CONTAINED}(async () => {`,
     "// Who somebody is changes with the request that asks: no cache keeps it.",
     `void reply.header("cache-control", "no-store");`,
     "",
     "// Read from the request as Node took it in (`request.raw`): a header sent twice",
     "// is one not sent, which `request.headers` could no longer tell.",
     "return identify((name) => sentOnce(request.raw.rawHeaders, name));",
-    "});",
+    "}),",
+    ");",
   ],
+  callerDeclarations: contained("Fastify"),
   // `register` answers with something that can be awaited. It is not awaited,
   // on purpose (see above), and `void` says that it was not forgotten.
   mount: (path, routes) => `void app.register(${routes}, { prefix: ${JSON.stringify(path)} });`,
@@ -132,7 +147,9 @@ export const composeApp = composeAppWith({
       "`createApp` gives, yours answers a key that cannot be decoded, and one longer than",
       "its `maxParamLength`, before any of these routes is asked. And it answers a failure",
       "as it was made to: left to itself, Fastify tells the caller the failure's own",
-      "message. Give it an error handler like `createApp`'s.",
+      "message. Give it an error handler like `createApp`'s. A failure of these routes is",
+      "safe either way: it is written to the process's errors where it failed, and what",
+      "your instance is handed in its place says only that there was one.",
     ],
   },
 });

@@ -20,12 +20,15 @@ const shadcn: ViewTarget = { stack: { uiLibrary: "shadcn" } };
 
 const FAILURES = ["unreachable", "unexpected"];
 
-const calls: ListPageSource["client"]["calls"] = {
+// Held to the type and not given it: given it, every call but `list` may be
+// missing, and a test that hands a page two of them would hand it `undefined`
+// for one, which a page's calls do not take.
+const calls = {
   list: { name: "list", done: "ok", others: FAILURES },
   create: { name: "create", done: "created", others: ["invalid", ...FAILURES] },
   update: { name: "update", done: "replaced", others: ["invalid", "not_found", ...FAILURES] },
   delete: { name: "remove", done: "removed", others: ["not_found", ...FAILURES] },
-};
+} satisfies ListPageSource["client"]["calls"];
 
 const form: NonNullable<ListPageSource["form"]> = {
   component: "VisitForm",

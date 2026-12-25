@@ -172,7 +172,7 @@ newer.
 | ------------------------------ | -------------------------------------------------------------------------- | ----------------------------------- |
 | `schemas/`                     | one schema per entity: the description everything follows from             | you                                 |
 | `formation.config.json`        | which schemas are resources, and what each is generated for                | you                                 |
-| `src/resources/<name>/`        | a resource in the service: types, validation, repository, routes, table    | generated, then you                 |
+| `src/resources/<name>/`        | a resource in the service: types, validation, repository, routes, table    | generated                           |
 | `src/resources/mod.rs`         | the resources' modules, declared                                           | generated                           |
 | `src/app.rs`                   | every resource mounted on one app, in memory or on Postgres                | generated                           |
 | `migrations/*.sql`             | how the database gets from one version of the schemas to next              | written once, yours                 |
@@ -192,7 +192,7 @@ newer.
 | `tests/app.rs`                 | the service as a whole, in memory and on Postgres                          | you                                 |
 | `tests/web.rs`                 | the service as the whole site: the app at the root, the API under `/api`   | you                                 |
 | `Cargo.toml`                   | the crates the generated code uses, and why each feature is on             | you                                 |
-| `web/src/resources/<name>/`    | a resource in the app: client, form, table, pages                          | generated, then you                 |
+| `web/src/resources/<name>/`    | a resource in the app: client, form, table, pages                          | generated                           |
 | `web/src/web/pages.tsx`        | every resource's page, and who each is shown to                            | generated                           |
 | `web/src/web/resource-map.tsx` | each resource's form, details and client, for a screen of yours            | generated                           |
 | `web/src/web/theme.ts`         | what the app looks like, from `theme` in the config                        | generated                           |

@@ -398,7 +398,8 @@ describe("a web front for a Rust service", () => {
         "with the project's access rules in both",
         // What it does not do, said where it says what it does: no template
         // makes the package these files go in.
-        "the front end they are in is the project's own to provide, and no template creates one yet",
+        // Said of a project that came from rust-service: two templates make one now.
+        "the front end they are in is the project's own to provide where the project came from rust-service (rust-fullstack and rust-fullstack-single create one)",
         // Everything the web side imports, by name.
         'React, the UI library, zod and the state library "state" names installed, TypeScript with JSX turned on',
         "a rust-service project's .gitignore, .dockerignore and Dockerfile know nothing of it",
@@ -595,6 +596,61 @@ describe("a whole project", () => {
       expect(config.resources.map((resource) => resource.access)).toEqual([
         { read: "signed-in", write: "signed-in" },
       ]);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it("creates a project with a cache for its pages and a graph beside its routes when it is told to, and says why not", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "formation-mcp-keys-"));
+
+    try {
+      const client = await connect(cwd);
+      const created = await call(client, "create_project", {
+        directory: "shop",
+        template: "fullstack",
+        data: "tanstack-query",
+        graphql: "graph",
+      });
+      const read = async (path: string): Promise<unknown> =>
+        JSON.parse(await readFile(join(cwd, "shop", path), "utf8"));
+      // Neither is a thing the template with no app, or an API with no graph, has.
+      const refused = await call(client, "create_project", {
+        directory: "other",
+        data: "tanstack-query",
+        dryRun: true,
+      });
+      const beside = await call(client, "create_project", {
+        directory: "other",
+        api: "hono",
+        graphql: "federation",
+      });
+
+      expect(created.failed).toBe(false);
+      expect(await read("formation.config.json")).toMatchObject({
+        server: { graphql: "graph" },
+        web: { data: "tanstack-query" },
+      });
+      expect(await read("package.json")).toMatchObject({
+        dependencies: { graphql: expect.any(String) },
+        devDependencies: { "@tanstack/react-query": expect.any(String) },
+      });
+      expect(created.value.files?.map((file) => file.path)).toEqual(
+        expect.arrayContaining(["src/web/data.tsx", "src/graphql/graph.ts"]),
+      );
+      expect(refused.failed).toBe(true);
+      expect(refused.value.diagnostics?.[0]?.message).toContain("has no web app");
+      expect(beside.failed).toBe(true);
+      expect(beside.value.diagnostics?.[0]?.message).toContain(
+        'Unknown graphql "federation". Known: none, graph',
+      );
+      expect(await readdir(cwd)).toEqual(["shop"]);
+      // And both are in what the tool says of itself, for whoever lists the tools.
+      expect(
+        (await client.listTools()).tools
+          .filter((tool) => tool.name === "create_project")
+          .map((tool) => Object.keys(tool.inputSchema.properties ?? {})),
+      ).toEqual([expect.arrayContaining(["data", "graphql"])]);
     } finally {
       await rm(cwd, { recursive: true, force: true });
     }

@@ -9,8 +9,8 @@
     "app": "src/app.ts",
     "migrations": "migrations",
     "openapi": "/openapi.json",
-    "audit": "reads-and-writes",
-    "graphql": "graph"
+    "graphql": "graph",
+    "audit": "reads-and-writes"
   },
   "resources": [
     {

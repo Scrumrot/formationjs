@@ -4,23 +4,23 @@ Part of the formation skill: [SKILL.md](../SKILL.md) says when to read this.
 
 The generated code is decided by the schema. To change the output, change the schema and run again. These are the levers:
 
-| To get this                                       | Write this in the schema                                                      |
-| ------------------------------------------------- | ----------------------------------------------------------------------------- |
-| a field the client may not send (key, timestamps) | JSON Schema `readOnly: true`, or Zod `.readonly()`                            |
-| a timestamp the server stamps                     | a read-only date named `createdAt` or `updatedAt`                             |
-| a value the server sets itself                    | a read-only field with a default, not in `required`                           |
-| a field that says who created the record          | `"x-formation-caller": "creator"` on required, read-only text                 |
-| a default applied when a field is left out        | `default` on an optional field                                                |
-| a key the client mints (a SKU, a slug)            | a required key field that is not read-only                                    |
-| a list that can be narrowed by a field            | a top-level text, boolean or integer field that is not read-only or a secret  |
-| a list that can be narrowed to a range of a field | a top-level integer, number, date or date-time field, read-only ones included |
-| a list that can be sorted by a field              | a top-level field of one value: text, number, boolean or date                 |
-| a label that is not the field name                | `title`                                                                       |
-| helper text under a control                       | `description`                                                                 |
-| a select with readable options                    | `oneOf` of `{ const, title }`, or `enum` with `x-enumNames`                   |
-| a check constraint in the table                   | `minimum`, `maximum`, `minLength`, `maxLength`, `enum`, `minItems`            |
-| a branch picker in a form                         | a discriminated union (`z.discriminatedUnion`, or a `discriminator`)          |
-| one picker for "one of these words, or a list"    | `anyOf` of an `enum` and one array (its `title` names the list in the picker) |
+| To get this                                       | Write this in the schema                                                                                 |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| a field the client may not send (key, timestamps) | JSON Schema `readOnly: true`, or Zod `.readonly()`                                                       |
+| a timestamp the server stamps                     | a read-only date named `createdAt` or `updatedAt`                                                        |
+| a value the server sets itself                    | a read-only field with a default, not in `required`                                                      |
+| a field that says who created the record          | `"x-formation-caller": "creator"` on required, read-only text                                            |
+| a default applied when a field is left out        | `default` on an optional field                                                                           |
+| a key the client mints (a SKU, a slug)            | a required key field that is not read-only                                                               |
+| a list that can be narrowed by a field            | a top-level text, boolean, integer or uuid field that is not read-only or a secret (a uuid: not the key) |
+| a list that can be narrowed to a range of a field | a top-level integer, number, date or date-time field, read-only ones included                            |
+| a list that can be sorted by a field              | a top-level field of one value: text, number, boolean or date                                            |
+| a label that is not the field name                | `title`                                                                                                  |
+| helper text under a control                       | `description`                                                                                            |
+| a select with readable options                    | `oneOf` of `{ const, title }`, or `enum` with `x-enumNames`                                              |
+| a check constraint in the table                   | `minimum`, `maximum`, `minLength`, `maxLength`, `enum`, `minItems`                                       |
+| a branch picker in a form                         | a discriminated union (`z.discriminatedUnion`, or a `discriminator`)                                     |
+| one picker for "one of these words, or a list"    | `anyOf` of an `enum` and one array (its `title` names the list in the picker)                            |
 
 A value the server sets itself ("status starts as open") is JSON Schema `readOnly: true` with `default` on a field that is not listed in `required`, or Zod `.default("open").readonly()`. Every repository fills it from the default. Listed in `required` with no way to fill it, the field is asked of a `managed` function instead (see `resource/managed-unfilled`).
 

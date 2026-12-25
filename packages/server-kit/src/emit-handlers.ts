@@ -3668,7 +3668,12 @@ const bodies = (
     ...readKey,
     "// Told which record it may remove, the repository shows this the record as it",
     "// is held, and removes that one and no other.",
-    "const removal = await repository.remove(",
+    // The refusal's type is said, and not left for the compiler to work out from
+    // the function handed over. Worked out, it took in `undefined` wherever the
+    // project's own options do not have `exactOptionalPropertyTypes`: the two
+    // objects the function may return are then read as each lacking the other's
+    // keys, and a refusal that may be lacking is no answer.
+    `const removal = await repository.remove<${names.answerType}>(`,
     ...(asksWho(kept).remove ? ["subject,"] : []),
     "id,",
     ...(kept?.delete === undefined

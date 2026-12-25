@@ -2,7 +2,7 @@ import type { FieldNode, FieldShape } from "@formationjs/core";
 import type { Audited, ResourceOptions } from "@formationjs/resource";
 import { resourceFromForm } from "@formationjs/resource";
 import type { ApiAdapterOutput, Guard } from "@formationjs/server-kit";
-import { emitServerKit } from "@formationjs/server-kit";
+import { contained, emitServerKit } from "@formationjs/server-kit";
 import { describe, expect, it } from "vitest";
 
 import { composeApp } from "./emit-app.js";
@@ -102,9 +102,13 @@ describe("the operations decide what is emitted", () => {
     const source = routes([field("total", text)]);
     const reading = source.slice(source.indexOf("const bodyOf = "));
 
+    // Asked of the header lines as they arrived, where two `Content-Type`
+    // lines are none: `request.get` answers with the first of them.
     expect(reading).toContain(
-      '!sendsJson(request.get("Content-Type"))\n? Promise.resolve(UNSUPPORTED)\n: new Promise((resolve) => {',
+      "!sendsJson(contentTypeOf(request.rawHeaders))\n? Promise.resolve(UNSUPPORTED)\n: new Promise((resolve) => {",
     );
+    expect(source).toContain("sendsCsv(contentTypeOf(request.rawHeaders))");
+    expect(source).not.toContain('request.get("Content-Type")');
     // Ahead of the parser, and ahead of what an app-wide parser already read.
     expect(reading.indexOf("UNSUPPORTED")).toBeGreaterThan(-1);
     expect(reading.indexOf("UNSUPPORTED")).toBeLessThan(
@@ -112,7 +116,7 @@ describe("the operations decide what is emitted", () => {
     );
     // And nothing parses JSON anywhere else in the module.
     expect(source.slice(0, source.indexOf("const bodyOf = "))).not.toMatch(
-      /JSON\.parse\((?!body\))/,
+      /JSON\.parse\((?!text\))/,
     );
   });
 
@@ -133,7 +137,9 @@ describe("the operations decide what is emitted", () => {
     // Express does not hand a router its parent's parameters, so `:id` was not
     // wrong here the way it was in Hono. It is renamed all the same: the two
     // bindings and the description spell one name, the kit's.
-    expect(source).toContain('router.get("/:orderKey", async (request, response) => {');
+    expect(source).toContain(
+      ['router.get("/:orderKey", (request, response) =>', "contained(async () => {"].join("\n"),
+    );
     expect(source).toContain("send(response, await handlers.read(request.params.orderKey));");
     expect(source).toContain('router.put("/:orderKey", ');
     expect(source).toContain('router.delete("/:orderKey", ');
@@ -223,6 +229,71 @@ describe("what Express would answer itself is handed to the handlers instead", (
     expect(source).not.toContain("decodable");
     expect(source).not.toContain("router.use(");
   });
+
+  it("takes a file of records for bytes by what it is, and not by which Uint8Array it is an instance of", () => {
+    const source = routes([field("total", text)]);
+
+    // The parser hands over a Buffer of Node's own. Under another set of
+    // globals (a test under jsdom) that is no instance of `Uint8Array`, and
+    // every file was read as a file of nothing.
+    expect(source).toContain(
+      [
+        "const bytesIn = (body: unknown): Uint8Array =>",
+        "ArrayBuffer.isView(body)",
+        "? new Uint8Array(body.buffer, body.byteOffset, body.byteLength)",
+        ': typeof body === "string"',
+        "? new TextEncoder().encode(body)",
+        ": new Uint8Array(0);",
+      ].join("\n"),
+    );
+    expect(source).not.toContain("body instanceof");
+  });
+});
+
+// Express reads a status and headers off an error it is handed, and answers by
+// them. What a route is handed (storage, `identify`, the record) can fail with
+// an error that carries both, so no route's failure reaches Express as it was.
+describe("what a route fails with is kept from Express", () => {
+  it("runs every route inside the kit's contained, which writes the failure down and hands on an error that says nothing", () => {
+    const source = routes([field("total", text)]);
+
+    expect(source).toContain(
+      [
+        "const contained = async <Answer>(route: () => Promise<Answer>): Promise<Answer> => {",
+        "try {",
+        "return await route();",
+        "} catch (cause) {",
+        "// Guarded: a value can be made that fails when it is printed, and what it",
+        "// failed with would leave here in place of what is meant to.",
+        "try {",
+        "console.error(cause);",
+        "} catch {",
+        'console.error("A route failed with something that could not be printed.");',
+        "}",
+        "",
+        'throw new Error("Internal Server Error");',
+        "}",
+        "};",
+      ].join("\n"),
+    );
+    expect(source).toContain(contained("Express").join("\n"));
+    // One for each route: a list, a read, a create, a replace, a revise, a delete.
+    expect(
+      source.match(
+        /^router\.(get|post|put|patch|delete)\(.*\(request, response\) =>\ncontained\(async \(\) => \{$/gm,
+      ),
+    ).toHaveLength(6);
+    // And none that Express is handed as an `async` function of its own.
+    expect(source).not.toMatch(/router\.\w+\([^\n]*async \(request/);
+  });
+
+  it("is in the routes of a resource with one operation too", () => {
+    const source = routes([field("total", text)], { operations: ["read"] });
+
+    expect(source).toContain(
+      ['router.get("/:orderKey", (request, response) =>', "contained(async () => {"].join("\n"),
+    );
+  });
 });
 
 describe("what the binding leaves to the handlers", () => {
@@ -276,9 +347,17 @@ describe("the app that mounts a project", () => {
   it("is written to answer who is calling, where the project asks, from the request's header lines", () => {
     const app = composeApp([], { auth: { id: "oidc", securityScheme: {} } });
 
-    expect(app).toContain('app.get("/whoami", async (request, response) => {');
-    // An async handler that rejects is Express 5's to answer: a 500, as for
-    // any route that could not find out.
+    // Inside `contained`: an `identify` that rejects is a 500 whatever it
+    // rejected with, as for any route that could not find out.
+    expect(app).toContain(
+      [
+        'app.get("/whoami", (request, response) =>',
+        "// Whatever `identify` fails with is kept from Express, as it is in every",
+        "// resource's routes.",
+        "contained(async () => {",
+      ].join("\n"),
+    );
+    expect(app.indexOf("const contained = ")).toBeLessThan(app.indexOf("export const createApp"));
     expect(app).toContain(
       'response.set("cache-control", "no-store").json(await identify((name) => sentOnce(request.rawHeaders, name)));',
     );
@@ -294,6 +373,7 @@ describe("the app that mounts a project", () => {
   // An unused function does not compile in the project this lands in.
   it("declares no way of reading a header where no route reads one", () => {
     expect(composeApp([])).not.toContain("sentOnce");
+    expect(composeApp([])).not.toContain("const contained");
   });
 });
 
@@ -343,7 +423,9 @@ describe("a revise", () => {
     const source = routes([field("total", text)]);
     const without = routes([field("total", text)], { operations: ["list", "read", "create"] });
 
-    expect(source).toContain('router.patch("/:orderKey", async (request, response) => {');
+    expect(source).toContain(
+      ['router.patch("/:orderKey", (request, response) =>', "contained(async () => {"].join("\n"),
+    );
     expect(source).toContain(
       'await handlers.revise(request.params.orderKey, () => bodyOf(request, response), request.get("If-Match"), arrival(request, response)),',
     );

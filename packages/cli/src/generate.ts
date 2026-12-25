@@ -11,7 +11,7 @@ import { locked } from "./lock.js";
 import type { GeneratedForm } from "./pipeline.js";
 import { generateForm } from "./pipeline.js";
 import { printDiagnostics } from "./report.js";
-import { printRun } from "./run.js";
+import { blockedWithoutLines, printRun } from "./run.js";
 import { stackToCommand, toSelection } from "./stack-command.js";
 import type { PendingFile } from "./write.js";
 import { parseManifest, planWrites } from "./write.js";
@@ -150,6 +150,42 @@ const posix = (path: string): string => path.split("\\").join("/");
 const MODULE_EXTENSIONS: readonly string[] = [".ts", ".mts", ".cts", ".js", ".mjs", ".cjs", ".tsx"];
 const DOCUMENT_EXTENSIONS: readonly string[] = [".json", ".yaml", ".yml"];
 
+/** The keys at the top of a document that is JSON, and nothing for one that is not. */
+const topKeysOf = (text: string): readonly string[] | undefined => {
+  // A document that does not parse is not an operator's error here: it may be
+  // YAML, and if it is neither, reading it says so with the line it fails at.
+  try {
+    const document: unknown = JSON.parse(text);
+
+    return typeof document === "object" && document !== null && !Array.isArray(document)
+      ? Object.keys(document)
+      : [];
+  } catch {
+    return undefined;
+  }
+};
+
+const ANNOUNCING: readonly string[] = ["openapi", "swagger"];
+
+/**
+ * Whether a document says at its top that it is OpenAPI. At its top only: a
+ * JSON Schema may describe an object that has a property named `openapi`, and
+ * formation's own config schema does. Looked for on any line, that property
+ * made a JSON Schema an OpenAPI document, and the command printed for running
+ * the same thing again said `--schema openapi`.
+ *
+ * JSON is asked for its keys. YAML is not read here, so its top is taken to be
+ * what starts a line with nothing before it, which is where YAML puts a key of
+ * the outermost map.
+ */
+const announcesOpenApi = (text: string): boolean => {
+  const keys = topKeysOf(text);
+
+  return keys === undefined
+    ? /^["']?(openapi|swagger)["']?\s*:/m.test(text)
+    : keys.some((key) => ANNOUNCING.includes(key));
+};
+
 /**
  * A module is a Zod schema; a document is JSON Schema unless it announces
  * itself as OpenAPI. Both document kinds take the same ingest route, so the
@@ -165,7 +201,7 @@ export const inferSchemaLibrary = async (
 
   const text = (await readText(schemaPath)) ?? "";
 
-  return /^\s*["']?(openapi|swagger)["']?\s*:/m.test(text) ? "openapi" : "json-schema";
+  return announcesOpenApi(text) ? "openapi" : "json-schema";
 };
 
 const stackLabel = (stack: Stack): string =>
@@ -271,11 +307,7 @@ const generateAndReport = async (
       ),
     );
     plan.edited.forEach((path) => complain(`  ${seen(path)}`));
-    complain(
-      pc.dim(
-        `Nothing was written. Re-run with --force to replace ${plan.edited.length === 1 ? "it" : "them"}.`,
-      ),
-    );
+    complain(pc.dim(blockedWithoutLines(plan.edited.length === 1)));
     return 1;
   }
 

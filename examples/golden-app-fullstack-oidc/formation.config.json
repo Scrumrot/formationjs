@@ -17,7 +17,8 @@
     "app": "src/web/pages.tsx",
     "theme": {
       "mode": "light"
-    }
+    },
+    "data": "tanstack-query"
   },
   "resources": [
     {

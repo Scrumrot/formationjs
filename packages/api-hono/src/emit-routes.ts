@@ -1,7 +1,7 @@
 import type { Operation, Resource } from "@formationjs/resource";
 import { cursorOrders, supports } from "@formationjs/resource";
 import type { ApiAdapter, ApiAdapterInput } from "@formationjs/server-kit";
-import { answersRecord } from "@formationjs/server-kit";
+import { answeredOnHono, answersRecord } from "@formationjs/server-kit";
 import type { CallerArgument } from "@formationjs/server-kit";
 import {
   ARRIVAL_OF,
@@ -596,6 +596,7 @@ export const emitRoutes = (input: ApiAdapterInput): string => {
     " */",
     `export const ${factory} = (${[`repository: ${server.names.repositoryType}`, ...(guarded ? [`identify: ${IDENTIFY_TYPE}`] : []), ...(recorded ? [`audit?: ${AUDIT_TYPE}`] : []), ...(follows(resource) ? [`following?: ${FOLLOWING_TYPE}`] : [])].join(", ")}): Hono => {`,
     "const app = new Hono();",
+    ...answeredOnHono,
     `const handlers = ${server.names.handlersFactory}(repository${recorded ? ", audit" : ""}${followArgument(resource)});`,
     ...(guarded
       ? [

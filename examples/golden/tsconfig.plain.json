@@ -1,0 +1,28 @@
+{
+  // The largest generated tree again, under `strict` and nothing more: the
+  // options of an app that turned on only what `tsc --init` does. The seven
+  // programs beside this one hold generated code to every option formation's
+  // own projects have, and code can pass under those and fail under fewer:
+  // examples/golden-api/tsconfig.plain.json says what did.
+  //
+  // One tree and not seven. This one has every kind of file there is: forms,
+  // pages, a resource's server side and its client. The tests are left out;
+  // they are written for this example's own options.
+  "extends": "./tsconfig.zustand-mui9.json",
+  "compilerOptions": {
+    "noUncheckedIndexedAccess": false,
+    "exactOptionalPropertyTypes": false,
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
+    "noImplicitOverride": false,
+    "noFallthroughCasesInSwitch": false
+  },
+  "include": [
+    "schemas",
+    "src/generated/zustand-mui9",
+    "src/harness/zustand.ts",
+    "src/kit/mui.ts",
+    "src/typed-paths/zustand.ts"
+  ],
+  "exclude": ["**/*.test.ts", "**/*.test.tsx", "**/*.test-kit.ts"]
+}

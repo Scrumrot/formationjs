@@ -442,7 +442,13 @@ describe("what is refused of a followed list, in Rust", () => {
         records,
       });
     };
-    const output = refused({ read: { kind: "list-field", field: "members" }, seen: [] });
+    const output = refused({
+      read: { kind: "list-field", field: "members" },
+      // As the rules are read where none was written for an operation.
+      update: { kind: "all" },
+      delete: { kind: "all" },
+      seen: [],
+    });
 
     expect(output.files).toEqual([]);
     expect(errorsOf(output).map(([, message]) => message)).toEqual([

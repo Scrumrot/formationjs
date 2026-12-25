@@ -2,7 +2,7 @@ import type { FieldNode, FieldShape } from "@formationjs/core";
 import type { Audited, ResourceOptions } from "@formationjs/resource";
 import { resourceFromForm } from "@formationjs/resource";
 import type { ApiAdapterOutput, Guard } from "@formationjs/server-kit";
-import { emitServerKit } from "@formationjs/server-kit";
+import { answeredOnHono, emitServerKit } from "@formationjs/server-kit";
 import { describe, expect, it } from "vitest";
 
 import { honoAdapter } from "./emit-routes.js";
@@ -152,6 +152,20 @@ describe("the operations decide what is emitted", () => {
     // file taken in is a 201 too, and has none.
     expect(readOnly).not.toContain('"location" in answer');
     expect(everything).toContain('"location" in answer');
+  });
+});
+
+describe("what a route fails with", () => {
+  // Hono answers an error that has a `getResponse` method with what the method
+  // returns, so a failure that carried one would be answered as it said. Set
+  // on the app the routes are declared on, which is the one Hono asks, also
+  // once it is mounted in another.
+  it("is answered by the app the routes are on, straight after it is made", () => {
+    expect(routes([field("total", text)])).toContain(
+      ["const app = new Hono();", ...answeredOnHono].join("\n"),
+    );
+    expect(answeredOnHono.join("\n")).toContain('return c.text("Internal Server Error", 500);');
+    expect(answeredOnHono.join("\n")).not.toContain("getResponse()");
   });
 });
 

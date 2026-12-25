@@ -347,6 +347,31 @@ not compile, and without the second its routes answer 500 and say why to nobody.
 is caught for you: the check holds a `Cargo.toml` to what the generated files `use`, and
 the event is a macro called by its path (`tracing::error!`), which is no `use`.
 
+Two keys bring a package that no template has to list (from 0.8.0). `"data":
+"tanstack-query"` under `web` has the pages import `@tanstack/react-query`, and
+`"graphql": "graph"` under `server` has the app import `graphql`. Neither is an option
+of a template and neither has a layer. `formation create` takes them as `--data` and
+`--graphql`, for any template, and does three things in the one run: it writes the key
+into the config, it adds the package to the template's `package.json` as it writes that
+file, and it generates the modules. The package goes in at the range `formation sync`
+names to a project that set the key by hand. For `--data` that is the `package.json`
+nearest the module of pages, in the list React is in. For `--graphql` it is the root's
+`dependencies`. A package the template lists already is left at the template's range.
+
+So a template needs nothing for either, and should list neither package: a project
+created without the option would hold a package nothing imports. A template whose own
+config sets one of the keys gets the package the same way, and `--data none` or
+`--graphql none` takes the key out for one project. Where there is no `package.json`
+to add to, the run warns with the package and its range, and the project does not build
+until something lists it. `--data` is refused for a template whose config has no `web`,
+and `--graphql` for one whose API the graph is not built beside or whose config names
+no `app`.
+
+`formation check-template` reads a template through the same step, so one whose config
+sets a key is checked with the package listed as `create` would list it. It does not
+try `--data` and `--graphql` on a template that does not set them: neither adds a file
+of the template's, so there is nothing of the template's to find wrong.
+
 That is what formation's own templates come to today, and it follows the adapters, which
 change. The check does not go by this table: it reads what was generated for your
 manifest and names each package that no `package.json` of yours lists. For the versions,

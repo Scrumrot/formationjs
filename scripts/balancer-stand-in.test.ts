@@ -31,7 +31,22 @@ import {
 type Made = ReturnType<typeof madeForARun>;
 type Lines = readonly string[];
 type Balancer = Awaited<ReturnType<typeof listening>>;
-type Options = Partial<Parameters<typeof listening>[0]>;
+// Read off the one parameter by its place. `Parameters<typeof listening>` is
+// `never`: the stand-in is JavaScript that takes its options apart as they
+// come in, and TypeScript will not read such a function's parameters as a list.
+type Options = typeof listening extends (options: infer Asked) => unknown ? Partial<Asked> : never;
+
+/**
+ * What the stand-in hands whatever writes the lines it sends on
+ * (`forwardedHeaders`). Said here because the stand-in, being JavaScript,
+ * says nothing of it, and a fault below reads two of these as lists.
+ */
+type Forwarding = Readonly<{
+  arrived: Lines;
+  written: readonly (readonly [name: string, value: string])[];
+  from: string;
+  port: number;
+}>;
 
 /** The lines of a request's headers under one name, in whatever case they came. */
 const linesOf = (lines: Lines, name: string): readonly string[] =>
@@ -349,7 +364,9 @@ describe("the stand-in for the load balancer", () => {
     ],
     [
       "never asks for a certificate",
-      { tls: () => ({ requestCert: false }) },
+      // Refusing nobody is said too, as the stand-in says it of a listener that
+      // checks nothing: it means nothing where no certificate is asked for.
+      { tls: () => ({ requestCert: false, rejectUnauthorized: false }) },
       "a caller with a good certificate did not arrive named, once, as it is written",
     ],
     [
@@ -365,7 +382,7 @@ describe("the stand-in for the load balancer", () => {
     [
       "takes away a caller's line only in the case it writes its own",
       {
-        forwards: ({ arrived, written, from, port }) => {
+        forwards: ({ arrived, written, from, port }: Forwarding) => {
           const names = written.map(([name]) => name);
           const kept = arrived.flatMap((value, index) =>
             index % 2 === 0 && !names.includes(value) ? [value, arrived[index + 1] ?? ""] : [],

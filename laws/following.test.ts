@@ -342,14 +342,16 @@ const timeline = () => {
 /** What the repositories here have besides, which no story turns on. */
 const UNTOLD = {
   // What is made is in the story already, or is somebody else's.
+  // The kind as itself, each time: the `as const` below is of this object,
+  // and does not reach what a function of it answers.
   create: async () => ({
-    kind: "created",
+    kind: "created" as const,
     record: { id: numbered(1), createdAt: new Date(START).toISOString(), celsius: 20 },
   }),
   update: async () => {
     throw new Error("Nothing is changed here");
   },
-  remove: async () => ({ kind: "removed" }),
+  remove: async () => ({ kind: "removed" as const }),
 } as const;
 
 /** Makes a record through the handlers, which then tell of it. */

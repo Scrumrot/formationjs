@@ -744,6 +744,12 @@ const authoritiesFaults = (objects, slug) => {
  * other: an address on port 53 that nobody said is this cluster's is
  * somebody's DNS server, wherever it is. With none said, names are asked of
  * the DNS's pods and of nothing else.
+ *
+ * Typed for its tests, which are typechecked (`pnpm typecheck:tests`): left
+ * to be worked out, the two lists read as lists that can hold nothing.
+ *
+ * @param {string} text
+ * @param {Readonly<{ slug: string, elsewhere?: readonly string[], dns?: readonly string[] }>} asked
  */
 export const overlayFaults = (text, { slug, elsewhere = [], dns = [] }) => {
   const objects = builtFrom(text);

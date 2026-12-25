@@ -49,6 +49,36 @@ describe("npm create formation", () => {
     expect(message).toContain("some versions of npm");
   });
 
+  it("hands on --data and --graphql untouched, and looks for both among what npm kept", () => {
+    const argv = [
+      "node",
+      "create-formation",
+      "my-app",
+      "--data",
+      "tanstack-query",
+      "--graphql=graph",
+    ];
+    // As `bin.ts` reads them: off the command itself, so these two are looked
+    // for because `formation create` has them and not because they are listed.
+    const flags =
+      buildProgram()
+        .commands.find((command) => command.name() === createArguments(argv)[2])
+        ?.options.flatMap((option) => (option.long === undefined ? [] : [option.long])) ?? [];
+
+    expect(createArguments(argv).slice(2)).toEqual(["create", ...argv.slice(2)]);
+    expect(flags).toEqual(expect.arrayContaining(["--data", "--graphql"]));
+    expect(keptByNpm(flags, argv, { npm_config_data: "true", npm_config_graphql: "x" })).toEqual(
+      [],
+    );
+    // PowerShell's npm, having taken both for itself.
+    expect(
+      keptByNpm(flags, ["node", "create-formation", "my-app", "tanstack-query", "graph"], {
+        npm_config_data: "true",
+        npm_config_graphql: "true",
+      }),
+    ).toEqual(["--data", "--graphql"]);
+  });
+
   it("stands for a command the CLI really has", () => {
     // If `create` were renamed, this package would start a project with the
     // wrong command and nothing else would notice.

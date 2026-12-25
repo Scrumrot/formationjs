@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 import { File as NodeFile } from "node:buffer";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -11,7 +14,7 @@ import { LOCAL } from "../src/settings";
 import { App, Frame } from "../src/web/App";
 import { mount } from "../src/web/mount";
 import { pages } from "../src/web/pages";
-import type { Viewer } from "../src/web/pages";
+import type { Api, Viewer } from "../src/web/pages";
 import { SIGNS_IN } from "../src/web/session";
 import type { Session } from "../src/web/session";
 
@@ -35,13 +38,17 @@ const everyRole: Identify = () => Promise.resolve({ kind: "identified", subject:
 /** The same person, as the app knows them. */
 const EVERYBODY: Viewer = { kind: "signed-in", subject: SUBJECT, roles };
 
-/** The project's service, listening, for as long as one test runs. Answers with where. */
-const served = async (): Promise<string> => {
+/**
+ * The project's service, listening, for as long as one test runs. Answers
+ * with where. `identify` is who it takes a caller for, in a project that
+ * asks: left out, the caller above.
+ */
+const served = async (identify: Identify = everyRole): Promise<string> => {
   const listening = await listen(
     createApp(
       memoryRepositories(),
       undefined,
-      authentication === undefined ? undefined : everyRole,
+      authentication === undefined ? undefined : identify,
       // What these change is not what they are about, so no record is kept of
       // it: left out, the app would print an entry for each.
       () => {},
@@ -352,6 +359,187 @@ describe("the app", () => {
     expect(screen.getByText("a page that cannot be drawn")).toBeDefined();
   });
 });
+
+// What the pages read through, where formation.config.json names something
+// ("data" under "web"): one cache for whoever is looking, in
+// `src/web/data.tsx`. A project created without it keeps no cache, and these
+// do not run. They are for the day the key is set, and for the project that
+// was created with it.
+//
+// A cache holds what the routes answered one person. So what is held here is
+// the app's half of the rule: that it is theirs alone, and that it goes when
+// the app stops drawing pages for them or the routes stop knowing them.
+
+/** What formation.config.json says the pages read through, or nothing. */
+const DATA = (
+  JSON.parse(
+    readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), "..", "formation.config.json"),
+      "utf8",
+    ),
+  ) as Readonly<{ web?: Readonly<{ data?: string }> }>
+).web?.data;
+
+/** A cache, as far as these read one: every question it holds, each with its answer. */
+type Cache = Readonly<{
+  getQueryCache: () => Readonly<{
+    getAll: () => readonly Readonly<{ state: Readonly<{ data?: unknown }> }>[];
+  }>;
+}>;
+
+/**
+ * The module the cache is in, beside the module of pages. Not a path the
+ * compiler follows: a project with no cache has no such module, and has to
+ * go on compiling.
+ */
+const DATA_MODULE = ["..", "src", "web", "data"].join("/");
+
+/**
+ * The cache the pages of one viewer are drawn under: the module's own answer
+ * to who is looking and what the app sends with. Asked while their pages are
+ * drawn, it is the one those pages read.
+ */
+const cacheOf = async (api: Api, viewer: Viewer): Promise<Cache> =>
+  (
+    (await import(/* @vite-ignore */ DATA_MODULE)) as Readonly<{
+      cacheFor: (api: Api, viewer: Viewer) => Cache;
+    }>
+  ).cacheFor(api, viewer);
+
+/** The answers a cache holds that are somebody's: every one but a reply that the routes do not know who is asking. */
+const theirs = (cache: Cache): readonly unknown[] =>
+  cache
+    .getQueryCache()
+    .getAll()
+    .map((question) => question.state.data)
+    .filter(
+      (answer) =>
+        answer !== undefined && (answer as Readonly<{ kind?: unknown }>).kind !== "unauthenticated",
+    );
+
+/** The first row's button, which a list draws for each record it shows. */
+const firstRow = (): Promise<HTMLElement[]> => screen.findAllByRole("button", { name: /^View / });
+
+/** What an app sends its requests with: a function of its own, which a cache is found by. */
+const sending = (): typeof fetch => (input, init) => fetch(input, init);
+
+describe.runIf(DATA !== undefined && recorded !== undefined)(
+  "what the pages keep of what they were answered",
+  () => {
+    const { page, example } = recorded ?? { page: undefined, example: undefined };
+
+    it("is in one cache for whoever is looking, and is gone from it when the app stops drawing pages for them", async () => {
+      const url = await served();
+      const send = sending();
+
+      if (example !== undefined) await stored(url, example);
+
+      at(page?.path ?? "/");
+
+      const drawn = render(
+        <Frame session={{ kind: "ready", viewer: EVERYBODY, fetch: send }} url={url} />,
+      );
+
+      await firstRow();
+
+      const cache = await cacheOf({ url, fetch: send }, EVERYBODY);
+
+      // Held: a second page of theirs that shows the same list is told the same.
+      expect(theirs(cache).length).toBeGreaterThan(0);
+
+      // Signed out, or a sign-in that ran out: either way the app's session
+      // is no longer one it draws pages for.
+      drawn.rerender(<Frame session={{ kind: "signed-out", signIn: () => {} }} url={url} />);
+
+      await waitFor(() => expect(cache.getQueryCache().getAll()).toEqual([]));
+    });
+
+    it("is not drawn for the next person, where the app sends their requests with the same function", async () => {
+      // As an app that goes by a certificate does: one `fetch` whoever holds
+      // the card. Its requests are held back from when `shut` is called off
+      // until `opened` is, so that what is drawn meanwhile is what the app
+      // had, and not what the routes then said.
+      const shut = new AbortController();
+      const opened = new AbortController();
+      const heldBack = vi.fn();
+      const send: typeof fetch = async (input, init) => {
+        if (shut.signal.aborted && !opened.signal.aborted) {
+          heldBack();
+          await new Promise<void>((resolve) =>
+            opened.signal.addEventListener("abort", () => resolve(), { once: true }),
+          );
+        }
+
+        return fetch(input, init);
+      };
+      const url = await served();
+      const next: Viewer = { kind: "signed-in", subject: "somebody else", roles };
+
+      if (example !== undefined) await stored(url, example);
+
+      at(page?.path ?? "/");
+
+      const drawn = render(
+        <Frame session={{ kind: "ready", viewer: EVERYBODY, fetch: send }} url={url} />,
+      );
+
+      await firstRow();
+
+      const cache = await cacheOf({ url, fetch: send }, EVERYBODY);
+
+      shut.abort();
+      drawn.rerender(<Frame session={{ kind: "ready", viewer: next, fetch: send }} url={url} />);
+
+      // Nothing of the first person's, on the page or in what was theirs,
+      // before the routes have said a word about the second.
+      await waitFor(() => expect(heldBack).toHaveBeenCalled());
+      expect(screen.queryAllByRole("button", { name: /^View / })).toEqual([]);
+      expect(cache.getQueryCache().getAll()).toEqual([]);
+      expect(await cacheOf({ url, fetch: send }, next)).not.toBe(cache);
+
+      opened.abort();
+      // And the second person's own, once the routes answer them.
+      expect((await firstRow()).length).toBeGreaterThan(0);
+    });
+
+    it.runIf(authentication !== undefined)(
+      "is dropped when the routes stop knowing who is asking, though a page is still drawn",
+      async () => {
+        // Who the service takes the caller for, until it is told to stop.
+        const revoked = new AbortController();
+        const url = await served((header) =>
+          revoked.signal.aborted ? Promise.resolve({ kind: "anonymous" }) : everyRole(header),
+        );
+        const send = sending();
+        const address = example === undefined ? "" : await stored(url, example);
+
+        at(page?.path ?? "/");
+        // A session that stays as it is whatever the routes answer: an app
+        // that goes on drawing. The app's own stops (`src/web/session.ts`),
+        // and what is held must not wait for that.
+        render(<Frame session={{ kind: "ready", viewer: EVERYBODY, fetch: send }} url={url} />);
+        await firstRow();
+
+        const cache = await cacheOf({ url, fetch: send }, EVERYBODY);
+
+        expect(theirs(cache).length).toBeGreaterThan(0);
+
+        revoked.abort();
+        // To the record's own page: the list is left held, with nothing reading it.
+        at(address);
+        act(() => {
+          window.dispatchEvent(new PopStateEvent("popstate"));
+        });
+
+        // The page says what it was answered, and nothing held is anybody's.
+        expect(await screen.findByRole("alert")).toBeDefined();
+        await waitFor(() => expect(theirs(cache)).toEqual([]));
+        // Still the app, with its pages: nothing here signed anybody out.
+        expect(screen.getAllByRole("tab").length).toBeGreaterThan(0);
+      },
+    );
+  },
+);
 
 // A project is created with routes that are open. These are for the day it
 // starts asking who is calling (`"auth"` in formation.config.json): nothing

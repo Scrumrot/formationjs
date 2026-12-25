@@ -290,7 +290,7 @@ export type AuditEntry = Readonly<{
   /** Which record: as the address named it, or as a create made it. */
   key?: string;
   caller?: Caller;
-  /** What it was answered with. Something was changed for 200, 201 and 204 only. */
+  /** What it was answered with. Something was changed for 200, 201 and 204. For a 500 it is not known. */
   status: number;
   /** How many records a file of them stored, for a create from a file that stored them. */
   created?: number;
@@ -487,7 +487,9 @@ const decodable = (path: string): string =>
  * `createApp` gives, yours answers a key that cannot be decoded, and one longer than
  * its `maxParamLength`, before any of these routes is asked. And it answers a failure
  * as it was made to: left to itself, Fastify tells the caller the failure's own
- * message. Give it an error handler like `createApp`'s.
+ * message. Give it an error handler like `createApp`'s. A failure of these routes is
+ * safe either way: it is written to the process's errors where it failed, and what
+ * your instance is handed in its place says only that there was one.
  */
 export const appRoutes =
   (
@@ -565,6 +567,9 @@ export const createApp = (
   // operator's to read, so it is written to this process's output, and the
   // answer is Fastify's own without it. A refusal of Fastify's own (a 4xx: a
   // body in a type it does not read, say) is answered as Fastify words it.
+  // So is an error with a 4xx that a route of your own raises. What a route
+  // generated here fails with never comes with one: it is written down where
+  // it failed, and what arrives here in its place carries nothing.
   app.setErrorHandler((error: unknown, _request, reply) => {
     const status =
       typeof error === "object" && error !== null && "statusCode" in error

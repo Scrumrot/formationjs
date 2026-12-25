@@ -365,8 +365,11 @@ describe("creating a project", () => {
 
         expect(errors(created)).toEqual([]);
         // Started the same way: the one script starts both, each told the
-        // same of who is calling.
-        expect(created.next).toEqual(open.next.map((step) => step.replace("cd open", "cd shop")));
+        // same of who is calling. A run that says no steps at all is held to
+        // an empty list here, which the project's own steps are not equal to.
+        expect(created.next).toEqual(
+          (open.next ?? []).map((step) => step.replace("cd open", "cd shop")),
+        );
         expect(JSON.parse(await read("formation.config.json"))).toMatchObject({
           server: { api: "axum", auth },
           resources: [{ access: { read: "signed-in", write: "signed-in" } }],

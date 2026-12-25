@@ -2076,7 +2076,7 @@ const answering = (repository: ThreadRepository): ThreadHandlers => ({
 
     // Told which record it may remove, the repository shows this the record as it
     // is held, and removes that one and no other.
-    const removal = await repository.remove(
+    const removal = await repository.remove<ThreadAnswer>(
       subject,
       id,
       // Shown the record whether or not a version was named: whether it is the

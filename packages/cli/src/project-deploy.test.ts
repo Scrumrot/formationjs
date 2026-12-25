@@ -254,7 +254,12 @@ describe("what a created project is deployed with", () => {
       "deploy/kubernetes/aws-door/door.yaml",
       "deploy/kubernetes/aws-door/identity.yaml",
     ];
-    const both = async (directory: string, name: string): Promise<readonly RunResult[]> =>
+    // A pair and not a list: each test takes the two apart by place, and of a
+    // list either place may hold nothing.
+    const both = async (
+      directory: string,
+      name: string,
+    ): Promise<readonly [node: RunResult, rust: RunResult]> =>
       Promise.all([
         executeCreate("a", { ...create, name, dryRun: true }, directory),
         executeCreate("b", { ...create, template: "rust-service", name, dryRun: true }, directory),

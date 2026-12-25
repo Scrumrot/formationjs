@@ -37,6 +37,10 @@ export const RESERVED_NAMES: readonly string[] = [
   // ones an emitter would reach for; a name a user could have had yesterday
   // and not today is worse than five they never could.
   "Array",
+  // Asked whether what a parser left is bytes (`ArrayBuffer.isView`), by the
+  // Express routes. `instanceof Uint8Array` asks which set of globals made
+  // the bytes, and under a second set (a test under jsdom) the answer is no.
+  "ArrayBuffer",
   "BigInt",
   "Blob",
   "Date",

@@ -327,7 +327,7 @@ const visitNoteFormMade = createForm(checked, {
  * component, so a form that should start fresh each time it mounts calls
  * `visitNoteForm.reset()` on mount.
  *
- * Everything formstand offers hangs off this object — `setError` for a
+ * Everything formstand offers hangs off this object: `setError` for a
  * verdict only the server knows, `useIsDirty(visitNoteForm)`, `diff()`,
  * the devtools panel. Its `reset` is formstand's, counted.
  */

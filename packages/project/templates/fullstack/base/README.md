@@ -137,48 +137,48 @@ skipped.
 
 ## What is here
 
-| Path                        | What it is                                                        | Who owns it                         |
-| --------------------------- | ----------------------------------------------------------------- | ----------------------------------- |
-| `schemas/`                  | one schema per entity: the description everything follows from    | you                                 |
-| `formation.config.json`     | which schemas are resources, and what each is generated for       | you                                 |
-| `src/resources/<name>/`     | a resource: validator, repository, routes, table, client          | generated, then you                 |
-| `src/app.ts`                | every resource mounted on one app                                 | generated                           |
-| `migrations/*.sql`          | how the database gets from one version of the schemas to next     | written once, yours                 |
-| `migrations/snapshot.json`  | the tables the last migration left behind                         | formation: commit it, never edit it |
-| `src/server.ts`             | the entry point: database, migrations, listen                     | you                                 |
-| `src/auth.ts`               | how a caller is identified, where the project asks who is calling | you                                 |
-| `src/listen.ts`             | putting the app on a port: the one file that knows it is {{api}}  | you                                 |
-| `src/cross-site.ts`         | the rule that refuses a write a page of another site had sent     | you                                 |
-| `src/database.ts`           | which Postgres, and applying migrations                           | you                                 |
-| `src/settings.ts`           | where it listens and how long a request is given, from settings   | you                                 |
-| `src/timeout.ts`            | what happens to a request that takes too long                     | you                                 |
-| `dev.env`                   | what `npm run dev` sets for the API: this machine alone           | you                                 |
-| `test/app.test.ts`          | the app as a whole, over HTTP, in memory and on Postgres          | you                                 |
-| `src/web/pages.tsx`         | every resource's page, and who each is shown to                   | generated                           |
-| `src/web/resource-map.tsx`  | each resource's form, details and client, for a screen of yours   | generated                           |
-| `src/web/theme.ts`          | what the app looks like, from `theme` in the config               | generated                           |
-| `src/web/App.tsx`           | the frame around a page: the bar, the navigation, what went wrong | you                                 |
-| `src/web/session.ts`        | who is looking, and what requests are sent with                   | you                                 |
-| `src/web/router.ts`         | which page an address is: the browser's own history, no library   | you                                 |
-| `src/web/main.tsx`          | the entry point: the theme, and the app put on the page           | you                                 |
-| `src/web/mount.tsx`         | putting the app on the page, and the screen shown if it stops     | you                                 |
-| `index.html`                | the one page the browser is sent                                  | you                                 |
-| `vite.config.ts`            | the development server, the build, and where `/api` goes          | you                                 |
-| `scripts/dev.mjs`           | `npm run dev`: the API and the app, started and stopped together  | you                                 |
-| `test/web.test.tsx`         | the app in a browser's document, against the real API in memory   | you                                 |
-| `dev/identity.ts`           | with `--auth oidc`: a sign-in provider to develop against, only   | you                                 |
-| `dev/clients.ts`            | with `--auth oidc`: the scripts that may sign in to it, if any    | you                                 |
-| `test/sign-in.test.tsx`     | with `--auth oidc`: from the Sign in button to a page             | you                                 |
-| `test/certificate.test.tsx` | with `--auth client-certificate`: who the app takes somebody for  | you                                 |
-| `src/web-server.ts`         | the deployed app's entry point: serve it, and hand `/api` on      | you                                 |
-| `src/front.ts`              | how: what each request is answered with, and under which policy   | you                                 |
-| `src/front-settings.ts`     | what the deployed app is told, and which headers are handed on    | you                                 |
-| `test/front.test.ts`        | that, asked over HTTP as a browser asks                           | you                                 |
-| `Dockerfile`                | the project as one image: the server, the app, the migrations     | you                                 |
-| `compose.yaml`              | that image three ways, beside a real Postgres                     | you                                 |
-| `.github/workflows/ci.yml`  | typecheck, test, build and an image build, on every push          | you                                 |
-| `deploy/kubernetes/`        | the project on a cluster: a base, and an overlay per place        | you                                 |
-| `deploy/terraform/aws/`     | a cluster, a Postgres and a registry on AWS, for that base        | you                                 |
+| Path                        | What it is                                                            | Who owns it                         |
+| --------------------------- | --------------------------------------------------------------------- | ----------------------------------- |
+| `schemas/`                  | one schema per entity: the description everything follows from        | you                                 |
+| `formation.config.json`     | which schemas are resources, and what each is generated for           | you                                 |
+| `src/resources/<name>/`     | a resource: validator, repository, routes, table, client, form, pages | generated                           |
+| `src/app.ts`                | every resource mounted on one app                                     | generated                           |
+| `migrations/*.sql`          | how the database gets from one version of the schemas to next         | written once, yours                 |
+| `migrations/snapshot.json`  | the tables the last migration left behind                             | formation: commit it, never edit it |
+| `src/server.ts`             | the entry point: database, migrations, listen                         | you                                 |
+| `src/auth.ts`               | how a caller is identified, where the project asks who is calling     | you                                 |
+| `src/listen.ts`             | putting the app on a port: the one file that knows it is {{api}}      | you                                 |
+| `src/cross-site.ts`         | the rule that refuses a write a page of another site had sent         | you                                 |
+| `src/database.ts`           | which Postgres, and applying migrations                               | you                                 |
+| `src/settings.ts`           | where it listens and how long a request is given, from settings       | you                                 |
+| `src/timeout.ts`            | what happens to a request that takes too long                         | you                                 |
+| `dev.env`                   | what `npm run dev` sets for the API: this machine alone               | you                                 |
+| `test/app.test.ts`          | the app as a whole, over HTTP, in memory and on Postgres              | you                                 |
+| `src/web/pages.tsx`         | every resource's page, and who each is shown to                       | generated                           |
+| `src/web/resource-map.tsx`  | each resource's form, details and client, for a screen of yours       | generated                           |
+| `src/web/theme.ts`          | what the app looks like, from `theme` in the config                   | generated                           |
+| `src/web/App.tsx`           | the frame around a page: the bar, the navigation, what went wrong     | you                                 |
+| `src/web/session.ts`        | who is looking, and what requests are sent with                       | you                                 |
+| `src/web/router.ts`         | which page an address is: the browser's own history, no library       | you                                 |
+| `src/web/main.tsx`          | the entry point: the theme, and the app put on the page               | you                                 |
+| `src/web/mount.tsx`         | putting the app on the page, and the screen shown if it stops         | you                                 |
+| `index.html`                | the one page the browser is sent                                      | you                                 |
+| `vite.config.ts`            | the development server, the build, and where `/api` goes              | you                                 |
+| `scripts/dev.mjs`           | `npm run dev`: the API and the app, started and stopped together      | you                                 |
+| `test/web.test.tsx`         | the app in a browser's document, against the real API in memory       | you                                 |
+| `dev/identity.ts`           | with `--auth oidc`: a sign-in provider to develop against, only       | you                                 |
+| `dev/clients.ts`            | with `--auth oidc`: the scripts that may sign in to it, if any        | you                                 |
+| `test/sign-in.test.tsx`     | with `--auth oidc`: from the Sign in button to a page                 | you                                 |
+| `test/certificate.test.tsx` | with `--auth client-certificate`: who the app takes somebody for      | you                                 |
+| `src/web-server.ts`         | the deployed app's entry point: serve it, and hand `/api` on          | you                                 |
+| `src/front.ts`              | how: what each request is answered with, and under which policy       | you                                 |
+| `src/front-settings.ts`     | what the deployed app is told, and which headers are handed on        | you                                 |
+| `test/front.test.ts`        | that, asked over HTTP as a browser asks                               | you                                 |
+| `Dockerfile`                | the project as one image: the server, the app, the migrations         | you                                 |
+| `compose.yaml`              | that image three ways, beside a real Postgres                         | you                                 |
+| `.github/workflows/ci.yml`  | typecheck, test, build and an image build, on every push              | you                                 |
+| `deploy/kubernetes/`        | the project on a cluster: a base, and an overlay per place            | you                                 |
+| `deploy/terraform/aws/`     | a cluster, a Postgres and a registry on AWS, for that base            | you                                 |
 
 `npm test` writes to every resource, including ones you add later. Each resource is
 generated with an example of itself (`src/resources/<name>/example.ts`: a body to create a
@@ -320,9 +320,11 @@ decided in `session.ts`:
 - Who the viewer is, and the roles they hold, is asked of the service (`/whoami`) and not
   read out of the token. The buttons the app offers follow what the service says.
 
-When the service stops taking a token (it ran out, or was revoked), the next request any
-page makes is answered 401, and the app goes back to asking the viewer to sign in, saying
-that the sign-in ran out. If somebody signs in and the service does not know them, the app
+When a token runs out, the next request any page makes is answered 401, and the app goes
+back to asking the viewer to sign in, saying that the sign-in ran out. The service checks
+a token itself and asks the provider nothing about it, so a sign-in taken away at the
+provider goes on being taken here until its token runs out. How long that is, the
+provider sets. If somebody signs in and the service does not know them, the app
 says that the two halves are pointed at different providers, since signing in again would
 end the same way.
 

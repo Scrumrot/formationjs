@@ -437,6 +437,19 @@ const printStanding = (standing: Standing, alone: boolean): void => {
  * exit code. `dryRun` is the caller's own flag: a run that only removes files
  * has no `planned` file to show that it was one.
  */
+/**
+ * The way on from a refusal that could show no lines: said by `generate` at a
+ * terminal, and by a run that names the files and not what stands in them.
+ *
+ * It offered `--force` and nothing else, which is the one way on that loses
+ * the edit, and it did not say so. Somebody who had put a line of their own
+ * into a generated form met this first. So the same command with `--diff` is
+ * named before it, since that shows what would be lost, and where code of
+ * one's own goes is said last.
+ */
+export const blockedWithoutLines = (one: boolean): string =>
+  `Nothing was written. Run it again with --diff to see the lines that would be lost. --force replaces the file${one ? "" : "s"} and discards them. Code of your own goes in a file beside a generated one.`;
+
 export const printRun = (result: RunResult, dryRun: boolean = false): number => {
   printDiagnostics(result.diagnostics);
 
@@ -455,9 +468,7 @@ export const printRun = (result: RunResult, dryRun: boolean = false): number => 
       // A run that says which files and not what stands in them: none that
       // this program makes, and a value of this type may still be one.
       edited.forEach((path) => complain(`  ${seen(path)}`));
-      complain(
-        pc.dim(`Nothing was written. Re-run with --force to replace ${one ? "it" : "them"}.`),
-      );
+      complain(pc.dim(blockedWithoutLines(one)));
     } else {
       const alone = result.command === "generate" || result.command === "resource";
 

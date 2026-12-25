@@ -121,7 +121,7 @@ describe("resolving the server half of a stack", () => {
     ]);
   });
 
-  it("names a second surface, and serves one beside the framework it is built for", () => {
+  it("names a second surface, and serves one beside each framework it is built for", () => {
     // No graph asked for and no graph by saying nothing are one stack, as
     // open routes are: nothing downstream asks the question two ways, and a
     // project that says "none" is generated as one that says nothing.
@@ -129,30 +129,31 @@ describe("resolving the server half of a stack", () => {
     expect(resolveServer({ api: "axum", database: "postgres", graphql: "none" })).toEqual(
       resolveServer({ api: "axum", database: "postgres" }),
     );
-    // A graph is taken beside Hono, with any of the rest of a stack: it asks
-    // the handlers, which are the same whatever is beside them.
-    expect(resolveServer({ api: "hono", graphql: "graph" })).toEqual({
-      kind: "valid",
-      server: { api: "hono", graphql: "graph" },
+    // A graph is taken beside Hono, Express and Fastify, with any of the rest
+    // of a stack: it asks the handlers, which are the same whatever is beside
+    // them, through a binding each of the three has.
+    (["hono", "express", "fastify"] as const).forEach((api) => {
+      expect(resolveServer({ api, graphql: "graph" })).toEqual({
+        kind: "valid",
+        server: { api, graphql: "graph" },
+      });
+      expect(resolveServer({ api, database: "postgres", auth: "oidc", graphql: "graph" })).toEqual({
+        kind: "valid",
+        server: { api, database: "postgres", auth: "oidc", graphql: "graph" },
+      });
     });
-    expect(
-      resolveServer({ api: "hono", database: "postgres", auth: "oidc", graphql: "graph" }),
-    ).toEqual({
-      kind: "valid",
-      server: { api: "hono", database: "postgres", auth: "oidc", graphql: "graph" },
-    });
-    // Beside another framework it is refused in words that say where it is
-    // built and what it does there, so the way on is in the message.
-    expect(
-      (["express", "fastify", "axum"] as const).map((api) => messages({ api, graphql: "graph" })),
-    ).toEqual(
-      (["express", "fastify", "axum"] as const).map((api) => [
-        `graphql "graph" is built beside --api hono, where it answers reads and the record a reference points at. Beside --api ${api} it is on the roadmap but not implemented yet.`,
-      ]),
+    // Beside Axum it is refused, in words that say where it is built and what
+    // it does there, so the way on is in the message. Each of the three is a
+    // value of the one flag, so they are joined by "or".
+    expect(messages({ api: "axum", graphql: "graph" })).toEqual([
+      'graphql "graph" is built beside --api hono, express or fastify, where it answers reads and the record a reference points at. Beside --api axum it is on the roadmap but not implemented yet.',
+    ]);
+    expect(messages({ api: "axum", database: "postgres", graphql: "graph" })).toEqual(
+      messages({ api: "axum", graphql: "graph" }),
     );
     // And with no service at all there are no handlers for it to ask.
     expect(messages({ database: "postgres", graphql: "graph" })).toEqual([
-      'graphql "graph" is served beside a service\'s routes, through the handlers they ask, so it needs --api hono beside it.',
+      'graphql "graph" is served beside a service\'s routes, through the handlers they ask, so it needs --api hono, express or fastify beside it.',
     ]);
     // What a gateway needs is listed and not built, beside any framework.
     expect(
@@ -173,11 +174,11 @@ describe("resolving the server half of a stack", () => {
     ]);
   });
 
-  it("lists every graph with the frameworks it is built for: one, beside Hono", () => {
+  it("lists every graph with the frameworks it is built for: one, beside the three that are TypeScript", () => {
     expect(graphIds).toEqual(["none", "graph", "subgraph"]);
     expect(graphIds.map((id) => [id, graphs[id].status, graphs[id].frameworks])).toEqual([
       ["none", "available", []],
-      ["graph", "available", ["hono"]],
+      ["graph", "available", ["hono", "express", "fastify"]],
       ["subgraph", "planned", []],
     ]);
   });

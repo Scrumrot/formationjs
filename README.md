@@ -160,11 +160,11 @@ generated Zod schema with messages written for the person filling in the form.
 ### Choosing `--state`
 
 Every state library produces the same hooks, over the same typed paths, returning the same
-handles — so `controls.tsx` and the form component are identical whichever you pick.
+handles. So `controls.tsx` and the form component are identical whichever you pick.
 
-- **`zustand`** writes the whole store into `store.ts`. No form library to install; about
-  150 lines of plumbing per form that are yours to read and change. It validates the whole
-  schema on every change.
+- **`zustand`** writes the whole store into `store.ts`. No form library to install: the
+  plumbing is a few hundred lines per form, written out where you can read it. It validates
+  the whole schema on every change.
 - **`formstand`** creates a formstand form in `form.ts` and wraps its hooks. Less generated
   code, and the exported form is a real formstand `Form`: dirty tracking, `diff()`, async
   validation, persistence and the devtools all work on it. Validation timing is
@@ -207,8 +207,8 @@ Under both, an error replaces the description under a control while it is showin
 ### Regenerating
 
 formation records a hash of what it wrote in `.formation/manifest.json`; re-running
-regenerates files you have not touched and refuses (writing nothing) if any file was
-edited, unless you pass `--force`. So code of your own goes in a file beside a generated
+regenerates files you have not touched and refuses (writing nothing) if a file it would
+change was edited, unless you pass `--force`. So code of your own goes in a file beside a generated
 one, and each says so at its top. A migration is the one file written once: it is yours to
 edit, and no run writes it again. Commit the manifest so the rule holds for your teammates
 too.
@@ -238,6 +238,7 @@ formation create my-api                    # on Hono
 formation create my-api --api express      # or on Express
 formation create my-api --api fastify      # or on Fastify
 formation create my-api --auth oidc        # with its routes closed to callers it cannot identify
+formation create my-api --graphql graph    # answering reads at POST /graphql as well
 formation create my-api --template rust-service   # or in Rust, on axum
 cd my-api && npm install && npm run dev
 ```
@@ -256,6 +257,31 @@ anything is written (problem `usage`, code `project/name-invalid`). A directory 
 name cannot be made into such a name gives a project called `app`. `--force` writes into a
 directory that already has files, replacing files of the same name, and the run lists the
 ones it replaced that formation had not written.
+
+Two things a project can have from its first run are asked for by name (from 0.8.0):
+
+- `--data tanstack-query` gives the pages of a web app one cache to read and write
+  through ([One cache for the pages](#one-cache-for-the-pages)). It goes with every
+  template that has a web app (`fullstack`, `rust-fullstack`, `rust-fullstack-single`,
+  or one of your own whose config has `web`).
+- `--graphql graph` has the service answer reads at `POST /graphql` as well
+  ([GraphQL beside the routes](#graphql-beside-the-routes)).
+
+Each writes its key into `formation.config.json` (`"data"` under `"web"`, `"graphql"`
+under `"server"`), lists the package the generated files import in the project's
+`package.json`, at the range `formation sync` names to a project that set the key by
+hand, and writes those files in the same run. So nothing is left to add by hand: the
+project's next `formation sync` writes nothing and asks for no package. Four projects
+made this way are kept in this repository, and formation's own checks compile each and
+run its tests. Three are `service` with `--graphql graph`, one to a framework:
+`examples/golden-app-oidc` on Hono with `--auth oidc`, `examples/golden-app-express`
+and `examples/golden-app-fastify`. `examples/golden-app-fullstack-oidc` is `fullstack`
+on Hono with `--auth oidc` and `--data tanstack-query`. `none` is taken for both and is
+what leaving the option out means.
+What cannot be made is refused before anything is written (problem `usage`), and the
+message says what to give instead: `--data` with a template that has no web app,
+`--graphql` beside an API the graph is not built for, and an id that is not one of the
+ones listed. `--dry-run` reports the same refusal, or the same files.
 
 ```bash
 formation add schemas/customer.json     # a new resource: generated, saved, mounted
@@ -766,12 +792,21 @@ write. `"data": "tanstack-query"` under `web` (from 0.8.0) puts
 It needs `list` to be `page`, and `app`. `redux-toolkit` is named and not built: a config
 that asks for it is refused at `web.data`.
 
-The package is the project's to add. Nothing formation runs installs one, so the run that
-writes the modules says which package they import and at what range, and says it again
-on every run until `package.json` lists it (`project/data-uninstalled`):
+A new project is created with it: `formation create my-app --template fullstack --data
+tanstack-query` (from 0.8.0) writes the key, lists the package beside React in the
+`package.json` the app's packages are in (`web/package.json` in a Rust project), and
+writes the modules below in the same run. It is refused, with the templates that take
+it, for a template that has no web app.
+
+In a project that exists already, set the key in the config and run `formation sync`.
+The package is then the project's to add. Nothing formation runs installs one, and
+`sync` never writes a `package.json`, so the run that writes the modules says which
+package they import and at what range, and says it again on every run until
+`package.json` lists it (`project/data-uninstalled`):
 `npm install @tanstack/react-query@^5.108.9`, with `--save-dev` where React is among the
-development packages, as it is in a project made from `fullstack`. No template lists it,
-so a project that does not set the key does not have it.
+development packages, as it is in a project made from `fullstack`. That is the range
+`create` lists. No template lists it, so a project that does not set the key does not
+have it.
 
 Two kinds of module are written, and written again on every run:
 
@@ -1955,8 +1990,8 @@ something only an apply there shows.
 
 ### GraphQL beside the routes
 
-A project whose API is Hono can answer GraphQL as well (from 0.8.0), at one more route. It
-is turned on in the config, in a project that lists the package:
+A project whose API is Hono, Express or Fastify can answer GraphQL as well (from 0.8.0), at
+one more route. It is turned on in the config, in a project that lists the package:
 
 ```bash
 npm install graphql@^16.15.0
@@ -1969,9 +2004,15 @@ npm install graphql@^16.15.0
 `formation sync` then writes three modules in a `graphql` folder beside the app module
 (`schema.ts`, `graph.ts`, `routes.ts`), and the app mounts `POST /graphql` after its
 resources. `sync` never writes a `package.json`, so it says that the package is missing
-(`graphql/package-missing`) until it is listed. No template sets the key yet, and it is
-refused beside Express, Fastify and Axum, where it is not built. Left out, or `"none"`,
-nothing is written for it and every generated file is what it was.
+(`graphql/package-missing`) until it is listed. `"api"` may be `"hono"`, `"express"` or
+`"fastify"`. No template sets the key yet, and it is refused beside Axum, where it is not
+built. Left out, or `"none"`, nothing is written for it and every generated file is what it
+was.
+
+A new project is created with all of that: `formation create my-api --graphql graph`
+(from 0.8.0) writes the key into its config, lists `graphql` among the dependencies in
+its `package.json` at that range, and writes the three modules in the same run. Beside
+an API the graph is not built for, it is refused before anything is written.
 
 It reads, and nothing else: one record by its key, a list with the filters, the sort, the
 `limit`, the `offset` and the cursor its route has, and the record a field points at
@@ -2017,8 +2058,15 @@ ask (`"access"`), which records are a caller's (`"records"`) and what is put on 
   it is held. Where the schema says the field always holds something, the record is `null`
   with it, and so is a page that has such a record: that is the language's rule. The other
   fields are answered, and what the handlers put on record stands.
-- A failure of storage or of the service is the routes' 500 and a line on standard error.
-  Nothing of it is in the answer, and neither is what the other fields had answered.
+- A failure of storage or of the service is the routes' 500, and what failed is written
+  to standard error. Nothing of it is in the answer, and neither is what the other fields
+  had answered. That holds whatever the failure carries. An error from an HTTP client or
+  an SDK often has a `status` or a `statusCode` and headers, and Express and Fastify read
+  those off an error they are handed as how to answer the request. So under both, this
+  route and every resource's route write the failure down themselves and hand the
+  framework an error that says nothing: a 403 from a service behind this one is this
+  service's 500, in the app formation generates and in an app of your own that mounts the
+  routes.
   Nothing a request says is answered that way: what is wrong with a request is refused
   before any handler is asked.
 
@@ -2030,7 +2078,83 @@ project the rule about other sites is in front of this route as it is in front o
 write. A body over 102,400 bytes is a 413, and one that is not JSON a 400. A list of queries
 is refused: one request is one query. So are a mutation and a subscription, which the
 schema does not have. A GET is not answered. The answer is `application/json` and is never
-cached.
+cached. A name a request does not have (`variable` for `variables`) is a 422 that says
+which: the first eight such names, and then only how many more there were. An answer is
+then at most twice the names it says back and under 2,000 bytes more, where a body of
+nothing but short names had been answered with ten times what was sent.
+
+The three frameworks answer the same. One module, `graph.ts`, decides what a request is
+answered, and it has no framework in it. `routes.ts` is the framework's own few lines: they
+hand it the body, who is calling and how the request arrived, and send back what it says.
+One list of requests is sent to all three and held to one answer each
+(`examples/golden-api/src/graphql-bindings.test.ts`): the same status, the same body to
+the byte, `Cache-Control: no-store`, `WWW-Authenticate` where a caller is told to come
+back, and the same entries on record. Under all three:
+
+- The body is read off the request as bytes, as UTF-8, and counted against the limit while
+  it arrives. A `charset` in `Content-Type` and a `Content-Encoding` are not looked at:
+  a body declared UTF-16, or sent compressed, is not decoded and so is not JSON. A query is
+  then one text to the service and to whatever stood in front of it and read it first.
+- No parser of the framework's reaches the body first, so what is wrong with one is
+  refused in the same words: no JSON is a 400, and a prototype key (`__proto__`) is a key
+  the request does not have, a 422.
+- A request with two `Content-Type` lines has said nothing of its body, whatever the lines
+  say and even where they agree: a 415, and the body is not read. Node keeps the first of
+  two lines and what serves a Hono app hands on both, so left to each the same request
+  was run under Express and Fastify and refused under Hono. A resource's routes keep the
+  same rule under all three, for a JSON body and for a file of records.
+- `/graphql` is the address, as written. `/graphql/`, `/GraphQL` and `/graphql/x` are not,
+  and nor is any method but POST: an OPTIONS and a HEAD are a 404 like a GET, and a header
+  that names another method (`X-HTTP-Method-Override`) is not read. A request line that
+  gives the address whole (`POST http://host/graphql`) asks for the path in it, and a
+  path ends at a `#` as it does at a `?`.
+- A body that stops arriving is ended by what serves the app (`src/timeout.ts`), which
+  answers 408 and closes the connection. The route takes the read that was cut off for
+  what it is, a request out of time, and not for a body that is not JSON.
+- A route that fails is a 500 that says nothing of what failed, whatever the error
+  carries: a `status`, `headers`, a framework's own error code, or the `getResponse`
+  method Hono answers an error by. What failed is written to standard error by the
+  route. A resource's routes keep the same rule, so refuse by what a handler returns
+  and not by what is thrown.
+
+What still differs is each framework's own. The same test holds each of these:
+
+- A request no route is asked for (a GET, an address nothing is at) is a 404 in the
+  framework's words, and a failure is a 500 in them. The status is the same. Under
+  Express and Fastify a failure is two entries on standard error where Hono writes one:
+  what failed, written by the route, and after it the error the framework was handed in
+  its place, which says only that a request failed.
+- Express and Fastify say `; charset=utf-8` after `application/json`, and Express adds an
+  `ETag`. Nothing stores the answer, so nothing has a use for the tag.
+- Express does not take `/%67raphql` for the address, where Hono and Fastify read the
+  escape as the letter it is. The request is refused there.
+- An address with a step that goes nowhere (`/./graphql`, `/a/../graphql`) is `/graphql`
+  to what serves a Hono app, which reads the address as a URL. Express and Fastify look
+  for the path as it was sent, and nothing is at it.
+- The Express route answers where the path it is mounted at ends in `/graphql`. In an app
+  of your own that lists a body parser ahead of it (`express.json()`), it uses what that
+  parser left of a body sent as JSON: the parser's limit, its charsets and its refusals
+  are then the parser's, and an empty body is `{}`. Text or bytes a parser left
+  (`express.text()`, `express.raw()`) are read as UTF-8 and parsed by the route. The
+  generated app lists none.
+
+That list is not complete. Each server reads a request its own way before any route is
+asked, and the test's Hono side is Node's own server handing a request over as
+`@hono/node-server` does, not that package. One difference is known and is held by no
+test: a `Host` that is no host name (`Host: a b`) is a 400 with no body from
+`@hono/node-server`, and Express and Fastify do not look at it.
+
+An app served by a server of your own needs one thing a created project has. A body that
+is refused (not said to be JSON, or over the limit) is let run out unread, so that its
+answer can be read by a client that sends all of a body first. A created project then
+closes the connection, with the `closing` listener of its `src/timeout.ts`, which its
+`src/listen.ts` lists on Node's server. Add that listener, or one like it, to yours.
+Without it, Express and Fastify go on reading and dropping a refused body for as long as
+the client sends it: until Node gives up on the request (`requestTimeout`, five minutes
+on a server Node was left to make), and with no limit on a Fastify instance, which sets
+none unless it is given one. Sent without stopping, that was about a gigabyte a second on
+one machine. It costs bandwidth and processor time, and no memory. `@hono/node-server`
+cuts such a connection off itself after half a second.
 
 Variables are held to what the query declares them as, and to where it uses them: a
 variable that may be null, sent as null where a field, a filter or a directive needs a
@@ -2117,9 +2241,9 @@ a time as one of them does, and the record beside it is answered in 4 ms. Record
 held to a turn: a page of 200 and the record each points at are 202 statements, 200 of
 them asked together, done in 66 ms, and a record by its key beside them waited 29 ms.
 
-Not built: writes (mutations), a list that is followed (subscriptions), Express, Fastify
-and Rust, and what a gateway needs to join several services (`"subgraph"`, which is
-refused). `/graphql` is not in the OpenAPI document.
+Not built: writes (mutations), a list that is followed (subscriptions), Rust (Axum), and
+what a gateway needs to join several services (`"subgraph"`, which is refused).
+`/graphql` is not in the OpenAPI document.
 
 ## The server side
 
@@ -2673,8 +2797,8 @@ const orders = createOrderClient({ url: "/orders" });
   `--state` there is no form to open, so the page lists and removes, and the run says
   which buttons that left out.
 - **What it does and what it looks like are two files.** The hook has no markup and names
-  no UI kit; the component is one call to it and then markup. Change either without
-  reading the other.
+  no UI kit; the component is one call to it and then markup. Each can be read without
+  the other, and a page of your own can call the hook and draw something else.
 
 Not written yet: a range of a point in time to the hour or the minute (the routes and the
 client take `<field>.from` and `<field>.to` to the millisecond; the page draws days), and
@@ -3116,7 +3240,7 @@ Three things make the generators usable without a person in the loop:
   `available` or `planned` beside it (read off the registry), the files `generate` and
   `resource` write, and what each field of a run's result means.
 - **`--json`** on every command that generates (`generate`, `resource`, `create`, `sync`,
-  `add`), and on `check-template` and `suggest`, prints one document on stdout and nothing
+  `add`, `adopt`, `schemas`, `upgrade`), and on `check-template` and `suggest`, prints one document on stdout and nothing
   else there: the generated files, every diagnostic, and on failure a `problem` that says what kind of failure it was. `usage`:
   fix the command or the project's config. `input`: fix the schema. `blocked`: decide
   about edited files. `io`: the file system refused, so fix what the message names. `bug`:
@@ -3559,6 +3683,7 @@ Planned: `plugin-kit`, more `ingest-*`, `framework-*`, `state-*`, `ui-*`, `tests
 ```bash
 pnpm install
 pnpm build        # tsc --build across the workspace
+pnpm typecheck:tests  # the types of every test, which the build leaves out and vitest does not read
 pnpm test         # unit tests, straight from source, and the laws
 pnpm laws         # the laws alone: claims held against schemas made at random
 pnpm golden       # build, regenerate examples/golden, typecheck and run every target stack

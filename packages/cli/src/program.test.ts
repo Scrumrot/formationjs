@@ -81,6 +81,51 @@ describe("a command line commander refuses, under --json", () => {
     expect(printed).toHaveLength(1);
     expect(printed[0]).toMatchObject({ ok: false, command: "sync", problem: "usage" });
     expect(printed[0]?.diagnostics[0]?.message).toBe("unknown option '--nope'");
+    expect(printed[0]?.diagnostics[0]?.code).toBe("stack/unknown-option");
+  });
+
+  it("hands create its --data and --graphql, and a refusal of either is a usage document", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "formation-program-keys-"));
+    const from = process.cwd();
+
+    try {
+      process.chdir(cwd);
+
+      const [planned, refused] = await formation(
+        "create",
+        "app",
+        "--template",
+        "fullstack",
+        "--data",
+        "tanstack-query",
+        "--graphql",
+        "graph",
+        "--dry-run",
+        "--json",
+      ).then(() => formation("create", "app", "--data", "tanstack-query", "--json"));
+      const written = (planned?.files ?? []) as readonly Readonly<{
+        path: string;
+        content: string;
+      }>[];
+      const held = (path: string): string =>
+        written.find((file) => file.path === path)?.content ?? "";
+
+      expect(planned).toMatchObject({ ok: true, command: "create" });
+      expect(JSON.parse(held("formation.config.json"))).toMatchObject({
+        server: { graphql: "graph" },
+        web: { data: "tanstack-query" },
+      });
+      expect(Object.keys(JSON.parse(held("package.json")).dependencies)).toContain("graphql");
+      expect(written.map((file) => file.path)).toEqual(
+        expect.arrayContaining(["src/web/data.tsx", "src/graphql/routes.ts"]),
+      );
+      expect(refused).toMatchObject({ ok: false, command: "create", problem: "usage" });
+      expect(refused?.diagnostics[0]?.code).toBe("stack/incompatible");
+      expect(await readdir(cwd)).toEqual([]);
+    } finally {
+      process.chdir(from);
+      await rm(cwd, { recursive: true, force: true });
+    }
   });
 
   it("names check-template too, which generates nothing and is a command all the same", async () => {
@@ -148,6 +193,8 @@ describe("a command line commander refuses, under --json", () => {
     expect(printed[0]).toMatchObject({ ok: false, command: "resource", problem: "usage" });
     expect(printed[0]?.diagnostics[0]?.message).toContain("Usage: formation resource");
     expect(printed[0]?.diagnostics[0]?.message).toContain("formation describe");
+    // Not the code of a misspelt option, which it had: nothing was misspelt.
+    expect(printed[0]?.diagnostics[0]?.code).toBe("run/answered-in-text");
   });
 
   it("answers --version with a document too", async () => {
@@ -155,6 +202,18 @@ describe("a command line commander refuses, under --json", () => {
 
     expect(printed).toHaveLength(1);
     expect(printed[0]).toMatchObject({ ok: false, command: "formation", problem: "usage" });
+    expect(printed[0]?.diagnostics[0]?.code).toBe("run/answered-in-text");
+  });
+
+  it("lets describe take --json, and prints its one document where a document goes", async () => {
+    // It was refused as an unknown option: the command an agent is sent to
+    // for the flags was the one command that would not take the flag the
+    // agent adds to all of them.
+    const printed = (await formation("describe", "--json")) as readonly unknown[];
+
+    expect(printed).toHaveLength(1);
+    expect(printed[0]).toMatchObject({ name: "formation" });
+    expect(Object.keys(printed[0] as object)).toContain("commands");
   });
 
   it("takes stdout for the document before anything is parsed or run", async () => {

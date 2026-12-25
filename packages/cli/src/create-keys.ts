@@ -1,0 +1,435 @@
+import { posix } from "node:path";
+
+import type { Diagnostic, GeneratedFile, Outcome } from "@formationjs/core";
+import { failed, ok } from "@formationjs/core";
+import type { ProjectConfig } from "@formationjs/project";
+import { templateIds, templates } from "@formationjs/project";
+import { resolveData, resolveServer } from "@formationjs/registry";
+import { GRAPH_DEPENDENCY } from "@formationjs/server-kit";
+
+import { DATA_NEEDS, dataProblems } from "./data.js";
+import { LIST_PAGE } from "./resource.js";
+
+/**
+ * The two keys `formation create` takes that are not a template's to offer:
+ * `--data`, which is `data` under `web`, and `--graphql`, which is `graphql`
+ * under `server`.
+ *
+ * A template's options (`--api`, `--auth`) are layers: files the template
+ * holds for each choice. These two have no file in any template. What they
+ * turn on is generated, the same for every template, and all a project needs
+ * beside the key is a package among its dependencies. So they are not
+ * options of a template, and which templates take them is not a list
+ * anybody keeps: `--data` goes with every template that has a web app, and
+ * `--graphql` with every API the registry says a graph is built beside. A
+ * framework added there is taken here the day it is.
+ *
+ * The package is listed by the create, at the range the generated modules
+ * are written against. That range is said in one place for each
+ * (`DATA_NEEDS`, `GRAPH_DEPENDENCY`), which is also where the warning of a
+ * project that sets the key later reads it (`project/data-uninstalled`,
+ * `graphql/package-missing`).
+ */
+export type CreateKeys = Readonly<{
+  /** What the app's pages read and write through. `none`, or left out: nothing. */
+  data?: string;
+  /** A second surface beside the routes. `none`, or left out: nothing. */
+  graphql?: string;
+}>;
+
+/** The word that asks for nothing, for both keys: what leaving the flag out means. */
+export const NO_KEY = "none";
+
+const refusal = (code: Diagnostic["code"], message: string): Diagnostic => ({
+  severity: "error",
+  code,
+  message,
+});
+
+/** Our templates a project with a web app is created from, for a refusal to name. */
+const withWebApp = (): readonly string[] =>
+  templateIds.filter(
+    (id) => templates[id].status === "available" && templates[id].config.web !== undefined,
+  );
+
+/**
+ * What stops `--data` in this project, in the words of a command line, or
+ * nothing.
+ *
+ * The registry is asked which libraries there are and which of them is
+ * written, and answers in its own words. `none` is not one of its ids, since
+ * a config says "no cache" by leaving the key out, so the list it gives is
+ * told to be one short.
+ */
+const dataRefusals = (
+  template: string,
+  config: ProjectConfig,
+  data: string,
+): readonly Diagnostic[] => {
+  const web = config.web;
+
+  if (web === undefined) {
+    return [
+      refusal(
+        "stack/incompatible",
+        `--data is what a web app's pages read and write through, and the ${template} template has no web app. Leave --data out, or create from a template that has one: ${withWebApp().join(", ")}.`,
+      ),
+    ];
+  }
+
+  const resolution = resolveData(data);
+
+  if (resolution.kind === "invalid") {
+    return resolution.diagnostics.map((diagnostic) =>
+      diagnostic.code === "stack/unknown-option"
+        ? {
+            ...diagnostic,
+            message: `${diagnostic.message} --data takes one of those, or ${NO_KEY}, which is what leaving it out means.`,
+          }
+        : diagnostic,
+    );
+  }
+
+  // What else the key needs of the config (pages, and a module that lists
+  // them), which every template of ours has. One of somebody's own may not,
+  // and is told here, before anything is made, what its config lacks.
+  return dataProblems({ ...web, data }, LIST_PAGE).map((problem) =>
+    refusal(
+      "stack/incompatible",
+      `--data ${data} does not go with the ${template} template as its config stands. ${problem.message}`,
+    ),
+  );
+};
+
+/**
+ * What stops `--graphql` in this project, or nothing. The registry's own
+ * refusal, word for word: which words there are, which is built, and beside
+ * which API. Nothing here names a framework.
+ */
+const graphRefusals = (
+  template: string,
+  config: ProjectConfig,
+  graphql: string,
+): readonly Diagnostic[] => {
+  const { api, db, client, auth, app } = config.server;
+  const resolution = resolveServer({
+    ...(api === undefined ? {} : { api }),
+    ...(db === undefined ? {} : { database: db }),
+    ...(client === undefined ? {} : { client }),
+    ...(auth === undefined ? {} : { auth }),
+    graphql,
+  });
+
+  if (resolution.kind === "invalid") return resolution.diagnostics;
+
+  // The route is mounted by the app module. Every template of ours has one.
+  return app === undefined
+    ? [
+        refusal(
+          "stack/incompatible",
+          `--graphql ${graphql} is answered by a route the project's app module mounts, and the config of the ${template} template names no such module ("app" under "server"). Leave --graphql out, or give the template's config an "app".`,
+        ),
+      ]
+    : [];
+};
+
+/**
+ * A new project's config with the two keys in it, or why the command is
+ * refused. `none` and a flag left out are the same: the key is not written,
+ * and one a template's own config sets is taken out.
+ *
+ * Asked before anything is made, so a command refused for how it was typed
+ * leaves no directory behind, and a dry run is refused in the same words.
+ */
+export const configAsked = (
+  template: string,
+  config: ProjectConfig,
+  keys: CreateKeys,
+): Outcome<ProjectConfig> => {
+  const { data, graphql } = keys;
+  const refusals = [
+    ...(data === undefined || data === NO_KEY ? [] : dataRefusals(template, config, data)),
+    ...(graphql === undefined || graphql === NO_KEY
+      ? []
+      : graphRefusals(template, config, graphql)),
+  ];
+
+  return refusals.length > 0
+    ? failed(refusals)
+    : ok({
+        ...config,
+        server:
+          graphql === undefined
+            ? config.server
+            : graphql === NO_KEY
+              ? withoutGraph(config.server)
+              : { ...config.server, graphql },
+        ...(config.web === undefined || data === undefined
+          ? {}
+          : { web: data === NO_KEY ? withoutData(config.web) : { ...config.web, data } }),
+      });
+};
+
+const withoutGraph = (server: ProjectConfig["server"]): ProjectConfig["server"] => {
+  const { graphql: _graphql, ...rest } = server;
+
+  return rest;
+};
+
+const withoutData = (web: NonNullable<ProjectConfig["web"]>): NonNullable<ProjectConfig["web"]> => {
+  const { data: _data, ...rest } = web;
+
+  return rest;
+};
+
+/**
+ * The two keys as a config holds them: what a create puts on record of the
+ * config it wrote the template's files with. `none` under `graphql` is a
+ * config's way of saying there is no graph, and is no key.
+ */
+export const keysOf = (config: ProjectConfig): CreateKeys => ({
+  ...(config.web?.data === undefined ? {} : { data: config.web.data }),
+  ...(config.server.graphql === undefined || config.server.graphql === NO_KEY
+    ? {}
+    : { graphql: config.server.graphql }),
+});
+
+/**
+ * A config with these keys and no others: one it holds that is not among
+ * them is taken out. It is how an upgrade has the config a template's files
+ * were written with, from the template's own and the record of the create.
+ * Nothing is refused here: a word the registry no longer takes lists no
+ * package (`needsOf`), and `data` has nowhere to go without a web app.
+ */
+export const configWith = (config: ProjectConfig, keys: CreateKeys): ProjectConfig => {
+  const { data, graphql } = keys;
+  const server = withoutGraph(config.server);
+
+  return {
+    ...config,
+    server: graphql === undefined ? server : { ...server, graphql },
+    ...(config.web === undefined
+      ? {}
+      : {
+          web: data === undefined ? withoutData(config.web) : { ...withoutData(config.web), data },
+        }),
+  };
+};
+
+// ---- The packages the keys need ---------------------------------------------------
+
+const MANIFEST = "package.json";
+
+/** The lists of a manifest that say a package is there to be imported. */
+const LISTS = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
+
+type Manifest = Readonly<Record<string, unknown>>;
+
+const isRecord = (value: unknown): value is Manifest =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** A manifest's text as the object it is, or nothing for text that is not one. */
+const manifestOf = (text: string): Manifest | undefined => {
+  try {
+    const parsed: unknown = JSON.parse(text);
+
+    return isRecord(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const namesIn = (manifest: Manifest, list: string): readonly string[] => {
+  const packages = manifest[list];
+
+  return isRecord(packages) ? Object.keys(packages) : [];
+};
+
+/**
+ * The codes a run says a key's package is not listed under: one for each
+ * key, the same whether a sync says it of a project or a create of a
+ * template with no manifest.
+ */
+export const PACKAGE_CODES: readonly string[] = [
+  "project/data-uninstalled",
+  "graphql/package-missing",
+];
+
+/** One package a key needs, and the manifest of the project that is to list it. */
+type Need = Readonly<{
+  name: string;
+  range: string;
+  /** The key that needs it, as a config says it, for a message. */
+  key: string;
+  code: "project/data-uninstalled" | "graphql/package-missing";
+  /** The manifest's path from the project's root, or nothing where the template has none there. */
+  manifest: string | undefined;
+  /**
+   * A package it is listed beside, where that is among the development
+   * packages: a front end that is bundled keeps what it draws with there.
+   */
+  beside?: string;
+}>;
+
+/**
+ * The manifest nearest a module, from its folder up to the project's root:
+ * a front end in a folder of its own has one of its own. It is where a
+ * later run looks for the package before it says anything (`dataUnlisted`).
+ */
+const nearestManifest = (
+  skeleton: readonly GeneratedFile[],
+  module: string,
+): string | undefined => {
+  const folder = posix.dirname(module.split("\\").join("/"));
+  const segments = folder === "." ? [] : folder.split("/");
+
+  return segments
+    .map((_, at) => `${segments.slice(0, segments.length - at).join("/")}/${MANIFEST}`)
+    .concat([MANIFEST])
+    .find((path) => skeleton.some((file) => file.path === path));
+};
+
+/**
+ * What a config's keys need installed, each with where it goes. By the
+ * config and not by the flags, so that a template whose own config sets a
+ * key is treated as a command that asked for it.
+ *
+ * The config is the one the template's files are written with: at a create
+ * the new project's, and at an upgrade the template's with the keys the
+ * create put on record (`configWith`). Never a project's config as it is
+ * now, which says what the project has since chosen and not what the
+ * template listed.
+ */
+const needsOf = (skeleton: readonly GeneratedFile[], config: ProjectConfig): readonly Need[] => {
+  const { api, db, client, auth, graphql } = config.server;
+  // The registry's word on whether a graph is served: `none`, and a word it
+  // refuses, serve nothing.
+  const server = resolveServer({
+    ...(api === undefined ? {} : { api }),
+    ...(db === undefined ? {} : { database: db }),
+    ...(client === undefined ? {} : { client }),
+    ...(auth === undefined ? {} : { auth }),
+    ...(graphql === undefined ? {} : { graphql }),
+  });
+  const library = config.web?.data === undefined ? undefined : resolveData(config.web.data);
+  const pages = config.web?.app;
+
+  return [
+    ...(server.kind === "valid" && server.server.graphql !== undefined
+      ? [
+          {
+            ...GRAPH_DEPENDENCY,
+            key: '"graphql" under "server"',
+            code: "graphql/package-missing" as const,
+            manifest: skeleton.some((file) => file.path === MANIFEST) ? MANIFEST : undefined,
+          },
+        ]
+      : []),
+    ...(library?.kind === "valid" && pages !== undefined
+      ? DATA_NEEDS[library.library].map((need) => ({
+          ...need,
+          key: '"data" under "web"',
+          code: "project/data-uninstalled" as const,
+          manifest: nearestManifest(skeleton, pages),
+          beside: "react",
+        }))
+      : []),
+  ];
+};
+
+/** The lists npm keeps in the order of their names, kept so. */
+const sorted = (packages: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> =>
+  Object.fromEntries(Object.entries(packages).sort(([left], [right]) => (left < right ? -1 : 1)));
+
+/** A manifest's text with the needs that are its own listed, each once. */
+const listing = (text: string, needs: readonly Need[]): string | undefined => {
+  const manifest = manifestOf(text);
+
+  if (manifest === undefined) return undefined;
+
+  const added = needs.reduce<Manifest>((so, need) => {
+    // Listed already, at whatever range: a template that names the package
+    // itself has said which it is built against.
+    if (LISTS.some((list) => namesIn(so, list).includes(need.name))) return so;
+
+    const list =
+      need.beside !== undefined && namesIn(so, "devDependencies").includes(need.beside)
+        ? "devDependencies"
+        : "dependencies";
+    const held = so[list];
+
+    return { ...so, [list]: sorted({ ...(isRecord(held) ? held : {}), [need.name]: need.range }) };
+  }, manifest);
+
+  // The same object where every need was listed already: the file is then
+  // left as the template has it, to the character.
+  return added === manifest ? text : `${JSON.stringify(added, null, 2)}\n`;
+};
+
+/**
+ * A template's files with every package the config's keys need listed in the
+ * manifest that is to hold it, and what is said of a package no manifest
+ * could be given.
+ *
+ * `create`, `check-template` and `upgrade` all read a template through this,
+ * so the manifest a project is created with is the one a later upgrade
+ * expects to find, and the one the check read.
+ */
+export const withPackages = (
+  skeleton: readonly GeneratedFile[],
+  config: ProjectConfig,
+): Readonly<{ files: readonly GeneratedFile[]; diagnostics: readonly Diagnostic[] }> => {
+  const needs = needsOf(skeleton, config);
+  const files = skeleton.map((file) => {
+    const own = needs.filter((need) => need.manifest === file.path);
+    const content = own.length === 0 ? undefined : listing(file.content, own);
+
+    return content === undefined ? { file, unlisted: own } : { file: { ...file, content } };
+  });
+  const unlisted = [
+    ...needs.filter((need) => need.manifest === undefined),
+    ...files.flatMap((entry) => entry.unlisted ?? []),
+  ];
+
+  return {
+    files: files.map((entry) => entry.file),
+    diagnostics: unlisted.map((need) => ({
+      severity: "warning",
+      code: need.code,
+      message: `${need.key} is set, and what is generated for it imports the package ${need.name}. The template has no ${MANIFEST} to list it in${need.manifest === undefined ? "" : ` (${need.manifest} is not a JSON object)`}, so it is not listed: the project will not build until the package is there. Add ${need.name}@${need.range} wherever the project keeps its packages.`,
+    })),
+  };
+};
+
+/**
+ * The flags that make a create write a template's files as they were written
+ * for a project, for a command somebody is told to run: `upgrade` says how to
+ * make a project's first files again, and a `package.json` made with one
+ * flag more or less is not the one that was written here.
+ *
+ * `recorded` is what the create put on record, and nothing is read from the
+ * project's config: a key set there since was no flag of the create, and the
+ * command said to type it for a version that may never have had it. With no
+ * record there is no flag. That is a project of 0.7.0 or earlier, whose
+ * `create` refuses both as unknown options.
+ *
+ * `template` is the template's own config. A key it sets that the record
+ * does not hold was taken out at the create with `none`, and has to be
+ * again: left out of the command, the template's key is written, and its
+ * package with it.
+ */
+export const keyFlags = (
+  recorded: CreateKeys | undefined,
+  template: ProjectConfig,
+): readonly (readonly [string, string])[] => {
+  if (recorded === undefined) return [];
+
+  const own = keysOf(template);
+  const data = recorded.data ?? (own.data === undefined ? undefined : NO_KEY);
+  const graphql = recorded.graphql ?? (own.graphql === undefined ? undefined : NO_KEY);
+
+  return [
+    ...(data === undefined ? [] : [["data", data] as const]),
+    ...(graphql === undefined ? [] : [["graphql", graphql] as const]),
+  ];
+};

@@ -124,7 +124,7 @@ It needs Rust 1.94 or newer, which is what `sqlx` asks for.
 | -------------------------- | ----------------------------------------------------------------- | ----------------------------------- |
 | `schemas/`                 | one schema per entity: the description everything follows from    | you                                 |
 | `formation.config.json`    | which schemas are resources, and what each is generated for       | you                                 |
-| `src/resources/<name>/`    | a resource: types, validation, repository, routes, table          | generated, then you                 |
+| `src/resources/<name>/`    | a resource: types, validation, repository, routes, table          | generated                           |
 | `src/resources/mod.rs`     | the resources' modules, declared                                  | generated                           |
 | `src/app.rs`               | every resource mounted on one app, in memory or on Postgres       | generated                           |
 | `migrations/*.sql`         | how the database gets from one version of the schemas to next     | written once, yours                 |

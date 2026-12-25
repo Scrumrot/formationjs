@@ -1,4 +1,4 @@
-import { composeAppWith } from "@formationjs/server-kit";
+import { answeredOnHono, composeAppWith } from "@formationjs/server-kit";
 
 import { headerOf, linesOf } from "./emit-routes.js";
 
@@ -11,7 +11,8 @@ import { headerOf, linesOf } from "./emit-routes.js";
 export const composeApp = composeAppWith({
   imports: [`import { Hono } from "hono";`],
   appType: "Hono",
-  create: ["const app = new Hono();"],
+  // With Hono's handling of an error made the kit's: see `answeredOnHono`.
+  create: ["const app = new Hono();", ...answeredOnHono],
   json: (path, expression) => [`app.get(${JSON.stringify(path)}, (c) => c.json(${expression}));`],
   caller: (path) => [
     `app.get(${JSON.stringify(path)}, async (c) =>`,

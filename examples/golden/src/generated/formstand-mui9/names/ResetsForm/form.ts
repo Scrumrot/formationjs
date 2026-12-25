@@ -121,7 +121,7 @@ const resetsFormMade = createForm(resets, {
  * component, so a form that should start fresh each time it mounts calls
  * `resetsForm.reset()` on mount.
  *
- * Everything formstand offers hangs off this object — `setError` for a
+ * Everything formstand offers hangs off this object: `setError` for a
  * verdict only the server knows, `useIsDirty(resetsForm)`, `diff()`,
  * the devtools panel. Its `reset` is formstand's, counted.
  */

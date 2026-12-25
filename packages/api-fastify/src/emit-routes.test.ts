@@ -2,7 +2,7 @@ import type { FieldNode, FieldShape } from "@formationjs/core";
 import type { Audited, ResourceOptions } from "@formationjs/resource";
 import { resourceFromForm } from "@formationjs/resource";
 import type { ApiAdapterOutput, Guard, Mounted } from "@formationjs/server-kit";
-import { emitServerKit } from "@formationjs/server-kit";
+import { contained, emitServerKit } from "@formationjs/server-kit";
 import { describe, expect, it } from "vitest";
 
 import { composeApp } from "./emit-app.js";
@@ -65,7 +65,9 @@ describe("the operations decide what is emitted", () => {
 
     // The URL as it was sent: the handlers read the query, and Fastify's
     // own reading of it is not asked for.
-    expect(readOnly).toContain('app.get("/", async (request, reply) =>');
+    expect(readOnly).toContain(
+      ['app.get("/", (request, reply) =>', "contained(async () => {"].join("\n"),
+    );
     expect(readOnly).toContain("await handlers.list(request.url, request.headers.accept)");
     // A list answers JSON or CSV by `Accept`, so every answer says it varies by it.
     expect(readOnly).toContain('const varies = reply.getHeader("vary");');
@@ -118,9 +120,13 @@ describe("the operations decide what is emitted", () => {
     const source = routes([field("total", text)]);
     const reading = source.slice(source.indexOf("const bodyOf = "));
 
+    // Asked of the header lines as they arrived, where two `Content-Type`
+    // lines are none: `headers` has the first of them.
     expect(reading).toContain(
-      'if (!sendsJson(payload.headers["content-type"])) return UNSUPPORTED;',
+      "if (!sendsJson(contentTypeOf(payload.rawHeaders))) return UNSUPPORTED;",
     );
+    expect(source).toContain("sendsCsv(contentTypeOf(request.raw.rawHeaders))");
+    expect(source).not.toContain('headers["content-type"]');
     // Ahead of the read.
     expect(reading.indexOf("UNSUPPORTED")).toBeGreaterThan(-1);
     expect(reading.indexOf("UNSUPPORTED")).toBeLessThan(reading.indexOf("textOf(payload)"));
@@ -184,6 +190,53 @@ describe("the operations decide what is emitted", () => {
     expect(routes([field("total", text)])).toContain("finds no route, and Fastify answers it");
     expect(routes([field("total", text)], { operations: ["list", "create"] })).not.toContain(
       "finds no route",
+    );
+  });
+});
+
+// Fastify reads a status, headers and a code off an error it is handed, and
+// answers by them. What a route is handed (storage, `identify`, the record) can
+// fail with an error that carries all three, so no route's failure reaches
+// Fastify as it was.
+describe("what a route fails with is kept from Fastify", () => {
+  it("runs every route inside the kit's contained, which writes the failure down and hands on an error that says nothing", () => {
+    const source = routes([field("total", text)]);
+
+    expect(source).toContain(
+      [
+        "const contained = async <Answer>(route: () => Promise<Answer>): Promise<Answer> => {",
+        "try {",
+        "return await route();",
+        "} catch (cause) {",
+        "// Guarded: a value can be made that fails when it is printed, and what it",
+        "// failed with would leave here in place of what is meant to.",
+        "try {",
+        "console.error(cause);",
+        "} catch {",
+        'console.error("A route failed with something that could not be printed.");',
+        "}",
+        "",
+        'throw new Error("Internal Server Error");',
+        "}",
+        "};",
+      ].join("\n"),
+    );
+    expect(source).toContain(contained("Fastify").join("\n"));
+    // One for each route: a list, a read, a create, a replace, a revise, a delete.
+    expect(
+      source.match(
+        /^app\.(get|post|put|patch|delete)(<[^\n]*>)?\([^\n]*\(request, reply\) =>\ncontained\(async \(\) =>/gm,
+      ),
+    ).toHaveLength(6);
+    // And none that Fastify is handed as an `async` function of its own.
+    expect(source).not.toMatch(/app\.\w+(<[^\n]*>)?\([^\n]*async \(request/);
+  });
+
+  it("is in the routes of a resource with one operation too", () => {
+    const source = routes([field("total", text)], { operations: ["read"] });
+
+    expect(source).toContain(
+      "contained(async () => send(request, reply, await handlers.read(request.params.orderKey))),",
     );
   });
 });
@@ -283,7 +336,17 @@ describe("the app module", () => {
   it("is written to answer who is calling, where the project asks, from the request's header lines", () => {
     const app = composeApp([tasks], { auth: { id: "oidc", securityScheme: {} } });
 
-    expect(app).toContain('app.get("/whoami", async (request, reply) => {');
+    // Inside `contained`: an `identify` that rejects is a 500 whatever it
+    // rejected with.
+    expect(app).toContain(
+      [
+        'app.get("/whoami", (request, reply) =>',
+        "// Whatever `identify` fails with is kept from Fastify, as it is in every",
+        "// resource's routes.",
+        "contained(async () => {",
+      ].join("\n"),
+    );
+    expect(app.indexOf("const contained = ")).toBeLessThan(app.indexOf("export const createApp"));
     expect(app).toContain('void reply.header("cache-control", "no-store");');
     // Read from the request as Node took it in, where a header sent twice is
     // still two. `request.headers` hands over the two joined, or the first
@@ -299,6 +362,7 @@ describe("the app module", () => {
   // An unused function does not compile in the project this lands in.
   it("declares no way of reading a header where no route reads one", () => {
     expect(composeApp([tasks])).not.toContain("sentOnce");
+    expect(composeApp([tasks])).not.toContain("const contained");
   });
 });
 
@@ -350,10 +414,10 @@ describe("a revise", () => {
     const without = routes([field("total", text)], { operations: ["list", "read", "create"] });
 
     expect(source).toContain(
-      'app.patch<{ Params: Readonly<{ orderKey: string }> }>("/:orderKey", async (request, reply) =>',
+      'app.patch<{ Params: Readonly<{ orderKey: string }> }>("/:orderKey", (request, reply) =>',
     );
     expect(source).toContain(
-      'send(request, reply, await handlers.revise(request.params.orderKey, () => bodyOf(request.raw), request.headers["if-match"], arrival(request, reply))),',
+      'contained(async () => send(request, reply, await handlers.revise(request.params.orderKey, () => bodyOf(request.raw), request.headers["if-match"], arrival(request, reply)))),',
     );
     expect(source).toContain("PATCH  /:orderKey  replace the fields a JSON body names");
     expect(without).not.toContain("patch");
@@ -497,7 +561,7 @@ describe("how a request arrived, as the routes find it out", () => {
 
   it("comes after the caller and everything else a handler takes", () => {
     expect(written({}, SIGNED_IN)).toContain(
-      'send(request, reply, await handlers.remove(await asked(request, reply, "remove", request.params.orderKey), request.params.orderKey, request.headers["if-match"], arrival(request, reply))),',
+      'send(request, reply, await handlers.remove(await asked(request, reply, "remove", request.params.orderKey), request.params.orderKey, request.headers["if-match"], arrival(request, reply)))),',
     );
   });
 

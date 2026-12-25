@@ -1,5 +1,12 @@
 import { partIds, templateIds } from "@formationjs/project";
-import { stateLibraries, stateLibraryIds } from "@formationjs/registry";
+import {
+  dataLibraries,
+  dataLibraryIds,
+  graphIds,
+  graphs,
+  stateLibraries,
+  stateLibraryIds,
+} from "@formationjs/registry";
 import { describe, expect, it } from "vitest";
 
 import type { DescribedCommand, DescribedOption } from "./describe.js";
@@ -162,6 +169,30 @@ describe("what is read off the registry", () => {
       ["none", "available"],
       ["oidc", "available"],
       ["client-certificate", "available"],
+    ]);
+  });
+
+  it("offers the registry's data libraries and graphs to a create, each with its status, and none", () => {
+    // Read off the registry, so a library or a graph that comes to be
+    // written is offered with nothing here to change. `none` is the first
+    // of both: a word of this command's for data, and the registry's own for
+    // a graph.
+    expect(
+      (option("create", "--data").choices ?? []).map((choice) => [choice.id, choice.status]),
+    ).toEqual([
+      ["none", "available"],
+      ...dataLibraryIds.map((id) => [id, dataLibraries[id].status]),
+    ]);
+    expect(
+      (option("create", "--graphql").choices ?? []).map((choice) => [choice.id, choice.status]),
+    ).toEqual(graphIds.map((id) => [id, graphs[id].status]));
+    expect(graphIds[0]).toBe("none");
+    // And each says where it is written and that its package is listed.
+    expect(option("create", "--data").description).toContain('"data" under "web"');
+    expect(option("create", "--graphql").description).toContain('"graphql" under "server"');
+    expect(["--data", "--graphql"].map((flag) => option("create", flag).description)).toEqual([
+      expect.stringContaining("package.json"),
+      expect.stringContaining("package.json"),
     ]);
   });
 

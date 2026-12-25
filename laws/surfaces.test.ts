@@ -1557,30 +1557,26 @@ describe('"graphql" in a project\'s config', () => {
     expect(kinds.filter((kind) => kind === "ok").length).toBeGreaterThan(PROJECTS / 3);
   }, 240_000);
 
-  it("takes the word that serves a schema beside Hono, and refuses it beside any other framework", async () => {
+  it("takes the word that serves a schema beside Hono, Express and Fastify, and writes the same module to answer beside each", async () => {
     await holds(
       anyProject,
       async (project) => {
-        const served = (await generated(project, "graph")) as Readonly<{
+        type Run = Readonly<{
           kind: string;
+          files?: readonly Readonly<{ path: string; content: string }>[];
           diagnostics: readonly Readonly<{ code: string; severity: string }>[];
         }>;
+        const served = (await generated(project, "graph")) as Run;
         const without = (await generated(project, undefined)) as Readonly<{ kind: string }>;
+        /** What answers, and what it answers by: the two modules no framework is in. */
+        const answering = (run: Run): readonly (string | undefined)[] =>
+          ["src/graphql/graph.ts", "src/graphql/schema.ts"].map(
+            (path) => run.files?.find((file) => file.path === path)?.content,
+          );
 
-        if (project.api !== "hono") {
-          expect(served).toEqual({
-            kind: "failed",
-            diagnostics: [
-              expect.objectContaining({
-                severity: "error",
-                message: `graphql "graph" is built beside --api hono, where it answers reads and the record a reference points at. Beside --api ${project.api} it is on the roadmap but not implemented yet.`,
-                path: ["server"],
-              }),
-            ],
-          });
-        } else if (without.kind === "ok" && served.kind !== "ok") {
-          // Beside Hono a project that is generated without the key is refused
-          // with it only for what its schema is refused for.
+        if (without.kind === "ok" && served.kind !== "ok") {
+          // Beside any of the three, a project that is generated without the
+          // key is refused with it only for what its schema is refused for.
           expect(
             served.diagnostics
               .filter((one) => one.severity === "error")
@@ -1589,6 +1585,33 @@ describe('"graphql" in a project\'s config', () => {
           ).toEqual([]);
         } else {
           expect(served.kind).toBe(without.kind);
+        }
+
+        // The same project on each of the other two frameworks comes to the
+        // same thing: refused for the same reasons, or the same two modules to
+        // the letter, reached through a route of the framework's own.
+        const others = await Promise.all(
+          (["hono", "express", "fastify"] as const)
+            .filter((api) => api !== project.api)
+            .map(async (api) => (await generated({ ...project, api }, "graph")) as Run),
+        );
+
+        others.forEach((other) => {
+          expect(other.kind).toBe(served.kind);
+          expect(other.diagnostics.filter((one) => one.severity === "error")).toEqual(
+            served.diagnostics.filter((one) => one.severity === "error"),
+          );
+          expect(answering(other)).toEqual(answering(served));
+        });
+        if (served.kind === "ok") {
+          expect(answering(served)).not.toContain(undefined);
+          expect(
+            new Set(
+              [served, ...others].map(
+                (run) => run.files?.find((file) => file.path === "src/graphql/routes.ts")?.content,
+              ),
+            ).size,
+          ).toBe(3);
         }
         expect(await generated(project, "subgraph")).toMatchObject({
           kind: "failed",

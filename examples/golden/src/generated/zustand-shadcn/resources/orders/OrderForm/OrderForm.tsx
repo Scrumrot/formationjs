@@ -99,7 +99,7 @@ export const OrderForm = ({ onSubmit, submitLabel = "Submit", onCancel }: OrderF
           description="The customer's own number for the order."
         />
         <OrderLinesList path="lines" />
-        {/* TODO(formation): "metadata" has no control — the object declares no fixed properties (a record/map has no fields to bind). Its value is still in the store. */}
+        {/* TODO(formation): "metadata" has no control: the object declares no fixed properties (a record/map has no fields to bind). Its value is still held by the form. */}
         {form.error !== undefined ? (
           <Alert variant="destructive">
             <AlertDescription>{form.error}</AlertDescription>

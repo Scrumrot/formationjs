@@ -9,10 +9,18 @@ import {
   isAxumLogs,
   isRustWord,
 } from "@formationjs/api-axum";
-import { composeApp as composeExpressApp } from "@formationjs/api-express";
-import { composeApp as composeFastifyApp } from "@formationjs/api-fastify";
-import { composeApp as composeHonoApp, emitGraphRoutes } from "@formationjs/api-hono";
-import type { GraphRoutesInput } from "@formationjs/api-hono";
+import {
+  composeApp as composeExpressApp,
+  emitGraphRoutes as emitExpressGraphRoutes,
+} from "@formationjs/api-express";
+import {
+  composeApp as composeFastifyApp,
+  emitGraphRoutes as emitFastifyGraphRoutes,
+} from "@formationjs/api-fastify";
+import {
+  composeApp as composeHonoApp,
+  emitGraphRoutes as emitHonoGraphRoutes,
+} from "@formationjs/api-hono";
 import { planMigration } from "@formationjs/db-postgres";
 import type { Diagnostic, GeneratedFile, Outcome } from "@formationjs/core";
 import { failed, hasErrors, legible, ok } from "@formationjs/core";
@@ -82,7 +90,12 @@ import {
   isGuarded,
   readAccess,
 } from "@formationjs/resource";
-import type { AppComposer, MigrationPlanner, Mounted } from "@formationjs/server-kit";
+import type {
+  AppComposer,
+  GraphRoutesInput,
+  MigrationPlanner,
+  Mounted,
+} from "@formationjs/server-kit";
 import {
   CALLER_PATH,
   GRAPH_DEPENDENCY,
@@ -104,6 +117,7 @@ import {
 import { everyEntry } from "./add-all.js";
 import { attempt, codeOf, messageOf } from "./cause.js";
 import { staysInside } from "./contain.js";
+import { PACKAGE_CODES, configAsked, keysOf, withPackages } from "./create-keys.js";
 import type { DataLayer } from "./data.js";
 import { dataLayer, dataProblems, dataUninstalled } from "./data.js";
 import type { DeliveredFile } from "./deliver.js";
@@ -184,7 +198,9 @@ export const appComposers: Readonly<Partial<Record<ApiFrameworkId, AppComposer>>
 export const graphBindings: Readonly<
   Partial<Record<ApiFrameworkId, (input: GraphRoutesInput) => string>>
 > = {
-  hono: emitGraphRoutes,
+  hono: emitHonoGraphRoutes,
+  express: emitExpressGraphRoutes,
+  fastify: emitFastifyGraphRoutes,
 };
 
 export const migrationPlanners: Readonly<Partial<Record<DatabaseId, MigrationPlanner>>> = {
@@ -3324,6 +3340,17 @@ export type CreateOptions = ProjectRunOptions &
     api?: string;
     /** How callers are identified, where the template leaves that open. Default: the template's first. */
     auth?: string;
+    /**
+     * What the app's pages read and write through ("data" under "web"), for a
+     * template with a web app: a data library of the registry's, or `none`.
+     * Not a template's option: see `create-keys.ts`.
+     */
+    data?: string;
+    /**
+     * A second surface beside the routes ("graphql" under "server"): a graph
+     * of the registry's, beside an API it is built for, or `none`.
+     */
+    graphql?: string;
   }>;
 
 /** `Hono` for `hono`; an id the registry does not know is shown as it was typed. */
@@ -3619,7 +3646,11 @@ export const draftProject = async (
 
   if (read.kind === "failed") return read;
 
-  const skeleton = read.value;
+  // With the packages the config's keys need listed, before anything reads
+  // the manifest: what is created, what is checked and what a later upgrade
+  // expects are then one text.
+  const packaged = withPackages(read.value, config);
+  const skeleton = packaged.files;
   const project = await generateProject(config, root, templateDirectory(source.root));
 
   if (project.kind === "failed") {
@@ -3643,7 +3674,20 @@ export const draftProject = async (
 
   return twice.length > 0
     ? failed(twice)
-    : ok({ skeleton, project: project.value, diagnostics: project.diagnostics });
+    : ok({
+        skeleton,
+        project: project.value,
+        // What the generators say of a package that is not listed, they say
+        // of the manifest on disk, and a project that is being created has
+        // none of its own there yet: with --force it is the one this create
+        // replaces, and a warning about it was a warning about a file that
+        // was gone a moment later. The template's manifest is what counts,
+        // and `withPackages` has said what there is to say of it.
+        diagnostics: [
+          ...project.diagnostics.filter((diagnostic) => !PACKAGE_CODES.includes(diagnostic.code)),
+          ...packaged.diagnostics,
+        ],
+      });
 };
 
 /**
@@ -3708,6 +3752,17 @@ export const executeCreate = async (
 
   if (misnamed.length > 0) return failedRun({ command: "create" }, "usage", misnamed);
 
+  // And the two keys that are not a template's to offer, held to the registry
+  // and to what the template is, before the lock for the same reason.
+  const asked = configAsked(source.name, configFor(template, chosen.choices), {
+    ...(options.data === undefined ? {} : { data: options.data }),
+    ...(options.graphql === undefined ? {} : { graphql: options.graphql }),
+  });
+
+  if (asked.kind === "failed") {
+    return failedRun({ command: "create" }, "usage", asked.diagnostics);
+  }
+
   const root = resolve(cwd, directory);
 
   return exclusively({ root, command: "create", dryRun: options.dryRun }, async () => {
@@ -3741,7 +3796,7 @@ export const executeCreate = async (
       ]);
     }
 
-    const config = configFor(template, chosen.choices);
+    const config = asked.value;
     const rust = languageOf(config) === "rust";
     // A name taken from the directory is used only where it can be the
     // name: nobody typed it, so there is nobody to tell that it cannot.
@@ -3801,6 +3856,11 @@ export const executeCreate = async (
         ...(ours ? { id: options.template } : {}),
         ...(options.version === undefined ? {} : { version: options.version }),
         ...(range === undefined ? {} : { cli: range }),
+        // Which of the two keys the skeleton's manifest was written with, so
+        // that an upgrade lists the same packages and not the ones of a key
+        // somebody sets later. Empty says neither, and is still written: it
+        // is how a record of this version is told from an older one.
+        keys: keysOf(config),
         name,
         files: skeleton.map((file) => file.path),
       },

@@ -2,24 +2,27 @@ import { readFileSync } from "node:fs";
 import { request } from "node:http";
 import { text } from "node:stream/consumers";
 
-import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from "jose";
-import type { JWK } from "jose";
 import { describe, expect, it, onTestFinished } from "vitest";
 
 import type { Audit, AuditEntry, Identify, Repositories } from "../src/app";
-import { authentication, createApp, memoryRepositories, roles } from "../src/app";
-import { identifyWith } from "../src/auth";
+import { authentication, createApp, memoryRepositories } from "../src/app";
 import { REFUSED } from "../src/cross-site";
 import { schemaText } from "../src/graphql/schema";
 import { listen } from "../src/listen";
 import { LOCAL } from "../src/settings";
+import { callers } from "./graphql-callers";
 
 // What `POST /graphql` answers in a project as it is created and served: on a
-// port, through the project's own `src/listen.ts`, with a caller found by the
-// project's own `src/auth.ts` from a token signed here. `scripts/golden-app.mjs`
-// puts this beside the app's own tests (`test/graphql.test.ts`) when it turns
-// the surface on ("graphql": "graph" under "server"), and plants the faults
-// this is there to notice.
+// port, through the project's own `src/listen.ts`, under whichever web
+// framework the project was created on. `scripts/golden-app.mjs` puts this
+// beside the app's own tests (`test/graphql.test.ts`) when it turns the
+// surface on ("graphql": "graph" under "server"), and plants the faults this
+// is there to notice.
+//
+// Who is calling is found as `test/graphql-callers.ts` says, which the same
+// script puts there: by the project's own `src/auth.ts`, from a token signed
+// for the test, in a project created checking tokens, and by taking a caller
+// at their word in one created asking nobody.
 //
 // Not one of the template's own tests, which are written once, when a project
 // is created, and are the same in every project: most answer no GraphQL.
@@ -41,28 +44,6 @@ const { server } = JSON.parse(
 ) as Readonly<{ server: Readonly<{ audit?: string; graphql?: string }> }>;
 const READS_KEPT = server.audit === "reads-and-writes";
 const ASKED_WHO = authentication !== undefined;
-
-const ISSUER = "https://sso.example.test/realms/app";
-const AUDIENCE = "this-api";
-
-/** A provider for one test: its keys, and a token it signed for somebody. */
-const provider = async () => {
-  const { publicKey, privateKey } = await generateKeyPair("RS256");
-  const kid = "test-key";
-  const published: JWK = { ...(await exportJWK(publicKey)), kid, alg: "RS256" };
-
-  return {
-    keys: createLocalJWKSet({ keys: [published] }),
-    token: (audience = AUDIENCE): Promise<string> =>
-      new SignJWT({ sub: "alice", resource_access: { [AUDIENCE]: { roles } } })
-        .setProtectedHeader({ alg: "RS256", kid })
-        .setIssuer(ISSUER)
-        .setAudience(audience)
-        .setIssuedAt()
-        .setExpirationTime(Math.floor(Date.now() / 1000) + 300)
-        .sign(privateKey),
-  };
-};
 
 /**
  * An entry with how many records a list handed over. The app's own type says
@@ -89,13 +70,7 @@ type Given = Readonly<{
  * it put on record, how often it asked who was calling, and a way to ask it.
  */
 const started = async (repositories: Repositories = memoryRepositories()) => {
-  const { keys, token } = await provider();
-  const checked = identifyWith({
-    issuer: ISSUER,
-    audience: AUDIENCE,
-    keys,
-    rolesClaim: ["resource_access", AUDIENCE, "roles"],
-  });
+  const { identify: checked, known: bearer, mistaken } = await callers();
   const identified = { times: 0 };
   const identify: Identify = (header) => {
     identified.times += 1;
@@ -144,17 +119,16 @@ const started = async (repositories: Repositories = memoryRepositories()) => {
         .on("error", reject)
         .end(body);
     });
-  const bearer = async (audience?: string): Promise<readonly string[]> => [
-    "Authorization",
-    `Bearer ${await token(audience)}`,
-  ];
   const JSON_SENT = ["Content-Type", "application/json"];
 
   return {
     entries,
     identified,
     ask,
+    /** The header lines of somebody who may do everything the project lets anybody do. */
     bearer,
+    /** And of somebody the project must not take for them. */
+    mistaken,
     /** A query, as a program sends one: JSON, and whatever lines say who it is from. */
     query: (document: string, lines: readonly string[] = []) =>
       ask("/graphql", {
@@ -201,7 +175,8 @@ describe("GraphQL, in the project as it is served", () => {
     }>;
 
     expect(answer.status).toBe(200);
-    expect(answer.headers["content-type"]).toBe("application/json");
+    // The media type. Express and Fastify say the charset after it, and Hono does not.
+    expect(String(answer.headers["content-type"]).split(";")[0]).toBe("application/json");
     expect(answer.headers["cache-control"]).toBe("no-store");
     expect(page.total).toBe(2);
     expect(answer.body).toEqual({
@@ -227,17 +202,18 @@ describe("GraphQL, in the project as it is served", () => {
     expect(identified.times).toBe(0);
   });
 
-  it("asks who is calling as the routes do, by the project's own check of a token", async () => {
-    const { ask, bearer, made, query } = await started();
+  it("asks who is calling as the routes do, by the way the app was handed to find out", async () => {
+    const { ask, bearer, mistaken, made, query } = await started();
+    const { id } = await made("Only for whoever may read it");
+    // One record, and not the list: a project may open its list to anyone and
+    // still ask who reads a record, and every project that asks at all asks that.
+    const one = `{ task(id: "${String(id)}") { id } }`;
+    const unsigned = await query(one);
+    const other = await query(one, await mistaken());
+    const signed = await query(one, await bearer());
+    const route = await ask(`/tasks/${String(id)}`, { method: "GET" });
 
-    await made("Only for whoever is signed in");
-
-    const unsigned = await query(TASKS);
-    const mistaken = await query(TASKS, await bearer("another-api"));
-    const signed = await query(TASKS, await bearer());
-    const route = await ask("/tasks", { method: "GET" });
-
-    expect(signed.body).toMatchObject({ data: { tasks: { total: 1 } } });
+    expect(signed.body).toEqual({ data: { task: { id } } });
 
     if (!ASKED_WHO) {
       // A project that asks nobody answers everybody, here as on its routes.
@@ -248,16 +224,16 @@ describe("GraphQL, in the project as it is served", () => {
     }
 
     expect(route.status).toBe(401);
-    [unsigned, mistaken].forEach((answer) => {
+    [unsigned, other].forEach((answer) => {
       // The request was a query and was run, so it is a 200, and the field
       // says what the route says: its words, and how to come back.
       expect(answer.status).toBe(200);
       expect(answer.headers["www-authenticate"]).toBe(route.headers["www-authenticate"]);
       expect(answer.body).toEqual({
-        data: { tasks: null },
+        data: { task: null },
         errors: [
           expect.objectContaining({
-            path: ["tasks"],
+            path: ["task"],
             extensions: route.body,
           }),
         ],
@@ -346,21 +322,30 @@ describe("GraphQL, in the project as it is served", () => {
   });
 
   it("puts what a query read on record as the routes do, under the request the server gave an id", async () => {
-    const { bearer, entries, made, query } = await started();
+    const { ask, bearer, entries, made, query } = await started();
     const { id } = await made("On record");
+    const who = await bearer();
+    /** What an entry says, without the id of the request it is under. */
+    const said = ({ request: _under, ...entry }: Kept): unknown => entry;
+    const inOrder = (written: readonly Kept[]): readonly Kept[] =>
+      [...written].sort((one, other) => (one.operation < other.operation ? -1 : 1));
+    // The routes first, asked the same two things by the same caller: what
+    // they put on record is what the query has to.
     const before = entries.length;
-    const answer = await query(
-      `{ tasks { total } task(id: "${String(id)}") { id } }`,
-      await bearer(),
-    );
-    const written: readonly Kept[] = entries.slice(before);
+    const listed = await ask("/tasks", { method: "GET", lines: who });
+    const read = await ask(`/tasks/${String(id)}`, { method: "GET", lines: who });
+    const routed: readonly Kept[] = entries.slice(before);
+    const answer = await query(`{ tasks { total } task(id: "${String(id)}") { id } }`, who);
+    const written: readonly Kept[] = entries.slice(before + routed.length);
     const given = answer.headers["x-request-id"];
 
+    expect([listed.status, read.status]).toEqual([200, 200]);
     expect(answer.body).toMatchObject({ data: { tasks: { total: 1 }, task: { id } } });
 
     if (!READS_KEPT) {
       // Nothing is written, and so there is no id to join it to: a read on
       // the routes of such a project is given none either.
+      expect(routed).toEqual([]);
       expect(written).toEqual([]);
       expect(given).toBeUndefined();
 
@@ -368,41 +353,28 @@ describe("GraphQL, in the project as it is served", () => {
     }
 
     expect(given).toMatch(/^[0-9a-f-]{36}$/);
-
+    // Each entry under the one id the answer carries, which is this request's
+    // and neither of the routes'.
+    expect(written.map((entry) => entry.request)).toEqual([given, given]);
+    expect(routed.map((entry) => entry.request)).toEqual([
+      listed.headers["x-request-id"],
+      read.headers["x-request-id"],
+    ]);
+    expect(new Set([given, ...routed.map((entry) => entry.request)]).size).toBe(3);
+    // And saying what the routes' say: what was asked for, of which record, by
+    // whom where the project asks, what it was answered, and where it came from.
+    expect(inOrder(written).map(said)).toEqual(inOrder(routed).map(said));
     expect(
-      [...written]
-        .sort((one, other) => (one.operation < other.operation ? -1 : 1))
-        .map(({ resource, operation, key, status, returned, request: under, peer, caller }) => ({
-          resource,
-          operation,
-          key,
-          status,
-          returned,
-          under,
-          peer,
-          subject: caller?.kind === "identified" ? caller.subject : undefined,
-        })),
+      inOrder(written).map(({ operation, key, status, returned, peer }) => ({
+        operation,
+        key,
+        status,
+        returned,
+        peer,
+      })),
     ).toEqual([
-      {
-        resource: "tasks",
-        operation: "list",
-        key: undefined,
-        status: 200,
-        returned: 1,
-        under: given,
-        peer: "127.0.0.1",
-        subject: ASKED_WHO ? "alice" : undefined,
-      },
-      {
-        resource: "tasks",
-        operation: "read",
-        key: id,
-        status: 200,
-        returned: undefined,
-        under: given,
-        peer: "127.0.0.1",
-        subject: ASKED_WHO ? "alice" : undefined,
-      },
+      { operation: "list", key: undefined, status: 200, returned: 1, peer: "127.0.0.1" },
+      { operation: "read", key: id, status: 200, returned: undefined, peer: "127.0.0.1" },
     ]);
   });
 

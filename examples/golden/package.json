@@ -6,7 +6,7 @@
   "description": "Golden project: generated forms for every supported stack, typechecked and run against the real libraries.",
   "scripts": {
     "generate": "node ./generate.mjs",
-    "typecheck": "tsc -p tsconfig.zustand-mui9.json && tsc -p tsconfig.zustand-mui7.json && tsc -p tsconfig.formstand-mui9.json && tsc -p tsconfig.react-hook-form-mui9.json && tsc -p tsconfig.tanstack-form-mui9.json && tsc -p tsconfig.zustand-shadcn.json && tsc -p tsconfig.zustand-mui9-axum.json",
+    "typecheck": "tsc -p tsconfig.zustand-mui9.json && tsc -p tsconfig.zustand-mui7.json && tsc -p tsconfig.formstand-mui9.json && tsc -p tsconfig.react-hook-form-mui9.json && tsc -p tsconfig.tanstack-form-mui9.json && tsc -p tsconfig.zustand-shadcn.json && tsc -p tsconfig.zustand-mui9-axum.json && tsc -p tsconfig.plain.json",
     "test": "vitest run"
   },
   "dependencies": {

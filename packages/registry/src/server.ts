@@ -160,11 +160,13 @@ export type Graph = Readonly<{
 
 export const graphs: Readonly<Record<GraphId, Graph>> = {
   none: { label: "None: the routes are the one surface", status: "available", frameworks: [] },
-  // Reads and the record a reference points at, beside Hono's routes.
+  // Reads and the record a reference points at, beside the routes of each
+  // TypeScript framework. Not beside Axum's: the module that answers is
+  // TypeScript, and nothing is written yet that answers from Rust.
   graph: {
     label: "GraphQL: one schema for the service",
     status: "available",
-    frameworks: ["hono"],
+    frameworks: ["hono", "express", "fastify"],
   },
   subgraph: {
     label: "GraphQL, as a subgraph a gateway joins to others",
@@ -246,6 +248,10 @@ const pick = <Id extends string>(
       };
 };
 
+/** Several values of one flag, as a sentence names them: "hono, express or fastify". */
+const oneOf = (ids: readonly string[]): string =>
+  ids.length < 2 ? ids.join("") : `${ids.slice(0, -1).join(", ")} or ${ids.at(-1) ?? ""}`;
+
 export const resolveServer = (selection: ServerSelection): ServerResolution => {
   const api = pick(
     "API framework",
@@ -266,7 +272,8 @@ export const resolveServer = (selection: ServerSelection): ServerResolution => {
 
   // A graph is served beside a framework's routes, and is written for one
   // framework at a time. Said by name, with what is built, so that it reads as
-  // a piece that is not there yet and not as a word that was misspelled.
+  // a piece that is not there yet and not as a word that was misspelled. The
+  // frameworks are joined by "or": each is a value of the one flag.
   if (graphql.kind === "found" && graphql.id !== "none") {
     const built = graphs[graphql.id].frameworks;
 
@@ -279,8 +286,8 @@ export const resolveServer = (selection: ServerSelection): ServerResolution => {
             code: "stack/incompatible",
             message:
               api.kind === "found"
-                ? `graphql "${graphql.id}" is built beside --api ${built.join(", ")}, where it answers reads and the record a reference points at. Beside --api ${api.id} it is on the roadmap but not implemented yet.`
-                : `graphql "${graphql.id}" is served beside a service's routes, through the handlers they ask, so it needs --api ${built.join(", ")} beside it.`,
+                ? `graphql "${graphql.id}" is built beside --api ${oneOf(built)}, where it answers reads and the record a reference points at. Beside --api ${api.id} it is on the roadmap but not implemented yet.`
+                : `graphql "${graphql.id}" is served beside a service's routes, through the handlers they ask, so it needs --api ${oneOf(built)} beside it.`,
           },
         ],
       };

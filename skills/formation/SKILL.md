@@ -46,7 +46,7 @@ This file holds what every run needs. What one command needs (its flags, what it
 
 ## Read the result
 
-Add `--json` to `generate`, `resource`, `create`, `sync`, `add`, `check-template` or `suggest` to get one JSON document on stdout and nothing else there, on success or failure:
+Add `--json` to `generate`, `resource`, `create`, `sync`, `add`, `adopt`, `schemas`, `upgrade`, `check-template` or `suggest` to get one JSON document on stdout and nothing else there, on success or failure:
 
 ```json
 { "ok": true, "command": "resource", "name": "Order", "files": [], "diagnostics": [] }

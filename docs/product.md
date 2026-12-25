@@ -531,7 +531,7 @@ Each one ends with something a golden project checks.
   carries the headers a request's `Connection` names, and sends one `X-Forwarded-For`
   and one `X-Forwarded-Proto`, which nothing generated decides anything from. And it
   hands on a header only when the header is on a list, where it once handed on every
-  one it did not take off (an outside review's finding, under NIST SC-7): what says
+  one it did not take off (a finding of a review by a reviewer model, under NIST SC-7): what says
   what a body is, what a deployment adds in `API_FORWARD_HEADERS`, and what says who is
   calling, which is `authorization` in a project that checks tokens and, in one that
   goes by a certificate, the headers the service's own settings name, read from the
@@ -673,7 +673,8 @@ Each one ends with something a golden project checks.
   published, which is the one thing about it a user's own build would not have. Nothing
   has been applied in GovCloud.
 
-  After those runs the deployment was hardened against a security review, and that work
+  After those runs the deployment was hardened against a security review (by a reviewer
+  model: no outside firm has audited any of this), and that work
   was applied nowhere until 10 December 2026 (below): a namespace per project that
   enforces the `restricted` Pod
   Security Standard, requests and a memory limit on every container, DNS and the
@@ -1331,9 +1332,11 @@ question the registry already asks, and is listed there as `planned` before it i
   string of the document, and a config that says `"none"` is written the files of one that
   says nothing.
 
-  Built, the second slice: reads and references, served beside Hono's routes.
-  `"graphql": "graph"` is taken where `"api"` is `hono` and the project has an `app`
-  module, and is refused beside any other framework in words that say where it is built.
+  Built, the second slice: reads and references, served beside Hono's routes, and then
+  beside Express's and Fastify's (see the third slice below).
+  `"graphql": "graph"` is taken where `"api"` is `hono`, `express` or `fastify` and the
+  project has an `app` module, and is refused beside Axum in words that say where it is
+  built.
   `subgraph` stays planned. A run then writes three modules beside the app module
   (`src/graphql/schema.ts`, `graph.ts` and `routes.ts`) and mounts one route,
   `POST /graphql`, after the resources. The schema that is executed is built from the
@@ -1341,8 +1344,11 @@ question the registry already asks, and is listed there as `planned` before it i
   drift. The package is the project's to list: `sync` writes no `package.json`, and says
   `graphql/package-missing` with the command to run until `graphql` is among the
   dependencies. A project with nothing to ask, or with a resource or a description at
-  `/graphql`, is refused. No template turns the surface on yet.
-  `examples/golden-app-oidc` has it, turned on the way a person would.
+  `/graphql`, is refused. No template turns the surface on. `create --graphql graph`
+  does, for a new project: it writes the key, lists the package and writes the modules
+  in one run, and is refused beside an API the graph is not built for.
+  `examples/golden-app-oidc`, `examples/golden-app-express` and
+  `examples/golden-app-fastify` are created that way.
 
   Every field that reads asks a resource's generated handler, the one its route asks,
   with the caller found once for the request and the request's own `Arrived`. So
@@ -1478,8 +1484,85 @@ question the registry already asks, and is listed there as `planned` before it i
   `examples/golden-app-oidc` (`scripts/graphql-in-app.ts`, the faults planted for it in
   `scripts/golden-app.mjs`, and a query asked of the built bundle).
 
-  Not built: Express and Fastify, mutations, `create --graphql`, typed unions, the
-  subgraph, and Rust. `/graphql` is not in the OpenAPI document.
+  Built, the third slice: the same graph beside Express and Fastify. What answers is
+  still one module with no framework in it (`graph.ts`). `@formationjs/api-express` and
+  `@formationjs/api-fastify` each have an `emitGraphRoutes` as thin as Hono's: it reads
+  the body, hands it over with who is calling and how the request arrived, and sends back
+  the status, the body, `cache-control: no-store` and a challenge. Both read the body
+  off Node's request with lines the kit holds (`nodeBodyOf`, which Fastify's resource
+  routes are written with too): as UTF-8, counted while it arrives, with no charset and
+  no `Content-Encoding` looked at. So the Express route does not go through Express's
+  parser, which inflates a body and decodes it by what the request declares. What each
+  framework answered before the route was asked is taken from it: Fastify's own 415 for
+  a `Content-Type` that is no media type and its second address with a slash after it,
+  and Express's finding a router in any case, with or without a slash, and answering an
+  OPTIONS itself.
+
+  Held by `examples/golden-api/src/graphql-bindings.test.ts`: `guarded/` is made three
+  times, with nothing different but `api`, and one list of requests is sent to all three
+  over sockets and held to the same status, the same bytes of body, the same headers
+  that matter and the same entries on record. In the list: each refusal, a body over the
+  limit (with its length said, in chunks, and never ended), a length that lies, chunks of
+  one byte, a charset and an encoding that are not obeyed, a prototype key, a caller
+  nobody can identify, an `identify` and a handler that throw, every other method, and
+  the address in other letters. A body that stops arriving is ended by the template's own
+  `answeredWithin`, given a tenth of a second, and each binding is seen to hand the
+  graph the mark for a request out of time. What the three still differ in is pinned
+  there: the words of a 404 and of a 500, `; charset=utf-8` and Express's `ETag`,
+  `/%67raphql`, which Express does not take for the address, and an address with a step
+  that goes nowhere, which only what serves Hono works out. And by the journeys of
+  `examples/golden-app-express` and `examples/golden-app-fastify`, which answer GraphQL
+  as they are created and have a counterpart to every fault planted on Hono.
+
+  Closed after a review of that slice, in the same change:
+
+  - A failure that carries a `status`, a `statusCode`, `headers` or a framework's error
+    code was answered by Express and Fastify as the error said, on Fastify in the
+    error's own words. Every generated route on both now runs inside `contained` (the
+    kit's `emit-failure.ts`): a resource's routes, the graph's, and the app's own route
+    for who is calling. The route writes the failure down and hands on an error that
+    says nothing. It is settled where the failure is raised because nothing about an
+    error says whether it is a framework's own refusal. Held for a repository,
+    `identify` and the audit sink, on a route and on `/graphql`, under all three, in the
+    generated app and in a bare one.
+  - Two `Content-Type` lines are a 415 under all three, on `/graphql` and on a
+    resource's routes. The test's Hono side now hands on the header lines as they
+    arrived, as `@hono/node-server` does: built from Node's `headers`, it had hidden
+    that the three differed.
+  - The Express route's own guard turned away a request line that gives the address
+    whole and one with a fragment, which Express had routed to it.
+  - Behind `express.raw()` the Express route took bytes for a parsed body. And a 422
+    names the first eight names a request does not have and counts the rest, under every
+    binding: all named, a body of short names was answered with ten times its size.
+  - On Express, a file of records was taken for bytes by `instanceof Uint8Array`, which
+    Node's `Buffer` is not under jsdom's globals: a full-stack project on Express failed
+    its own import test as created.
+    Closed after the second review, in the same change:
+  - A failure that fails again when it is printed (`util.inspect.custom`) left
+    `contained` by its `catch`, with the status the second failure carried. The write
+    is guarded, and the route says that it failed where it cannot say with what.
+  - Behind `express.raw()` a resource's routes on Express took bytes for a parsed body,
+    as the graph's route had: a create was a 422, and a PATCH was answered 200 with the
+    change dropped. Older than this change, and in 0.7.0. Bytes are read as the JSON
+    they are.
+  - Hono answers an error that has a `getResponse` method with what the method returns,
+    so a failure that carried one was answered by it. Every app the Hono binding makes
+    (a resource's routes, the graph's, and the app that mounts them) is given its own
+    handling of an error, which writes the failure down and answers Hono's 500. Held
+    under all three with the rest, and for Hono's routes mounted in an app of somebody's
+    own.
+
+  Known and not closed: the list of what the three differ in is not complete, and the
+  parity test does not run `@hono/node-server` itself, which `examples/golden-api` does
+  not install. A `Host` that is no host name is that server's 400 and is held by no
+  test.
+
+  Not built: mutations, typed unions, the subgraph, and Rust.
+  `/graphql` is not in the OpenAPI document. Left as it was: a resource's routes on
+  Express still read a body with Express's parser, so they inflate one and obey its
+  charset, and Express finds their paths in any case. That is pinned in
+  `examples/golden-api/src/routes.test.ts`, and closing it is a change to what those
+  routes answer.
 
 - **An edit to a generated file, kept across runs** (asked for 2026-12-23). Today a
   generated file is exactly what the generator writes: `sync` stops at one that was
@@ -1528,7 +1611,12 @@ question the registry already asks, and is listed there as `planned` before it i
   The package (`@tanstack/react-query` at `^5.108.9`, approved by name) is in no
   template: a run tells a project that set the key to add it
   (`project/data-uninstalled`), so a project without the key does not have it.
-  `create` has no option for it. **A cache is one caller's:** it is found by who is
+  `create --data tanstack-query` makes a new project with the key set, the package
+  listed beside React at that range and the modules written, for every template with a
+  web app (the Rust ones too, in `web/`), and is refused for a template that has none.
+  `examples/golden-app-fullstack-oidc` is created that way, and the faults planted in
+  its cache's wiring are found by the tests the template writes.
+  **A cache is one caller's:** it is found by who is
   looking and by what the app sends with, one found for somebody new is empty, one no
   page is drawn under is emptied (sign-out, a 401 and a new token in the `fullstack`
   app), an answer that arrives after the caller changed is dropped, what was held for

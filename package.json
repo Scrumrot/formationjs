@@ -11,6 +11,7 @@
   "scripts": {
     "build": "tsc --build",
     "typecheck": "tsc --build",
+    "typecheck:tests": "tsc -p tsconfig.tests.json",
     "test": "vitest run",
     "test:watch": "vitest",
     "laws": "vitest run laws",

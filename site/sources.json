@@ -1,6 +1,6 @@
 {
   "configures-itself.mdx": {
-    "packages/cli/src/config-schema.ts": "1990d71cbc6fc3ba"
+    "packages/cli/src/config-schema.ts": "12934a2d7dbce625"
   },
   "getting-started.mdx": {
     "README.md#Use it": "469cc05e4d292704",
@@ -8,8 +8,8 @@
     "packages/project/templates/fullstack/base/README.md#When a schema changes": "c74e5b204515d5d5"
   },
   "guides/agents.md": {
-    "README.md#For coding agents": "0eef3ff5a2c5201a",
-    "skills/formation/SKILL.md#Read the result": "fb0f9279e201dc40",
+    "README.md#For coding agents": "21b9ee3c9f2d717b",
+    "skills/formation/SKILL.md#Read the result": "4ccb7b08faed3b05",
     "skills/formation/SKILL.md#MCP tools": "c942febd5b717cc7"
   },
   "guides/deploying.md": {
@@ -25,31 +25,31 @@
   },
   "guides/forms.md": {
     "README.md#Use it": "469cc05e4d292704",
-    "README.md#What you get": "2e5112ba7eb844f2"
+    "README.md#What you get": "5db22c75b63e04e5"
   },
   "guides/projects.md": {
-    "packages/project/templates/fullstack/base/README.md#What is here": "03f9cf56aa87bd15",
+    "packages/project/templates/fullstack/base/README.md#What is here": "d9725467a8661af8",
     "packages/project/templates/fullstack/base/README.md#Add a resource": "c532affd0f0613da",
     "packages/project/templates/fullstack/base/README.md#When a schema changes": "c74e5b204515d5d5",
     "packages/project/TEMPLATES.md#What a template is": "287a8028284b4bdf",
     "packages/project/TEMPLATES.md#The manifest": "570733d3ac4fb658"
   },
   "guides/resources-in-the-browser.md": {
-    "README.md#The server side": "3c28832a8285dbb6",
-    "skills/formation/reference/server.md#Generate an entity's server side": "9e6de56a5627d510"
+    "README.md#The server side": "9ab3c5a142be2aa0",
+    "skills/formation/reference/server.md#Generate an entity's server side": "607d25df4bd7bcbe"
   },
   "guides/resources.md": {
-    "README.md#The server side": "3c28832a8285dbb6",
-    "skills/formation/reference/server.md#Generate an entity's server side": "9e6de56a5627d510"
+    "README.md#The server side": "9ab3c5a142be2aa0",
+    "skills/formation/reference/server.md#Generate an entity's server side": "607d25df4bd7bcbe"
   },
   "guides/schemas.md": {
-    "skills/formation/reference/schema.md#Shape the schema, not the output": "71729d35f3085dd6",
-    "skills/formation/reference/diagnostics.md#Diagnostics": "33c4e17bf124f867",
+    "skills/formation/reference/schema.md#Shape the schema, not the output": "48f132733669300d",
+    "skills/formation/reference/diagnostics.md#Diagnostics": "a23882151f62904c",
     "README.md#What a schema's text may hold": "f3764938d2e8a0d9"
   },
   "guides/signing-in.md": {
     "README.md#Who may call it": "1b0d039b9d4d6dec",
-    "packages/project/templates/fullstack/base/README.md#Signing in": "e3defaa5ad1ee9b9",
+    "packages/project/templates/fullstack/base/README.md#Signing in": "3c30af54bd0a07bf",
     "packages/project/templates/fullstack/base/README.md#Who is calling": "f316387a7f6d0c41"
   },
   "guides/what-it-refuses.md": {
@@ -60,7 +60,7 @@
     "packages/project/templates/service/base/README.md#What is not here": "4d639d2e849405c4",
     "packages/project/templates/service/base/README.md#Where it listens, and for how long": "64bfa585e6b793d3",
     "packages/project/templates/service/base/README.md#What it is made of": "8e282fe9f3540773",
-    "laws/README.md#What is held": "23c6c0b747a5ce8f"
+    "laws/README.md#What is held": "6f4a59be5c653ff5"
   },
   "guides/who-changed-what.md": {
     "packages/project/templates/fullstack/base/README.md#Who changed what": "4faf75b5216619ce",
@@ -71,10 +71,10 @@
   "index.mdx": {},
   "reference/commands.md": {},
   "reference/configuration.md": {
-    "skills/formation/reference/config.md#The config file": "2c197607b323c5f2"
+    "skills/formation/reference/config.md#The config file": "6c62cd022a59032e"
   },
   "reference/glossary.md": {
-    "skills/formation/reference/config.md#The config file": "2c197607b323c5f2"
+    "skills/formation/reference/config.md#The config file": "6c62cd022a59032e"
   },
   "reference/stacks.md": {},
   "reference/templates.md": {

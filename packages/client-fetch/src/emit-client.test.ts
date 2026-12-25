@@ -815,20 +815,20 @@ describe("what the adapter says its methods answer", () => {
   });
 
   it("says what each was called for, and every other way it can end", () => {
-    const { methods } = adapt([field("total", text)]).calls ?? { methods: {} };
+    const methods = adapt([field("total", text)]).calls?.methods;
 
-    expect(methods.list).toEqual({
+    expect(methods?.list).toEqual({
       name: "list",
       done: "ok",
       // A list that can be narrowed can be told its filter is not a value.
       others: ["invalid", "unreachable", "unexpected"],
     });
-    expect(methods.create).toEqual({
+    expect(methods?.create).toEqual({
       name: "create",
       done: "created",
       others: ["invalid", "too_large", "unreachable", "unexpected"],
     });
-    expect(methods.update).toEqual({
+    expect(methods?.update).toEqual({
       name: "update",
       done: "replaced",
       others: [
@@ -841,7 +841,7 @@ describe("what the adapter says its methods answer", () => {
         "unexpected",
       ],
     });
-    expect(methods.delete).toEqual({
+    expect(methods?.delete).toEqual({
       name: "remove",
       done: "removed",
       others: ["not_found", "conflict", "changed", "unreachable", "unexpected"],

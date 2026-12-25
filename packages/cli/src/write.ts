@@ -72,6 +72,21 @@ export type TemplateRecord = Readonly<{
    * Rust), and in a record made before this was kept.
    */
   cli?: string;
+  /**
+   * The two keys of a config that no template offers (`data` under `web`,
+   * `graphql` under `server`), as the config had them when the template's
+   * files were written: a create's flags, or what the template's own config
+   * set. Each has a package the template's `package.json` was then written
+   * with (`create-keys.ts`), so this says which packages in that file were
+   * the template's doing. An upgrade reads the template with these and with
+   * no others: a key somebody set in the config since, and installed the
+   * package for, is the project's.
+   *
+   * Empty where the files were written with neither. Absent in a record made
+   * by 0.7.0 or earlier, which had no such flags and listed no such package,
+   * so absent reads as neither.
+   */
+  keys?: TemplateKeys;
   /** The name the template's files were written with, which the project's package may have changed since. */
   name: string;
   /**
@@ -80,6 +95,9 @@ export type TemplateRecord = Readonly<{
    */
   files: readonly string[];
 }>;
+
+/** What `keys` of a template's record holds: see there. */
+export type TemplateKeys = Readonly<{ data?: string; graphql?: string }>;
 
 export const emptyManifest: Manifest = { version: 1, files: {} };
 
@@ -104,15 +122,26 @@ const paths = (value: unknown): Readonly<Record<string, string>> | undefined =>
 const templateIn = (value: unknown): TemplateRecord | undefined => {
   if (typeof value !== "object" || value === null) return undefined;
 
-  const { id, version, cli, name, files } = value as Readonly<
-    Partial<Record<"id" | "version" | "cli" | "name" | "files", unknown>>
+  const { id, version, cli, keys, name, files } = value as Readonly<
+    Partial<Record<"id" | "version" | "cli" | "keys" | "name" | "files", unknown>>
   >;
+  // Only the two names, and only as strings: anything else in there was not
+  // written by formation, and is not passed on to a command line.
+  const held = paths(keys);
 
   return typeof name === "string"
     ? {
         ...(typeof id === "string" ? { id } : {}),
         ...(typeof version === "string" ? { version } : {}),
         ...(typeof cli === "string" ? { cli } : {}),
+        ...(held === undefined
+          ? {}
+          : {
+              keys: {
+                ...(held["data"] === undefined ? {} : { data: held["data"] }),
+                ...(held["graphql"] === undefined ? {} : { graphql: held["graphql"] }),
+              },
+            }),
         name,
         files: strings(files) ?? [],
       }

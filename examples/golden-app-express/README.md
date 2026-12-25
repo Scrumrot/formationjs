@@ -122,7 +122,7 @@ skipped.
 | -------------------------- | ----------------------------------------------------------------- | ----------------------------------- |
 | `schemas/`                 | one schema per entity: the description everything follows from    | you                                 |
 | `formation.config.json`    | which schemas are resources, and what each is generated for       | you                                 |
-| `src/resources/<name>/`    | a resource: validator, repository, routes, table, client          | generated, then you                 |
+| `src/resources/<name>/`    | a resource: validator, repository, routes, table, client          | generated                           |
 | `src/app.ts`               | every resource mounted on one app                                 | generated                           |
 | `migrations/*.sql`         | how the database gets from one version of the schemas to next     | written once, yours                 |
 | `migrations/snapshot.json` | the tables the last migration left behind                         | formation: commit it, never edit it |

@@ -1,5 +1,5 @@
 import { resourceFromForm } from "@formationjs/resource";
-import { emitServerKit } from "@formationjs/server-kit";
+import { answeredOnHono, emitServerKit } from "@formationjs/server-kit";
 import { describe, expect, it } from "vitest";
 
 import { emitGraphRoutes } from "./emit-graph-routes.js";
@@ -25,6 +25,16 @@ const asking = emitGraphRoutes({ app: "../app", identifies: true, records: false
 const keeping = emitGraphRoutes({ app: "../app", identifies: true, records: true });
 
 describe("the route", () => {
+  // Hono answers an error that has a `getResponse` method with what the method
+  // returns, so a failure that carried one would be answered as it said. Set
+  // on the app the routes are declared on, which is the one Hono asks, also
+  // once it is mounted in another.
+  it("answers what it fails with itself, in every shape it is made in", () => {
+    [open, asking, keeping].forEach((source) => {
+      expect(source).toContain(["const app = new Hono();", ...answeredOnHono].join("\n"));
+    });
+  });
+
   it("answers a POST and nothing else", () => {
     expect(open.match(/app\.(get|post|put|patch|delete|all|on|use)\(/g)).toEqual(["app.post("]);
   });

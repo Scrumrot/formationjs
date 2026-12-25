@@ -21,12 +21,15 @@ const call = (name: string, done: string, others: readonly string[] = []): ListP
   others: [...others, ...FAILURES],
 });
 
-const everything: ListPageStateInput["client"]["calls"] = {
+// Held to the type and not given it: given it, every call but `list` may be
+// missing, and a test that hands a page two of them would hand it `undefined`
+// for one, which a page's calls do not take.
+const everything = {
   list: call("list", "ok"),
   create: call("create", "created", ["invalid", "too_large"]),
   update: call("update", "replaced", ["invalid", "too_large", "not_found"]),
   delete: call("remove", "removed", ["not_found"]),
-};
+} satisfies ListPageStateInput["client"]["calls"];
 
 const form: NonNullable<ListPageStateInput["form"]> = {
   from: "./VisitForm",
@@ -1466,7 +1469,7 @@ describe("a save that would undo somebody else's", () => {
   // What the client of formation's own routes can do: a record is answered
   // with its version, and a write that names one can be told the record is no
   // longer that one.
-  const kept: ListPageStateInput["client"]["calls"] = {
+  const kept = {
     ...everything,
     read: call("read", "found", ["not_found"]),
     update: call("update", "replaced", [
@@ -1477,7 +1480,11 @@ describe("a save that would undo somebody else's", () => {
       "changed",
     ]),
     delete: call("remove", "removed", ["not_found", "conflict", "changed"]),
-  };
+  } satisfies ListPageStateInput["client"]["calls"];
+  // A call the client has not is a key left out, which is all a page's calls
+  // can say of one: `undefined` under the key is not among them.
+  const { create: _create, ...uncreating } = kept;
+  const { read: _read, ...unreading } = kept;
 
   it("asks for the record's own answer as an edit opens, and sends its version with the save", () => {
     const source = written(kept);
@@ -1555,7 +1562,7 @@ describe("a save that would undo somebody else's", () => {
     // Only where the dialog starts and where each of the two ways opens it.
     expect(source.split("sent: false")).toHaveLength(4);
     // And with no create beside the update.
-    expect(written({ ...kept, create: undefined })).toContain(noted);
+    expect(written(uncreating)).toContain(noted);
   });
 
   it("says so in the form where the record is no longer the one that was opened", () => {
@@ -1569,7 +1576,7 @@ describe("a save that would undo somebody else's", () => {
 
   it("writes over whatever is there, as every edit once did, with no version to learn", () => {
     // No way to ask for one record, and then an update that is held to nothing.
-    const unread = written({ ...kept, read: undefined } as ListPageStateInput["client"]["calls"]);
+    const unread = written(unreading);
     const unheld = written({ ...everything, read: call("read", "found", ["not_found"]) });
 
     expect([unread, unheld].map((source) => /\bversion\b/.test(source))).toEqual([false, false]);

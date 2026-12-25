@@ -14,6 +14,7 @@ import {
   taskInputSchema,
 } from "./resources/tasks";
 import type { SqlClient } from "./resources/tasks";
+import { createGraphRoutes } from "./graphql/routes";
 
 /** One repository per resource: everything the app asks of storage. */
 export type Repositories = Readonly<{
@@ -280,7 +281,7 @@ export type AuditEntry = Readonly<{
   /** Which record: as the address named it, or as a create made it. */
   key?: string;
   caller?: Caller;
-  /** What it was answered with. Something was changed for 200, 201 and 204 only. */
+  /** What it was answered with. Something was changed for 200, 201 and 204. For a 500 it is not known. */
   status: number;
   /** How many records a file of them stored, for a create from a file that stored them. */
   created?: number;
@@ -344,6 +345,10 @@ export const openApi = (info: ApiInfo) => {
  * Left out, that is the process's own output, a line of JSON for each. A test
  * hands it somewhere to collect them, or `() => {}` to keep none.
  *
+ * It answers GraphQL at `POST /graphql` too: reads, over the same storage and
+ * through the same handlers as the routes, so what a caller may read there
+ * is what they may read here.
+ *
  * It also serves its own description at `/openapi.json`, under the name and
  * version it is given here.
  */
@@ -371,6 +376,7 @@ export const createApp = (
     response.json(openApi(info));
   });
   app.use("/tasks", createTaskRoutes(repositories.tasks, audit));
+  app.use("/graphql", createGraphRoutes(repositories));
 
   return app;
 };

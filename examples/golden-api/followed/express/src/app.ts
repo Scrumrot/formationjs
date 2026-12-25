@@ -378,7 +378,7 @@ export type AuditEntry = Readonly<{
   /** Which record: as the address named it, or as a create made it. A list names none. */
   key?: string;
   caller?: Caller;
-  /** What it was answered with. Something was changed for the 200, 201 and 204 of a write only. */
+  /** What it was answered with. Something was changed for the 200, 201 and 204 of a write. For a 500 it is not known. */
   status: number;
   /** How many records a list handed over, for one that was answered with a page. */
   returned?: number;
@@ -653,6 +653,40 @@ const sentOnce = (raw: readonly string[], name: string): string | undefined => {
 };
 
 /**
+ * What a route does, with whatever it fails with kept from Express.
+ *
+ * A route is handed things that are not this module's: storage, a way to find
+ * out who is calling, somewhere to put entries on record. Any of them can fail
+ * with an error that carries more than a message. One from an HTTP client or
+ * an SDK often has the status it was answered with (`status`, `statusCode`)
+ * and that answer's headers, and Express reads those off an error it is handed
+ * as how to answer the request. A 403 from a service behind this one was then
+ * this service's 403 to its own caller.
+ *
+ * So what failed is written to this process's errors here, as it is, for
+ * whoever runs the service. Express is handed an error that says nothing in
+ * its place: no status, no headers, no code and no cause. It answers that as
+ * it answers any failure, with a 500. Whatever writes down the errors Express
+ * is handed writes that one too: a line that says a request failed, after the
+ * one that says why.
+ */
+const contained = async <Answer>(route: () => Promise<Answer>): Promise<Answer> => {
+  try {
+    return await route();
+  } catch (cause) {
+    // Guarded: a value can be made that fails when it is printed, and what it
+    // failed with would leave here in place of what is meant to.
+    try {
+      console.error(cause);
+    } catch {
+      console.error("A route failed with something that could not be printed.");
+    }
+
+    throw new Error("Internal Server Error");
+  }
+};
+
+/**
  * The app: a health check, and every resource under its own path. It is handed
  * its storage, so the same app runs on Postgres in production and in memory
  * in a test.
@@ -700,14 +734,18 @@ export const createApp = (
   app.get("/health", (_request, response) => {
     response.json({ ok: true });
   });
-  app.get("/whoami", async (request, response) => {
-    // Who somebody is changes with the request that asks: no cache keeps it.
-    // And who they are is read from the request as Node took it in: a header sent
-    // twice is one not sent, which `request.get` could no longer tell.
-    response
-      .set("cache-control", "no-store")
-      .json(await identify((name) => sentOnce(request.rawHeaders, name)));
-  });
+  app.get("/whoami", (request, response) =>
+    // Whatever `identify` fails with is kept from Express, as it is in every
+    // resource's routes.
+    contained(async () => {
+      // Who somebody is changes with the request that asks: no cache keeps it.
+      // And who they are is read from the request as Node took it in: a header sent
+      // twice is one not sent, which `request.get` could no longer tell.
+      response
+        .set("cache-control", "no-store")
+        .json(await identify((name) => sentOnce(request.rawHeaders, name)));
+    }),
+  );
   app.get("/openapi.json", (_request, response) => {
     response.json(openApi(info));
   });

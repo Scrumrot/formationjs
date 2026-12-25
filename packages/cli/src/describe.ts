@@ -9,10 +9,14 @@ import {
   apiFrameworks,
   authIds,
   auths,
+  dataLibraries,
+  dataLibraryIds,
   databaseIds,
   databases,
   frameworkIds,
   frameworks,
+  graphIds,
+  graphs,
   schemaLibraries,
   schemaLibraryIds,
   stateLibraries,
@@ -34,8 +38,10 @@ import {
 } from "@formationjs/server-kit";
 import type { Command } from "commander";
 
+import { NO_KEY } from "./create-keys.js";
 import { SCHEMA_MODULE } from "./ingest.js";
 import { likeParts } from "./like.js";
+import { takesList } from "./list-flag.js";
 
 /**
  * The CLI described as data, for whatever drives it without reading `--help`:
@@ -189,6 +195,16 @@ export const CHOICES: Readonly<Record<string, () => readonly Choice[]>> = {
       ),
       (id) => auths[id],
     ),
+  // The registry's list, and not the templates': no template has a file for
+  // either of these two, so which of them a project can be created with is
+  // what the registry says is written. `none` first, which is no library of
+  // the registry's and is what leaving the flag out means.
+  "create --data": () => [
+    { id: NO_KEY, label: "None: each page keeps what it was answered", status: "available" },
+    ...choicesFrom(dataLibraryIds, (id) => dataLibraries[id]),
+  ],
+  // The registry has `none` among these itself.
+  "create --graphql": () => choicesFrom(graphIds, (id) => graphs[id]),
   "resource --operations": operationChoices,
   // `add` takes the same two closed sets as `resource`, and an agent that was
   // told the values for one was left to guess that they hold for the other.
@@ -412,15 +428,15 @@ const describeCommand = (command: Command): DescribedCommand => {
       const flag = option.long ?? option.flags;
       const value = valueName(option.flags);
       const choices = CHOICES[`${name} ${flag}`]?.();
-      const list = Array.isArray(option.defaultValue);
+      const list = takesList(option);
 
       return {
         flag,
         ...(value === undefined ? {} : { value }),
         required: option.mandatory,
         list,
-        // A switch's default of `false` and a list's of `[]` say nothing a
-        // reader needs; a real default (a directory, a framework) does.
+        // A switch's default of `false` says nothing a reader needs, and a
+        // list has none; a real default (a directory, a framework) does.
         ...(option.defaultValue === undefined || option.defaultValue === false || list
           ? {}
           : { default: option.defaultValue as unknown }),

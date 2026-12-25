@@ -8,6 +8,7 @@ import type {
   FormIR,
   FormLayout,
   GeneratedFile,
+  ListPageBinding,
   ListPageFilter,
   ListPageInput,
   ListPageRange,
@@ -262,8 +263,13 @@ export type GeneratedListPage = Readonly<{
    * client.
    */
   queries?: Readonly<{ module: string; through: string }>;
-  /** What the page is able to do, which is less than was asked where a part it needs was not there. */
-  can: Readonly<{ create: boolean; edit: boolean; remove: boolean }>;
+  /**
+   * What the page is able to do, which is less than was asked where a part it
+   * needs was not there. As the state says it, and typed as the state's own:
+   * said again here it named three of the five, and `export` and `import`
+   * were there to be read by nobody the compiler would let.
+   */
+  can: ListPageBinding["can"];
   /**
    * Whether the page, and its page for one record, take the other resources
    * its records point at (`related`). Whoever mounts them hands those in.

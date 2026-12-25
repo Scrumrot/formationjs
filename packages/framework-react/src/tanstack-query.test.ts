@@ -27,7 +27,9 @@ const call = (name: string, done: string, others: readonly string[] = []): ListP
 });
 
 /** A client with every method one can have: two that read, five that write. */
-const everything: QueriesInput["client"] = {
+// Held to the type and not given it: given it, `read` may be missing, and a
+// client made of this one's `read` would be handed `undefined` for it.
+const everything = {
   from: "./client",
   type: "VisitClient",
   list: call("list", "ok", ["unauthenticated", "invalid"]),
@@ -39,7 +41,7 @@ const everything: QueriesInput["client"] = {
     call("revise", "revised", ["invalid", "not_found", "changed"]),
     call("remove", "removed", ["not_found"]),
   ],
-};
+} satisfies QueriesInput["client"];
 
 /** A client that lists and does nothing else. */
 const listed: QueriesInput["client"] = {
@@ -74,7 +76,11 @@ const syntaxErrors = (source: string, fileName: string): readonly string[] =>
 
 /** Every module a text imports, each once, in the order it first does. */
 const importedBy = (source: string): readonly string[] => [
-  ...new Set([...source.matchAll(/^import [^;]*? from "([^"]+)";$/gm)].map(([, from]) => from)),
+  ...new Set(
+    [...source.matchAll(/^import [^;]*? from "([^"]+)";$/gm)].flatMap(([, from]) =>
+      from === undefined ? [] : [from],
+    ),
+  ),
 ];
 
 /**

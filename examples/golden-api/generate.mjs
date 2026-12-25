@@ -122,7 +122,15 @@ execFileSync(process.execPath, [cli, "sync", "--force"], {
 // `read` that asks a role. In memory, since who may read is decided before
 // storage is asked, and with reads on record. A receipt also has an enum and
 // a day, for what is answered of a stored value that is not one.
-execFileSync(process.execPath, [cli, "sync", "--force"], {
-  stdio: "inherit",
-  cwd: fileURLToPath(new URL("./guarded", import.meta.url)),
-});
+//
+// Made three times, with nothing different but `api`: on Hono at its root, and
+// on Express and on Fastify in a folder each beside its sources. GraphQL is
+// answered by one module under all three and reached through a binding of each
+// framework's own, and the spec sends the three the same requests and holds
+// them to the same answers (`src/graphql-bindings.test.ts`).
+["", "express", "fastify"].forEach((project) =>
+  execFileSync(process.execPath, [cli, "sync", "--force"], {
+    stdio: "inherit",
+    cwd: fileURLToPath(new URL(`./guarded/${project}`, import.meta.url)),
+  }),
+);

@@ -72,6 +72,16 @@ export const likeParts: readonly string[] = [
   ...layoutKeys.map((part) => `layout.${part}`),
 ];
 
+/**
+ * The same parts as a sentence, for the help of `--without` and the
+ * description an agent's tool gives of it. Written from the lists above: each
+ * of the two said the parts again by hand, and both went without
+ * `layout.detailsBlank` when it was added here.
+ */
+export const likePartsSaid: string = `${copiedKeys.join(", ")}, or one part of it: ${layoutKeys
+  .map((part) => `layout.${part}`)
+  .join(", ")}`;
+
 const quoted = (names: readonly string[]): string =>
   names.map((name) => `"${legible(name)}"`).join(", ");
 

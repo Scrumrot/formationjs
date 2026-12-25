@@ -5,6 +5,8 @@ import pc from "picocolors";
 
 import { executeCheckTemplate } from "./check-template.js";
 import { describeProgram } from "./describe.js";
+import { likePartsSaid } from "./like.js";
+import { list, listed } from "./list-flag.js";
 import { executeGenerate } from "./execute-generate.js";
 import type { GenerateOptions } from "./generate.js";
 import { runGenerate } from "./generate.js";
@@ -15,7 +17,7 @@ import type { RunResult } from "./run.js";
 import { crashedRun, failedRun, printRun, printRunJson } from "./run.js";
 import { executeSchemas } from "./schemas.js";
 import { withChanges } from "./shown.js";
-import { reserveStdout } from "./stdout.js";
+import { reserveStdout, writeStdout } from "./stdout.js";
 import { KEY_VARIABLE, executeSuggest } from "./suggest.js";
 import { executeUpgrade } from "./upgrade.js";
 import { runWizard } from "./wizard.js";
@@ -41,7 +43,7 @@ const { version } = createRequire(import.meta.url)("../package.json") as Readonl
 const JSON_HELP = "print one JSON document describing the run (files included) and nothing else";
 
 const DIFF_HELP =
-  "a dry run that also shows the lines each file would lose and gain, new SQL whole and first; writes nothing";
+  "a dry run that also shows the lines each file would lose and gain. A new migration is shown whole, before the other files. Writes nothing";
 
 /**
  * Whether a run writes nothing. Asked to show its changes, it does not make
@@ -60,12 +62,6 @@ const render = async (
 
   return options["json"] === true ? printRunJson(shown) : printRun(shown, dry(options));
 };
-
-const list = (value: string): readonly string[] =>
-  value
-    .split(",")
-    .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0);
 
 const optionalString = (value: unknown): string | undefined =>
   typeof value === "string" ? value : undefined;
@@ -93,12 +89,19 @@ export const buildProgram = (): Command => {
     .option("--schema <id>", "what the input is written in (zod, json-schema, openapi); inferred")
     .option("--framework <id>", "target framework", "react")
     .option("--syntax <ts|js>", "output syntax", "ts")
-    .option("--select <name|#/pointer>", "document inputs: which schema to generate from")
+    .option(
+      "--select <name|#/pointer>",
+      "for a JSON Schema or OpenAPI file that holds several schemas: the one to generate from, by its name (Pet) or a pointer (#/components/schemas/Pet)",
+    )
     .option("--export <name>", "Zod inputs: which export holds the schema")
     .option("--name <Name>", "base name for the form, default derived from the schema")
     // A list rather than a choice: a component spec and an e2e spec are
     // different tests, not one template emitted twice.
-    .option("--tests <runners>", "comma-separated test runners", list, [])
+    .option(
+      "--tests <runners>",
+      "comma-separated test runners: vitest, jest, playwright. None is built yet, so each is refused",
+      list,
+    )
     .option("--out <dir>", "directory the form's folder is created in", "./src/components/forms")
     .option("--force", "overwrite files that were edited after formation wrote them", false)
     .option("--dry-run", "run the whole pipeline and report, but write nothing", false)
@@ -115,7 +118,7 @@ export const buildProgram = (): Command => {
         state: String(options["state"]),
         ui: String(options["ui"]),
         syntax: String(options["syntax"]),
-        tests: options["tests"] as readonly string[],
+        tests: listed(options["tests"]),
         out: String(options["out"]),
         force: options["force"] === true,
         dryRun: dry(options),
@@ -164,16 +167,18 @@ export const buildProgram = (): Command => {
       "also write a view of the records the client's list returns: table, or page for the table and the page it is managed on, which narrows the list by a field's value and to a range of a number or a date, puts it in order from a column's heading, opens a row to be read, and opens the form where --state asks for one, and a page for one record by its key; needs --ui and --client, and beside --api axum --web-out as well",
     )
     .option("--schema <id>", "what the input is written in (zod, json-schema, openapi); inferred")
-    .option("--select <name|#/pointer>", "document inputs: which schema to generate from")
+    .option(
+      "--select <name|#/pointer>",
+      "for a JSON Schema or OpenAPI file that holds several schemas: the one to generate from, by its name (Pet) or a pointer (#/components/schemas/Pet)",
+    )
     .option("--export <name>", "Zod inputs: which export holds the schema")
     .option("--name <Name>", "the resource's name, default derived from the schema")
     .option("--key <field>", "the field that identifies a record, default id (added if absent)")
     .option("--plural <Name>", "the plural, when adding an s is wrong (Person: People)")
     .option(
       "--operations <list>",
-      "comma-separated subset of list,read,create,update,delete",
+      "comma-separated subset of list,read,create,update,delete. Left out, all five",
       list,
-      [],
     )
     .option("--out <dir>", "directory the resource's folder is created in", "./src/server")
     .option(
@@ -222,7 +227,7 @@ export const buildProgram = (): Command => {
 
       process.exitCode = await runResource(schema, {
         ...Object.fromEntries(pairs),
-        operations: options["operations"] as readonly string[],
+        operations: listed(options["operations"]),
         ...(options["openapi"] === true ? { openapi: true } : {}),
         out: String(options["out"]),
         force: options["force"] === true,
@@ -250,6 +255,14 @@ export const buildProgram = (): Command => {
       "how the service finds out who is calling, where the template leaves it open (none, oidc, client-certificate)",
     )
     .option(
+      "--data <id>",
+      'what the app\'s pages read and write through, for a template with a web app (none, tanstack-query): one cache for whoever is looking, written as "data" under "web" in the config, with its package listed in package.json. Left out, or none, each page keeps what it was answered',
+    )
+    .option(
+      "--graphql <id>",
+      'a second surface beside the routes, for an API a graph is built beside (none, graph): reads answered at POST /graphql, written as "graphql" under "server" in the config, with its package listed in package.json. Left out, or none, the routes are the one surface',
+    )
+    .option(
       "--name <name>",
       "the package name, by npm's rules for a new package; default the directory's name",
     )
@@ -265,12 +278,16 @@ export const buildProgram = (): Command => {
       const name = optionalString(options["name"]);
       const api = optionalString(options["api"]);
       const auth = optionalString(options["auth"]);
+      const data = optionalString(options["data"]);
+      const graphql = optionalString(options["graphql"]);
 
       process.exitCode = await render(
         await executeCreate(directory, {
           template: String(options["template"]),
           ...(api === undefined ? {} : { api }),
           ...(auth === undefined ? {} : { auth }),
+          ...(data === undefined ? {} : { data }),
+          ...(graphql === undefined ? {} : { graphql }),
           ...(program.version() === undefined ? {} : { version: String(program.version()) }),
           cli: optionalString(options["cli"]) ?? `^${program.version() ?? "0.0.0"}`,
           force: options["force"] === true,
@@ -333,7 +350,10 @@ export const buildProgram = (): Command => {
     .option("--db <id>", "what stores records (postgres), or none")
     .option("--ui <id>", "what draws pages (mui, mui@7, shadcn), or none")
     .option("--state <id>", "what holds a form's values, or none for no forms")
-    .option("--out <directory>", "the folder to generate into, default src/formation")
+    .option(
+      "--out <directory>",
+      "the folder to generate into. Left out, formation inside the app's source folder: src/formation where there is a src, formation where there is none",
+    )
     .option("--dry-run", "run the whole pipeline and report, but write nothing", false)
     .option("--diff", DIFF_HELP, false)
     .option("--json", JSON_HELP, false)
@@ -366,9 +386,8 @@ export const buildProgram = (): Command => {
     .option("--out <dir>", "the directory the schemas are written in", "schemas")
     .option(
       "--table <list>",
-      "comma-separated tables to write a schema for, each by its name or schema.name. Default every table",
+      "comma-separated tables to write a schema for, each by its name or schema.name. Left out, every table",
       list,
-      [],
     )
     .option("--force", "replace schemas that are there already", false)
     .option("--dry-run", "run the whole pipeline and report, but write nothing", false)
@@ -378,7 +397,7 @@ export const buildProgram = (): Command => {
       process.exitCode = await render(
         await executeSchemas(dump, {
           out: String(options["out"]),
-          tables: options["table"] as readonly string[],
+          tables: listed(options["table"]),
           force: options["force"] === true,
           dryRun: dry(options),
         }),
@@ -439,37 +458,33 @@ export const buildProgram = (): Command => {
       'add a resource to formation.config.json, then sync: its folder, its place in the app and, with a "web" section, its web side and its page',
     )
     .option("--schema <id>", "what the input is written in (zod, json-schema, openapi); inferred")
-    .option("--select <name|#/pointer>", "document inputs: which schema to generate from")
+    .option(
+      "--select <name|#/pointer>",
+      "for a JSON Schema or OpenAPI file that holds several schemas: the one to generate from, by its name (Pet) or a pointer (#/components/schemas/Pet)",
+    )
     .option("--export <name>", "Zod inputs: which export holds the schema")
     .option("--name <Name>", "the resource's name, default derived from the schema")
     .option("--key <field>", "the field that identifies a record, default id (added if absent)")
     .option("--plural <Name>", "the plural, when adding an s is wrong (Person: People)")
     .option(
       "--operations <list>",
-      "comma-separated subset of list,read,create,update,delete",
+      "comma-separated subset of list,read,create,update,delete. Left out, all five",
       list,
-      [],
     )
     .option(
       "--all",
       "document inputs: add every schema in the document that can be a resource, and say which were passed over",
       false,
     )
-    .option(
-      "--except <list>",
-      "with --all: comma-separated names of schemas to leave out",
-      list,
-      [],
-    )
+    .option("--except <list>", "with --all: comma-separated names of schemas to leave out", list)
     .option(
       "--like <resource>",
-      "copy from a resource already in the config, by its name, what a schema does not say: its label, operations, access, records, follow and layout. Never its schema, name, plural or key, and never a wake it asked for. A flag given here wins over what is copied, and a copied part that names a field this schema does not have is refused, not dropped",
+      "the name of a resource already in the config. Copies the parts of its entry that a schema does not say: its label, operations, access, records, follow and layout. Never its schema, name, plural or key, and never a wake it asked for. A flag given here wins over what is copied, and a copied part that names a field this schema does not have is refused, not dropped",
     )
     .option(
       "--without <list>",
-      "with --like: comma-separated parts not to copy (label, operations, access, records, follow, layout, or one part of it: layout.form, layout.given, layout.list, layout.details)",
+      `with --like: comma-separated parts not to copy (${likePartsSaid})`,
       list,
-      [],
     )
     .option("--force", "overwrite files that were edited after formation wrote them", false)
     .option("--dry-run", "run the whole pipeline and report, but write nothing", false)
@@ -496,9 +511,9 @@ export const buildProgram = (): Command => {
         await executeAdd(schema, {
           ...Object.fromEntries(pairs),
           all: options["all"] === true,
-          without: options["without"] as readonly string[],
-          except: options["except"] as readonly string[],
-          operations: options["operations"] as readonly string[],
+          without: listed(options["without"]),
+          except: listed(options["except"]),
+          operations: listed(options["operations"]),
           force: options["force"] === true,
           dryRun: dry(options),
         }),
@@ -513,7 +528,10 @@ export const buildProgram = (): Command => {
       `ask what a schema's names seem to mean that its keywords do not say (the plural, the field that identifies a record, a date the server should stamp, a text that is a paragraph or a secret) and print each as a flag to pass or a keyword to write; writes nothing and changes nothing. The one command that uses a network: it sends the record's name and description and each field's name, kind, title, description and options to TypeSafe (api.typesafe.ai), with the key in ${KEY_VARIABLE}. No other command reads what it says`,
     )
     .option("--schema <id>", "what the input is written in (zod, json-schema, openapi); inferred")
-    .option("--select <name|#/pointer>", "document inputs: which schema to read")
+    .option(
+      "--select <name|#/pointer>",
+      "for a JSON Schema or OpenAPI file that holds several schemas: the one to read, by its name (Pet) or a pointer (#/components/schemas/Pet)",
+    )
     .option("--export <name>", "Zod inputs: which export holds the schema")
     .option("--name <Name>", "the resource's name, default derived from the schema")
     .option(
@@ -557,8 +575,22 @@ export const buildProgram = (): Command => {
   program
     .command("describe")
     .description("print what this CLI can generate, as JSON: commands, flags, choices, outputs")
-    .action(() => {
-      say(JSON.stringify(describeProgram(program), null, 2));
+    // Taken, and the document is the same one. Whoever adds `--json` to every
+    // command, as the skill tells an agent to, was refused by the one command
+    // that prints nothing else.
+    .option(
+      "--json",
+      "taken for callers that add it to every command: describe prints JSON either way",
+      false,
+    )
+    .action((options: Record<string, unknown>) => {
+      const text = JSON.stringify(describeProgram(program), null, 2);
+
+      // Under `--json` standard output is kept for the one document, and
+      // `say` is sent to standard error with everything else: so the document
+      // goes the way every other command's does.
+      if (options["json"] === true) writeStdout(`${text}\n`);
+      else say(text);
     });
 
   program
@@ -638,7 +670,14 @@ const refusedCommandLine = (
   return failedRun({ command }, "usage", [
     {
       severity: "error",
-      code: "stack/unknown-option",
+      // Asking for help or the version is no misspelling, and has a code of
+      // its own so that a caller going by codes can tell the two apart. Help
+      // shown because no command was named keeps the other: something was
+      // left out of the command line, and that is a mistake in it.
+      code:
+        refusal.code === "commander.version" || refusal.code === "commander.helpDisplayed"
+          ? "run/answered-in-text"
+          : "stack/unknown-option",
       message:
         refusal.code === "commander.version"
           ? `Nothing was run: --version is answered in text, and --json asks for a document. This is formation ${program.version() ?? ""}. ${described}`

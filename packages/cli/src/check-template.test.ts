@@ -627,6 +627,49 @@ describe("formation check-template", () => {
       },
     ));
 
+  it("holds a template whose config sets a cache and a graph to the manifest create would write, their packages listed", () => {
+    // Neither key is an option, so there is one project to check. Its
+    // manifest lists React and nothing the generated code imports: every such
+    // package is an error, but for the two `create` lists by itself.
+    const { $schema: _schema, ...config } = templates.fullstack.config;
+
+    return withTemplate(
+      {
+        "formation.template.json": JSON.stringify({
+          formation: 1,
+          label: "Mine",
+          config: {
+            ...config,
+            server: { ...config.server, graphql: "graph" },
+            web: { ...config.web, data: "tanstack-query" },
+          },
+        }),
+        "base/schemas/task.json": TASK,
+        "base/package.json": JSON.stringify({
+          name: "{{name}}",
+          devDependencies: { react: "^19.0.0" },
+        }),
+      },
+      async (cwd) => {
+        const checked = await executeCheckTemplate("./mine", { cli: "^0.0.0" }, cwd);
+        const messages = checked.diagnostics.map((entry) => entry.message);
+
+        expect(checked.checked?.map((entry) => entry.choices)).toEqual([{}]);
+        // It does look: what the template would have to list is said.
+        expect(messages.some((message) => message.includes('imports "zod"'))).toBe(true);
+        // And the modules that import the two are among what it read.
+        expect(
+          messages.filter((message) => /imports "(@tanstack\/react-query|graphql)"/.test(message)),
+        ).toEqual([]);
+        expect(
+          messages.filter((message) =>
+            /data-uninstalled|is set, and what is generated/.test(message),
+          ),
+        ).toEqual([]);
+      },
+    );
+  });
+
   it("says of a package.json that is not JSON which file it is, as create now does", () =>
     withTemplate(
       {

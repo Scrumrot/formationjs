@@ -1,3 +1,4 @@
+import { answeredOnHono } from "@formationjs/server-kit";
 import type { Mounted } from "@formationjs/server-kit";
 import { describe, expect, it } from "vitest";
 
@@ -43,6 +44,14 @@ const tickets: Mounted = {
 };
 
 describe("mounting", () => {
+  // The app's own routes (who is calling, its description of itself) fail on
+  // this app and not on a resource's, so it answers a failure itself too.
+  it("answers what a route of its own fails with, straight after the app is made", () => {
+    expect(composeApp([tasks, tickets])).toContain(
+      ["const app = new Hono();", ...answeredOnHono].join("\n"),
+    );
+  });
+
   it("mounts each resource under its own path, in the order given", () => {
     const app = composeApp([tasks, tickets]);
 

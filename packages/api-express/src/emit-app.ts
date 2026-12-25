@@ -1,4 +1,4 @@
-import { composeAppWith } from "@formationjs/server-kit";
+import { CONTAINED, composeAppWith, contained } from "@formationjs/server-kit";
 
 /**
  * The module that mounts a project's resources on one Express app. Everything
@@ -13,6 +13,12 @@ import { composeAppWith } from "@formationjs/server-kit";
  * statement, to whoever sent the request. A setting and not an error
  * middleware of this module's own: a middleware answers in place of the app's,
  * and this leaves Express's in place, logging as it logs.
+ *
+ * The setting is about the words of a 500. Which status a failure is answered
+ * with is not the app's to settle, since Express reads one off the error it is
+ * handed: that is settled where the failure is raised, in each route
+ * (`contained`, from the kit, which this module has for the one route of its
+ * own that asks `identify`).
  */
 export const composeApp = composeAppWith({
   imports: [`import express from "express";`, `import type { Express } from "express";`],
@@ -35,12 +41,17 @@ export const composeApp = composeAppWith({
     "});",
   ],
   caller: (path) => [
-    `app.get(${JSON.stringify(path)}, async (request, response) => {`,
+    `app.get(${JSON.stringify(path)}, (request, response) =>`,
+    "// Whatever `identify` fails with is kept from Express, as it is in every",
+    "// resource's routes.",
+    `${CONTAINED}(async () => {`,
     "// Who somebody is changes with the request that asks: no cache keeps it.",
     "// And who they are is read from the request as Node took it in: a header sent",
     "// twice is one not sent, which `request.get` could no longer tell.",
     `response.set("cache-control", "no-store").json(await identify((name) => sentOnce(request.rawHeaders, name)));`,
-    "});",
+    "}),",
+    ");",
   ],
+  callerDeclarations: contained("Express"),
   mount: (path, routes) => `app.use(${JSON.stringify(path)}, ${routes});`,
 });

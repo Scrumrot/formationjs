@@ -1,0 +1,21 @@
+{
+  // The generated code again, under `strict` and nothing more: the options of an
+  // app that turned on only what `tsc --init` does. tsconfig.json holds it to
+  // every option formation's own projects have, and code can pass under those
+  // and fail under fewer. It did: with `exactOptionalPropertyTypes` off, a
+  // refusal's type was worked out as one that may be lacking, and every
+  // `handlers.ts` with a delete in it failed to compile in such an app.
+  //
+  // The tests are left out. They are written for this example's options, and
+  // the first program reads them.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noUncheckedIndexedAccess": false,
+    "exactOptionalPropertyTypes": false,
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
+    "noImplicitOverride": false,
+    "noFallthroughCasesInSwitch": false
+  },
+  "exclude": ["**/*.test.ts", "**/*.test-kit.ts"]
+}

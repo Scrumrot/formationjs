@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import type { MouseEvent, ReactElement } from "react";
 
+import { DataProvider } from "./data";
 import { TaskDetailsPage } from "../resources/tasks/TaskDetailsPage";
 import { TaskListPage } from "../resources/tasks/TaskListPage";
 import { createTaskClient } from "../resources/tasks/client";
@@ -131,27 +132,31 @@ const TaskPage = ({ api, viewer, navigation }: PageProps): ReactElement => {
   );
 
   return (
-    <TaskListPage
-      client={client}
-      // Which buttons are drawn, and no more than that: the routes hold the
-      // same rules, and are what keeps anyone out.
-      may={{
-        create: allows(viewer, TASK_OPEN_TO.create),
-        edit: allows(viewer, TASK_OPEN_TO.update),
-        remove: allows(viewer, TASK_OPEN_TO.delete),
-      }}
-      // Given somewhere to go, View goes to the record's own page, which has
-      // an address. Without, the record is opened over the list.
-      onView={
-        navigation === undefined
-          ? undefined
-          : (record) => navigation.go(`/tasks/${encodeURIComponent(String(record.id))}`)
-      }
-    />
+    // Under the app's cache, which is this viewer's: what the page reads is
+    // what every other page of theirs was answered, and what it writes they see.
+    <DataProvider api={api} viewer={viewer}>
+      <TaskListPage
+        client={client}
+        // Which buttons are drawn, and no more than that: the routes hold the
+        // same rules, and are what keeps anyone out.
+        may={{
+          create: allows(viewer, TASK_OPEN_TO.create),
+          edit: allows(viewer, TASK_OPEN_TO.update),
+          remove: allows(viewer, TASK_OPEN_TO.delete),
+        }}
+        // Given somewhere to go, View goes to the record's own page, which has
+        // an address. Without, the record is opened over the list.
+        onView={
+          navigation === undefined
+            ? undefined
+            : (record) => navigation.go(`/tasks/${encodeURIComponent(String(record.id))}`)
+        }
+      />
+    </DataProvider>
   );
 };
 
-const TaskRecordPage = ({ api, id, navigation }: RecordPageProps): ReactElement => {
+const TaskRecordPage = ({ api, viewer, id, navigation }: RecordPageProps): ReactElement => {
   // Made when the API it calls changes and not on every render: a new client
   // is a reason for the page to load again.
   const client = useMemo(
@@ -159,7 +164,13 @@ const TaskRecordPage = ({ api, id, navigation }: RecordPageProps): ReactElement 
     [api.url, api.fetch],
   );
 
-  return <TaskDetailsPage client={client} id={id} back={navigation?.linkTo("/tasks")} />;
+  return (
+    // Under the app's cache, which is this viewer's: what the page reads is
+    // what every other page of theirs was answered, and what it writes they see.
+    <DataProvider api={api} viewer={viewer}>
+      <TaskDetailsPage client={client} id={id} back={navigation?.linkTo("/tasks")} />
+    </DataProvider>
+  );
 };
 
 /** In the order formation.config.json lists its resources, which is the navigation's order. */

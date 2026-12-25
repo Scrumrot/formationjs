@@ -28,6 +28,8 @@ export type TaskListTableProps = Readonly<{
   onEdit?: ((record: TaskWire) => void) | undefined;
   /** Given, each row has a Remove button that calls this with the row's record. Leave it out for someone who may not remove. */
   onRemove?: ((record: TaskWire) => void) | undefined;
+  /** Set while the rows are what a cache held and not yet what the routes answered with: every row's button is then disabled, so that nothing is opened on a record the routes may be about to refuse. Left out, none is. */
+  held?: boolean;
 }>;
 
 /** Tasks, one to a row. It draws what it is handed and calls back when a button is pressed: loading the rows, paging them, putting them in order and deciding who may edit are the page's. */
@@ -39,6 +41,7 @@ export const TaskListTable = ({
   onView,
   onEdit,
   onRemove,
+  held = false,
 }: TaskListTableProps) => {
   const writtenDayFormat = Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
   const momentFormat = Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -237,12 +240,22 @@ export const TaskListTable = ({
               {onView !== undefined || onEdit !== undefined || onRemove !== undefined ? (
                 <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
                   {onView !== undefined ? (
-                    <Button size="small" aria-label={`View ${row.id}`} onClick={() => onView(row)}>
+                    <Button
+                      size="small"
+                      aria-label={`View ${row.id}`}
+                      onClick={() => onView(row)}
+                      disabled={held}
+                    >
                       View
                     </Button>
                   ) : null}
                   {onEdit !== undefined ? (
-                    <Button size="small" aria-label={`Edit ${row.id}`} onClick={() => onEdit(row)}>
+                    <Button
+                      size="small"
+                      aria-label={`Edit ${row.id}`}
+                      onClick={() => onEdit(row)}
+                      disabled={held}
+                    >
                       Edit
                     </Button>
                   ) : null}
@@ -251,6 +264,7 @@ export const TaskListTable = ({
                       size="small"
                       aria-label={`Remove ${row.id}`}
                       onClick={() => onRemove(row)}
+                      disabled={held}
                     >
                       Remove
                     </Button>

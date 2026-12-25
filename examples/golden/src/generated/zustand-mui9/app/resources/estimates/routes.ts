@@ -521,6 +521,23 @@ export const createEstimateRoutes = (
   audit?: Audit,
 ): Hono => {
   const app = new Hono();
+  // Hono answers an error that has a `getResponse` method with what the method
+  // returns. Its own `HTTPException` has one, and so may an error from anything
+  // built on Hono: a failure of storage, of finding out who is calling or of
+  // the record that carried one would be answered as the failure said. So a
+  // failure of these routes is answered here. It is written down for whoever
+  // runs the service, and answered with the 500 Hono gives any other error.
+  app.onError((cause, c) => {
+    // Guarded: a value can be made that fails when it is printed, and what it
+    // failed with would leave here in place of what is meant to.
+    try {
+      console.error(cause);
+    } catch {
+      console.error("A route failed with something that could not be printed.");
+    }
+
+    return c.text("Internal Server Error", 500);
+  });
   const handlers = createEstimateHandlers(repository, audit);
   // Who sent a request: the app's `identify`, handed a way of reading a header
   // in which one sent twice is one not sent. `async`, so that an `identify`

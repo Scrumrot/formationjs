@@ -1,5 +1,6 @@
 import { once } from "node:events";
 import { createServer, request } from "node:http";
+import type { RequestListener } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Readable } from "node:stream";
 import { text } from "node:stream/consumers";
@@ -71,6 +72,58 @@ export type Raw = Readonly<{
 }>;
 
 /**
+ * What Node's server is given to have a Hono app answer its requests: each
+ * handed to the app as a `Request`, with Node's own beside it as
+ * `env.incoming`. See `hosted`, which serves an app with it. It is apart for
+ * a case that has to reach the server itself, to give its requests a time
+ * limit, say.
+ *
+ * Two things are done as `@hono/node-server` does them (2.1.11, read in
+ * `examples/golden-app-oidc`), because an app is answered differently if they
+ * are not.
+ *
+ * - The headers are every line of the request as it arrived (`rawHeaders`),
+ *   each added under its name. Node's own `headers` has already chosen among
+ *   lines of one name: of two `Content-Type` lines it keeps the first, where
+ *   the app a project serves is handed both, joined, and reads neither as
+ *   JSON. Built from `headers`, this handed over a request no project's
+ *   server would.
+ * - An address a request line gives whole (`POST http://host/path`) is taken
+ *   as it is, and not put after the `Host` header.
+ */
+export const handing =
+  (app: Fetching): RequestListener =>
+  (incoming, outgoing) => {
+    const sent = incoming.method !== "GET" && incoming.method !== "HEAD";
+    const path = incoming.url ?? "/";
+    const asked = new Request(
+      path.startsWith("http://") || path.startsWith("https://")
+        ? path
+        : `http://${incoming.headers.host ?? "127.0.0.1"}${path}`,
+      {
+        ...(incoming.method === undefined ? {} : { method: incoming.method }),
+        headers: incoming.rawHeaders.flatMap((name, at, lines): [string, string][] =>
+          at % 2 === 0 ? [[name, lines[at + 1] ?? ""]] : [],
+        ),
+        ...(sent
+          ? { body: Readable.toWeb(incoming) as ReadableStream, duplex: "half" as const }
+          : {}),
+      },
+    );
+
+    void Promise.resolve(app.fetch(asked, { incoming })).then(
+      async (answer) => {
+        outgoing.writeHead(answer.status, [...answer.headers]);
+        outgoing.end(Buffer.from(await answer.arrayBuffer()));
+      },
+      () => {
+        outgoing.writeHead(500);
+        outgoing.end();
+      },
+    );
+  };
+
+/**
  * Hono, asked over HTTP by Node's own server, for the cases that are about
  * what only a real request has: header lines as they arrived, one name twice
  * among them, and an address at the other end.
@@ -91,32 +144,7 @@ export const hosted = async (
     raw: (path: string, method: string, lines: readonly string[], body?: string) => Promise<Raw>;
   }>
 > => {
-  const server = createServer((incoming, outgoing) => {
-    const sent = incoming.method !== "GET" && incoming.method !== "HEAD";
-    const asked = new Request(
-      `http://${incoming.headers.host ?? "127.0.0.1"}${incoming.url ?? "/"}`,
-      {
-        ...(incoming.method === undefined ? {} : { method: incoming.method }),
-        headers: Object.entries(incoming.headers).flatMap(([name, value]): [string, string][] =>
-          value === undefined ? [] : [[name, Array.isArray(value) ? value.join(", ") : value]],
-        ),
-        ...(sent
-          ? { body: Readable.toWeb(incoming) as ReadableStream, duplex: "half" as const }
-          : {}),
-      },
-    );
-
-    void Promise.resolve(app.fetch(asked, { incoming })).then(
-      async (answer) => {
-        outgoing.writeHead(answer.status, [...answer.headers]);
-        outgoing.end(Buffer.from(await answer.arrayBuffer()));
-      },
-      () => {
-        outgoing.writeHead(500);
-        outgoing.end();
-      },
-    );
-  });
+  const server = createServer(handing(app));
 
   server.listen(0, "127.0.0.1");
   await once(server, "listening");

@@ -514,8 +514,8 @@ const recording = (
     caller: { doc: [], optional: true },
     status: [
       audited === "reads-and-writes"
-        ? "  /** What it was answered with. Something was changed for the 200, 201 and 204 of a write only. */"
-        : "  /** What it was answered with. Something was changed for 200, 201 and 204 only. */",
+        ? "  /** What it was answered with. Something was changed for the 200, 201 and 204 of a write. For a 500 it is not known. */"
+        : "  /** What it was answered with. Something was changed for 200, 201 and 204. For a 500 it is not known. */",
     ],
     returned:
       audited === "reads-and-writes"
