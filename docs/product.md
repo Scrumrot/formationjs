@@ -1149,7 +1149,8 @@ and what a schema itself rules has none of its own:
 - **Tests with a form or a resource written outside a project**, which today is written
   with none.
 - **A browser's own run of the app**, for the whole-app templates. It brings a dependency
-  (Playwright), named to the owner before it is added.
+  (Playwright), which the owner said yes to on 2026-12-24. What it is to write is further
+  down, with the other things a schema can drive.
 
 For the per-rule tests the runner is Vitest, which every created project already uses. Jest
 is the same generator with other imports (`plan.md` §7) and is offered where a form or a
@@ -1582,6 +1583,61 @@ question the registry already asks, and is listed there as `planned` before it i
   Putting later pages behind the turns removes nearly all of it and was not taken as it
   stands: a later page is then never let in while turns wait. It would need a bound on
   how long one waits. Not begun.
+
+And what else a schema can drive, put to the owner on 2026-12-24 and taken as far as each
+fits. A schema already says what the fields are, which must be there and what they may
+hold, and each of these needs nothing more than that and one keyword. None is begun.
+
+- **Tools for an agent, a resource at a time.** A project's MCP server, generated: for each
+  resource a tool to list, to read and to create, with the schema as the tool's input. It
+  calls the handlers the routes call, so the access rules, the record rules and the audit
+  are the same ones and are written once. What it does not do is decide anything: an agent
+  that may not create a record is refused as a person is. First on Hono, where GraphQL
+  went first for the same reason.
+- **A record's states, and the moves between them.** A field of a closed set of words
+  (`draft`, `submitted`, `approved`) with a keyword that says which word may follow which,
+  and who may make the move. The server refuses a move that is not listed with a `409`
+  that names the moves there are. The record's page draws a button for each move the
+  caller may make and no other. Most apps write this by hand, in the page and in the
+  service, and the two drift.
+- **What is sensitive, said in the schema.** One keyword on a field. What follows is the
+  same everywhere: the value is not written to a log, it is left out of an export unless
+  the export asks for it by name, it is not a column of a list or something a list can be
+  narrowed by, and a read of it goes on record. It is the rule that "What is personal"
+  above would suggest, and it is useful without the suggestion.
+- **Whether a change to a schema breaks anything.** `formation diff` reads a schema beside
+  the one the project last synced with, and says what the change does before a migration
+  is written: rows that would no longer be valid, a column that would be dropped with what
+  it holds, a client that sends a field the service would now refuse, a form that loses a
+  control. It answers with its exit code, so CI can hold a pull request to it.
+- **Records that are made up and obey the schema.** For the development database, for
+  tests and for showing an app to somebody: `formation sample` writes as many as asked,
+  each one valid, with the same seed giving the same records. "What an example looks like"
+  above makes them read better and is not needed for them to be right. The same generator
+  can answer for the service, so a front end is built before its server is.
+- **A record's changes, sent out.** A signed request to an address the project names, when
+  a record of a resource is created, changed or removed, with a body typed from the schema.
+  A followed list is the same signal for a page that is open. This is for a system that is
+  not.
+- **A browser's own run of the app, as a generator.** The owner said yes to Playwright on
+  2026-12-24. `--tests playwright` is in the registry as planned, and what it writes for a
+  resource's pages is known from the schema: open the list, create a record, change it,
+  remove it, and one refusal, in light and in dark and at a phone's width. A project that
+  does not ask for it gets nothing, since the browsers are a large download. The examples
+  ask for it, which gives this repository the look in CI that a person has had to remember
+  to take. Measuring the contrast of text and finding what runs off the screen come second:
+  those are what the look has found.
+- **What a project is behind on.** `formation doctor` reads a project and says: the template
+  it was created from has moved on, a floor in its `package.json` now lets in a version
+  with a known advisory, a key its CLI knows is not in its config, its lock file and its
+  `package.json` disagree. It changes nothing. `upgrade` and `sync` are what act.
+- **A project's own data dictionary.** One page written from the schemas: each resource,
+  its fields, what each holds and who may do what. It is what a new member of a team asks
+  for first, and the schemas already hold all of it.
+- **A second showcase, of another shape.** Bellpull found what a thread of questions and
+  typed answers needs. The next is to be built on the first two of this list: records that
+  agents and people move through declared states. As with Bellpull, each place it has to
+  step outside what formation writes is written down, and that list is what is built next.
 
 MongoDB and DynamoDB were raised and set aside for now. What would decide them is the
 list: narrowing by a value or a range and ordering by a column are one `WHERE` and one

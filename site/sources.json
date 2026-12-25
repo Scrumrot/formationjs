@@ -19,8 +19,8 @@
     "docs/deploy-role.md#How much of this has been seen": "c6b06882256c3723"
   },
   "guides/existing-app.md": {
-    "site/src/content/docs/guides/forms.md": "f97e5b3cb4ec9b29",
-    "site/src/content/docs/guides/resources.md": "074c9e392a369ad6",
+    "site/src/content/docs/guides/forms.md": "69503edc9f3f791f",
+    "site/src/content/docs/guides/resources.md": "3483aba8bfd3a601",
     "README.md#An app that is already there": "53af4e55caa52304"
   },
   "guides/forms.md": {
@@ -33,6 +33,10 @@
     "packages/project/templates/fullstack/base/README.md#When a schema changes": "c74e5b204515d5d5",
     "packages/project/TEMPLATES.md#What a template is": "287a8028284b4bdf",
     "packages/project/TEMPLATES.md#The manifest": "570733d3ac4fb658"
+  },
+  "guides/resources-in-the-browser.md": {
+    "README.md#The server side": "3c28832a8285dbb6",
+    "skills/formation/reference/server.md#Generate an entity's server side": "9e6de56a5627d510"
   },
   "guides/resources.md": {
     "README.md#The server side": "3c28832a8285dbb6",
@@ -48,6 +52,16 @@
     "packages/project/templates/fullstack/base/README.md#Signing in": "e3defaa5ad1ee9b9",
     "packages/project/templates/fullstack/base/README.md#Who is calling": "f316387a7f6d0c41"
   },
+  "guides/what-it-refuses.md": {
+    "README.md#Who may call it": "1b0d039b9d4d6dec",
+    "packages/project/templates/service/base/README.md#Who is calling": "b624ef8e16e05a92",
+    "packages/project/templates/service/base/README.md#A write from another site": "d7a3a3ecae8ac824",
+    "packages/project/templates/service/base/README.md#Who changed what": "7805b5d639e8adce",
+    "packages/project/templates/service/base/README.md#What is not here": "4d639d2e849405c4",
+    "packages/project/templates/service/base/README.md#Where it listens, and for how long": "64bfa585e6b793d3",
+    "packages/project/templates/service/base/README.md#What it is made of": "8e282fe9f3540773",
+    "laws/README.md#What is held": "23c6c0b747a5ce8f"
+  },
   "guides/who-changed-what.md": {
     "packages/project/templates/fullstack/base/README.md#Who changed what": "4faf75b5216619ce",
     "packages/project/templates/fullstack/base/README.md#Which request, and from where": "bc930d6068a3761c",
@@ -57,6 +71,9 @@
   "index.mdx": {},
   "reference/commands.md": {},
   "reference/configuration.md": {
+    "skills/formation/reference/config.md#The config file": "2c197607b323c5f2"
+  },
+  "reference/glossary.md": {
     "skills/formation/reference/config.md#The config file": "2c197607b323c5f2"
   },
   "reference/stacks.md": {},

@@ -151,9 +151,10 @@ describe("the config's schema: read by formation itself", () => {
 });
 
 describe("the config's schema: the file it is kept in", () => {
-  // The two a project can point an editor at. Both are written by
-  // `scripts/config-schema.mjs`, which lists the same two.
-  it.each([`packages/cli/${CONFIG_SCHEMA_FILE}`, `site/public/${CONFIG_SCHEMA_FILE}`])(
+  // The one a project points an editor at, written by
+  // `scripts/config-schema.mjs`, which lists the same. The docs site serves
+  // the released package's copy and keeps none of its own in the repository.
+  it.each([`packages/cli/${CONFIG_SCHEMA_FILE}`])(
     "%s is the schema as it is now (if not: build, then node scripts/config-schema.mjs)",
     async (place) => {
       // Line ends as git may have checked them out on Windows are not a difference.

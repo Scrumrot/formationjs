@@ -1,13 +1,16 @@
 #!/usr/bin/env node
-// Writes the JSON Schema of `formation.config.json` to the two places it is
-// kept as a file: the root of `@formationjs/cli`, where a project that has the
-// package installed points its editor, and the docs site, where one that does
-// not (a Rust crate has no `node_modules` at its root) finds it by its address.
+// Writes the JSON Schema of `formation.config.json` to the place it is kept
+// as a file: the root of `@formationjs/cli`, where a project that has the
+// package installed points its editor. The docs site serves the same file for
+// a project that does not (a Rust crate has no `node_modules` at its root),
+// and takes it from the released package when it builds
+// (`site/scripts/generate.mjs`): what is at that address is what the published
+// CLI takes, and not what this checkout has gained since.
 //
 // The schema is worked out by the CLI from the lists its own checks are made
-// of (`packages/cli/src/config-schema.ts`). These files are that, written
-// down, so they are never edited: run this after a change to what the config
-// may hold, and commit what it writes. A test holds both files to the
+// of (`packages/cli/src/config-schema.ts`). The file is that, written
+// down, so it is never edited: run this after a change to what the config
+// may hold, and commit what it writes. A test holds the file to the
 // function (`packages/cli/src/config-schema.test.ts`), so a change that was
 // not followed by this fails there and names this script.
 //
@@ -19,8 +22,8 @@ import { fileURLToPath } from "node:url";
 
 import { CONFIG_SCHEMA_FILE, configSchemaText } from "../packages/cli/dist/index.js";
 
-/** Every place the file is kept, from the repository's root. Held to by the test, which lists the same two. */
-const PLACES = [`packages/cli/${CONFIG_SCHEMA_FILE}`, `site/public/${CONFIG_SCHEMA_FILE}`];
+/** Every place the file is kept, from the repository's root. Held to by the test, which lists the same. */
+const PLACES = [`packages/cli/${CONFIG_SCHEMA_FILE}`];
 
 PLACES.map((place) => {
   writeFileSync(fileURLToPath(new URL(`../${place}`, import.meta.url)), configSchemaText());

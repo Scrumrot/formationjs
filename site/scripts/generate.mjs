@@ -6,7 +6,7 @@
 // has (package.json names it), not the checkout this folder sits in: the site
 // is for somebody who installs formation, and shows what they would get.
 import { spawnSync } from "node:child_process";
-import { rmSync } from "node:fs";
+import { copyFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -14,10 +14,21 @@ const site = join(dirname(fileURLToPath(import.meta.url)), "..");
 const cli = join(site, "node_modules", "@formationjs", "cli", "dist", "bin.js");
 const out = join(site, "src", "generated");
 
+// The schema of formation.config.json this site serves, at the address the
+// Configuration page gives. It is the released CLI's own file and is not
+// committed: a copy written from the checkout offered keys the published
+// CLI refuses, both to an editor pointed at the address and in the form the
+// second entry below is made from.
+const SERVED_SCHEMA = "formation.config.schema.json";
+copyFileSync(
+  join(site, "node_modules", "@formationjs", "cli", SERVED_SCHEMA),
+  join(site, "public", SERVED_SCHEMA),
+);
+
 // Each form the site shows: the schema it is made from and the stack it is
 // made for. src/content/docs/see-it-work.mdx prints the same command.
 // The second is formation's own: the schema of formation.config.json, as the
-// CLI publishes it (public/ holds the copy this site serves). It is named,
+// CLI publishes it (public/ holds the copy this site serves, written above). It is named,
 // since a form called after its title would be FormationConfigJsonForm.
 const FORMS = [
   { schema: "schemas/signup.json", state: "zustand", ui: "mui", more: [] },

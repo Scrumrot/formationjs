@@ -4,3 +4,5 @@ dist/
 .astro/
 # Written by scripts/generate.mjs before every build.
 src/generated/
+# The released CLI's schema, copied by scripts/generate.mjs before every build.
+public/formation.config.schema.json
