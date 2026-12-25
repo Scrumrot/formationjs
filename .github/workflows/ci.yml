@@ -89,6 +89,12 @@ jobs:
     # one pull request, and on the next the same suites took 1.7 times as
     # long each (the root tests 1200s for 677s, the forms 606s for 367s) and
     # the job was stopped with its last suite four minutes in.
+    #
+    # Under 60 the slowest so far is 37m45s (24 December 2026), on a runner
+    # that took 80 seconds over the format check where the two runs before
+    # it took 47, and they ended in 23 and 25 minutes. So about 1.7 times
+    # again, and the work is two fifths of the limit on an ordinary runner.
+    # If an ordinary one comes near 35, split the job; do not raise this.
     timeout-minutes: 60
     # A Postgres server, for the one thing the embedded one cannot stand in
     # for: generated SQL going through a driver to a server, which is what a
