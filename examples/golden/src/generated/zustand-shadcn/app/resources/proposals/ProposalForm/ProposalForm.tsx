@@ -3,35 +3,39 @@
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, FieldGroup } from "@/components/ui/field";
-import { ChoiceControl, TextControl } from "./controls";
-import { type ProposalData, type SubmitOutcome, useProposalForm } from "./store";
+import { TextControl } from "./controls";
+import {
+  type ProposalData,
+  type ProposalGiven,
+  type SubmitOutcome,
+  useProposalForm,
+} from "./store";
 
 export type ProposalFormProps = Readonly<{
   /** Called with the parsed, validated values. A returned promise keeps the form submitting. Answer with a server's issues (`{ path, message }`, as a generated client's `invalid` reply carries them) and each is shown beside the field at its path. `still` answers whether the form still holds what was sent: ask it before emptying the form after a save, since somebody may have typed on, or the form may be on something else by then. */
   onSubmit: (data: ProposalData, still: () => boolean) => SubmitOutcome | Promise<SubmitOutcome>;
+  /** The values of the fields this form draws no control for, which whoever draws it knows. They are checked and sent with what is typed. What is wrong with one is shown as the form's own error, under the field's label. Given others while it is on screen, the form keeps what was typed and sends it with those (see `startsAgain`). */
+  given: ProposalGiven;
+  /** Whether the form is blank each time it is drawn, and each time `given` comes to hold something else: for a screen that draws one form for one thread after another. What was typed is then gone. Left out, nothing typed is ever taken away: it stays through a change of `given`, and is still there when the form is drawn again, until `reset` is called. */
+  startsAgain?: boolean;
   submitLabel?: string;
   /** Given, a Cancel button is drawn beside the submit one and calls this. For a form in a dialog, where it is what closes the dialog. It does not reset the form: whoever opens it next says what it opens on. */
   onCancel?: (() => void) | undefined;
 }>;
 
-export const ProposalForm = ({ onSubmit, submitLabel = "Submit", onCancel }: ProposalFormProps) => {
-  const form = useProposalForm();
+export const ProposalForm = ({
+  onSubmit,
+  given,
+  startsAgain = false,
+  submitLabel = "Submit",
+  onCancel,
+}: ProposalFormProps) => {
+  const form = useProposalForm(given, startsAgain);
 
   return (
     <form noValidate onSubmit={form.handleSubmit(onSubmit)}>
       <FieldGroup>
         <TextControl path="title" label="Title" required />
-        <ChoiceControl
-          path="status"
-          label="Status"
-          options={[
-            { value: "draft", label: "Draft" },
-            { value: "proposed", label: "Proposed" },
-            { value: "accepted", label: "Accepted" },
-            { value: "withdrawn", label: "Withdrawn" },
-          ]}
-          required
-        />
         {form.error !== undefined ? (
           <Alert variant="destructive">
             <AlertDescription>{form.error}</AlertDescription>

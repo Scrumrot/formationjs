@@ -85,7 +85,7 @@ export const DATA_CACHE = "cacheFor";
  * list on screen again, each of them a line in the service's record of who
  * read what.
  */
-const UNSTORED: readonly string[] = [
+export const UNSTORED: readonly string[] = [
   "unauthenticated",
   "forbidden",
   "invalid",

@@ -13,7 +13,7 @@
 "@formationjs/mcp": patch
 ---
 
-A record's state, and the moves between its words, from 0.8.0, with a TypeScript API. The page's buttons are not in this: the generated form still offers every word.
+A record's state, and the moves between its words, from 0.8.0, with a TypeScript API. The page's buttons are a change of their own, beside this one.
 
 `"x-formation-moves"` on a top-level field that is a closed set of text with a default says which word may follow which: `{ "draft": ["submitted"], "submitted": ["approved", "rejected"], "rejected": ["draft"] }`, in JSON Schema and OpenAPI, or the same key in a Zod `.meta()`. A word with no entry or an empty list has no move out of it. Staying is always allowed and never listed. The default is the word a record starts as.
 

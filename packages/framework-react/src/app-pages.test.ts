@@ -303,6 +303,134 @@ describe("the module that lists an app's pages", () => {
     });
   });
 
+  describe("for a resource whose page for one record makes the moves of its state", () => {
+    const grants = [
+      { to: "approved", grant: { kind: "roles", roles: ["approver"] } },
+      { to: "rejected", grant: { kind: "signed-in" } },
+    ] as const;
+    const moving = { ...guarded, record: { ...record, moves: { grants } } };
+    const source = flat(emitAppPages({ authentication: "oidc", pages: [moving] }));
+
+    it("parses", () => {
+      expect(syntaxErrors(emitAppPages({ authentication: "oidc", pages: [moving] }))).toEqual([]);
+    });
+
+    it("writes who may make each move down once, as a list by the word moved to", () => {
+      expect(source).toContain(
+        'const PURCHASE_ORDER_MOVES: readonly Readonly<{ to: string; grant: Grant }>[] = [ { to: "approved", grant: ["approver"] }, { to: "rejected", grant: "signed-in" }, ];',
+      );
+    });
+
+    it("tells that page both: whether the viewer may update, and whether they hold what each move asks", () => {
+      expect(source).toContain(
+        "const PurchaseOrderRecordPage = ({ api, viewer, id, navigation }: RecordPageProps): ReactElement => {",
+      );
+      expect(source).toContain(
+        "may={{ edit: allows(viewer, PURCHASE_ORDER_OPEN_TO.update), // A word no grant names asks nothing more than the update does. move: (to) => PURCHASE_ORDER_MOVES.every((move) => move.to !== to || allows(viewer, move.grant)), }}",
+      );
+    });
+
+    it("asks the record whose it is, as the list's Edit does, where the record says", () => {
+      const theirs = flat(
+        emitAppPages({
+          authentication: "oidc",
+          pages: [
+            {
+              ...moving,
+              client: { ...moving.client, record: "PurchaseOrderWire" },
+              theirs: { update: "record.owner === subject" },
+            },
+          ],
+        }),
+      );
+
+      expect(theirs).toContain(
+        "edit: allows(viewer, PURCHASE_ORDER_OPEN_TO.update) && theirs(viewer, PURCHASE_ORDER_THEIRS.update), // A word",
+      );
+      expect(theirs.match(/update: \(record: PurchaseOrderWire, subject: string\)/g)).toHaveLength(
+        1,
+      );
+    });
+
+    it("asks the record for a move even where the list's page has no Edit to ask it for", () => {
+      const noForm = emitAppPages({
+        authentication: "oidc",
+        pages: [
+          {
+            ...moving,
+            client: { ...moving.client, record: "PurchaseOrderWire" },
+            theirs: { update: "record.owner === subject" },
+            page: { ...moving.page, can: { create: false, edit: false, remove: false } },
+          },
+        ],
+      });
+
+      expect(syntaxErrors(noForm)).toEqual([]);
+      expect(flat(noForm)).toContain(
+        "const PURCHASE_ORDER_THEIRS = { update: (record: PurchaseOrderWire, subject: string): boolean => record.owner === subject, };",
+      );
+      expect(flat(noForm)).toContain("const theirs =");
+      expect(flat(noForm)).toContain(
+        'import type { PurchaseOrderWire } from "../resources/purchase-orders/client";',
+      );
+      expect(flat(noForm)).toContain(
+        "edit: allows(viewer, PURCHASE_ORDER_OPEN_TO.update) && theirs(viewer, PURCHASE_ORDER_THEIRS.update),",
+      );
+    });
+
+    it("says nothing of a word where no move asks more than the update does", () => {
+      const open = flat(
+        emitAppPages({
+          authentication: "oidc",
+          pages: [{ ...guarded, record: { ...record, moves: { grants: [] } } }],
+        }),
+      );
+
+      expect(open).toContain("may={{ edit: allows(viewer, PURCHASE_ORDER_OPEN_TO.update), }}");
+      expect(open).not.toContain("PURCHASE_ORDER_MOVES");
+    });
+
+    it("tells it nothing in a project that asks nobody who they are, so every move is offered", () => {
+      const asksNobody = emitAppPages({
+        pages: [page({ record: { ...record, moves: { grants: [] } } })],
+      });
+
+      // The module it was before a page made moves.
+      expect(asksNobody).toBe(emitAppPages({ pages: [page({ record })] }));
+    });
+
+    it("writes a word as text, whatever it holds", () => {
+      const odd = emitAppPages({
+        authentication: "oidc",
+        pages: [
+          {
+            ...guarded,
+            record: {
+              ...record,
+              moves: {
+                grants: [
+                  { to: "*/ planted(1) /*", grant: { kind: "roles", roles: ["a"] } },
+                  { to: "__proto__", grant: { kind: "roles", roles: ["b"] } },
+                ],
+              },
+            },
+          },
+        ],
+      });
+
+      expect(syntaxErrors(odd)).toEqual([]);
+      expect(flat(odd)).toContain(
+        '{ to: "*/ planted(1) /*", grant: ["a"] }, { to: "__proto__", grant: ["b"] },',
+      );
+    });
+
+    it("is the module it was for a page that makes none", () => {
+      expect(emitAppPages({ authentication: "oidc", pages: [{ ...guarded, record }] })).not.toMatch(
+        /_MOVES|may=\{\{ edit: allows\(viewer, PURCHASE_ORDER_OPEN_TO\.update\), (\/\/|\}\})/,
+      );
+    });
+  });
+
   describe("for a resource with no page for one record", () => {
     const source = flat(emitAppPages({ pages: [page()] }));
 

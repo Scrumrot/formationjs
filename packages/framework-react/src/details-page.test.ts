@@ -466,3 +466,625 @@ describe("the hook behind a page for one record, read through the app's cache", 
     expect(again.times).toBe(1);
   });
 });
+
+// ---- A record whose state has moves ------------------------------------------
+
+const OTHERS = [
+  "unauthenticated",
+  "forbidden",
+  "invalid",
+  "too_large",
+  "not_found",
+  "not_a_move",
+  "conflict",
+  "changed",
+  "unreachable",
+  "unexpected",
+];
+
+const moves: NonNullable<DetailsPageStateInput["moves"]> = {
+  field: "status",
+  words: [
+    { word: "draft", label: "Draft", moves: ["submitted"] },
+    { word: "submitted", label: "Sent in", moves: ["approved", "draft"] },
+    { word: "approved", label: "Approved", moves: [] },
+  ],
+  revise: { name: "revise", done: "revised", others: OTHERS },
+};
+
+const cached = { ...data, writes: "usePurchaseOrderWrites" } as const;
+
+/** Every identifier a file has, wherever it is: what a text would have to be among to be code. */
+const identifiers = (source: string): readonly string[] => {
+  const file = ts.createSourceFile("hook.ts", source, ts.ScriptTarget.ES2022, true);
+  const within = (node: ts.Node): readonly string[] => [
+    ...(ts.isIdentifier(node) ? [node.text] : []),
+    ...node.getChildren(file).flatMap(within),
+  ];
+
+  return within(file);
+};
+
+describe("the hook behind a page for one record whose state has moves", () => {
+  const plain = emitDetailsPageState(input({ moves }));
+  const source = flat(plain.file.content);
+
+  it("parses for every kind of key, asking the client itself and through a cache", () => {
+    (["string", "uuid", "integer"] as const).forEach((key) => {
+      expect(syntaxErrors(emitDetailsPageState(input({ key, moves })).file.content)).toEqual([]);
+      expect(
+        syntaxErrors(emitDetailsPageState(input({ key, moves, data: cached })).file.content),
+      ).toEqual([]);
+    });
+  });
+
+  it("is the file it was for a record with no such state, and says nothing of moves to the page", () => {
+    const without = emitDetailsPageState(input());
+
+    expect(without.binding).toEqual({
+      module: "usePurchaseOrderDetailsPage",
+      hook: "usePurchaseOrderDetailsPage",
+    });
+    expect(without.file.content).not.toMatch(/useRef|STATES|\bmay\?|version/);
+  });
+
+  it("tells whoever draws the page that it takes who may", () => {
+    expect(plain.binding.moves).toEqual({ mayType: "PurchaseOrderDetailsPageMay" });
+    expect(source).toContain("export type PurchaseOrderDetailsPageMay = Readonly<{");
+    expect(source).toContain("edit?: boolean;");
+    expect(source).toContain("move?: (to: Word) => boolean;");
+    expect(source).toContain("may?: PurchaseOrderDetailsPageMay | undefined;");
+    expect(source).toContain('type Word = PurchaseOrderWire["status"];');
+  });
+
+  it("knows the table as a list, each word with what a record shows for it and what may follow", () => {
+    expect(source).toContain(
+      'const STATES: readonly Readonly<{ word: Word; label: string; moves: readonly Word[] }>[] = [ { word: "draft", label: "Draft", moves: ["submitted"] }, { word: "submitted", label: "Sent in", moves: ["approved", "draft"] }, { word: "approved", label: "Approved", moves: [] }, ];',
+    );
+  });
+
+  it("offers the moves the word lists, but for those it was told they may not make", () => {
+    expect(source).toContain(
+      "drawn === undefined || may?.edit === false ? [] : (STATES.find((state) => state.word === drawn.record.status)?.moves ?? []) .filter((to) => may?.move?.(to) !== false) .map((to) => ({ word: to, label: shownAs(to), make: (): void => make(to) }));",
+    );
+  });
+
+  it("asks the record whose it is where the page is told a question, and takes a plain answer too", () => {
+    const asked = flat(
+      emitDetailsPageState(input({ moves: { ...moves, byRecord: true } })).file.content,
+    );
+
+    expect(asked).toContain("edit?: boolean | ((record: PurchaseOrderWire) => boolean);");
+    expect(asked).toContain(
+      'may?.edit === false || (typeof may?.edit === "function" && may.edit(drawn.record) === false) ? []',
+    );
+  });
+
+  it("keeps the version the read answered with, and makes a move as one change of the one field under it", () => {
+    expect(source).toContain(
+      '| Readonly<{ kind: "found"; record: PurchaseOrderWire; version: string | undefined }>',
+    );
+    expect(source).toContain('{ kind: "found", record: reply.record, version: reply.version }');
+    expect(source).toContain("void client.revise(id, { status: to }, drawn.version).then(");
+    expect(flat(emitDetailsPageState(input({ key: "integer", moves })).file.content)).toContain(
+      "void client.revise(key, { status: to }, drawn.version).then(",
+    );
+  });
+
+  it("asks nothing while a move is under way, or where there is no record to move", () => {
+    expect(source).toContain("if (drawn === undefined || mine?.to !== undefined) return;");
+    // Nor for text that is no key, where a key is a number.
+    expect(flat(emitDetailsPageState(input({ key: "integer", moves })).file.content)).toContain(
+      "if (key === undefined || drawn === undefined || mine?.to !== undefined) return;",
+    );
+    expect(source).toContain("busy: mine?.to !== undefined,");
+  });
+
+  it("has a sentence for every reply to a move that is not the record moved, and no other", () => {
+    expect(source).toContain(
+      `type Unmoved = ${["unauthenticated", "forbidden", "invalid", "not_found", "conflict", "changed", "not_a_move", "too_large", "unreachable", "unexpected"].map((kind) => `"${kind}"`).join(" | ")};`,
+    );
+    expect(source).toContain("const UNMOVED: Readonly<Record<Unmoved, string>> = {");
+    // Looked up by the reply's own kind, so that one the client gains later
+    // is not a key and the line stops compiling.
+    expect(source).toContain('said: { kind: "unmoved", text: UNMOVED[reply.kind] }');
+    expect(source).toContain('forbidden: "You are not permitted to make this move.",');
+    expect(source).toContain(
+      'not_a_move: "That purchase order cannot make this move from the state it is in, so nothing was changed. This page has asked for it again.",',
+    );
+
+    const behind =
+      '"That purchase order was changed since this page read it, so it was not moved. This page has asked for it again."';
+
+    expect(source).toContain(`conflict: ${behind},`);
+    expect(source).toContain(`changed: ${behind},`);
+    // The rest as every page says them.
+    expect(source).toContain(
+      'unreachable: "The server could not be reached. Check your connection and try again.",',
+    );
+  });
+
+  it("reads a record held without its state as at the word a record starts as, where its type may leave it out", () => {
+    [undefined, cached].forEach((through) => {
+      const written = emitDetailsPageState(
+        input({
+          moves: { ...moves, start: "draft" },
+          ...(through === undefined ? {} : { data: through }),
+        }),
+      ).file.content;
+      const unrequired = flat(written);
+
+      expect(syntaxErrors(written)).toEqual([]);
+      // Without this the word may be `undefined`, and the file does not compile.
+      expect(unrequired).toContain('type Word = NonNullable<PurchaseOrderWire["status"]>;');
+      expect(unrequired).toContain('const STARTS_AS: Word = "draft";');
+      expect(unrequired).toContain("state.word === (drawn.record.status ?? STARTS_AS)");
+      expect(unrequired).toContain("reply.record.status ?? STARTS_AS");
+      expect(unrequired).toContain(
+        "const word = drawn === undefined ? undefined : (drawn.record.status ?? STARTS_AS)",
+      );
+    });
+    // Where the schema requires the field there is no such record to read.
+    expect(source).not.toContain("STARTS_AS");
+  });
+
+  it("has a sentence only for what the client can answer, and reads again after every reply but one that says nothing was stored", () => {
+    const few = flat(
+      emitDetailsPageState(
+        input({
+          moves: { ...moves, revise: { ...moves.revise, others: ["changed", "unreachable"] } },
+        }),
+      ).file.content,
+    );
+
+    expect(few).toContain('type Unmoved = "changed" | "unreachable";');
+    expect(few).toContain("const UNSTORED: readonly string[] = [];");
+
+    const one = emitDetailsPageState(
+      input({
+        moves: { ...moves, revise: { ...moves.revise, others: ["forbidden", "unreachable"] } },
+      }),
+    ).file.content;
+
+    expect(flat(one)).toContain('const UNSTORED: readonly string[] = ["forbidden"];');
+    expect(syntaxErrors(one)).toEqual([]);
+  });
+
+  it("shows the record the move was answered with, says so, and reads again but where nothing was stored", () => {
+    // The replies the cache is not told of either, so the two ways come to
+    // the same: after any other the record is read again.
+    expect(source).toContain(
+      'const UNSTORED: readonly string[] = ["unauthenticated", "forbidden", "invalid", "too_large"];',
+    );
+    expect(source).toContain(
+      "...(UNSTORED.includes(reply.kind) ? {} : { asked: { again: held.asked.again + 1 }, answered: undefined }),",
+    );
+    // A move that was made asks again too, and goes on drawing its answer: a
+    // read from before the move is called off and cannot put the old word back.
+    expect(source).toContain(
+      'asked: { again: held.asked.again + 1 }, // The purchase order as the routes answered, with its version: what // is drawn, and what the next move is made from, until the // read has answered. answered: { id, answer: { kind: "found", record: reply.record, version: reply.version } }, moving: { id, to: undefined, said: { kind: "moved", word: reply.record.status, text: nowSays(reply.record.status), }, },',
+    );
+    // Said while it is so, and dropped beside a refusal of the record itself
+    // and once the record is read in another state.
+    expect(source).toContain(
+      'if ( mine?.said !== undefined && (answer?.kind === "refused" || (mine.said.kind === "moved" && word !== undefined && word !== mine.said.word)) ) { setView((held) => ({ ...held, moving: undefined })); }',
+    );
+    expect(source).toContain('const NOW = "The purchase order is now";');
+    expect(source).toContain(
+      "const nowSays = (word: string): string => `${NOW} ${shownAs(word)}.`;",
+    );
+  });
+
+  it("drops the answer to a move that is no longer the one under way", () => {
+    expect(source).toContain("held.moving !== begun ? held :");
+    // Which a move under another key is, as soon as the page is drawn there.
+    expect(source).toContain(
+      "if (view.moving !== undefined && view.moving.id !== id) { setView((held) => ({ ...held, moving: undefined })); }",
+    );
+  });
+
+  it("puts the keyboard on what says what came of a move, where it is on nothing", () => {
+    expect(source).toContain("const said = useRef<HTMLDivElement>(null);");
+    expect(source).toContain(
+      "if (outcome !== undefined && (focused === null || focused === document.body)) { said.current?.focus(); }",
+    );
+    expect(source).toContain("}, [outcome, word]);");
+  });
+
+  it("writes a field that is no name as text, and one that would be the prototype as a key of its own", () => {
+    const odd = flat(
+      emitDetailsPageState(input({ moves: { ...moves, field: "order-state" } })).file.content,
+    );
+
+    expect(odd).toContain('type Word = PurchaseOrderWire["order-state"];');
+    expect(odd).toContain('client.revise(id, { ["order-state"]: to }, drawn.version)');
+    expect(odd).toContain('state.word === drawn.record["order-state"]');
+
+    const proto = flat(
+      emitDetailsPageState(input({ moves: { ...moves, field: "__proto__" } })).file.content,
+    );
+
+    // Written bare it would set the object's prototype and send nothing.
+    expect(proto).toContain('client.revise(id, { ["__proto__"]: to }, drawn.version)');
+  });
+
+  it("never writes a word or the field as code, whatever they hold", () => {
+    const BACKSLASH = String.fromCharCode(92);
+    const words = [
+      "*/ planted(1) /*",
+      'x"; planted(2); "',
+      "`${planted(3)}`",
+      "</script><script>planted(4)</script>",
+      `ends in one ${BACKSLASH}`,
+      "__proto__",
+      "constructor",
+    ];
+    const hostile: NonNullable<DetailsPageStateInput["moves"]> = {
+      ...moves,
+      field: "sta*/ planted(0) /*te",
+      words: words.map((word, at) => ({
+        word,
+        label: `${word} planted(9)`,
+        moves: [words[(at + 1) % words.length] ?? word],
+      })),
+    };
+
+    [undefined, cached].forEach((through) => {
+      const written = emitDetailsPageState(
+        input({ moves: hostile, ...(through === undefined ? {} : { data: through }) }),
+      ).file.content;
+
+      expect(syntaxErrors(written)).toEqual([]);
+      expect(identifiers(written)).not.toContain("planted");
+      // Every word is in the table, as the text it is.
+      words.forEach((word) => expect(written).toContain(JSON.stringify(word)));
+    });
+  });
+
+  describe("read and written through the app's cache", () => {
+    const through = flat(emitDetailsPageState(input({ moves, data: cached })).file.content);
+
+    it("makes a move through the cache's own writes, and asks the client for nothing itself", () => {
+      expect(through).toContain(
+        'import { usePurchaseOrderRecord, usePurchaseOrderWrites } from "./queries";',
+      );
+      expect(through).toContain("const writes = usePurchaseOrderWrites(client);");
+      expect(through).toContain("void writes.revise(id, { status: to }, drawn.version).then(");
+      expect(through).not.toMatch(/client\.(revise|read)\(/);
+    });
+
+    it("reads nothing again itself: the cache is told by the write, and asks", () => {
+      expect(through).not.toContain("UNSTORED");
+      expect(through).not.toContain("setView");
+    });
+
+    it("makes no moves over a cache that names no way to write through it", () => {
+      const round = emitDetailsPageState(input({ moves, data }));
+
+      expect(round.binding.moves).toBeUndefined();
+      expect(round.file.content).toBe(emitDetailsPageState(input({ data })).file.content);
+    });
+  });
+});
+
+type Moved = Shown &
+  Readonly<{
+    moves: readonly Readonly<{ word: string; label: string; make: () => void }>[];
+    moving: string | undefined;
+    busy: boolean;
+    moved: string | undefined;
+    unmoved: string | undefined;
+  }>;
+
+/**
+ * The hook of a page that makes moves through a cache, run as `pageOver`
+ * runs the one that only reads: one cell for each `useState` and each
+ * `useRef`, an effect that is never run (there is no document here), and
+ * this in place of the cache's two hooks. `answer` is what the routes say to
+ * the move last asked for, and `sent` is every move asked for.
+ */
+const movingOver = (
+  told: Partial<NonNullable<DetailsPageStateInput["moves"]>> = {},
+): Readonly<{
+  draw: (held: Partial<Held>, id?: string, may?: unknown) => Moved;
+  sent: () => readonly (readonly unknown[])[];
+  answer: (reply: unknown) => Promise<void>;
+}> => {
+  const script = ts.transpileModule(
+    emitDetailsPageState(input({ moves: { ...moves, ...told }, data: cached })).file.content,
+    {
+      fileName: "hook.ts",
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+    },
+  ).outputText;
+  const cells: unknown[] = [];
+  const turn: { cell: number; dirty: boolean; held: Partial<Held> } = {
+    cell: 0,
+    dirty: false,
+    held: {},
+  };
+  const sent: (readonly unknown[])[] = [];
+  const waiting: ((reply: unknown) => void)[] = [];
+  const cell = (initial: unknown): number => {
+    const at = turn.cell;
+
+    turn.cell += 1;
+    if (cells.length <= at) cells.push(initial);
+
+    return at;
+  };
+  const react = {
+    useState: (initial: unknown) => {
+      const at = cell(initial);
+
+      return [
+        cells[at],
+        (next: unknown) => {
+          cells[at] =
+            typeof next === "function" ? (next as (held: unknown) => unknown)(cells[at]) : next;
+          turn.dirty = true;
+        },
+      ];
+    },
+    useRef: (initial: unknown) => cells[cell({ current: initial })],
+    useEffect: () => undefined,
+  };
+  const exported: Record<string, unknown> = {};
+
+  new Function("require", "exports", script)((name: string) => {
+    if (name === "react") return react;
+    if (name !== "./queries") throw new Error(`Nothing stands in for "${name}".`);
+
+    return {
+      usePurchaseOrderRecord: (): Held => ({
+        reply: undefined,
+        asking: false,
+        again: () => undefined,
+        ...turn.held,
+      }),
+      usePurchaseOrderWrites: () => ({
+        revise: (...asked: readonly unknown[]) => {
+          sent.push(asked);
+
+          return new Promise((resolve) => {
+            waiting.push(resolve);
+          });
+        },
+      }),
+    };
+  }, exported);
+
+  const hook = exported["usePurchaseOrderDetailsPage"] as (options: unknown) => Moved;
+  const render = (id: string, may: unknown): Moved => {
+    turn.cell = 0;
+    turn.dirty = false;
+
+    const shown = hook({ client: {}, id, may });
+
+    return turn.dirty ? render(id, may) : shown;
+  };
+
+  return {
+    draw: (held, id = "7", may = undefined) => {
+      turn.held = held;
+
+      return render(id, may);
+    },
+    sent: () => sent,
+    answer: async (reply) => {
+      waiting.shift()?.(reply);
+      // Until the hook has heard it.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    },
+  };
+};
+
+const foundAt = (status: string, version: string) => ({
+  kind: "found",
+  record: { id: "7", status },
+  version,
+});
+
+describe("a move made through the app's cache", () => {
+  it("is asked once, from the version the cache's answer came with, however often it is pressed", () => {
+    const page = movingOver();
+    const held = { reply: foundAt("draft", "v0") };
+    const shown = page.draw(held);
+
+    expect(shown.moves.map(({ word, label }) => [word, label])).toEqual([["submitted", "Sent in"]]);
+    expect(shown.busy).toBe(false);
+
+    shown.moves[0]?.make();
+
+    const under = page.draw(held);
+
+    expect(under).toMatchObject({ busy: true, moving: "submitted" });
+    // The button as it is now drawn: what a press that got past it would call.
+    under.moves[0]?.make();
+    expect(page.sent()).toEqual([["7", { status: "submitted" }, "v0"]]);
+  });
+
+  it("draws what the move was answered with until the cache holds another answer, and moves on from that version", async () => {
+    const page = movingOver();
+    const before = { reply: foundAt("draft", "v0") };
+
+    page.draw(before).moves[0]?.make();
+    await page.answer({ kind: "revised", record: { id: "7", status: "submitted" }, version: "v1" });
+
+    // The cache is asking again, and still holds the record as it was.
+    const made = page.draw({ ...before, asking: true });
+
+    expect(made).toMatchObject({
+      record: { status: "submitted" },
+      moved: "The purchase order is now Sent in.",
+      unmoved: undefined,
+      busy: false,
+      loading: false,
+    });
+    expect(made.moves.map(({ word }) => word)).toEqual(["approved", "draft"]);
+    expect(page.draw({ ...before, asking: true }).record).toEqual({ id: "7", status: "submitted" });
+
+    // A second move before the cache has caught up names the move's version.
+    made.moves[0]?.make();
+    expect(page.sent()[1]).toEqual(["7", { status: "approved" }, "v1"]);
+    // And the record goes on being drawn as the first move answered it.
+    expect(page.draw({ ...before, asking: true })).toMatchObject({
+      record: { status: "submitted" },
+      busy: true,
+    });
+    await page.answer({ kind: "forbidden" });
+    expect(page.draw({ ...before, asking: true })).toMatchObject({
+      record: { status: "submitted" },
+      unmoved: "You are not permitted to make this move.",
+      moved: undefined,
+    });
+
+    // Once the cache has been answered, the page is the cache's again.
+    const after = page.draw({ reply: foundAt("submitted", "v2") });
+
+    expect(after.record).toEqual({ id: "7", status: "submitted" });
+    after.moves[1]?.make();
+    expect(page.sent()[2]).toEqual(["7", { status: "draft" }, "v2"]);
+  });
+
+  it("does not take an answer the cache was given while the move was on its way for one that came after it", async () => {
+    const page = movingOver();
+
+    page.draw({ reply: foundAt("draft", "v0") }).moves[0]?.make();
+
+    // Asked for before the move and answered during it: the record as it was.
+    const meanwhile = { reply: foundAt("draft", "v0") };
+
+    page.draw(meanwhile);
+    await page.answer({ kind: "revised", record: { id: "7", status: "submitted" }, version: "v1" });
+
+    expect(page.draw(meanwhile).record).toEqual({ id: "7", status: "submitted" });
+    expect(page.draw(meanwhile).record).toEqual({ id: "7", status: "submitted" });
+    expect(page.draw({ reply: foundAt("approved", "v3") }).record).toEqual({
+      id: "7",
+      status: "approved",
+    });
+  });
+
+  it("keeps the record the cache holds where a move was not made, and says why", async () => {
+    const page = movingOver();
+    const held = { reply: foundAt("draft", "v0") };
+
+    page.draw(held).moves[0]?.make();
+    await page.answer({ kind: "not_a_move", field: "status", from: "approved", moves: [] });
+
+    expect(page.draw(held)).toMatchObject({
+      record: { status: "draft" },
+      busy: false,
+      moved: undefined,
+      unmoved:
+        "That purchase order cannot make this move from the state it is in, so nothing was changed. This page has asked for it again.",
+    });
+  });
+
+  it("drops the answer to a move once the page is at another address, and says nothing of it there", async () => {
+    const page = movingOver();
+
+    page.draw({ reply: foundAt("draft", "v0") }, "7").moves[0]?.make();
+
+    const other = { reply: { kind: "found", record: { id: "8", status: "draft" }, version: "w0" } };
+
+    expect(page.draw(other, "8")).toMatchObject({ busy: false, moving: undefined });
+    await page.answer({ kind: "revised", record: { id: "7", status: "submitted" }, version: "v1" });
+    expect(page.draw(other, "8")).toMatchObject({
+      record: { id: "8", status: "draft" },
+      busy: false,
+      moved: undefined,
+      unmoved: undefined,
+    });
+  });
+
+  it("offers no move it was told they may not make, and none to whoever may not change the record", () => {
+    const page = movingOver();
+    const held = { reply: foundAt("submitted", "v0") };
+
+    expect(page.draw(held).moves.map(({ word }) => word)).toEqual(["approved", "draft"]);
+    expect(
+      page
+        .draw(held, "7", { move: (to: string) => to !== "approved" })
+        .moves.map(({ word }) => word),
+    ).toEqual(["draft"]);
+    expect(page.draw(held, "7", { edit: false }).moves).toEqual([]);
+    expect(page.draw(held, "7", { edit: true, move: () => true }).moves).toHaveLength(2);
+    // A word the table has never heard of has no moves, and is no error.
+    expect(page.draw({ reply: foundAt("archived", "v0") }).moves).toEqual([]);
+    // Nor has a word nothing follows.
+    expect(page.draw({ reply: foundAt("approved", "v0") }).moves).toEqual([]);
+  });
+
+  it("asks the record shown whose it is, where the page is told a question", () => {
+    const page = movingOver({ byRecord: true });
+    const theirs = { edit: (record: Readonly<{ status: string }>) => record.status === "draft" };
+
+    // One record the question says yes of, and one it says no of.
+    expect(
+      page.draw({ reply: foundAt("draft", "v0") }, "7", theirs).moves.map(({ word }) => word),
+    ).toEqual(["submitted"]);
+    expect(page.draw({ reply: foundAt("submitted", "v0") }, "7", theirs).moves).toEqual([]);
+    // A plain answer is still taken.
+    expect(page.draw({ reply: foundAt("submitted", "v0") }, "7", { edit: false }).moves).toEqual(
+      [],
+    );
+    expect(
+      page.draw({ reply: foundAt("submitted", "v0") }, "7", { edit: true }).moves,
+    ).toHaveLength(2);
+  });
+
+  it("offers the moves from the start word for a record held without its state", () => {
+    const page = movingOver({ start: "draft" });
+    const held = { reply: { kind: "found", record: { id: "7" }, version: "v0" } };
+    const shown = page.draw(held);
+
+    expect(shown.moves.map(({ word }) => word)).toEqual(["submitted"]);
+    shown.moves[0]?.make();
+    expect(page.sent()).toEqual([["7", { status: "submitted" }, "v0"]]);
+  });
+
+  it("stops saying a move was made once the record is read again in another state", async () => {
+    const page = movingOver();
+    const before = { reply: foundAt("draft", "v0") };
+
+    page.draw(before).moves[0]?.make();
+    await page.answer({ kind: "revised", record: { id: "7", status: "submitted" }, version: "v1" });
+    expect(page.draw({ ...before, asking: true }).moved).toBe("The purchase order is now Sent in.");
+    // Read again as the move left it: still so, and still said.
+    expect(page.draw({ reply: foundAt("submitted", "v1") }).moved).toBe(
+      "The purchase order is now Sent in.",
+    );
+    // Somebody else has moved it since: the sentence would no longer be true.
+    expect(page.draw({ reply: foundAt("approved", "v2") })).toMatchObject({
+      record: { status: "approved" },
+      moved: undefined,
+      unmoved: undefined,
+    });
+    // Dropped for good: it does not come back if the record does.
+    expect(page.draw({ reply: foundAt("submitted", "v3") }).moved).toBeUndefined();
+  });
+
+  it("says one thing where a move was not made and the record then is not there to read", async () => {
+    const page = movingOver();
+    const held = { reply: foundAt("draft", "v0") };
+
+    page.draw(held).moves[0]?.make();
+    await page.answer({ kind: "unreachable" });
+    // The record is still what the cache holds: the move's sentence is said.
+    expect(page.draw(held)).toMatchObject({
+      record: { status: "draft" },
+      problem: undefined,
+      unmoved: "The server could not be reached. Check your connection and try again.",
+    });
+    // The cache asked again and was refused: that is said, and once.
+    expect(page.draw({ reply: { kind: "unreachable" } })).toMatchObject({
+      record: undefined,
+      problem: "The server could not be reached. Check your connection and try again.",
+      unmoved: undefined,
+    });
+    // And the move's sentence does not come back with the record.
+    expect(page.draw(held)).toMatchObject({ record: { status: "draft" }, unmoved: undefined });
+  });
+});

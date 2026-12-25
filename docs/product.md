@@ -1769,8 +1769,8 @@ tools` (`scripts/mcp-in-app.ts`, and nine faults planted for it in
   logging.
 
 - **A record's states, and the moves between them.** Built from 0.8.0 for the service,
-  the client and the project's tests, with a TypeScript API. Most apps write this by
-  hand, in the page and in the service, and the two drift.
+  the client, the project's tests and the page for one record, with a TypeScript API.
+  Most apps write this by hand, in the page and in the service, and the two drift.
 
   A field of a closed set of words with a default (`draft`, `submitted`, `approved`) takes
   a keyword, `"x-formation-moves"`, that says which word may follow which. The keyword
@@ -1792,6 +1792,36 @@ tools` (`scripts/mcp-in-app.ts`, and nine faults planted for it in
   OpenAPI document describes both bodies of the `409`. The app module publishes the
   table (`moves`), and a created project's tests are made of it.
 
+  In the browser the page for one record makes the moves (MUI and shadcn/ui, asking the
+  client itself or through the cache). Its state keeps the version the read answered
+  with and holds the table as a constant written from the schema. Under the record is
+  a group named "Move to" with a real button for each word that may follow the one the
+  record holds, and no group where none may. A press is one `PATCH` of that field under
+  that version. While it is under way every button is disabled, the one pressed says it
+  is busy, and a second press asks nothing. A move that was made shows the answered
+  record, keeps its version, and is said in a `role="status"`. One that was not is said
+  in a `role="alert"`, with a sentence for every reply in a lookup the type system
+  keeps whole. The record is read again after any reply but one that says nothing was
+  stored: after a move that was made, after `not_a_move` and a stale version, where the
+  record is gone, and where no answer arrived. A `403` keeps it. Where it then cannot
+  be read the page says that once, and a sentence is dropped once the record is read in
+  another state than the move left it in. A record held without its state, where the
+  schema does not require the field, is read as at the start word, as the routes read
+  it. An answer that arrives after the address has moved on is dropped.
+  Focus is put on the sentence where the button pressed has gone. Through the cache a
+  move tells it as every write does, and what the move answered is drawn until the
+  cache has been answered again. Which buttons are drawn is the page's `may` prop,
+  which a created app fills from the `update` grant, whose the record is, and the grant
+  of `"moves"`: a courtesy, with the routes deciding.
+
+  And the form stops making moves. Where the page makes them the form is given the
+  state, by the mechanism of `"layout"."given"`: no control, the value handed in and sent
+  back. The list's page hands a new record the start and an edit the record's own word,
+  so New is kept. An edit saved before the record's own answer has arrived asks for the
+  record first, and is not sent over one that is no longer as the list's row was: the
+  row's word sent back with no version could be a move nobody asked for. A form asked
+  for with no such page is as it was.
+
   Held by `examples/golden-api/src/moved.test.ts` (four projects: the three TypeScript
   frameworks in memory and Hono in Postgres, with a rule about whose a record is and
   grants on moves, and one that asks nobody anything; every row above, the order, a
@@ -1805,22 +1835,42 @@ tools` (`scripts/mcp-in-app.ts`, and nine faults planted for it in
   expense has a state (seven faults planted for it in `scripts/golden-app.mjs`: the move
   not asked of a `PATCH`, of a `PUT`, the start not asked of a create, of a file, the
   grant not asked, the move asked before whose the record is, and a move allowed from a
-  word one walk from the start does not pass).
+  word one walk from the start does not pass). The buttons are held by
+  `examples/golden/src/moves.test.tsx`, which draws the page against the service under
+  every target stack, asking the client itself and through the cache, and presses them.
+  Three things said above are held by unit tests that run the hook instead
+  (`packages/framework-react/src/details-page.test.ts`): the question of whose a record
+  is asked of the record shown, what a move answered being drawn until the cache has
+  been answered again, and a record held without its state. `schemas/memo.json` there
+  is a state its schema does not require, typechecked both ways.
+  `examples/golden-app-fullstack-oidc` has the
+  expense too, so one committed app is generated with the buttons, typechecked against
+  the browser's types and built. Its own tests press none, so no fault is planted there.
 
   Known and not closed:
   - The moves hold one field and not the record. Whoever may update a record may change
     its other fields in any state, so `approved` does not close a record.
   - A grant is by the word moved to, and not by the pair of words.
   - One field with moves a resource.
-  - The generated form still offers every word of the field, and learns that a move is
-    none when the service refuses it.
+  - A form generated with no page for one record still offers every word of the field,
+    and learns that a move is none when the service refuses it.
+  - A button makes a move and nothing else: no confirmation is asked, no note or reason
+    is taken, and no other field is sent. Only the page for one record has them. A row
+    of the list has none, and several records are not moved at once.
+  - Which buttons are drawn goes by the record as the page read it and by what the page
+    was told of the viewer. A button may be there and be refused, which the page says.
+  - Under MUI the buttons were looked at in a browser, in light, dark and at a phone's
+    width, with the contrast of their text measured. Under shadcn/ui they were not: no
+    template draws it, so what holds them there is jsdom's tests. Neither was tried with
+    a screen reader: the sentence a move ends in is a live region that also takes focus
+    where the button pressed has gone, and one reader may say it twice.
+  - A created app's own tests draw the first page that has a record and press no move.
   - `"moves"` in `formation.config.json` has no control in the form generated from the
     config's own schema: it is an object keyed by an author's words, which that form
     cannot draw.
 
-  Not built: the record's page drawing a button for each move its caller may make and no
-  other, Rust (`"api": "axum"` refuses a resource whose schema lists moves), and moves
-  through GraphQL or an agent's tools, which do not write a record that exists.
+  Not built: Rust (`"api": "axum"` refuses a resource whose schema lists moves), and
+  moves through GraphQL or an agent's tools, which do not write a record that exists.
 
 - **What is sensitive, said in the schema.** One keyword on a field. What follows is the
   same everywhere: the value is not written to a log, it is left out of an export unless

@@ -55,6 +55,35 @@ const OF_A_WRITE: Readonly<Record<string, (noun: string) => string>> = {
 export const sayingForWrite = (kind: string, noun: string): string =>
   OF_A_WRITE[kind]?.(noun) ?? sayingFor(kind, noun);
 
+/**
+ * A record that is not what the page that asked showed: one sentence for the
+ * two replies that say so. The routes tell a version that is behind
+ * (`changed`) from a write that lost a race (`conflict`), and whoever pressed
+ * a button is told the same of both. It names nobody: the change may be
+ * their own, made in another window.
+ */
+const behind = (noun: string): string =>
+  `That ${noun} was changed since this page read it, so it was not moved. This page has asked for it again.`;
+
+/**
+ * What is said differently of a move of a record's state, made by a button on
+ * the page for one record. That page stays where it is and reads the record
+ * again where a reply says it is behind, so its sentences say that, where the
+ * form's say to close a dialog there is none of here. None names a word: a
+ * word is the schema's text, and the page shows the record's own beside this.
+ */
+const OF_A_MOVE: Readonly<Record<string, (noun: string) => string>> = {
+  forbidden: () => "You are not permitted to make this move.",
+  not_a_move: (noun) =>
+    `That ${noun} cannot make this move from the state it is in, so nothing was changed. This page has asked for it again.`,
+  conflict: behind,
+  changed: behind,
+};
+
+/** What a reply to a move is said as: its own sentence where it has one. */
+export const sayingForMove = (kind: string, noun: string): string =>
+  OF_A_MOVE[kind]?.(noun) ?? sayingFor(kind, noun);
+
 /** For a kind no saying was written for: still said, in the client's own word for it. */
 export const sayingFor = (kind: string, noun: string): string =>
   SAYINGS[kind]?.(noun) ?? `The request ended with "${kind}".`;

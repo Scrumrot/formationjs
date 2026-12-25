@@ -480,6 +480,58 @@ describe("the words of a record's state", () => {
     ).toEqual([]);
   });
 
+  // The browser's side writes the words out a fourth time: the page for one
+  // record holds the table, to know which buttons to draw, and the list's
+  // page holds the word a new record starts as, which it gives the form. Each
+  // is held under both kits, and with the pages reading through a cache,
+  // where the page's state is another text.
+  it("is a string of the code where a page holds the table, in each kit and with a cache or without", async () => {
+    const kits = [EVERYTHING, ASKED[3] ?? EVERYTHING];
+    const asked = kits.flatMap((kit) => [
+      kit,
+      { ...kit, data: { library: "tanstack-query" as const } },
+    ]);
+    const written = await Promise.all(asked.map((request) => filesFor(stated, request)));
+    const identifiers = (node: ts.Node): readonly string[] => [
+      ...(ts.isIdentifier(node) ? [node.text] : []),
+      ...node.getChildren().flatMap(identifiers),
+    ];
+
+    expect(
+      written.flatMap((files) =>
+        files
+          .filter((file) => /\.tsx?$/.test(file.path))
+          .flatMap((file) => [
+            ...unreadable(file.path, file.content),
+            ...(identifiers(
+              ts.createSourceFile(file.path, file.content, ts.ScriptTarget.ES2022, true),
+            ).includes("planted")
+              ? [`${file.path} calls what a word says`]
+              : []),
+          ]),
+      ),
+    ).toEqual([]);
+    expect(
+      written.flatMap((files) =>
+        (
+          [
+            // Every word, the field, and the refusal the page has a sentence for.
+            ["useThingDetailsPage.ts", [...WORDS, FIELD]],
+            // The word a record starts as, under the field's name.
+            ["useThingListPage.ts", [WORDS[0] ?? "", FIELD]],
+          ] as const
+        ).flatMap(([path, texts]) => {
+          const file = files.find((one) => one.path === path);
+          const strings = new Set(file === undefined ? [] : stringsOf(file));
+
+          return texts
+            .filter((text) => !strings.has(text))
+            .map((text) => `${path}: ${JSON.stringify(text)}`);
+        }),
+      ),
+    ).toEqual([]);
+  });
+
   // What ends a line is not written anywhere a word is, in any language: a
   // word that holds one is refused where the schema is read, as a name with a
   // character nobody can see is, and no file is written to ask about.

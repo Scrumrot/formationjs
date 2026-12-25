@@ -74,6 +74,20 @@ export type AppPageInput = Readonly<{
     component: string;
     key: string;
     related?: readonly string[];
+    /**
+     * Set where that page makes the moves of its record's state, and so
+     * takes which of them the viewer may make (`may`). `grants` is who may
+     * make a move besides whoever may update, by the word moved to, as the
+     * routes hold it: a word with none is open to whoever may update. A list
+     * of pairs, since a word is the schema's text and may be no key of an
+     * object.
+     *
+     * In a project that identifies its callers the page is then told both:
+     * whether the viewer may update (and, with `theirs`, whether the record
+     * is theirs to), and for each word whether they hold what its move asks.
+     * In one that does not, it is told nothing and offers every move.
+     */
+    moves?: Readonly<{ grants: readonly Readonly<{ to: string; grant: PageGrant }>[] }>;
   }>;
   /**
    * The fields of its records that point at another resource's records, each
@@ -336,7 +350,8 @@ const recordOf = (
   page.record === undefined
     ? []
     : [
-        `const ${recordName(page, pages)} = ({ api, ${data === undefined ? "" : "viewer, "}id, navigation }: RecordPageProps): ReactElement => {`,
+        // Who is looking is whose the cache is, and who may make a move.
+        `const ${recordName(page, pages)} = ({ api, ${data === undefined && !hintsMoves(page) ? "" : "viewer, "}id, navigation }: RecordPageProps): ReactElement => {`,
         ...clientOf(ofRecord(page), pages, data),
         "  return (",
         ...provided(data, [
@@ -345,6 +360,7 @@ const recordOf = (
           "      id={id}",
           `      back={navigation?.linkTo(${quoted(`/${page.slug}`)})}`,
           ...relatedProp(ofRecord(page), pages, data),
+          ...mayMove(page),
           "    />",
         ]),
         "  );",
@@ -374,9 +390,34 @@ const askedOf = (
     : undefined;
 };
 
-/** Whether any button of a page is offered by what the record says. */
-const asksRecords = (page: AppPageInput): boolean =>
-  buttonsOf(page).some((button) => askedOf(page, button) !== undefined);
+/** `PurchaseOrder` → `PURCHASE_ORDER_MOVES`. */
+const movesName = (name: string): string => rulesName(name).replace(/_OPEN_TO$/, "_MOVES");
+
+/**
+ * Whether a page's page for one record is told which moves the viewer may
+ * make: where it makes moves, in a project that says who may update.
+ */
+const hintsMoves = (page: AppPageInput): boolean =>
+  page.record?.moves !== undefined && page.access?.update !== undefined;
+
+/** Whether a move is also asked of the record: whose it is to change, as an Edit button is. */
+const movesAskRecord = (page: AppPageInput): boolean =>
+  hintsMoves(page) && page.client.record !== undefined && page.theirs?.update !== undefined;
+
+/**
+ * What a page asks its records, each once, in the order the buttons are in:
+ * for a button of the list's page, and for the moves of the page for one
+ * record, which are changes to it and are asked as Edit is.
+ */
+const askedOperations = (page: AppPageInput): readonly ("update" | "delete")[] =>
+  (["update", "delete"] as const).filter(
+    (operation) =>
+      buttonsOf(page).some((button) => askedOf(page, button) === operation) ||
+      (operation === "update" && movesAskRecord(page)),
+  );
+
+/** Whether anything a page offers is offered by what the record says. */
+const asksRecords = (page: AppPageInput): boolean => askedOperations(page).length > 0;
 
 const theirsOf = (page: AppPageInput): readonly string[] =>
   !asksRecords(page)
@@ -384,17 +425,52 @@ const theirsOf = (page: AppPageInput): readonly string[] =>
     : [
         `/** Whose one of the ${page.title} page's records is to change, as the service asks it of the record it holds. */`,
         `const ${theirsName(page.name)} = {`,
-        ...buttonsOf(page).flatMap((button) => {
-          const operation = askedOf(page, button);
-
-          return operation === undefined
-            ? []
-            : [
-                `  ${operation}: (record: ${page.client.record ?? ""}, subject: string): boolean => ${page.theirs?.[operation] ?? ""},`,
-              ];
-        }),
+        ...askedOperations(page).map(
+          (operation) =>
+            `  ${operation}: (record: ${page.client.record ?? ""}, subject: string): boolean => ${page.theirs?.[operation] ?? ""},`,
+        ),
         "};",
         "",
+      ];
+
+/** The grants on a page's moves, written out: nothing where no move asks more than the update does. */
+const movesOf = (page: AppPageInput): readonly string[] => {
+  const grants = hintsMoves(page) ? (page.record?.moves?.grants ?? []) : [];
+
+  return grants.length === 0
+    ? []
+    : [
+        "/**",
+        ` * Who may make a move on the ${page.title} page's records besides whoever may`,
+        " * change one, by the word moved to, as formation.config.json has it under",
+        ' * "moves". A list and not an object keyed by the words: a word is the',
+        " * schema's text, and some texts are no key of an object written out.",
+        " */",
+        `const ${movesName(page.name)}: readonly Readonly<{ to: string; grant: Grant }>[] = [`,
+        ...grants.map(({ to, grant }) => `  { to: ${quoted(to)}, grant: ${grantText(grant)} },`),
+        "];",
+        "",
+      ];
+};
+
+/** `may` for a page's page for one record, or nothing where it is told nothing. */
+const mayMove = (page: AppPageInput): readonly string[] =>
+  !hintsMoves(page)
+    ? []
+    : [
+        "      // Which moves are offered, and no more than that: the routes hold the",
+        "      // same rules, and are what keeps anyone out.",
+        "      may={{",
+        `        edit: allows(viewer, ${rulesName(page.name)}.update)${
+          movesAskRecord(page) ? ` && theirs(viewer, ${theirsName(page.name)}.update)` : ""
+        },`,
+        ...((page.record?.moves?.grants ?? []).length === 0
+          ? []
+          : [
+              "        // A word no grant names asks nothing more than the update does.",
+              `        move: (to) => ${movesName(page.name)}.every((move) => move.to !== to || allows(viewer, move.grant)),`,
+            ]),
+        "      }}",
       ];
 
 const rulesOf = (page: AppPageInput): readonly string[] => {
@@ -440,6 +516,7 @@ const componentOf = (
   return [
     ...rulesOf(page),
     ...theirsOf(page),
+    ...movesOf(page),
     `const ${page.name}Page = ({ ${taken.join(", ")} }: PageProps): ReactElement => {`,
     ...clientOf(page, pages, data),
     ...(bare && data === undefined

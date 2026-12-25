@@ -1487,6 +1487,7 @@ Around the routes:
   `moves` typed as the field's words. It reads the body narrowly: a `409` that is not
   exactly that, for that field, with words of that field, is `{ kind: "conflict" }` as
   before. The generated form says one sentence for it, and saves nothing.
+- **The page for one record** makes the moves, with a button for each: below.
 - **The OpenAPI document** describes both bodies of the `409` of a replace and of a
   revise, and says in each operation's description that the moves are held.
 - **`src/app.ts`** publishes them as `moves`: each resource with a state, the field, the
@@ -1504,6 +1505,51 @@ Around the routes:
 - **GraphQL and the tools for an agent** are as they were: the graph only reads, and a
   tool only lists, reads and creates.
 
+In the browser, with `--list page` (from 0.8.0):
+
+- **The page for one record makes the moves.** Under the record, `<Name>DetailsPage`
+  draws a group named "Move to" with a button for each word the schema lists after the
+  one the record holds, labelled as the record shows that word. At a word nothing
+  follows there is no group. A press is one `PATCH` of that one field, with the version
+  the record was read with as its `If-Match`. While it is under way every button is
+  disabled and the one pressed says it is busy, and a second press asks nothing.
+- **What came of it is said under the record.** A move that was made shows the record
+  as the routes answered it, and says "The expense is now Submitted." in a
+  `role="status"`. One that was not is said in a `role="alert"`, and every reply has
+  a sentence of its own. A `403` is "You are not permitted to make this move.", and the
+  record stays. After any reply but one that says nothing was stored (a `401`, a `403`,
+  a `422`, a `413`) the page reads the record again: after a move that was made, after
+  a `409` `not_a_move` or a version that is stale (a `409` or a `412`), where the
+  record is gone, and where no answer arrived, since the move may have been made. Where
+  the record then cannot be read, the page says that and not the move's sentence too.
+  A sentence is said while it is so: it is dropped once the record is read in another
+  state than the move left it in. An answer that arrives after the address has moved on
+  is dropped. Where the button that was pressed is gone afterwards, the keyboard's
+  focus is put on the sentence, so it is not lost. A record held without its state,
+  where the schema gives the field a default and does not require it, is read as at
+  the word a record starts as, as the routes read it.
+- **Through the cache**, where the project has `"data"`, a move is one of the writes that
+  tell it: the record is asked for again, and every list of the resource is stale.
+- **The form does not make a move.** Where the page makes them, the resource's form is
+  given the state as a field under `"layout"."given"` is: it draws no control for it,
+  takes it in its `given` prop, and sends it with what is typed. The list's page gives
+  a new record the word a record starts as and an edit the word the record holds, so
+  a save is never a move, and New is still there. A save made before the record's own
+  answer has arrived asks for the record first: it is sent under the version the record
+  has now, and not at all where the record is no longer as the list's row was. A
+  screen of your own that draws the
+  form hands it `given` too, and `src/web/resource-map.tsx` lists the field. A form
+  written with no page for one record (`formation generate`, or no `--list page`) is as
+  it was and offers every word, since nothing else there would make a move.
+- **Which buttons are drawn** is the page's optional `may` prop:
+  `{ edit, move: (to) => boolean }`, each allowed unless it answers `false`. `edit` is
+  whether the viewer may change the record at all, and where `"records"` says whose a
+  record is it may be a question asked of the record. A created app fills it in
+  `src/web/pages.tsx` from the config: `edit` from the `update` grant and whose the
+  record is, as for the list's Edit, and `move` from the grant `"moves"` names for the
+  word moved to. It is a courtesy. The routes decide, and a `403` is said on the page
+  whatever `may` said.
+
 What this does not do:
 
 - **It holds one field, not the record.** Whoever may update a record may change its
@@ -1512,8 +1558,13 @@ What this does not do:
 - **A grant is by the word moved to, not by the pair.** Whoever may move a record to
   `draft` may do so from every word that lists it.
 - **One field with moves a resource.**
-- **The form still offers every word.** It is told which moves there are only when the
-  service refuses one. A record's page with a button for each move is not built yet.
+- **A button makes a move and nothing else.** It asks no confirmation, takes no note or
+  reason, and sends no other field. It is on the page for one record: a row of the list
+  has none, and several records are not moved at once. A word the schema does not know
+  has no button. Which buttons are drawn goes by the record as the page read it, so
+  one may be there and be refused, which the page then says.
+- **A form on its own still offers every word**, as above, and is told which moves
+  there are only when the service refuses one.
 - **Rust is not there yet.** `"api": "axum"` refuses a resource whose schema lists moves,
   with `emit/capability-unsupported`, until the Rust output holds them.
 
@@ -3009,7 +3060,9 @@ const orders = createOrderClient({ url: "/orders" });
   the address has moved on is not drawn. It imports no router: `back` is a link's
   `href` and `onClick`, from whatever routes the app. Hand the list's page an `onView`
   and its View goes there in place of opening the dialog. A created whole app does both,
-  at `/orders/<key>`.
+  at `/orders/<key>`. Where the record's state has moves (`x-formation-moves`, from
+  0.8.0) the page draws a button for each one the record's word allows, and takes a
+  `may` prop that says which the viewer may make: see "Who may call it".
 - **New and Edit open the form in a dialog.** Edit opens it on the row's record. A save the
   routes find invalid shows each of their messages beside its field, as the form alone
   does. Any other failed save is said in the form, which is what is in front then.

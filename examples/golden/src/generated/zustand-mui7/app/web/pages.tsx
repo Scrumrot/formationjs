@@ -371,6 +371,16 @@ const PROPOSAL_OPEN_TO = {
   delete: "signed-in",
 } as const satisfies Readonly<Record<string, Grant>>;
 
+/**
+ * Who may make a move on the Proposals page's records besides whoever may
+ * change one, by the word moved to, as formation.config.json has it under
+ * "moves". A list and not an object keyed by the words: a word is the
+ * schema's text, and some texts are no key of an object written out.
+ */
+const PROPOSAL_MOVES: readonly Readonly<{ to: string; grant: Grant }>[] = [
+  { to: "accepted", grant: ["moderator"] },
+];
+
 const ProposalPage = ({ api, viewer, navigation }: PageProps): ReactElement => {
   // Made when the API it calls changes and not on every render: a new client
   // is a reason for the page to load again.
@@ -400,7 +410,7 @@ const ProposalPage = ({ api, viewer, navigation }: PageProps): ReactElement => {
   );
 };
 
-const ProposalRecordPage = ({ api, id, navigation }: RecordPageProps): ReactElement => {
+const ProposalRecordPage = ({ api, viewer, id, navigation }: RecordPageProps): ReactElement => {
   // Made when the API it calls changes and not on every render: a new client
   // is a reason for the page to load again.
   const client = useMemo(
@@ -408,7 +418,20 @@ const ProposalRecordPage = ({ api, id, navigation }: RecordPageProps): ReactElem
     [api.url, api.fetch],
   );
 
-  return <ProposalDetailsPage client={client} id={id} back={navigation?.linkTo("/proposals")} />;
+  return (
+    <ProposalDetailsPage
+      client={client}
+      id={id}
+      back={navigation?.linkTo("/proposals")}
+      // Which moves are offered, and no more than that: the routes hold the
+      // same rules, and are what keeps anyone out.
+      may={{
+        edit: allows(viewer, PROPOSAL_OPEN_TO.update),
+        // A word no grant names asks nothing more than the update does.
+        move: (to) => PROPOSAL_MOVES.every((move) => move.to !== to || allows(viewer, move.grant)),
+      }}
+    />
+  );
 };
 
 /** In the order formation.config.json lists its resources, which is the navigation's order. */

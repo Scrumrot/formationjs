@@ -243,6 +243,11 @@ export type GeneratedListPage = Readonly<{
      * it takes no `related`, which the list's page still may.
      */
     related: readonly string[];
+    /**
+     * Set where it makes the moves of its record's state, and so takes
+     * `may`: which of them whoever is looking may make.
+     */
+    moves?: true;
   }>;
   /** The fields the page has a control to narrow its list by, in the order they are drawn. */
   filters: readonly string[];
@@ -347,7 +352,17 @@ export type ListPageSource = Pick<ListPageInput, "name" | "title" | "noun" | "ta
      * draw what arrives, that page is written beside the list's. Absent where
      * the resource cannot be read one at a time.
      */
-    record?: Readonly<{ key: DetailsPageStateInput["key"]; read: ListPageCall }>;
+    record?: Readonly<{
+      key: DetailsPageStateInput["key"];
+      read: ListPageCall;
+      /**
+       * The record's state and the moves between its words, where the page
+       * for one record makes them: for a resource with such a field whose
+       * client can change one field of a record. Absent, that page is the
+       * one written before there were moves.
+       */
+      moves?: NonNullable<DetailsPageStateInput["moves"]>;
+    }>;
     /**
      * What the pages keep answers in, where the project keeps them in one
      * cache: the library, the resource's URL segment, which its answers are
@@ -557,6 +572,7 @@ const detailsPageOf = (
     },
     ...(related.length === 0 ? {} : { related }),
     ...(data === undefined ? {} : { data }),
+    ...(record.moves === undefined ? {} : { moves: record.moves }),
   });
   const assembled = assembleDetailsPage(
     {
@@ -575,6 +591,7 @@ const detailsPageOf = (
   return {
     componentName: assembled.componentName,
     related: related.map(({ field }) => field),
+    ...(state.binding.moves === undefined ? {} : { moves: true as const }),
     files: [drawnFile(assembled.componentName, assembled.module, assembled.imports), state.file],
   };
 };
@@ -745,7 +762,12 @@ export const listPageFrom = (
           ui,
           queries?.binding.record === undefined || queriesFrom === undefined
             ? undefined
-            : { from: queriesFrom, record: queries.binding.record },
+            : {
+                from: queriesFrom,
+                record: queries.binding.record,
+                // What a move is made through, so that the cache is told.
+                ...(queries.binding.writes === undefined ? {} : { writes: queries.binding.writes }),
+              },
         );
   const files: readonly GeneratedFile[] = [
     drawnFile(assembled.componentName, assembled.module, assembled.imports),
@@ -766,7 +788,13 @@ export const listPageFrom = (
       ...(detailed === undefined ? {} : { details: { componentName: detailed.componentName } }),
       ...(recorded === undefined
         ? {}
-        : { record: { componentName: recorded.componentName, related: recorded.related } }),
+        : {
+            record: {
+              componentName: recorded.componentName,
+              related: recorded.related,
+              ...(recorded.moves === undefined ? {} : { moves: recorded.moves }),
+            },
+          }),
       filters: state.binding.filters,
       ranges: state.binding.ranges.map(({ name }) => name),
       sorts: state.binding.sorts,

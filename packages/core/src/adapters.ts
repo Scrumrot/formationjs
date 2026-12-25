@@ -728,9 +728,10 @@ export type ListPageSite = Readonly<{
 
 /**
  * What the state module of a page for one record exports, for the component
- * that draws the page. As a list page's binding is, and smaller: the page has
- * nothing a viewer may be allowed or refused, so there is nothing to decide
- * between the two halves but their names.
+ * that draws the page. As a list page's binding is, and smaller: but for the
+ * moves of a record's state, the page has nothing a viewer may be allowed or
+ * refused, so there is nothing to decide between the two halves but their
+ * names.
  */
 export type DetailsPageBinding = Readonly<{
   /** The state module, relative to the page's file, without extension. */
@@ -743,6 +744,17 @@ export type DetailsPageBinding = Readonly<{
    * answers (the handle's `related`) it hands to the record. Absent, neither.
    */
   related?: Readonly<{ type: string }>;
+  /**
+   * Set where the record has a state with moves and the page makes them: the
+   * exported type of what the page takes for which of them whoever is
+   * looking may make (`may`), which it hands to the state. The handle then
+   * has `moves` (a list, each with `word`, `label` and `make`), `moving` (the
+   * word a move is under way to), `busy` (whether a press would ask
+   * nothing), `moved` and `unmoved` (what came of the last move, as text),
+   * and `said` (a ref for the element that says either). Absent, the page
+   * draws a record and nothing to do with it.
+   */
+  moves?: Readonly<{ mayType: string }>;
 }>;
 
 /**
@@ -769,6 +781,50 @@ export type DetailsPageSite = Readonly<{
   reload: Expr;
   /** The record, already an element: nothing until it has arrived. */
   body: ElementNode;
+  /**
+   * The moves the record's state allows, drawn under the record as one
+   * button each. Absent for a resource whose records have no such state, and
+   * the page is then what it was.
+   *
+   * A kit draws three things for it, each only while there is something to
+   * draw: what a move that was made says (`made`, in an element with
+   * `role="status"`), what is said of one that was not (`refused`, in one
+   * with `role="alert"`), and the group of buttons, which has `label` for
+   * its accessible name and is not drawn at all where `items` is empty. An
+   * empty group would be a name with nothing under it.
+   *
+   * Both sentences take `said` as their `ref` and `tabIndex={-1}`. The
+   * button that was pressed is drawn for the word the record held, and is
+   * gone once the record holds another: the page's state then puts focus on
+   * whichever sentence is drawn, so that a keyboard is not sent back to the
+   * top of the document.
+   */
+  moves?: Readonly<{
+    /** What the group is called, in words: `Move to`. */
+    label: string;
+    /**
+     * An id no other element of the page has, for the group to be named by
+     * the element that holds its label. Fixed text and not `useId`, as a
+     * list page's is: the one clash it allows is the same page twice on one
+     * screen.
+     */
+    id: string;
+    /**
+     * The moves there are now, as a list. Each has `word` (text, and its
+     * key), `label` (what its button says) and `make` (what a press calls).
+     */
+    items: Expr;
+    /** The word a move is under way to, or `undefined`: its button says so. */
+    moving: Expr;
+    /** Whether every button is disabled: a press would ask nothing. */
+    busy: Expr;
+    /** What a move that was made says, as text; `undefined` where none was. */
+    made: Expr;
+    /** What is said of a move that was not made, as text; `undefined` where there is nothing to say. */
+    refused: Expr;
+    /** The ref of whichever of the two sentences is drawn. */
+    said: Expr;
+  }>;
 }>;
 
 export type UiAdapter = Readonly<{

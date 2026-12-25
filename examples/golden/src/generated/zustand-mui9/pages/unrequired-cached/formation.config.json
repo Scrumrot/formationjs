@@ -1,0 +1,20 @@
+{
+  "server": {
+    "api": "hono",
+    "client": "fetch",
+    "out": "resources",
+    "app": "app.ts"
+  },
+  "web": {
+    "state": "zustand",
+    "ui": "mui@9",
+    "list": "page",
+    "app": "web/pages.tsx",
+    "data": "tanstack-query"
+  },
+  "resources": [
+    {
+      "schema": "../../../../../schemas/memo.json"
+    }
+  ]
+}

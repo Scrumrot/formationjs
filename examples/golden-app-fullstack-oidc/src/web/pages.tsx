@@ -4,8 +4,12 @@ import { useMemo } from "react";
 import type { MouseEvent, ReactElement } from "react";
 
 import { DataProvider } from "./data";
+import type { ExpenseWire } from "../resources/expenses/client";
+import { ExpenseDetailsPage } from "../resources/expenses/ExpenseDetailsPage";
+import { ExpenseListPage } from "../resources/expenses/ExpenseListPage";
 import { TaskDetailsPage } from "../resources/tasks/TaskDetailsPage";
 import { TaskListPage } from "../resources/tasks/TaskListPage";
+import { createExpenseClient } from "../resources/expenses/client";
 import { createTaskClient } from "../resources/tasks/client";
 
 // Every page of the app, one for each resource in formation.config.json that
@@ -114,6 +118,18 @@ const allows = (viewer: Viewer, grant: Grant): boolean =>
   (viewer.kind === "signed-in" &&
     (grant === "signed-in" || grant.some((role) => viewer.roles.includes(role))));
 
+/**
+ * Whether a record is this viewer's to change, as a question for a page to
+ * ask of each one it shows. It hides a button the service would answer with
+ * a refusal, and decides nothing: the service asks the same of the record it
+ * holds. So where there is no name to compare, the answer is yes. A button
+ * that is refused says why, and one that is missing says nothing.
+ */
+const theirs =
+  <T,>(viewer: Viewer, holds: (record: T, subject: string) => boolean) =>
+  (record: T): boolean =>
+    viewer.kind !== "signed-in" || viewer.subject === "" || holds(record, viewer.subject);
+
 /** Who each thing the Tasks page does is open to, as formation.config.json has it. */
 const TASK_OPEN_TO = {
   list: "signed-in",
@@ -173,6 +189,93 @@ const TaskRecordPage = ({ api, viewer, id, navigation }: RecordPageProps): React
   );
 };
 
+/** Who each thing the Expenses page does is open to, as formation.config.json has it. */
+const EXPENSE_OPEN_TO = {
+  list: "signed-in",
+  read: "signed-in",
+  create: "signed-in",
+  update: "signed-in",
+  delete: "signed-in",
+} as const satisfies Readonly<Record<string, Grant>>;
+
+/** Whose one of the Expenses page's records is to change, as the service asks it of the record it holds. */
+const EXPENSE_THEIRS = {
+  update: (record: ExpenseWire, subject: string): boolean => record.claimants.includes(subject),
+  delete: (record: ExpenseWire, subject: string): boolean => record.claimants.includes(subject),
+};
+
+/**
+ * Who may make a move on the Expenses page's records besides whoever may
+ * change one, by the word moved to, as formation.config.json has it under
+ * "moves". A list and not an object keyed by the words: a word is the
+ * schema's text, and some texts are no key of an object written out.
+ */
+const EXPENSE_MOVES: readonly Readonly<{ to: string; grant: Grant }>[] = [
+  { to: "approved", grant: ["approver"] },
+  { to: "rejected", grant: ["approver"] },
+];
+
+const ExpensePage = ({ api, viewer, navigation }: PageProps): ReactElement => {
+  // Made when the API it calls changes and not on every render: a new client
+  // is a reason for the page to load again.
+  const client = useMemo(
+    () => createExpenseClient({ url: `${api.url}/expenses`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+
+  return (
+    // Under the app's cache, which is this viewer's: what the page reads is
+    // what every other page of theirs was answered, and what it writes they see.
+    <DataProvider api={api} viewer={viewer}>
+      <ExpenseListPage
+        client={client}
+        // Which buttons are drawn, and no more than that: the routes hold the
+        // same rules, and are what keeps anyone out.
+        may={{
+          create: allows(viewer, EXPENSE_OPEN_TO.create),
+          edit: allows(viewer, EXPENSE_OPEN_TO.update) && theirs(viewer, EXPENSE_THEIRS.update),
+          remove: allows(viewer, EXPENSE_OPEN_TO.delete) && theirs(viewer, EXPENSE_THEIRS.delete),
+        }}
+        // Given somewhere to go, View goes to the record's own page, which has
+        // an address. Without, the record is opened over the list.
+        onView={
+          navigation === undefined
+            ? undefined
+            : (record) => navigation.go(`/expenses/${encodeURIComponent(String(record.id))}`)
+        }
+      />
+    </DataProvider>
+  );
+};
+
+const ExpenseRecordPage = ({ api, viewer, id, navigation }: RecordPageProps): ReactElement => {
+  // Made when the API it calls changes and not on every render: a new client
+  // is a reason for the page to load again.
+  const client = useMemo(
+    () => createExpenseClient({ url: `${api.url}/expenses`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+
+  return (
+    // Under the app's cache, which is this viewer's: what the page reads is
+    // what every other page of theirs was answered, and what it writes they see.
+    <DataProvider api={api} viewer={viewer}>
+      <ExpenseDetailsPage
+        client={client}
+        id={id}
+        back={navigation?.linkTo("/expenses")}
+        // Which moves are offered, and no more than that: the routes hold the
+        // same rules, and are what keeps anyone out.
+        may={{
+          edit: allows(viewer, EXPENSE_OPEN_TO.update) && theirs(viewer, EXPENSE_THEIRS.update),
+          // A word no grant names asks nothing more than the update does.
+          move: (to) => EXPENSE_MOVES.every((move) => move.to !== to || allows(viewer, move.grant)),
+        }}
+      />
+    </DataProvider>
+  );
+};
+
 /** In the order formation.config.json lists its resources, which is the navigation's order. */
 export const pages: readonly AppPage[] = [
   {
@@ -183,6 +286,16 @@ export const pages: readonly AppPage[] = [
     record: {
       shownTo: (viewer) => allows(viewer, TASK_OPEN_TO.read),
       Page: TaskRecordPage,
+    },
+  },
+  {
+    path: "/expenses",
+    title: "Expenses",
+    shownTo: (viewer) => allows(viewer, EXPENSE_OPEN_TO.list),
+    Page: ExpensePage,
+    record: {
+      shownTo: (viewer) => allows(viewer, EXPENSE_OPEN_TO.read),
+      Page: ExpenseRecordPage,
     },
   },
 ];

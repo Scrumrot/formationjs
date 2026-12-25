@@ -1,7 +1,78 @@
 {
   "version": 1,
-  "migrations": ["0001_create_tasks.sql"],
+  "migrations": ["0001_create_tasks.sql", "0002_create_expenses.sql"],
   "tables": [
+    {
+      "name": "expenses",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "gen_random_uuid()",
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "title",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "expenses_title_min_length",
+              "expression": "char_length(\"title\") >= 1"
+            },
+            {
+              "name": "expenses_title_max_length",
+              "expression": "char_length(\"title\") <= 200"
+            }
+          ]
+        },
+        {
+          "name": "amount",
+          "type": "double precision",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "expenses_amount_min",
+              "expression": "\"amount\" >= 0"
+            }
+          ]
+        },
+        {
+          "name": "status",
+          "type": "text",
+          "nullable": false,
+          "default": "'draft'",
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "expenses_status_in",
+              "expression": "\"status\" in ('draft', 'submitted', 'approved', 'rejected')"
+            }
+          ]
+        },
+        {
+          "name": "claimants",
+          "type": "text[]",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "expenses_claimants_max_items",
+              "expression": "cardinality(\"claimants\") <= 20"
+            }
+          ]
+        }
+      ]
+    },
     {
       "name": "tasks",
       "columns": [

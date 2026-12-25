@@ -44,6 +44,9 @@ const PAGE = "page";
 
 const BACK = "back";
 
+/** What the group of a record's moves is called: each button under it is a word to move the record to. */
+const MOVES_LABEL = "Move to";
+
 const handle = (name: string): Expr => member(ref(PAGE), name);
 
 export const assembleDetailsPage = (
@@ -53,10 +56,15 @@ export const assembleDetailsPage = (
   const componentName = `${input.name}DetailsPage`;
   const record = handle("record");
   const related = input.state.related;
+  const moves = input.state.moves;
 
   const root: ComponentIR = {
     name: componentName,
-    doc: `One ${input.noun}, as a page of its own: asked for by its key, and drawn by ${input.details.component} once it arrives. Everything it does is in \`${input.state.hook}\`; this is what it looks like. It knows nothing of how the app is routed: whoever draws it hands it the key from the address, and a link back to the list.`,
+    doc: `One ${input.noun}, as a page of its own: asked for by its key, and drawn by ${input.details.component} once it arrives. Everything it does is in \`${input.state.hook}\`; this is what it looks like. It knows nothing of how the app is routed: whoever draws it hands it the key from the address, and a link back to the list.${
+      moves === undefined
+        ? ""
+        : ` Under the ${input.noun} is a button for each move its state allows now, and what came of the last one pressed.`
+    }`,
     props: [
       {
         name: "client",
@@ -92,6 +100,18 @@ export const assembleDetailsPage = (
               doc: `For each field whose value is another record's key, that resource's client (and, where there is one, how to link to one of its records): the ${input.noun} then shows each record it points at by what it is called. Left out, every key is shown as it is.`,
             },
           ]),
+      ...(moves === undefined
+        ? []
+        : [
+            {
+              name: "may",
+              // `| undefined` spelled out, as for `back` and for its reason.
+              type: `${moves.mayType} | undefined`,
+              uses: [moves.mayType],
+              optional: true,
+              doc: `Which moves whoever is looking may make: a button is left out for one they may not. It decides which buttons are drawn and nothing else. The routes hold the rules, and a move they refuse is said on this page whatever this says. Left out, every move the ${input.noun}'s state allows is offered.`,
+            },
+          ]),
     ],
     setup: [
       {
@@ -101,6 +121,7 @@ export const assembleDetailsPage = (
             client: ref("client"),
             id: ref("id"),
             ...(related === undefined ? {} : { related: ref("related") }),
+            ...(moves === undefined ? {} : { may: ref("may") }),
           }),
         ]),
       },
@@ -124,6 +145,20 @@ export const assembleDetailsPage = (
           ...(related === undefined ? [] : [exprProp("related", handle("related"))]),
         ]),
       ),
+      ...(moves === undefined
+        ? {}
+        : {
+            moves: {
+              label: MOVES_LABEL,
+              id: `${componentName.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase()}-moves`,
+              items: handle("moves"),
+              moving: handle("moving"),
+              busy: handle("busy"),
+              made: handle("moved"),
+              refused: handle("unmoved"),
+              said: handle("said"),
+            },
+          }),
     }),
   };
 
@@ -139,6 +174,9 @@ export const assembleDetailsPage = (
       ...(related === undefined
         ? {}
         : { [related.type]: { from: `./${input.state.module}`, typeOnly: true } }),
+      ...(moves === undefined
+        ? {}
+        : { [moves.mayType]: { from: `./${input.state.module}`, typeOnly: true } }),
     },
   };
 };

@@ -125,9 +125,24 @@ const apps = [
     // is signed in, and this is the app that signs somebody in and can have
     // their sign-in run out. Every other full-stack app is the output with
     // the key left out, where each page keeps what it was answered.
+    //
+    // And it has the expense, added the way it is added to the service above
+    // (see `addMoving`). Here for its pages: the page for one expense draws
+    // a button for each move its status allows, the form is given the status
+    // and asks for none, and the module of pages tells the page who may make
+    // which, by the viewer's roles and by whose the expense is. No other
+    // committed app is generated with those, and this one is typechecked
+    // against the browser's types and built. Under the cache, because that is
+    // the page whose state is the longer text. The faults in holding a move
+    // are made once, in the service above: the handlers are the same text
+    // here. None is made in the buttons, since nothing in this project's own
+    // tests presses one: `test/web.test.tsx` draws the first page that has a
+    // record, which is the task's. What a button does is held in
+    // `examples/golden` (`moves.test.tsx`), against the service itself.
     directory: "examples/golden-app-fullstack-oidc",
     name: "@formationjs/example-golden-app-fullstack-oidc",
     options: ["--template", "fullstack", "--auth", "oidc", "--data", "tanstack-query"],
+    moves: true,
   },
   {
     // The other way of asking: a proxy in front checks the caller's
@@ -2567,7 +2582,7 @@ const chosen = (directory) =>
 apps
   .filter((app) => chosen(app.directory))
   .forEach(({ directory, name, options, reads, graph, tools, moves }) => {
-    // The one app a table is added to after its create. Its committed
+    // The apps a table is added to after their create. Their committed
     // migrations then hold that table, and a create over them would take the
     // project for one that has dropped it: a migration that drops the table,
     // and another that makes it again. So they are made from nothing, which

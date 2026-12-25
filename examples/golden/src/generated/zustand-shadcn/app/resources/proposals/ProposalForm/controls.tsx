@@ -2,22 +2,9 @@
 // edited: code of your own goes in a file beside it.
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useId } from "react";
-import {
-  type ChoiceOption,
-  type ProposalChoicePath,
-  type ProposalTextPath,
-  useProposalChoice,
-  useProposalText,
-} from "./store";
+import { type ProposalTextPath, useProposalText } from "./store";
 
 export type TextControlProps = Readonly<{
   path: ProposalTextPath;
@@ -76,80 +63,6 @@ export const TextControl = ({
           type={type}
         />
       )}
-      {field.error !== undefined ? (
-        <FieldError id={helpId}>{field.error}</FieldError>
-      ) : description !== undefined ? (
-        <FieldDescription id={helpId}>{description}</FieldDescription>
-      ) : null}
-    </Field>
-  );
-};
-
-export type ChoiceControlProps = Readonly<{
-  path: ProposalChoicePath;
-  label: string;
-  options: readonly ChoiceOption[];
-  /** Helper text under the control. An error replaces it while one is showing. */
-  description?: string;
-  required?: boolean;
-  /** Offer an empty choice, for a field the schema lets stay unset. */
-  clearable?: boolean;
-}>;
-
-/** Opening the menu is not leaving the field: the trigger's blur counts only while closed. */
-export const ChoiceControl = ({
-  path,
-  label,
-  options,
-  description,
-  required = false,
-  clearable = false,
-}: ChoiceControlProps) => {
-  const field = useProposalChoice(path, options);
-  const id = useId();
-  const helpId = `${id}-help`;
-
-  return (
-    <Field data-invalid={field.error !== undefined}>
-      <FieldLabel htmlFor={id}>
-        {label}
-        {required ? (
-          <span aria-hidden="true" className="text-destructive">
-            *
-          </span>
-        ) : null}
-      </FieldLabel>
-      <Select
-        name={field.name}
-        value={field.value}
-        required={required}
-        onValueChange={(value) =>
-          field.setValue(value === "__none__" || value === "__empty__" ? "" : value)
-        }
-      >
-        <SelectTrigger
-          id={id}
-          className="w-full"
-          aria-invalid={field.error !== undefined}
-          aria-describedby={(field.error ?? description) !== undefined ? helpId : undefined}
-          onBlur={(event) =>
-            event.currentTarget.getAttribute("data-state") === "closed" && field.onBlur()
-          }
-        >
-          <SelectValue placeholder="Select…" />
-        </SelectTrigger>
-        <SelectContent>
-          {clearable ? <SelectItem value="__none__">None</SelectItem> : null}
-          {options.map((option) => (
-            <SelectItem
-              key={option.value}
-              value={option.value === "" ? "__empty__" : String(option.value)}
-            >
-              {option.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
       {field.error !== undefined ? (
         <FieldError id={helpId}>{field.error}</FieldError>
       ) : description !== undefined ? (

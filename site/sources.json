@@ -35,25 +35,25 @@
     "packages/project/TEMPLATES.md#The manifest": "570733d3ac4fb658"
   },
   "guides/resources-in-the-browser.md": {
-    "README.md#The server side": "6980117f7888cde7",
-    "skills/formation/reference/server.md#Generate an entity's server side": "44598e8d0c57f8a7"
+    "README.md#The server side": "3afca02bede24b50",
+    "skills/formation/reference/server.md#Generate an entity's server side": "17591d1e88aad327"
   },
   "guides/resources.md": {
-    "README.md#The server side": "6980117f7888cde7",
-    "skills/formation/reference/server.md#Generate an entity's server side": "44598e8d0c57f8a7"
+    "README.md#The server side": "3afca02bede24b50",
+    "skills/formation/reference/server.md#Generate an entity's server side": "17591d1e88aad327"
   },
   "guides/schemas.md": {
-    "skills/formation/reference/schema.md#Shape the schema, not the output": "aa84a57ae8b1d0a0",
+    "skills/formation/reference/schema.md#Shape the schema, not the output": "ecf28817dabdcc94",
     "skills/formation/reference/diagnostics.md#Diagnostics": "051c23f47d305c08",
     "README.md#What a schema's text may hold": "f3764938d2e8a0d9"
   },
   "guides/signing-in.md": {
-    "README.md#Who may call it": "9e7b56e698365853",
+    "README.md#Who may call it": "55374bb1bf4b5483",
     "packages/project/templates/fullstack/base/README.md#Signing in": "3c30af54bd0a07bf",
     "packages/project/templates/fullstack/base/README.md#Who is calling": "f316387a7f6d0c41"
   },
   "guides/what-it-refuses.md": {
-    "README.md#Who may call it": "9e7b56e698365853",
+    "README.md#Who may call it": "55374bb1bf4b5483",
     "packages/project/templates/service/base/README.md#Who is calling": "b624ef8e16e05a92",
     "packages/project/templates/service/base/README.md#A write from another site": "d7a3a3ecae8ac824",
     "packages/project/templates/service/base/README.md#Who changed what": "7805b5d639e8adce",
@@ -71,10 +71,10 @@
   "index.mdx": {},
   "reference/commands.md": {},
   "reference/configuration.md": {
-    "skills/formation/reference/config.md#The config file": "acfe19ecaf842dd5"
+    "skills/formation/reference/config.md#The config file": "7e80769b14a5e00f"
   },
   "reference/glossary.md": {
-    "skills/formation/reference/config.md#The config file": "acfe19ecaf842dd5"
+    "skills/formation/reference/config.md#The config file": "7e80769b14a5e00f"
   },
   "reference/stacks.md": {},
   "reference/templates.md": {
