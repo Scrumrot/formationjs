@@ -263,6 +263,10 @@ export const buildProgram = (): Command => {
       'a second surface beside the routes, for an API a graph is built beside (none, graph): reads answered at POST /graphql, written as "graphql" under "server" in the config, with its package listed in package.json. Left out, or none, the routes are the one surface',
     )
     .option(
+      "--mcp <id>",
+      'tools for an agent beside the routes, for an API they are built beside (none, tools): the service\'s own MCP endpoint at POST /mcp, a tool to list, read and create for each resource, through the handlers the routes ask, written as "mcp" under "server" in the config. No package is added. Left out, or none, there is no such endpoint',
+    )
+    .option(
       "--name <name>",
       "the package name, by npm's rules for a new package; default the directory's name",
     )
@@ -280,6 +284,7 @@ export const buildProgram = (): Command => {
       const auth = optionalString(options["auth"]);
       const data = optionalString(options["data"]);
       const graphql = optionalString(options["graphql"]);
+      const mcp = optionalString(options["mcp"]);
 
       process.exitCode = await render(
         await executeCreate(directory, {
@@ -288,6 +293,7 @@ export const buildProgram = (): Command => {
           ...(auth === undefined ? {} : { auth }),
           ...(data === undefined ? {} : { data }),
           ...(graphql === undefined ? {} : { graphql }),
+          ...(mcp === undefined ? {} : { mcp }),
           ...(program.version() === undefined ? {} : { version: String(program.version()) }),
           cli: optionalString(options["cli"]) ?? `^${program.version() ?? "0.0.0"}`,
           force: options["force"] === true,

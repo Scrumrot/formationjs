@@ -18,6 +18,8 @@ import type {
 } from "@formationjs/project";
 import { CONFIG_FILE, DEFAULT_OUT, DETAILS_BLANK, NO_AUTH, WAKES } from "@formationjs/project";
 import {
+  agentSurfaceIds,
+  agentSurfaces,
   apiClientIds,
   apiClients,
   apiFrameworkIds,
@@ -158,6 +160,9 @@ const stateChoices: readonly string[] = available(stateLibraryIds, stateLibrarie
 /** What "graphql" says when the routes are the one surface: the same as saying nothing. */
 const NO_GRAPH = "none";
 
+/** What "mcp" says when there is no endpoint for an agent: the same as saying nothing. */
+const NO_AGENT_SURFACE = "none";
+
 /**
  * The data libraries the registry names and nothing writes yet. Said where an
  * editor shows the key, because the key offers none of them: somebody who
@@ -221,6 +226,11 @@ const SERVER: Readonly<Record<(typeof SERVER_KEYS)[number], ConfigSchema>> = {
     'A second surface over the same resources, beside the routes: GraphQL. "graph" answers reads at POST /graphql, through the handlers the routes ask: one record, a list, and the record a field points at. It needs "api" to be "hono", "express" or "fastify", an "app" module, and the graphql package among the project\'s dependencies. Left out, it is "none", and nothing is written for it.',
     available(graphIds, graphs),
     { default: NO_GRAPH },
+  ),
+  mcp: oneOf(
+    'A surface for an agent over the same resources, beside the routes: the project\'s own MCP endpoint. "tools" answers at POST /mcp with a tool to list, to read and to create for each resource that has the operation, through the handlers the routes ask, so the same access rules, record rules and audit hold. It needs "api" to be "hono" and an "app" module, and no package. Left out, it is "none", and nothing is written for it.',
+    available(agentSurfaceIds, agentSurfaces),
+    { default: NO_AGENT_SURFACE },
   ),
 };
 

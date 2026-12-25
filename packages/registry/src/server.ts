@@ -175,9 +175,49 @@ export const graphs: Readonly<Record<GraphId, Graph>> = {
   },
 };
 
+/**
+ * A surface for an agent over the same resources, beside the routes: the
+ * project's own MCP endpoint. `none` is a choice like the others. `tools` is
+ * a tool to list, to read and to create for each resource, each of which asks
+ * the handler its route asks.
+ *
+ * A word and not a path, for the reason a graph's is: the endpoint is at one
+ * fixed place (`/mcp`), so what a project chooses is which kind it is. The
+ * key a config holds it under is `mcp`, which is the protocol's name and the
+ * word somebody looks for.
+ */
+export type AgentSurfaceId = "none" | "tools";
+
+/** A surface that serves something: every one but `none`. */
+export type ServedAgentSurfaceId = Exclude<AgentSurfaceId, "none">;
+
+export type AgentSurface = Readonly<{
+  label: string;
+  status: Status;
+  /**
+   * The frameworks a binding for it is written for, as for a graph: what
+   * answers a call is the kit's and has no framework in it, and what is
+   * written for each framework is how a request reaches it. `resolveServer`
+   * refuses the surface beside any other framework by name.
+   */
+  frameworks: readonly ApiFrameworkId[];
+}>;
+
+export const agentSurfaces: Readonly<Record<AgentSurfaceId, AgentSurface>> = {
+  none: { label: "None: no endpoint for an agent", status: "available", frameworks: [] },
+  // Beside Hono first, where GraphQL went first: the module that answers is
+  // TypeScript with no framework in it, and the one binding written is Hono's.
+  tools: {
+    label: "MCP: a tool to list, read and create for each resource",
+    status: "available",
+    frameworks: ["hono"],
+  },
+};
+
 export const apiFrameworkIds = Object.keys(apiFrameworks) as readonly ApiFrameworkId[];
 export const authIds = Object.keys(auths) as readonly AuthId[];
 export const graphIds = Object.keys(graphs) as readonly GraphId[];
+export const agentSurfaceIds = Object.keys(agentSurfaces) as readonly AgentSurfaceId[];
 export const apiClientIds = Object.keys(apiClients) as readonly ApiClientId[];
 export const databaseIds = Object.keys(databases) as readonly DatabaseId[];
 
@@ -187,6 +227,7 @@ export type ServerSelection = Readonly<{
   client?: string;
   auth?: string;
   graphql?: string;
+  mcp?: string;
 }>;
 
 /**
@@ -194,7 +235,8 @@ export type ServerSelection = Readonly<{
  * `database` is set, and a `client` is only ever set beside an `api`. So is
  * `auth`, which is set only when callers are identified: asking for `none`
  * and asking for nothing resolve to the same stack. `graphql` is set only
- * when a graph is served, for the same reason.
+ * when a graph is served, and `mcp` only when an agent's surface is, for the
+ * same reason.
  */
 export type ServerStack = Readonly<{
   api?: ApiFrameworkId;
@@ -202,6 +244,7 @@ export type ServerStack = Readonly<{
   client?: ApiClientId;
   auth?: CallerAuthId;
   graphql?: ServedGraphId;
+  mcp?: ServedAgentSurfaceId;
 }>;
 
 export type ServerResolution =
@@ -264,7 +307,9 @@ export const resolveServer = (selection: ServerSelection): ServerResolution => {
   const auth = pick("auth", selection.auth, authIds, (id) => auths[id].status);
   // Named as the key is, like `auth`: "graphql" is the word a config holds.
   const graphql = pick("graphql", selection.graphql, graphIds, (id) => graphs[id].status);
-  const problems = [api, database, client, auth, graphql].flatMap((lookup) =>
+  // And as its key is: "mcp" is the word a config holds.
+  const mcp = pick("mcp", selection.mcp, agentSurfaceIds, (id) => agentSurfaces[id].status);
+  const problems = [api, database, client, auth, graphql, mcp].flatMap((lookup) =>
     lookup.kind === "problem" ? [lookup.problem] : [],
   );
 
@@ -288,6 +333,29 @@ export const resolveServer = (selection: ServerSelection): ServerResolution => {
               api.kind === "found"
                 ? `graphql "${graphql.id}" is built beside --api ${oneOf(built)}, where it answers reads and the record a reference points at. Beside --api ${api.id} it is on the roadmap but not implemented yet.`
                 : `graphql "${graphql.id}" is served beside a service's routes, through the handlers they ask, so it needs --api ${oneOf(built)} beside it.`,
+          },
+        ],
+      };
+    }
+  }
+
+  // An agent's surface is served beside a framework's routes too, and is
+  // refused beside any other in the same words a graph is: where it is built,
+  // what it does there, and that the rest is not built yet.
+  if (mcp.kind === "found" && mcp.id !== "none") {
+    const built = agentSurfaces[mcp.id].frameworks;
+
+    if (api.kind !== "found" || !built.includes(api.id)) {
+      return {
+        kind: "invalid",
+        diagnostics: [
+          {
+            severity: "error",
+            code: "stack/incompatible",
+            message:
+              api.kind === "found"
+                ? `mcp "${mcp.id}" is built beside --api ${oneOf(built)}, where an agent lists, reads and creates records through the handlers the routes ask. Beside --api ${api.id} it is on the roadmap but not implemented yet.`
+                : `mcp "${mcp.id}" is served beside a service's routes, through the handlers they ask, so it needs --api ${oneOf(built)} beside it.`,
           },
         ],
       };
@@ -380,6 +448,7 @@ export const resolveServer = (selection: ServerSelection): ServerResolution => {
       ...(client.kind === "found" ? { client: client.id } : {}),
       ...(auth.kind === "found" && auth.id !== "none" ? { auth: auth.id } : {}),
       ...(graphql.kind === "found" && graphql.id !== "none" ? { graphql: graphql.id } : {}),
+      ...(mcp.kind === "found" && mcp.id !== "none" ? { mcp: mcp.id } : {}),
     },
   };
 };

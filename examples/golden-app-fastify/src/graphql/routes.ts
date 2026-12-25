@@ -77,9 +77,8 @@ const outOfTime = (cause: unknown): boolean =>
  * `undefined` for a request with two such lines, whatever they say and even
  * where they agree. Node keeps the first and says nothing of the second, and
  * whatever stood in front of this service may have gone by the last: one
- * body, taken for two types. A server that hands on both (the one a project
- * on Hono is served by does) hands on no media type at all, and the body is
- * refused there. So two are none, here too, and the body is not read.
+ * body, taken for two types. So two are none, under every framework, and
+ * the body is not read.
  */
 const contentTypeOf = (raw: readonly string[]): string | undefined => {
   const said = raw.filter((_, at) => at % 2 === 1 && raw[at - 1]?.toLowerCase() === "content-type");

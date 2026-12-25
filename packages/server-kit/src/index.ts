@@ -113,6 +113,7 @@ export {
   componentNames,
   describeResource,
   emitOpenApi,
+  listParameters,
   pathItems,
 } from "./emit-openapi.js";
 export { HEADER_LINES, SENT_ONCE, sentOnce } from "./emit-headers.js";
@@ -134,6 +135,30 @@ export {
   graphIdentifies,
   graphRecords,
 } from "./emit-graph.js";
+export type {
+  ToolNamed,
+  ToolOperation,
+  ToolRoutesInput,
+  ToolsInput,
+  ToolsServed,
+} from "./emit-tools.js";
+export {
+  TOOLS_FACTORY,
+  TOOLS_FOLDER,
+  TOOLS_MODULE,
+  TOOLS_PATH,
+  TOOLS_ROUTES_FACTORY,
+  TOOLS_ROUTES_MODULE,
+  TOOL_LIMITS,
+  TOOL_OPERATIONS,
+  TOOL_PROTOCOL_VERSIONS,
+  emitTools,
+  toolName,
+  toolProblems,
+  toolsIdentify,
+  toolsOf,
+  toolsRecord,
+} from "./emit-tools.js";
 export {
   ADDRESS_AT_LEAST,
   ADDRESS_AT_MOST,

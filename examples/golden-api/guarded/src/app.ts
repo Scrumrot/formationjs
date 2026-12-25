@@ -20,6 +20,7 @@ import {
   receiptInputSchema,
 } from "./receipts";
 import { createGraphRoutes } from "./graphql/routes";
+import { createRoutesForTools } from "./mcp/routes";
 
 /** One repository per resource: everything the app asks of storage. */
 export type Repositories = Readonly<{
@@ -483,14 +484,16 @@ const headerOf = (c: Context): ((name: string) => string | undefined) => {
  * through the same handlers as the routes, so what a caller may read there
  * is what they may read here.
  *
- * It serves no description of itself, so the name and version it is given
- * here are not used. It takes them all the same: the entry point that passes
- * them is written once, and has to compile whether or not
- * formation.config.json asks for a description.
+ * It answers an agent at `POST /mcp` too, as an MCP endpoint: a tool to
+ * list, to read and to create for each resource that has the operation,
+ * each of which asks the handler its route asks. The name and version it is
+ * given here are what it tells a client that says hello.
+ *
+ * It serves no description of itself.
  */
 export const createApp = (
   repositories: Repositories,
-  _info?: ApiInfo,
+  info: ApiInfo = { title: "API", version: "0.0.0" },
   identify: Identify = nobody,
   audit: Audit = toOutput,
 ): Hono => {
@@ -521,6 +524,7 @@ export const createApp = (
   app.route("/ledgers", createLedgerRoutes(repositories.ledgers, identify, audit));
   app.route("/receipts", createReceiptRoutes(repositories.receipts, identify, audit));
   app.route("/graphql", createGraphRoutes(repositories, identify, audit));
+  app.route("/mcp", createRoutesForTools(repositories, info, identify, audit));
 
   return app;
 };

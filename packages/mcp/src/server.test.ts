@@ -656,6 +656,69 @@ describe("a whole project", () => {
     }
   });
 
+  it("creates a service with tools for an agent of its own when it is told to, and says why not", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "formation-mcp-tools-"));
+
+    try {
+      const client = await connect(cwd);
+      const created = await call(client, "create_project", {
+        directory: "shop",
+        mcp: "tools",
+      });
+      const read = async (path: string): Promise<unknown> =>
+        JSON.parse(await readFile(join(cwd, "shop", path), "utf8"));
+      // Not beside a framework the tools are not written for, nor a word that is none.
+      const beside = await call(client, "create_project", {
+        directory: "other",
+        api: "express",
+        mcp: "tools",
+      });
+      const unknown = await call(client, "create_project", {
+        directory: "other",
+        mcp: "everything",
+      });
+      // And `none` is leaving it out. Shown and not written.
+      const none = await call(client, "create_project", {
+        directory: "plain",
+        mcp: "none",
+        write: false,
+      });
+
+      expect(created.failed).toBe(false);
+      expect(await read("formation.config.json")).toMatchObject({ server: { mcp: "tools" } });
+      expect(created.value.files?.map((file) => file.path)).toEqual(
+        expect.arrayContaining(["src/mcp/tools.ts", "src/mcp/routes.ts"]),
+      );
+      // No package: what answers an agent imports nothing the service does not have.
+      expect(
+        Object.keys(
+          ((await read("package.json")) as { dependencies: Record<string, string> }).dependencies,
+        ).filter((name) => name.includes("modelcontextprotocol")),
+      ).toEqual([]);
+      expect(beside.failed).toBe(true);
+      expect(beside.value.diagnostics?.[0]?.message).toBe(
+        'mcp "tools" is built beside --api hono, where an agent lists, reads and creates records through the handlers the routes ask. Beside --api express it is on the roadmap but not implemented yet.',
+      );
+      expect(unknown.failed).toBe(true);
+      expect(unknown.value.diagnostics?.[0]?.message).toContain(
+        'Unknown mcp "everything". Known: none, tools',
+      );
+      expect(none.failed).toBe(false);
+      expect(
+        none.value.files?.map((file) => file.path).filter((path) => path.includes("mcp")),
+      ).toEqual([]);
+      expect(await readdir(cwd)).toEqual(["shop"]);
+      // And it is in what the tool says of itself, for whoever lists the tools.
+      expect(
+        (await client.listTools()).tools
+          .filter((tool) => tool.name === "create_project")
+          .map((tool) => Object.keys(tool.inputSchema.properties ?? {})),
+      ).toEqual([expect.arrayContaining(["mcp"])]);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   it("grows a project in the session that created it, by being told where it is", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "formation-mcp-session-"));
 

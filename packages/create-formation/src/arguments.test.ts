@@ -79,6 +79,24 @@ describe("npm create formation", () => {
     ).toEqual(["--data", "--graphql"]);
   });
 
+  it("hands on --mcp untouched, and looks for it among what npm kept", () => {
+    const argv = ["node", "create-formation", "my-api", "--mcp", "tools"];
+    const flags =
+      buildProgram()
+        .commands.find((command) => command.name() === createArguments(argv)[2])
+        ?.options.flatMap((option) => (option.long === undefined ? [] : [option.long])) ?? [];
+
+    expect(createArguments(argv).slice(2)).toEqual(["create", ...argv.slice(2)]);
+    expect(flags).toContain("--mcp");
+    expect(keptByNpm(flags, argv, { npm_config_mcp: "true" })).toEqual([]);
+    // PowerShell's npm, having taken it for itself.
+    expect(
+      keptByNpm(flags, ["node", "create-formation", "my-api", "tools"], {
+        npm_config_mcp: "true",
+      }),
+    ).toEqual(["--mcp"]);
+  });
+
   it("stands for a command the CLI really has", () => {
     // If `create` were renamed, this package would start a project with the
     // wrong command and nothing else would notice.

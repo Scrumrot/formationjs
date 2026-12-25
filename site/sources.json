@@ -1,6 +1,6 @@
 {
   "configures-itself.mdx": {
-    "packages/cli/src/config-schema.ts": "12934a2d7dbce625"
+    "packages/cli/src/config-schema.ts": "6b80317995ae0905"
   },
   "getting-started.mdx": {
     "README.md#Use it": "469cc05e4d292704",
@@ -44,7 +44,7 @@
   },
   "guides/schemas.md": {
     "skills/formation/reference/schema.md#Shape the schema, not the output": "48f132733669300d",
-    "skills/formation/reference/diagnostics.md#Diagnostics": "a23882151f62904c",
+    "skills/formation/reference/diagnostics.md#Diagnostics": "f71c44b0c831b05d",
     "README.md#What a schema's text may hold": "f3764938d2e8a0d9"
   },
   "guides/signing-in.md": {
@@ -60,7 +60,7 @@
     "packages/project/templates/service/base/README.md#What is not here": "4d639d2e849405c4",
     "packages/project/templates/service/base/README.md#Where it listens, and for how long": "64bfa585e6b793d3",
     "packages/project/templates/service/base/README.md#What it is made of": "8e282fe9f3540773",
-    "laws/README.md#What is held": "6f4a59be5c653ff5"
+    "laws/README.md#What is held": "a3000169c823c618"
   },
   "guides/who-changed-what.md": {
     "packages/project/templates/fullstack/base/README.md#Who changed what": "4faf75b5216619ce",
@@ -71,10 +71,10 @@
   "index.mdx": {},
   "reference/commands.md": {},
   "reference/configuration.md": {
-    "skills/formation/reference/config.md#The config file": "6c62cd022a59032e"
+    "skills/formation/reference/config.md#The config file": "8ca09229d9058a3e"
   },
   "reference/glossary.md": {
-    "skills/formation/reference/config.md#The config file": "6c62cd022a59032e"
+    "skills/formation/reference/config.md#The config file": "8ca09229d9058a3e"
   },
   "reference/stacks.md": {},
   "reference/templates.md": {

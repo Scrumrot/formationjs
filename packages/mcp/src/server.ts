@@ -552,6 +552,12 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
           .describe(
             'A second surface beside the routes: none (default: the routes are the one surface) or graph (reads answered at POST /graphql through the handlers the routes ask, so the same access rules hold). It is written as "graphql" under "server" in the config, the package is listed in package.json, and src/graphql/ is generated and mounted. Refused beside an api no graph is built for yet, in the registry\'s words, which name the ones it is built for. See describe for the list.',
           ),
+        mcp: z
+          .string()
+          .optional()
+          .describe(
+            'Tools for an agent beside the routes, which is the created service\'s own MCP endpoint and not this server: none (default: there is no such endpoint) or tools (POST /mcp, with a tool to list, read and create for each resource, each through the handler its route asks, so the same access rules, record rules and audit hold). It is written as "mcp" under "server" in the config, src/mcp/ is generated and mounted, and no package is added. Refused beside an api the tools are not built for yet, in the registry\'s words, which name the ones they are built for. See describe for the list.',
+          ),
         ...run,
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
@@ -583,6 +589,7 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
           ...(args.auth === undefined ? {} : { auth: args.auth }),
           ...(args.data === undefined ? {} : { data: args.data }),
           ...(args.graphql === undefined ? {} : { graphql: args.graphql }),
+          ...(args.mcp === undefined ? {} : { mcp: args.mcp }),
         },
         cwd,
         cwd,

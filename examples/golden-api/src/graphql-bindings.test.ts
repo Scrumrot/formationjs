@@ -615,6 +615,21 @@ const REQUESTS: readonly Case[] = [
     asked: whole(query(TOTAL), [JSON_LINE, "Content-Type: application/json"]),
     expected: NOT_SAID_JSON,
   },
+  // What serves a Hono app joins the two with a comma, and a parameter on the
+  // first line took the second in: the type before the semicolon was JSON.
+  {
+    name: "a body under two Content-Types, the first of them JSON with a parameter",
+    asked: whole(query(TOTAL), ["content-type: application/json;a=b", "content-type: text/plain"]),
+    expected: NOT_SAID_JSON,
+  },
+  {
+    name: "a body under two Content-Types, both of them JSON with a charset",
+    asked: whole(query(TOTAL), [
+      "content-type: application/json; charset=utf-8",
+      "Content-Type: application/json; charset=utf-8",
+    ]),
+    expected: NOT_SAID_JSON,
+  },
 
   // ---- A Content-Type that says JSON, in other words ----
   ...[
@@ -1468,6 +1483,18 @@ describe("a resource's routes, sent a body under two Content-Type lines", () => 
     ["both of them JSON", [JSON_LINE, "Content-Type: application/json"]],
     ["both of them a file of records", ["content-type: text/csv", "Content-Type: text/csv"]],
     ["a file of records and then JSON", ["content-type: text/csv", JSON_LINE]],
+    [
+      "the first of them JSON with a parameter",
+      ["content-type: application/json;a=b", "content-type: text/plain"],
+    ],
+    [
+      "both of them JSON with a charset",
+      ["content-type: application/json; charset=utf-8", "content-type: application/json"],
+    ],
+    [
+      "a file of records with a charset and then JSON",
+      ["content-type: text/csv; charset=utf-8", JSON_LINE],
+    ],
   ])("is not read by any of the three: %s", async (_which, lines) => {
     const got = await answers(creating(lines));
 

@@ -1,6 +1,9 @@
+import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
 
 import { defineConfig } from "vitest/config";
+
+const WORKERS_AT_MOST = 12;
 
 const source = (name: string): string =>
   fileURLToPath(new URL(`./packages/${name}/src/index.ts`, import.meta.url));
@@ -53,6 +56,15 @@ export const config = defineConfig({
     // past thirty. The cost to a person is about half a second a resource.
     testTimeout: 60_000,
     hookTimeout: 60_000,
+    // Twelve files at once at most, and a machine with fewer threads is left
+    // to what vitest gives it, which is what CI runs with. A test that creates
+    // a whole project formats every file of it, and `packages/cli` has many
+    // such tests. A desktop with 32 threads ran that many files at once, and
+    // tests that take 17 to 33 seconds alone passed their 60 and 120: the same
+    // ones each time, on `main` too, while a CI runner with four threads took
+    // them at their usual pace. Capped at twelve the whole run passed there,
+    // in 341 seconds against 357 uncapped.
+    ...(availableParallelism() > WORKERS_AT_MOST ? { maxWorkers: WORKERS_AT_MOST } : {}),
   },
 });
 

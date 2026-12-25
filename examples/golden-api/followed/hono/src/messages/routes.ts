@@ -55,6 +55,32 @@ const send = (c: Context, answer: MessageFollowAnswer): Response => {
 };
 
 /**
+ * What a request says its body is: its `Content-Type`, where it has one line
+ * of it. `undefined` for a request with two, whatever they say and even where
+ * they agree: whatever stood in front of this service may have gone by the
+ * other one, and one body is not taken for two types.
+ *
+ * Two lines can only be told from one in the request as it arrived, which is
+ * Node's to hand over (`c.env.incoming`, from `@hono/node-server`). What Hono
+ * has is the two joined by a comma, and a first line with a parameter
+ * (`application/json;a=b`) reads there as JSON with a longer parameter. Asked
+ * any other way (`app.request(...)` in a test, a runtime that is not Node)
+ * there is only the joined value to go by, and a repeat is not seen: whatever
+ * serves this app without Node's HTTP server has to refuse it first.
+ */
+const contentTypeOf = (c: Context): string | undefined => {
+  const raw: unknown = (c.env as { incoming?: { rawHeaders?: unknown } } | undefined)?.incoming
+    ?.rawHeaders;
+
+  if (!Array.isArray(raw) || !raw.every((part): part is string => typeof part === "string"))
+    return c.req.header("Content-Type");
+
+  const said = raw.filter((_, at) => at % 2 === 1 && raw[at - 1]?.toLowerCase() === "content-type");
+
+  return said.length === 1 ? said[0] : undefined;
+};
+
+/**
  * A body as text, counted as it arrives and read no further once it is over
  * the limit: then `TOO_LARGE`. Reading all of it first and measuring it after
  * would hold whatever was sent in memory, which is what a limit is there to
@@ -107,7 +133,7 @@ const outOfTime = (cause: unknown): boolean =>
  * send, which cannot be called JSON, is never parsed.
  */
 const bodyOf = async (c: Context): Promise<unknown> => {
-  if (!sendsJson(c.req.header("Content-Type"))) return UNSUPPORTED;
+  if (!sendsJson(contentTypeOf(c))) return UNSUPPORTED;
 
   try {
     const text = c.req.raw.bodyUsed ? await c.req.text() : await textOf(c.req.raw.body);
@@ -593,7 +619,7 @@ export const createMessageRoutes = (
   app.post("/", async (c) =>
     send(
       c,
-      sendsCsv(c.req.header("Content-Type"))
+      sendsCsv(contentTypeOf(c))
         ? await handlers.createFromCsv(await asked(c, "create"), () => fileOf(c), arrival(c))
         : await handlers.create(await asked(c, "create"), () => bodyOf(c), arrival(c)),
     ),

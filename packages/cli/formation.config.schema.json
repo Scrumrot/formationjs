@@ -105,6 +105,15 @@
             "graph"
           ],
           "default": "none"
+        },
+        "mcp": {
+          "description": "A surface for an agent over the same resources, beside the routes: the project's own MCP endpoint. \"tools\" answers at POST /mcp with a tool to list, to read and to create for each resource that has the operation, through the handlers the routes ask, so the same access rules, record rules and audit hold. It needs \"api\" to be \"hono\" and an \"app\" module, and no package. Left out, it is \"none\", and nothing is written for it.",
+          "type": "string",
+          "enum": [
+            "none",
+            "tools"
+          ],
+          "default": "none"
         }
       }
     },

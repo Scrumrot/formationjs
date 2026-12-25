@@ -75,11 +75,18 @@ const apps = [
     // on record, and this is the app that has both as it is created. It is on
     // Hono. The apps on Express and on Fastify answer GraphQL too, each
     // through its own framework's route.
+    //
+    // And it has tools for an agent, which a create is asked for as well:
+    // `--mcp tools` writes the key and generates `src/mcp/`, with no package
+    // to list. Here for the reason the graph is: what a tool answers turns on
+    // who asks and on what is put on record. What is put in afterwards is the
+    // test of it (see `answeringTools`).
     directory: "examples/golden-app-oidc",
     name: "@formationjs/example-golden-app-oidc",
-    options: ["--auth", "oidc", "--graphql", "graph"],
+    options: ["--auth", "oidc", "--graphql", "graph", "--mcp", "tools"],
     reads: true,
     graph: true,
+    tools: true,
   },
 
   {
@@ -512,6 +519,18 @@ const answeringGraphQL = (directory) => {
     join(root, "scripts", `graphql-callers-by-${auth === "oidc" ? "token" : "name"}.ts`),
     join(directory, "test", "graphql-callers.ts"),
   );
+};
+
+/**
+ * Puts the test of a project's tools for an agent beside the app's own
+ * (`scripts/mcp-in-app.ts`), which is what notices the faults in
+ * `toolFaults`. It finds a caller the way the test of the graph does, by the
+ * file `answeringGraphQL` puts there, so it is for an app that has both. The
+ * surface itself the create wrote (`--mcp tools`): the key and `src/mcp/`.
+ * No template has a test of it, since no template has the surface.
+ */
+const answeringTools = (directory) => {
+  copyFileSync(join(root, "scripts", "mcp-in-app.ts"), join(directory, "test", "mcp.test.ts"));
 };
 
 const variants = [
@@ -1839,7 +1858,7 @@ const ARRIVES = {
   "examples/golden-app": {
     kept: "    refusingElsewhere(server);\n",
     left: "    void refusingElsewhere;\n",
-    asked: 'sendsJson(c.req.header("Content-Type"))',
+    asked: "sendsJson(contentTypeOf(c))",
   },
   "examples/golden-app-express": {
     kept: "    refusingElsewhere(server);\n",
@@ -1858,17 +1877,19 @@ const ARRIVES = {
  * whatever the request calls it.
  *
  * Still asked, so that the fault compiles, and of a type that is always the
- * right one. Where the routes read the type off the header lines as they
- * arrived, the lines are still read too, and are always one line that says
- * JSON: the function that reads them is declared in the module, and one
- * nothing calls is one the compiler refuses. A module with one other caller
- * of it would compile either way, and the route that answers GraphQL on
- * Fastify has none.
+ * right one. Every framework's routes read the type off the header lines as
+ * they arrived, and the lines are still read too: the function that reads
+ * them is declared in the module, and one nothing calls is one the compiler
+ * refuses. A module with one other caller of it would compile either way, and
+ * the route that answers GraphQL has none. Under Express and Fastify the
+ * lines read are always one line that says JSON. Under Hono the function
+ * takes the request and not its lines, so it is asked of the request and
+ * whatever it answers is called JSON.
  */
 const alwaysJson = (asked) =>
-  asked.includes("contentTypeOf(")
-    ? 'sendsJson(contentTypeOf(["Content-Type", "application/json"]))'
-    : 'sendsJson("application/json")';
+  asked.includes("contentTypeOf(c)")
+    ? 'sendsJson(contentTypeOf(c) === undefined ? "application/json" : "application/json")'
+    : 'sendsJson(contentTypeOf(["Content-Type", "application/json"]))';
 
 /**
  * The two that are a framework's: the rule left off what the service listens
@@ -1980,7 +2001,7 @@ const GRAPH_NOTICES = {
 const GRAPH_BINDINGS = {
   "examples/golden-app-oidc": {
     mounted: (address, handed) => `  app.route("${address}", createGraphRoutes(${handed}));\n`,
-    asked: 'sendsJson(c.req.header("Content-Type"))',
+    asked: "sendsJson(contentTypeOf(c))",
     told: '  c.header("X-Request-Id", arrived.request);\n',
     untold: "",
   },
@@ -2076,6 +2097,114 @@ const graphListenerFault = {
   to: "    void refusingElsewhere;\n",
   caught: [GRAPH_NOTICES.elsewhere],
 };
+
+// ---- A call of a tool, in the project as it is served ------------------------------
+//
+// What `POST /mcp` answers is decided in modules that are tested by
+// themselves: `examples/golden-api/src/mcp.test.ts` holds the generated
+// `src/mcp/` to every refusal and every limit. What is left to go wrong is
+// where a project puts those modules together, as for the graph above, and
+// each fault below is one of those places. Each names the tests of
+// `scripts/mcp-in-app.ts` that are written for it.
+//
+// They are made in the one app created with `--mcp tools`, which is on Hono,
+// the one framework the tools are written for. It asks who is calling and
+// keeps every read as it is created, so all of them are made in it as it is.
+
+const TOOL_ROUTES = "src/mcp/routes.ts";
+const TOOLS = "src/mcp/tools.ts";
+
+const TOOL_NOTICES = {
+  hello: "says hello at POST /mcp as the service the app was told it is, and lists its tools",
+  answers: "answers a call at POST /mcp with what the route answers the same caller",
+  other: "answers no stream and no session: a GET or a DELETE is told that POST is the one method",
+  who: "asks who is calling as the routes do, by the way the app was handed to find out",
+  elsewhere: "refuses a call a page of another site had a browser send, before the app hears of it",
+  page: "refuses a call any page had a browser send, one that says it is this service's own too",
+  type: "reads no body that is not said to be JSON, which is all a page of another site can send unasked",
+  record:
+    "puts what a call did on record as the route does, under the request the server gave an id",
+};
+
+/** How the app on Hono mounts the tools' route at an address, handed something. */
+const toolsMounted = (address, handed) =>
+  `  app.route("${address}", createRoutesForTools(${handed}));\n`;
+
+/** What the route is handed in an app that asks who is calling and keeps a record. */
+const TOOLS_HANDED = "repositories, info, identify, audit";
+
+const toolFaults = [
+  {
+    name: "an app that answers an agent at some other address",
+    file: "src/app.ts",
+    from: toolsMounted("/mcp", TOOLS_HANDED),
+    to: toolsMounted("/tools", TOOLS_HANDED),
+    caught: [TOOL_NOTICES.hello, TOOL_NOTICES.answers],
+  },
+  {
+    // The routes beside it go on asking, so a test of them notices nothing.
+    name: "a call answered as somebody, whoever sent it",
+    file: "src/app.ts",
+    from: toolsMounted("/mcp", TOOLS_HANDED),
+    to: toolsMounted("/mcp", `repositories, info, async () => (${SOMEBODY}), audit`),
+    caught: [TOOL_NOTICES.who],
+  },
+  {
+    name: "what a call does kept off the record the app was given",
+    file: "src/app.ts",
+    from: toolsMounted("/mcp", TOOLS_HANDED),
+    to: toolsMounted("/mcp", "repositories, info, identify"),
+    caught: [TOOL_NOTICES.record],
+  },
+  {
+    name: "a client told it is speaking to a service of another name",
+    file: "src/app.ts",
+    from: toolsMounted("/mcp", TOOLS_HANDED),
+    to: toolsMounted("/mcp", 'repositories, { title: "API", version: "0.0.0" }, identify, audit'),
+    caught: [TOOL_NOTICES.hello],
+  },
+  {
+    // The id is still handed on, so that each entry is under its request:
+    // what is lost is where the request came from.
+    name: "what a call did put on record with no word of where the request came from",
+    file: TOOLS,
+    from: "who: request.who, arrived: request.arrived }",
+    to: "who: request.who, arrived: { request: request.arrived.request } }",
+    caught: [TOOL_NOTICES.record],
+  },
+  {
+    name: "a call whose caller is never told the id its entries are under",
+    file: TOOL_ROUTES,
+    from: '  c.header("X-Request-Id", arrived.request);\n',
+    to: "",
+    caught: [TOOL_NOTICES.record],
+  },
+  {
+    name: "a message read as JSON whatever the request calls its body",
+    file: TOOL_ROUTES,
+    from: "sendsJson(contentTypeOf(c))",
+    to: alwaysJson("sendsJson(contentTypeOf(c))"),
+    caught: [TOOL_NOTICES.type],
+  },
+  {
+    // The rule where the project listens still stands, and passes a request
+    // that says it is from this origin: this is the one that does not.
+    name: "a call a page of this very origin had a browser send, answered",
+    file: TOOLS,
+    from: "    if (FROM_A_BROWSER.some((name) => request.sent(name).length > 0)) return FROM_A_PAGE;\n",
+    to: "    void FROM_A_BROWSER;\n    void FROM_A_PAGE;\n",
+    caught: [TOOL_NOTICES.page],
+  },
+  {
+    // A client asks for a stream with a GET. Hono's 404 would tell it the
+    // address is not there.
+    name: "a route that hears a POST alone",
+    file: TOOL_ROUTES,
+    from: '  app.all("/", async (c) => {\n',
+    to: '  app.post("/", async (c) => {\n',
+    caught: [TOOL_NOTICES.other],
+  },
+];
 
 /** The apps that answer GraphQL and are created asking nobody and keeping no read: one to a framework. */
 const GRAPH_BARE = ["examples/golden-app-express", "examples/golden-app-fastify"];
@@ -2209,7 +2338,7 @@ const chosen = (directory) =>
 
 apps
   .filter((app) => chosen(app.directory))
-  .forEach(({ directory, name, options, reads, graph }) => {
+  .forEach(({ directory, name, options, reads, graph, tools }) => {
     execFileSync(
       process.execPath,
       // The goldens are recreated wholesale; nobody hand-edits them.
@@ -2223,6 +2352,7 @@ apps
     }
 
     if (graph === true) answeringGraphQL(join(root, directory));
+    if (tools === true) answeringTools(join(root, directory));
 
     // Only for the config changed above: what a create is asked for with a
     // flag it has written already.
@@ -2521,11 +2651,18 @@ BY_FRAMEWORK.filter(chosen).forEach((directory) =>
 (chosen(IDENTIFYING)
   ? [
       ...graphRouteFaults(GRAPH_BINDINGS[IDENTIFYING], ALL_HANDED),
-      graphListenerFault,
+      // A call of a tool from another site comes in by the same door, so the
+      // test of that has to be among the ones that fail too.
+      { ...graphListenerFault, caught: [...graphListenerFault.caught, TOOL_NOTICES.elsewhere] },
       ...graphHandedFaults(GRAPH_BINDINGS[IDENTIFYING]),
     ]
   : []
 ).forEach((fault, position) => checkFault(IDENTIFYING, fault, 300 + position));
+// And the faults in its tools for an agent, as it was created: see the note
+// over `toolFaults`. Numbered from five hundred.
+(chosen(IDENTIFYING) ? toolFaults : []).forEach((fault, position) =>
+  checkFault(IDENTIFYING, fault, 500 + position),
+);
 // And in the apps that answer it on Express and on Fastify: the faults in the
 // route alone as each was created, and the faults in what the route is handed
 // with the asking and the keeping turned on. Twenty apart, so that a fault

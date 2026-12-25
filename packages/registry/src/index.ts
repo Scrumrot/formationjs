@@ -47,6 +47,8 @@ export {
 } from "./resolve-stack.js";
 
 export type {
+  AgentSurface,
+  AgentSurfaceId,
   ApiClient,
   ApiClientId,
   ApiFramework,
@@ -58,6 +60,7 @@ export type {
   DatabaseId,
   Graph,
   GraphId,
+  ServedAgentSurfaceId,
   ServedGraphId,
   ServerLanguage,
   ServerResolution,
@@ -65,6 +68,8 @@ export type {
   ServerStack,
 } from "./server.js";
 export {
+  agentSurfaceIds,
+  agentSurfaces,
   apiClientIds,
   apiClients,
   apiFrameworkIds,

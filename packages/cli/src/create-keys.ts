@@ -11,33 +11,37 @@ import { DATA_NEEDS, dataProblems } from "./data.js";
 import { LIST_PAGE } from "./resource.js";
 
 /**
- * The two keys `formation create` takes that are not a template's to offer:
- * `--data`, which is `data` under `web`, and `--graphql`, which is `graphql`
- * under `server`.
+ * The three keys `formation create` takes that are not a template's to
+ * offer: `--data`, which is `data` under `web`, and `--graphql` and `--mcp`,
+ * which are `graphql` and `mcp` under `server`.
  *
  * A template's options (`--api`, `--auth`) are layers: files the template
- * holds for each choice. These two have no file in any template. What they
+ * holds for each choice. These three have no file in any template. What they
  * turn on is generated, the same for every template, and all a project needs
- * beside the key is a package among its dependencies. So they are not
- * options of a template, and which templates take them is not a list
- * anybody keeps: `--data` goes with every template that has a web app, and
- * `--graphql` with every API the registry says a graph is built beside. A
+ * beside the key is, for two of them, a package among its dependencies. So
+ * they are not options of a template, and which templates take them is not a
+ * list anybody keeps: `--data` goes with every template that has a web app,
+ * `--graphql` with every API the registry says a graph is built beside, and
+ * `--mcp` with every API it says an agent's tools are built beside. A
  * framework added there is taken here the day it is.
  *
  * The package is listed by the create, at the range the generated modules
  * are written against. That range is said in one place for each
  * (`DATA_NEEDS`, `GRAPH_DEPENDENCY`), which is also where the warning of a
  * project that sets the key later reads it (`project/data-uninstalled`,
- * `graphql/package-missing`).
+ * `graphql/package-missing`). `--mcp` has none: what answers an agent speaks
+ * its protocol by hand, and imports nothing a project does not already have.
  */
 export type CreateKeys = Readonly<{
   /** What the app's pages read and write through. `none`, or left out: nothing. */
   data?: string;
   /** A second surface beside the routes. `none`, or left out: nothing. */
   graphql?: string;
+  /** A surface for an agent beside the routes. `none`, or left out: nothing. */
+  mcp?: string;
 }>;
 
-/** The word that asks for nothing, for both keys: what leaving the flag out means. */
+/** The word that asks for nothing, for every key: what leaving the flag out means. */
 export const NO_KEY = "none";
 
 const refusal = (code: Diagnostic["code"], message: string): Diagnostic => ({
@@ -134,7 +138,38 @@ const graphRefusals = (
 };
 
 /**
- * A new project's config with the two keys in it, or why the command is
+ * What stops `--mcp` in this project, or nothing. As for `--graphql`: the
+ * registry's own refusal, word for word, and nothing here names a framework.
+ */
+const toolRefusals = (
+  template: string,
+  config: ProjectConfig,
+  mcp: string,
+): readonly Diagnostic[] => {
+  const { api, db, client, auth, app } = config.server;
+  const resolution = resolveServer({
+    ...(api === undefined ? {} : { api }),
+    ...(db === undefined ? {} : { database: db }),
+    ...(client === undefined ? {} : { client }),
+    ...(auth === undefined ? {} : { auth }),
+    mcp,
+  });
+
+  if (resolution.kind === "invalid") return resolution.diagnostics;
+
+  // The route is mounted by the app module. Every template of ours has one.
+  return app === undefined
+    ? [
+        refusal(
+          "stack/incompatible",
+          `--mcp ${mcp} is answered by a route the project's app module mounts, and the config of the ${template} template names no such module ("app" under "server"). Leave --mcp out, or give the template's config an "app".`,
+        ),
+      ]
+    : [];
+};
+
+/**
+ * A new project's config with the three keys in it, or why the command is
  * refused. `none` and a flag left out are the same: the key is not written,
  * and one a template's own config sets is taken out.
  *
@@ -146,28 +181,41 @@ export const configAsked = (
   config: ProjectConfig,
   keys: CreateKeys,
 ): Outcome<ProjectConfig> => {
-  const { data, graphql } = keys;
+  const { data, graphql, mcp } = keys;
   const refusals = [
     ...(data === undefined || data === NO_KEY ? [] : dataRefusals(template, config, data)),
     ...(graphql === undefined || graphql === NO_KEY
       ? []
       : graphRefusals(template, config, graphql)),
+    ...(mcp === undefined || mcp === NO_KEY ? [] : toolRefusals(template, config, mcp)),
   ];
+  const graphed =
+    graphql === undefined
+      ? config.server
+      : graphql === NO_KEY
+        ? withoutGraph(config.server)
+        : { ...config.server, graphql };
 
   return refusals.length > 0
     ? failed(refusals)
     : ok({
         ...config,
         server:
-          graphql === undefined
-            ? config.server
-            : graphql === NO_KEY
-              ? withoutGraph(config.server)
-              : { ...config.server, graphql },
+          mcp === undefined
+            ? graphed
+            : mcp === NO_KEY
+              ? withoutTools(graphed)
+              : { ...graphed, mcp },
         ...(config.web === undefined || data === undefined
           ? {}
           : { web: data === NO_KEY ? withoutData(config.web) : { ...config.web, data } }),
       });
+};
+
+const withoutTools = (server: ProjectConfig["server"]): ProjectConfig["server"] => {
+  const { mcp: _mcp, ...rest } = server;
+
+  return rest;
 };
 
 const withoutGraph = (server: ProjectConfig["server"]): ProjectConfig["server"] => {
@@ -183,15 +231,18 @@ const withoutData = (web: NonNullable<ProjectConfig["web"]>): NonNullable<Projec
 };
 
 /**
- * The two keys as a config holds them: what a create puts on record of the
- * config it wrote the template's files with. `none` under `graphql` is a
- * config's way of saying there is no graph, and is no key.
+ * The three keys as a config holds them: what a create puts on record of the
+ * config it wrote the template's files with. `none` under `graphql` or `mcp`
+ * is a config's way of saying there is none, and is no key.
  */
 export const keysOf = (config: ProjectConfig): CreateKeys => ({
   ...(config.web?.data === undefined ? {} : { data: config.web.data }),
   ...(config.server.graphql === undefined || config.server.graphql === NO_KEY
     ? {}
     : { graphql: config.server.graphql }),
+  ...(config.server.mcp === undefined || config.server.mcp === NO_KEY
+    ? {}
+    : { mcp: config.server.mcp }),
 });
 
 /**
@@ -202,12 +253,16 @@ export const keysOf = (config: ProjectConfig): CreateKeys => ({
  * package (`needsOf`), and `data` has nowhere to go without a web app.
  */
 export const configWith = (config: ProjectConfig, keys: CreateKeys): ProjectConfig => {
-  const { data, graphql } = keys;
-  const server = withoutGraph(config.server);
+  const { data, graphql, mcp } = keys;
+  const server = withoutTools(withoutGraph(config.server));
 
   return {
     ...config,
-    server: graphql === undefined ? server : { ...server, graphql },
+    server: {
+      ...server,
+      ...(graphql === undefined ? {} : { graphql }),
+      ...(mcp === undefined ? {} : { mcp }),
+    },
     ...(config.web === undefined
       ? {}
       : {
@@ -411,7 +466,7 @@ export const withPackages = (
  * project's config: a key set there since was no flag of the create, and the
  * command said to type it for a version that may never have had it. With no
  * record there is no flag. That is a project of 0.7.0 or earlier, whose
- * `create` refuses both as unknown options.
+ * `create` refuses all three as unknown options.
  *
  * `template` is the template's own config. A key it sets that the record
  * does not hold was taken out at the create with `none`, and has to be
@@ -427,9 +482,11 @@ export const keyFlags = (
   const own = keysOf(template);
   const data = recorded.data ?? (own.data === undefined ? undefined : NO_KEY);
   const graphql = recorded.graphql ?? (own.graphql === undefined ? undefined : NO_KEY);
+  const mcp = recorded.mcp ?? (own.mcp === undefined ? undefined : NO_KEY);
 
   return [
     ...(data === undefined ? [] : [["data", data] as const]),
     ...(graphql === undefined ? [] : [["graphql", graphql] as const]),
+    ...(mcp === undefined ? [] : [["mcp", mcp] as const]),
   ];
 };

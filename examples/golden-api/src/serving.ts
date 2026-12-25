@@ -142,6 +142,8 @@ export const hosted = async (
   Readonly<{
     ask: Ask;
     raw: (path: string, method: string, lines: readonly string[], body?: string) => Promise<Raw>;
+    /** Where it listens, for a client that takes an address and not a way to ask. */
+    origin: string;
   }>
 > => {
   const server = createServer(handing(app));
@@ -159,6 +161,7 @@ export const hosted = async (
   const { port } = server.address() as AddressInfo;
 
   return {
+    origin: `http://127.0.0.1:${port}`,
     ask: (url, init) => fetch(`http://127.0.0.1:${port}${url}`, init),
     raw: (path, method, lines, body) =>
       new Promise<Raw>((resolve, reject) => {

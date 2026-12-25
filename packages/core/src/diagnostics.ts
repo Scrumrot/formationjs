@@ -143,6 +143,10 @@ export type DiagnosticCode =
   // And one said beside a project that serves its schema: the package the
   // generated modules import is not among the project's dependencies.
   | "graphql/package-missing"
+  // Tools for an agent: a project's own MCP endpoint could not be written,
+  // because two tools would have one name or a name is one no client takes.
+  | "mcp/name-taken"
+  | "mcp/name-unusable"
   // Migration: from the tables a database has to the ones the schemas describe
   | "migration/destructive"
   | "migration/not-attempted"

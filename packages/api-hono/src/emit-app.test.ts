@@ -501,3 +501,79 @@ describe("a graph beside the routes", () => {
     expect(app).not.toContain("raph");
   });
 });
+
+// Tools for an agent beside the routes (`"mcp": "tools"` under `"server"`):
+// one more thing the app mounts, handed what the resources' routes are handed
+// and the name the service says of itself.
+describe("tools for an agent beside the routes", () => {
+  const tools = { from: "./mcp/routes" };
+
+  it("are mounted at their one address, after every resource, over the same repositories", () => {
+    const app = composeApp([tasks, tickets], {
+      tools: { ...tools, identifies: false, records: false },
+    });
+
+    expect(app).toContain('import { createRoutesForTools } from "./mcp/routes";');
+    expect(app).toContain('app.route("/mcp", createRoutesForTools(repositories, info));');
+    expect(app.indexOf('"/support-tickets"')).toBeLessThan(app.indexOf('"/mcp"'));
+    expect(app).toContain("It answers an agent at `POST /mcp` too");
+  });
+
+  it("are handed the way to find out who is calling, and the record, where they have a use for each", () => {
+    expect(
+      composeApp([tasks], {
+        audited: "reads-and-writes",
+        tools: { ...tools, identifies: true, records: true },
+      }),
+    ).toContain('app.route("/mcp", createRoutesForTools(repositories, info, identify, audit));');
+    expect(
+      composeApp([tasks], { tools: { ...tools, identifies: true, records: false } }),
+    ).toContain('app.route("/mcp", createRoutesForTools(repositories, info, identify));');
+    expect(
+      composeApp([tasks], { tools: { ...tools, identifies: false, records: true } }),
+    ).toContain('app.route("/mcp", createRoutesForTools(repositories, info, audit));');
+  });
+
+  it("are told the name the app was told, which an app with no description of itself reads for nothing else", () => {
+    // Without tools and without a description, nothing reads `info`.
+    expect(composeApp([tasks])).toContain("_info?: ApiInfo");
+
+    const app = composeApp([tasks], { tools: { ...tools, identifies: false, records: false } });
+
+    expect(app).toContain('info: ApiInfo = { title: "API", version: "0.0.0" }');
+    expect(app).not.toContain("_info");
+    // It still serves no description of itself, and says so.
+    expect(app).toContain("It serves no description of itself.");
+    expect(app).not.toContain("/openapi.json");
+  });
+
+  it("are handed the repositories of an app that mounts no resource, which then reads them", () => {
+    // Nothing else reads them there, and a parameter nothing reads is spelt
+    // with an underscore: the tools' line would name one that is not there.
+    expect(composeApp([])).toContain("_repositories: Repositories");
+
+    const app = composeApp([], { tools: { ...tools, identifies: false, records: false } });
+
+    expect(app).toContain("repositories: Repositories,");
+    expect(app).not.toContain("_repositories");
+    expect(app).toContain('app.route("/mcp", createRoutesForTools(repositories, info));');
+  });
+
+  it("come after a graph, where the app has both", () => {
+    const app = composeApp([tasks], {
+      graph: { from: "./graphql/routes", identifies: false, records: false },
+      tools: { ...tools, identifies: false, records: false },
+    });
+
+    expect(app.indexOf('app.route("/graphql"')).toBeGreaterThan(-1);
+    expect(app.indexOf('app.route("/graphql"')).toBeLessThan(app.indexOf('app.route("/mcp"'));
+  });
+
+  it("are nothing in an app that was not asked for them: not a line", () => {
+    const app = composeApp([tasks, tickets]);
+
+    expect(app).not.toContain("mcp");
+    expect(app).not.toContain("Tools");
+    expect(app).not.toContain("agent");
+  });
+});

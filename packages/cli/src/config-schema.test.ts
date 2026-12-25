@@ -12,6 +12,7 @@ import {
   parseConfig,
 } from "@formationjs/project";
 import {
+  agentSurfaceIds,
   apiClientIds,
   apiFrameworkIds,
   authIds,
@@ -236,6 +237,15 @@ describe("the config's schema: its choices are the ones formation takes", () => 
     expect(serverChoices("graphql")).toEqual(["none", "graph"]);
   });
 
+  it("mcp", () => {
+    // None, and the tools: whatever the registry makes available is offered
+    // here the same day, as with a graph.
+    expect(serverChoices("mcp")).toEqual(
+      agentSurfaceIds.filter((id) => takes(resolveServer({ api: "hono", mcp: id }))),
+    );
+    expect(serverChoices("mcp")).toEqual(["none", "tools"]);
+  });
+
   it("ui, alone and with each major it is generated for", () => {
     // Majors up to twenty: further than any library here has got, and a
     // number the registry does not list is refused whatever it is.
@@ -393,6 +403,7 @@ describe("the config's schema: what parseConfig refuses, it refuses", () => {
       openapi: "/openapi.json",
       audit: "writes",
       graphql: "none",
+      mcp: "none",
     },
     web: {
       state: "zustand",

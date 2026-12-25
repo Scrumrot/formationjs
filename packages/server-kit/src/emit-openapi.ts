@@ -105,14 +105,16 @@ const problem = (description: string, code: string, extra: PathItem = {}): PathI
   });
 
 // Exhaustive on purpose: a new key type has to say how it is described.
-const KEY_SCHEMAS: Readonly<Record<KeyType, Json>> = {
+// Exported for the one other description of a key there is: what a tool that
+// reads one record takes (`emitTools`), which says a key as this does.
+export const KEY_SCHEMAS: Readonly<Record<KeyType, Json>> = {
   uuid: { type: "string", format: "uuid" },
   // The handlers read digits and nothing looser, so no sign and no fraction.
   integer: { type: "integer", minimum: 0 },
   string: { type: "string" },
 };
 
-const pluralNoun = (resource: Resource): string =>
+export const pluralNoun = (resource: Pick<Resource, "plural">): string =>
   splitWords(resource.plural)
     .map((word) => word.toLowerCase())
     .join(" ");
@@ -575,6 +577,93 @@ const followedNotes = (
     : { answer: "", after: "", content: {}, refusals: {} };
 };
 
+/**
+ * What a list is asked with, as OpenAPI describes a query's parameters: how
+ * many, from where, in which order, and each thing it is narrowed by, with
+ * the schema of its value and a sentence on how it is read.
+ *
+ * A function of its own because a second surface asks the same list the same
+ * things: a tool for an agent takes these as its arguments (`emitTools`), and
+ * reads their names, schemas and sentences from here, so the two cannot say
+ * different things of one list. `followedAfter` is what the description of
+ * `after` says besides where the list can be followed, which is of the routes
+ * alone: a surface that follows nothing leaves it out.
+ */
+export const listParameters = (
+  resource: Resource,
+  followedAfter = "",
+): readonly Readonly<{ name: string; in: string; description: string; schema: Json }>[] => [
+  {
+    name: "limit",
+    in: "query",
+    description: "How many to return. Out of range, it is brought back into range.",
+    schema: { type: "integer", minimum: 1, maximum: MAX_LIMIT, default: DEFAULT_LIMIT },
+  },
+  {
+    name: "offset",
+    in: "query",
+    description: describesCursor(resource)
+      ? `How many to skip. Not with \`${AFTER_PARAMETER}\`, which is another way to say where a page starts.`
+      : `How many to skip, which is the one way to say where a page starts: \`total\` says how far the list goes. This list has no cursor (a page has no \`next\`, and \`${AFTER_PARAMETER}\` is refused), since a cursor holds the key, and the key is text with no maximum length, or one over ${CURSOR_TEXT_MAX} characters, which would make a cursor too long to send back.`,
+    schema: { type: "integer", minimum: 0, default: 0 },
+  },
+  // Described as text and no more: what is in a cursor is the routes'
+  // own business, and a client that took it apart would be relying on
+  // a layout nothing promises.
+  ...(describesCursor(resource)
+    ? [
+        {
+          name: AFTER_PARAMETER,
+          in: "query",
+          description: `Where to read on from: the \`next\` a page of this list answered, handed back as it came. The ${pluralNoun(resource)} returned are the ones that follow that place in the order the list is in. Read this way to its end, a list shows once every one of the ${pluralNoun(resource)} that was there when the reading began and is still there. One written meanwhile may be shown or not. ${WATCH_NOTES[newRecordPlace(resource)]} A cursor is good for the order it was made under (the same \`${SORT_PARAMETER}\`, or none), and is refused with \`offset\`.${offsetOnlyNotes(resource).after}${followedAfter}`,
+          schema: { type: "string" },
+        },
+      ]
+    : []),
+  // From the list the handlers look a `sort` up in, so an order offered
+  // here is one the routes go by. Each name both ways, written out: a
+  // client generated from this document then has the choices as a
+  // type, where a pattern would have left it a string.
+  {
+    name: SORT_PARAMETER,
+    in: "query",
+    description: `What to put the ${pluralNoun(resource)} in order of: a field's name for the smallest first, and with a \`${SORT_DESCENDING}\` before it for the largest first. Those that are equal in it come in the order of their keys, and one that holds nothing in it comes last either way. Left out, the list is in its own order.${offsetOnlyNotes(resource).sort}`,
+    schema: {
+      type: "string",
+      enum: sortFields(resource).flatMap(({ name }) => [name, `${SORT_DESCENDING}${name}`]),
+    },
+  },
+  // From the list the handlers read their filters from, so a parameter
+  // described here is one the routes answer.
+  ...filterFields(resource).map(({ name, kind }) => ({
+    name,
+    in: "query",
+    description: `Only the ${pluralNoun(resource)} that hold exactly this value.`,
+    schema: FILTER_SCHEMAS[kind],
+  })),
+  // And from the list they read their ranges from, the two ends of each
+  // side by side. Either may be sent without the other.
+  ...rangeFields(resource).flatMap(({ name, kind, from, to }) =>
+    [
+      { parameter: from, bound: "at least" },
+      { parameter: to, bound: "at most" },
+    ].map(({ parameter, bound }) => ({
+      name: parameter,
+      in: "query",
+      description: `Only the ${pluralNoun(resource)} that hold ${bound} this in \`${name}\`, this value included. One that holds nothing there is left out.${RANGE_NOTES[kind]}`,
+      schema: RANGE_SCHEMAS[kind],
+    })),
+  ),
+  // And from the list they read what a field's text contains from, with
+  // the rule in a sentence: a client cannot guess which letters fold.
+  ...containsFields(resource).map(({ name, parameter }) => ({
+    name: parameter,
+    in: "query",
+    description: `Only the ${pluralNoun(resource)} whose \`${name}\` contains this text, anywhere in it. The letters A to Z match in either case, and nothing else is folded or normalised (an accented letter does not match its capital), and no character is a pattern. One that holds nothing there is left out, and empty text matches every one that holds some.`,
+    schema: { type: "string", maxLength: CONTAINS_MAX },
+  })),
+];
+
 /** One operation as OpenAPI describes it. The statuses are the ones its handler answers with. */
 const operation = (
   resource: Resource,
@@ -591,77 +680,7 @@ const operation = (
       operationId: `list${resource.plural}`,
       summary: `List ${pluralNoun(resource)}`,
       tags,
-      parameters: [
-        {
-          name: "limit",
-          in: "query",
-          description: "How many to return. Out of range, it is brought back into range.",
-          schema: { type: "integer", minimum: 1, maximum: MAX_LIMIT, default: DEFAULT_LIMIT },
-        },
-        {
-          name: "offset",
-          in: "query",
-          description: describesCursor(resource)
-            ? `How many to skip. Not with \`${AFTER_PARAMETER}\`, which is another way to say where a page starts.`
-            : `How many to skip, which is the one way to say where a page starts: \`total\` says how far the list goes. This list has no cursor (a page has no \`next\`, and \`${AFTER_PARAMETER}\` is refused), since a cursor holds the key, and the key is text with no maximum length, or one over ${CURSOR_TEXT_MAX} characters, which would make a cursor too long to send back.`,
-          schema: { type: "integer", minimum: 0, default: 0 },
-        },
-        // Described as text and no more: what is in a cursor is the routes'
-        // own business, and a client that took it apart would be relying on
-        // a layout nothing promises.
-        ...(describesCursor(resource)
-          ? [
-              {
-                name: AFTER_PARAMETER,
-                in: "query",
-                description: `Where to read on from: the \`next\` a page of this list answered, handed back as it came. The ${pluralNoun(resource)} returned are the ones that follow that place in the order the list is in. Read this way to its end, a list shows once every one of the ${pluralNoun(resource)} that was there when the reading began and is still there. One written meanwhile may be shown or not. ${WATCH_NOTES[newRecordPlace(resource)]} A cursor is good for the order it was made under (the same \`${SORT_PARAMETER}\`, or none), and is refused with \`offset\`.${offsetOnlyNotes(resource).after}${followed.after}`,
-                schema: { type: "string" },
-              },
-            ]
-          : []),
-        // From the list the handlers look a `sort` up in, so an order offered
-        // here is one the routes go by. Each name both ways, written out: a
-        // client generated from this document then has the choices as a
-        // type, where a pattern would have left it a string.
-        {
-          name: SORT_PARAMETER,
-          in: "query",
-          description: `What to put the ${pluralNoun(resource)} in order of: a field's name for the smallest first, and with a \`${SORT_DESCENDING}\` before it for the largest first. Those that are equal in it come in the order of their keys, and one that holds nothing in it comes last either way. Left out, the list is in its own order.${offsetOnlyNotes(resource).sort}`,
-          schema: {
-            type: "string",
-            enum: sortFields(resource).flatMap(({ name }) => [name, `${SORT_DESCENDING}${name}`]),
-          },
-        },
-        // From the list the handlers read their filters from, so a parameter
-        // described here is one the routes answer.
-        ...filterFields(resource).map(({ name, kind }) => ({
-          name,
-          in: "query",
-          description: `Only the ${pluralNoun(resource)} that hold exactly this value.`,
-          schema: FILTER_SCHEMAS[kind],
-        })),
-        // And from the list they read their ranges from, the two ends of each
-        // side by side. Either may be sent without the other.
-        ...rangeFields(resource).flatMap(({ name, kind, from, to }) =>
-          [
-            { parameter: from, bound: "at least" },
-            { parameter: to, bound: "at most" },
-          ].map(({ parameter, bound }) => ({
-            name: parameter,
-            in: "query",
-            description: `Only the ${pluralNoun(resource)} that hold ${bound} this in \`${name}\`, this value included. One that holds nothing there is left out.${RANGE_NOTES[kind]}`,
-            schema: RANGE_SCHEMAS[kind],
-          })),
-        ),
-        // And from the list they read what a field's text contains from, with
-        // the rule in a sentence: a client cannot guess which letters fold.
-        ...containsFields(resource).map(({ name, parameter }) => ({
-          name: parameter,
-          in: "query",
-          description: `Only the ${pluralNoun(resource)} whose \`${name}\` contains this text, anywhere in it. The letters A to Z match in either case, and nothing else is folded or normalised (an accented letter does not match its capital), and no character is a pattern. One that holds nothing there is left out, and empty text matches every one that holds some.`,
-          schema: { type: "string", maxLength: CONTAINS_MAX },
-        })),
-      ],
+      parameters: listParameters(resource, followed.after),
       ...secured(guard, "list"),
       responses: {
         // Two representations of one list, chosen by `Accept`: the page, and the
@@ -1071,6 +1090,46 @@ export const componentNames = (resource: Resource, names: ServerNames): readonly
 };
 
 /**
+ * `objectOf`, emitted into every module that describes a validator: what a
+ * schema Zod wrote says of itself, with a reference to one of its own named
+ * parts followed. Apart from the rest of `placing` because the module that
+ * answers an agent's tools describes a validator too, as a tool's input, and
+ * is written these lines and not a second way of unfolding one.
+ */
+export const unfolding: readonly string[] = [
+  // `objectOf` follows a reference more than once because Zod can write a name
+  // that leads to a name (a `z.lazy` given an id, around a schema that has
+  // one), and a bounded number of times because nothing here should loop.
+  "/**",
+  " * What a schema says of itself, without its `$defs`: the object it describes.",
+  " *",
+  " * A schema that was given a name (`.meta({ id })`) is written as nothing but a",
+  " * reference to that name among its own `$defs`. So the reference is followed,",
+  " * and what it leads to is what the schema says. It is followed a few times at",
+  " * most: a name that led back to itself would otherwise never end.",
+  " */",
+  "const objectOf = (",
+  "schema: z.core.JSONSchema.BaseSchema,",
+  "parts = schema.$defs,",
+  "hops = 8,",
+  "): z.core.JSONSchema.BaseSchema => {",
+  "const { $ref: reference, $defs: _parts, ...said } = schema;",
+  "// The name is the reference's last segment, spelled the way a JSON pointer",
+  "// spells it: `~1` for a slash and `~0` for a tilde.",
+  "const name = reference",
+  `?.slice(reference.lastIndexOf("/") + 1)`,
+  `.replace(/~1/g, "/")`,
+  `.replace(/~0/g, "~");`,
+  "const part = name === undefined ? undefined : parts?.[name];",
+  "",
+  "return part === undefined || hops === 0",
+  "? said",
+  ": { ...objectOf(part, parts, hops - 1), ...said };",
+  "};",
+  "",
+];
+
+/**
  * Placing a schema in the document, emitted into every module that describes
  * a validator.
  *
@@ -1136,36 +1195,7 @@ const placing: readonly string[] = [
   ")",
   ": schema) as T;",
   "",
-  // `objectOf` follows a reference more than once because Zod can write a name
-  // that leads to a name (a `z.lazy` given an id, around a schema that has
-  // one), and a bounded number of times because nothing here should loop.
-  "/**",
-  " * What a schema says of itself, without its `$defs`: the object it describes.",
-  " *",
-  " * A schema that was given a name (`.meta({ id })`) is written as nothing but a",
-  " * reference to that name among its own `$defs`. So the reference is followed,",
-  " * and what it leads to is what the schema says. It is followed a few times at",
-  " * most: a name that led back to itself would otherwise never end.",
-  " */",
-  "const objectOf = (",
-  "schema: z.core.JSONSchema.BaseSchema,",
-  "parts = schema.$defs,",
-  "hops = 8,",
-  "): z.core.JSONSchema.BaseSchema => {",
-  "const { $ref: reference, $defs: _parts, ...said } = schema;",
-  "// The name is the reference's last segment, spelled the way a JSON pointer",
-  "// spells it: `~1` for a slash and `~0` for a tilde.",
-  "const name = reference",
-  `?.slice(reference.lastIndexOf("/") + 1)`,
-  `.replace(/~1/g, "/")`,
-  `.replace(/~0/g, "~");`,
-  "const part = name === undefined ? undefined : parts?.[name];",
-  "",
-  "return part === undefined || hops === 0",
-  "? said",
-  ": { ...objectOf(part, parts, hops - 1), ...said };",
-  "};",
-  "",
+  ...unfolding,
   "/**",
   " * A validator as JSON Schema, which is what OpenAPI 3.1 describes a body with,",
   " * placed under `name` among the document's schemas. A value JSON Schema has no",
