@@ -1797,7 +1797,7 @@ const answering = (repository: CategoryRepository): CategoryHandlers => ({
 
     // Told which record it may remove, the repository shows this the record as it
     // is held, and removes that one and no other.
-    const removal = await repository.remove(
+    const removal = await repository.remove<CategoryAnswer>(
       id,
       ifMatch === undefined
         ? undefined

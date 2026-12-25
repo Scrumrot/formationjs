@@ -2220,6 +2220,19 @@ describe("whether If-Match names the record as it is held", () => {
     ).toEqual(["Argument of type 'string' is not assignable to parameter of type 'never'."]);
   }, 60_000);
 
+  it("says the type of a remove's refusal, and does not leave it to be worked out", () => {
+    // Worked out from the function handed over, it was the answer's type in a
+    // project with `exactOptionalPropertyTypes` and "the answer, or nothing"
+    // in one without: the handler then returned what is no answer, and the
+    // file did not compile. Both examples compile their output a second time
+    // under `strict` alone (tsconfig.plain.json), which is where this is held
+    // for real; this says which line does it.
+    const source = handlers([field("total", text)]);
+
+    expect(source).toContain("await repository.remove<OrderAnswer>(");
+    expect(source).not.toContain("await repository.remove(");
+  });
+
   it("does not work it out at all for a header that needs none", () => {
     const { matches, asked } = matching();
 

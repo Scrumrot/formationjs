@@ -6,7 +6,7 @@
   "description": "Golden project for the server side: generated routes run against Hono and Express, generated tables run in Postgres.",
   "scripts": {
     "generate": "node ./generate.mjs",
-    "typecheck": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.plain.json",
     "test": "vitest run"
   },
   "dependencies": {
