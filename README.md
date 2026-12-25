@@ -444,6 +444,10 @@ for every resource, into the resource's own folder:
 - `theme` is what the app looks like, as a few tokens (from 0.7.0). It is described
   under [What it looks like](#what-it-looks-like), with `layout`, which says where a
   resource's fields go.
+- `data` is what the pages keep answers in (from 0.7.0): `tanstack-query`, for one cache
+  that every page of a caller reads through. Left out, each page keeps what it was
+  answered for itself, and every file is written as it was. It is described under
+  [One cache for the pages](#one-cache-for-the-pages).
 
 These are the files `formation resource` writes for `--state`, `--ui` and `--list`,
 described under [The server side](#the-server-side), with one thing a project knows that a single run does not:
@@ -747,6 +751,171 @@ is compared, catalog to catalog in a real Postgres, with one created fresh from 
 schema. And every pair of column types a generated table can have, with and without rules
 (870 pairs), and every pair of key forms (90) is planned and run on an empty table, so no
 migration holds a statement that cannot run.
+
+#### One cache for the pages
+
+Without `data`, a generated page asks its client in a hook and keeps the answer for
+itself. Two pages that show one record ask twice, and one does not learn of the other's
+write. `"data": "tanstack-query"` under `web` (from 0.7.0) puts
+[TanStack Query](https://tanstack.com/query) between the pages and the client:
+
+```json
+"web": { "state": "zustand", "ui": "mui", "list": "page", "app": "src/web/pages.tsx", "data": "tanstack-query" }
+```
+
+It needs `list` to be `page`, and `app`. `redux-toolkit` is named and not built: a config
+that asks for it is refused at `web.data`.
+
+The package is the project's to add. Nothing formation runs installs one, so the run that
+writes the modules says which package they import and at what range, and says it again
+on every run until `package.json` lists it (`project/data-uninstalled`):
+`npm install @tanstack/react-query@^5.108.9`, with `--save-dev` where React is among the
+development packages, as it is in a project made from `fullstack`. No template lists it,
+so a project that does not set the key does not have it.
+
+Two kinds of module are written, and written again on every run:
+
+- `queries.ts`, in each resource's folder. `use<Name>List(client, question)` and
+  `use<Name>Record(client, id)` are what the two pages read with. `use<Name>Writes(client)`
+  hands the client back with every method that writes telling the cache, and
+  `use<Name>Reads(client)` hands it back with `list` and `read` asked through the cache.
+  `<name>Keys` is what an answer is kept under: a page of the list under everything it was
+  asked with (filters, sort, where it starts and how many), a record under its key.
+- `data.tsx`, beside the module of pages. `DataProvider` is what every generated page is
+  drawn under, and `cacheFor(api, viewer)` is the cache of whoever is looking. A screen
+  of your own that uses a resource's `queries.ts` wraps itself in the same provider:
+  `<DataProvider api={api} viewer={viewer}>`.
+
+What a page then does:
+
+- Every read it makes goes through the cache: the list, a record, the record a form
+  opens on, and the records of another resource it shows by what they are called. Two
+  pages that ask the same thing at the same time send one request.
+- The routes are asked every time a page is shown. What is held is drawn while the
+  answer is on its way, and is never taken for the answer: it goes when the routes
+  answer, whatever they answer, and when the request fails. Nothing is asked again on a
+  timer, on focus, or when the network comes back.
+- That does not go by the computer's clock. The library tells a current answer by the
+  time it arrived and the time now, so a clock set back (corrected after sleep, or in a
+  virtual machine) can make an answer look newer than now. Three things keep such an
+  answer from being drawn or handed back with nothing asked. A hook drawn anew asks
+  (`refetchOnMount: "always"`). A read through `use<Name>Reads` marks what is held as
+  invalid before it asks. Both are the library's documented ways. A hook that moves to
+  another question while it is drawn (the next page of a list, another record) has no
+  documented way: the library goes by `staleTime` and the clock alone there. So
+  `staleTime` is negative infinity, which no clock satisfies. That value is not in the
+  library's documentation. The tests in `examples/golden` hold the version formation
+  names to it, with the clock set back.
+- While the rows a list draws are what the cache held, and not yet what the routes
+  answered that page with, the buttons that act on a row are disabled: View, Edit and
+  Remove. Each would open a record or a form on a row the routes may be about to refuse,
+  and a dialog stays open after the rows have gone. They are disabled from the moment
+  the page is drawn with such rows (a list that is opened, or moved to a page, a
+  narrowing or an order the cache holds an answer for) until the routes answer or the
+  request fails. With rows, they can be pressed again. With a refusal, the rows go. Rows
+  the routes answered the page with keep their buttons while the page asks again.
+  Everything else on the page (New, Export, Import, the filters, the page buttons) is as
+  it was.
+- Every write names what it makes stale, and that is every answer the pages keep, of
+  every resource. All of them, because what a caller is given of one resource can turn on
+  a record of another (a record rule that goes through the record pointed at, or a label
+  that is another record's name). Requests on their way are called off first, since one
+  that left before the write can be answered with things as they were. Each page that is
+  on screen asks again, and the rest ask when they are next shown. An answer whose
+  request was called off while no page was reading it is dropped with the request: the
+  library would put back the answer the write made stale. A write that was
+  refused before anything was stored (`unauthenticated`, `forbidden`, `invalid`,
+  `too_large`, `malformed`) tells nothing.
+
+**A cache is one caller's.** It holds what the routes answered one caller, and the routes
+are what decides who may see what. So this is what is held about it, each by a test
+against the library itself (`examples/golden/src/data-layer.test.tsx`):
+
+- A cache is found by who is looking (`viewer`: the name and the roles), by where the API
+  is, and by the function the app sends requests with. For anybody new it is a new and
+  empty one, and the last one is emptied. The pages under the provider are drawn again
+  from nothing, so no row a page was holding is left on screen.
+- A cache no page is drawn under is emptied. The `fullstack` app stops drawing its pages
+  when somebody signs out and when the routes stop taking their sign-in (a 401), so by
+  then nothing of theirs is held. Going from one page to the next does not empty it.
+- Emptying a cache calls off what was on its way for it. An answer that arrives after
+  the caller changed is dropped: it is drawn nowhere and kept nowhere.
+- What is held does not outlive a refusal. A list that is opened draws the rows the
+  cache holds for it while the routes are asked, and keeps them apart from the rows the
+  routes answer it with. When the routes refuse (a 403, a 401, a failure), the rows that
+  were held go. A page that was just opened is left with none, under what the routes
+  said. A page that was on screen is left with the rows the routes last answered it
+  with, which is what a page with no cache keeps. A record's page says the refusal in
+  place of the record.
+- A reply of `unauthenticated` to anything a page asks or writes drops what the cache
+  holds, whatever the app around it then does, and nothing is asked because of it. Every
+  answer no page is reading goes, with any request that was out for it. Every answer a
+  page is reading goes too, with two exceptions. One that is itself that refusal stays,
+  so that a page refused a moment earlier still says so. And one the routes are being
+  asked again for at that moment is left to the reply on its way, and goes when that
+  reply comes. Until then its page shows what it showed, and a page opened on the same
+  question in that time draws it too (a list with its row buttons disabled). If its page
+  is left before the reply and a write is then stored, the write drops it. That is the
+  one answer held before a 401 that can be drawn after it: one being asked again for a
+  page on screen, until the routes answer that request. Every page stays on the
+  question it was reading, so the next write that is told still reaches it. A page that
+  is on screen keeps what it shows until it next asks, as it would with no cache.
+- It is in memory only. Nothing generated writes it to `localStorage`, `sessionStorage`,
+  IndexedDB or a cookie, and no persister of the library is set up. A reload starts with
+  nothing. A law holds that no generated module names any of those
+  (`laws/choices.test.ts`).
+
+What does not hold, and what it means for an app:
+
+- Who is looking is what the app says. `viewer` and `api.fetch` are all the cache can go
+  by. An app that goes on sending as somebody else under the same `viewer` and the same
+  `fetch` has told it nothing, and what the last caller was answered is drawn until the
+  routes have answered again. The `fullstack` app with `oidc` sends with a new function
+  for each token. With `client-certificate` it sends with one function whoever holds
+  the card, and asks who that is when it starts and when somebody signs in: a card
+  changed under an open tab with no 401 and no sign-in is that case. The routes still
+  answer the new holder only what is theirs. What the last holder was answered can be
+  on screen in two ways. A page that is already drawn goes on showing it, exactly as it
+  does with no cache: until the routes answer that page with something else, and a list
+  they refuse keeps its rows under the refusal. And an answer the cache holds for a page
+  that is not drawn is drawn when that page is opened. An answer is held for as long as
+  a page shows it and for five minutes after the last one that did has gone. Drawn that
+  way, it is on screen for as long as the one request the page makes as it opens, which
+  it makes whatever the computer's clock says: it goes when the routes answer the new
+  holder, with their rows or with a refusal, and when the request fails. While it is
+  there on a list, the buttons on its rows are disabled, so nothing is opened from it.
+  A record's page has no such buttons.
+- An app of your own that keeps drawing pages after a sign-in ran out is not emptied by
+  the second rule. The fifth still drops what is held at the first 401, as it says. A
+  hook of `queries.ts` on a screen of your own whose answer was dropped then hands back
+  `reply: undefined` with `asking: false`, until a write is told or the screen calls
+  `again`. The hook that was itself refused hands back that refusal. One that was being
+  asked at that moment hands back what it held, with `asking: true`, until its reply
+  comes.
+- A write made round the cache is not told. `resource-map.tsx` hands a screen of your own
+  a `Create` for each resource, and it writes through a client of its own: a page learns
+  of it when it next asks. Write through `use<Name>Writes` to have every page told.
+- Somebody else's write is not told either. A page shows it when it next asks, as before.
+- What a page shows of another resource (the names its records are shown by, and the
+  list a form picks one from) is asked through the cache when the page is shown. A write
+  made on another page does not make it ask again: it is kept by the page and is no
+  query the cache is watching. It is asked again when the page is next shown.
+- A read asked through `use<Name>Reads` or `<name>Reads` is not handed what the routes
+  answer once its cache was emptied under it, or once a reply of `unauthenticated` to
+  something else took its question out: that answer is for the last caller. It is
+  answered `{ kind: "unreachable", cause }`, the client's own reply for a request that
+  came to nothing, and `cause` says that the cache was emptied or told to drop what it
+  held. It is answered the same, with a `cause` that says nothing was asked, if the
+  library ever hands back what it held without making a request: the read settles, and
+  does not ask again without end. So code of your own that awaits one finishes, and has
+  to read `unreachable` as "no answer", and not only as "no network".
+- A file of the list (`listCsv`) and a followed list (`follow`) are not asked through
+  the cache: one is a file to save and the other a stream. A followed list works as it
+  did, and does not yet feed the cache.
+- A record is not written into the cache from what a write was answered. A caller may
+  create what they may not then read, so the routes are asked.
+- A version an edit saves against is asked of the routes as the form opens, and is never
+  taken from what is held.
 
 ### What the app is made of
 

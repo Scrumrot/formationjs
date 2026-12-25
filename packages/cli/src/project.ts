@@ -16,6 +16,7 @@ import { planMigration } from "@formationjs/db-postgres";
 import type { Diagnostic, GeneratedFile, Outcome } from "@formationjs/core";
 import { failed, hasErrors, legible, ok } from "@formationjs/core";
 import type { TextRead } from "./read-text.js";
+import { looseJson } from "./loose-json.js";
 import { readText } from "./read-text.js";
 import type { AppPageInput, PageOperation, ResourceMapEntry } from "@formationjs/framework-react";
 import { EXTENSION as TSX, emitAppPages, emitResourceMap } from "@formationjs/framework-react";
@@ -81,7 +82,7 @@ import { everyEntry } from "./add-all.js";
 import { attempt, codeOf, messageOf } from "./cause.js";
 import { staysInside } from "./contain.js";
 import type { DataLayer } from "./data.js";
-import { dataLayer, dataProblems } from "./data.js";
+import { dataLayer, dataProblems, dataUninstalled } from "./data.js";
 import type { DeliveredFile } from "./deliver.js";
 import { RECORDS, deliver } from "./deliver.js";
 import {
@@ -89,6 +90,7 @@ import {
   componentsAliasNear,
   copyInCommand,
   inferSchemaLibrary,
+  upTo,
 } from "./generate.js";
 import type { IngestedSchema } from "./ingest.js";
 import { ingestSchema, schemasInDocument } from "./ingest.js";
@@ -1096,6 +1098,16 @@ const pagesOf = (
           from: `${folder}/${page.client.module}`,
           factory: page.client.factory,
           record: page.client.record,
+          // Where the project keeps a cache: how a page whose records point
+          // at this resource is handed a client of it that reads through.
+          ...(page.queries === undefined
+            ? {}
+            : {
+                through: {
+                  from: `${folder}/${page.queries.module}`,
+                  name: page.queries.through,
+                },
+              }),
         },
         ...(page.theirs === undefined ? {} : { theirs: page.theirs }),
         page: {
@@ -2146,6 +2158,10 @@ export const generateProject = async (
     appModule !== undefined && mounted.some((entry) => entry.followed === true)
       ? await followsUnclosed(root, appModule)
       : [];
+  const uninstalled =
+    web?.data === undefined || web.app === undefined
+      ? []
+      : await dataUnlisted(root, web.app, web.data.library);
 
   return ok(
     {
@@ -2169,7 +2185,7 @@ export const generateProject = async (
         .filter((name, at, all) => all.indexOf(name) === at)
         .sort(),
     },
-    [...everything, ...unclosed],
+    [...everything, ...unclosed, ...uninstalled],
   );
 };
 
@@ -2204,6 +2220,40 @@ const followsUnclosed = async (root: string, appModule: string): Promise<readonl
           source: path,
         },
       ];
+};
+
+const MANIFEST = "package.json";
+
+/**
+ * What a project whose pages read through a cache is told of the package
+ * they import (`dataUninstalled`), by the manifest that is nearest the
+ * module of pages: looked for from that module's folder upwards, as far as
+ * the project's root, since a front end in a folder of its own has a
+ * manifest of its own. Not above the root: what is there is not this
+ * project's to be told about.
+ */
+const dataUnlisted = async (
+  root: string,
+  app: string,
+  library: DataLayer["library"],
+): Promise<readonly Diagnostic[]> => {
+  const found = (
+    await Promise.all(
+      upTo(dirname(resolve(root, app)), root).map(async (directory) => {
+        const read = await readText(join(directory, MANIFEST));
+
+        return read.kind === "text" ? { directory, text: read.text } : undefined;
+      }),
+    )
+  ).find((read) => read !== undefined);
+
+  return found === undefined
+    ? []
+    : dataUninstalled(
+        library,
+        looseJson(found.text),
+        posixPath(join(relative(root, found.directory), MANIFEST)),
+      );
 };
 
 // ---- Commands ----------------------------------------------------------------

@@ -1,7 +1,12 @@
 import { posix } from "node:path";
 
 import type { Diagnostic, GeneratedFile } from "@formationjs/core";
-import { DATA_PROVIDER, emitDataProvider, emitQueries } from "@formationjs/framework-react";
+import {
+  DATA_CACHE,
+  DATA_PROVIDER,
+  emitDataProvider,
+  emitQueries,
+} from "@formationjs/framework-react";
 import type { AppPagesData, Queries, QueriesInput } from "@formationjs/framework-react";
 import type { DataLibraryId } from "@formationjs/registry";
 import { resolveData } from "@formationjs/registry";
@@ -23,7 +28,8 @@ import { resolveData } from "@formationjs/registry";
  * it, which is `list` as `page`.
  *
  * Nothing is installed for it. The modules import the library, and the
- * project adds the package.
+ * project adds the package: a run says which and at what version, for as
+ * long as the project's manifest does not list it (`dataUninstalled`).
  */
 
 /** The app's module, with no extension: what the module of pages imports it by. */
@@ -57,6 +63,73 @@ const EMITTERS: Readonly<Record<DataLibraryId, DataEmitter | undefined>> = {
   // Its own design: one store serves an app and is the project's, so a cache
   // for each caller cannot be made beside the pages as it is above.
   "redux-toolkit": undefined,
+};
+
+/** A package the generated modules import, and the range they are written against. */
+export type DataNeed = Readonly<{ name: string; range: string }>;
+
+/**
+ * What each library's modules import. The range is the one the examples
+ * hold, which is the one generated code is compiled and run against, and a
+ * test keeps the two the same. So it is also one `pnpm check:advisories`
+ * has looked up.
+ *
+ * One package and not two: the library brings its core with it.
+ */
+export const DATA_NEEDS: Readonly<Record<DataLibraryId, readonly DataNeed[]>> = {
+  "tanstack-query": [{ name: "@tanstack/react-query", range: "^5.108.9" }],
+  "redux-toolkit": [],
+};
+
+/** The lists of a manifest that say a package is there to be imported. */
+const LISTS = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const listedIn = (manifest: Readonly<Record<string, unknown>>, list: string): readonly string[] => {
+  const packages = manifest[list];
+
+  return isRecord(packages) ? Object.keys(packages) : [];
+};
+
+/**
+ * What a project is told to add, where its pages read through a library its
+ * manifest does not list.
+ *
+ * The key is set in a config that is there already, by hand or by
+ * `formation add`, and nothing formation runs installs a package: so the
+ * run that first writes the modules is where the project learns what they
+ * import, and each run after it says so again until the manifest lists it.
+ * Without this the first anybody hears is a build that cannot find a module.
+ *
+ * The manifest is handed in as it was read (`undefined` for one that is not
+ * there or is not JSON), and nothing is said of a file that was not read: a
+ * project that keeps its packages somewhere else is one this cannot speak for.
+ *
+ * It goes where React is listed. A front end that is bundled keeps what it
+ * draws with among its development packages, and one that is not keeps it
+ * among the others: the library is drawn with, so it is wanted beside React.
+ */
+export const dataUninstalled = (
+  library: DataLibraryId,
+  manifest: unknown,
+  // The manifest's path, as the project says it: package.json.
+  path: string,
+): readonly Diagnostic[] => {
+  if (!isRecord(manifest)) return [];
+
+  const listed = LISTS.flatMap((list) => listedIn(manifest, list));
+  const dev = listedIn(manifest, "devDependencies").includes("react");
+
+  return DATA_NEEDS[library]
+    .filter((need) => !listed.includes(need.name))
+    .map((need) => ({
+      severity: "warning",
+      code: "project/data-uninstalled",
+      message: `The pages read through ${need.name} ("data" under "web"), and ${path} does not list it: the generated modules import it and will not build until it is there. Add it, with the package manager the project is kept with: npm install ${dev ? "--save-dev " : ""}${need.name}@${need.range}`,
+      source: path,
+    }));
 };
 
 const invalid = (message: string, path: readonly string[]): Diagnostic => ({
@@ -155,7 +228,7 @@ export const dataLayer = (
     ? undefined
     : {
         library: resolution.library,
-        provider: { from: `./${DATA_MODULE}`, provider: DATA_PROVIDER },
+        provider: { from: `./${DATA_MODULE}`, provider: DATA_PROVIDER, cache: DATA_CACHE },
         file: {
           path: dataPath(web.app),
           content: emitter.provider({ pages: beside(web.app) }),

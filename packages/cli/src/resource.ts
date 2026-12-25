@@ -453,7 +453,7 @@ export type GeneratedResource = Readonly<{
    * the files among `files` that hold it and its state, and what a copy-in UI
    * kit still has to add.
    */
-  listPage?: Pick<GeneratedListPage, "componentName" | "copyIn" | "can"> &
+  listPage?: Pick<GeneratedListPage, "componentName" | "copyIn" | "can" | "queries"> &
     Readonly<{
       files: readonly string[];
       /** What its heading says, and what a navigation would call it: `Purchase orders`. */
@@ -963,6 +963,10 @@ const unlisted = (message: string): Outcome<GeneratedListTable> =>
  * column for, so a heading can ask for nothing the routes would refuse. The
  * table is the same file whether a page was asked for round it or not: alone,
  * its headings are plain until whoever draws it hands it `onSort`.
+ *
+ * But for one prop, where the page round it reads through a cache (`held`).
+ * Such a page draws what the cache held while the routes are asked, and the
+ * table is told so, to disable what acts on a row until they have answered.
  */
 const listTableOf = (
   resource: Resource,
@@ -972,6 +976,8 @@ const listTableOf = (
   // The columns a layout chose, already held to being ones the table can have.
   columns: readonly string[] | undefined,
   byRecord: ByRecord | undefined,
+  // Whether a page is drawn round it that reads through a cache.
+  held: boolean,
 ): Outcome<GeneratedListTable> =>
   !resource.operations.includes("list")
     ? unlisted(
@@ -991,6 +997,7 @@ const listTableOf = (
             ...(related.length === 0 ? {} : { related: related.map(({ field }) => field) }),
             ...(columns === undefined ? {} : { columns }),
             ...(byRecord === undefined ? {} : { byRecord }),
+            ...(held ? { held: true as const } : {}),
             ...(client.calls?.sort === undefined
               ? {}
               : {
@@ -1215,6 +1222,9 @@ const listPageOf = (
         // Only a table whose columns were chosen can lack one for a field
         // that points at another record, and so take nothing for it.
         ...(related.length === 0 || listTable.related ? {} : { related: false as const }),
+        // The table was written to take `held` exactly where the page has
+        // one to hand it: where there is a cache.
+        ...(data === undefined ? {} : { held: true as const }),
       },
       ...(calls.uncounted === true ? { uncounted: true } : {}),
       ...(byRecord === undefined ? {} : { byRecord }),
@@ -1607,7 +1617,17 @@ const viewsOf = (
   const tabled =
     tableTarget === undefined
       ? undefined
-      : listTableOf(resource, emitted.client, tableTarget, related, chosen?.value, byRecord);
+      : listTableOf(
+          resource,
+          emitted.client,
+          tableTarget,
+          related,
+          chosen?.value,
+          byRecord,
+          // Only where the page is written too: a table alone is drawn by a
+          // screen of the project's own, which hands it the rows it has.
+          request.data !== undefined && request.listPage !== undefined,
+        );
 
   if (tabled?.kind === "failed") {
     return failed([...laid, ...(formed?.diagnostics ?? []), ...tabled.diagnostics]);
@@ -1687,6 +1707,7 @@ const viewsOf = (
                 files: listPage.files.map((file) => file.path),
                 title: spoken(resource.plural),
                 can: listPage.can,
+                ...(listPage.queries === undefined ? {} : { queries: listPage.queries }),
                 // A page was written, so there is a client that says what it
                 // is called by: `listPageOf` refuses one that does not.
                 client: {

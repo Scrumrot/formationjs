@@ -231,13 +231,15 @@ export const uiLibraries: Readonly<Record<UiLibraryId, UiLibrary>> = {
   vuetify: { label: "Vuetify", status: "planned", frameworks: ["vue"], distribution: "dependency" },
 };
 
-// Both are planned. The key is read and the choice is named, and neither is
-// written for a project until its package has the owner's yes and the pages
-// that read through it have been run against it.
+// TanStack Query is written: its package has the owner's yes at the range
+// the CLI names (`DATA_NEEDS`), and the pages that read through it are run
+// against it in `examples/golden`. Redux Toolkit is planned: the key is read
+// and the choice is named, and it is not written for a project until its
+// package has the same yes and its pages have been run the same way.
 export const dataLibraries: Readonly<Record<DataLibraryId, DataLibrary>> = {
   "tanstack-query": {
     label: "TanStack Query",
-    status: "planned",
+    status: "available",
     package: "@tanstack/react-query",
   },
   "redux-toolkit": {

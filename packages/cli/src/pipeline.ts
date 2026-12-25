@@ -254,6 +254,14 @@ export type GeneratedListPage = Readonly<{
   sorts: boolean;
   /** As `GeneratedForm.copyIn`: what a copy-in UI kit still has to add. */
   copyIn?: Readonly<{ components: readonly string[] }>;
+  /**
+   * The module of hooks the pages read through, where the project keeps a
+   * cache: its name beside the pages, and the function that hands a client
+   * back with its reads asked through the cache. For whatever mounts a page
+   * whose records point at this resource, which hands that page this one's
+   * client.
+   */
+  queries?: Readonly<{ module: string; through: string }>;
   /** What the page is able to do, which is less than was asked where a part it needs was not there. */
   can: Readonly<{ create: boolean; edit: boolean; remove: boolean }>;
   /**
@@ -636,6 +644,7 @@ export const listPageFrom = (
             from: queriesFrom,
             list: queries.binding.list,
             ...(queries.binding.writes === undefined ? {} : { writes: queries.binding.writes }),
+            reads: queries.binding.reads,
           },
         }),
     ...(source.form === undefined ? {} : { form: source.form }),
@@ -756,6 +765,9 @@ export const listPageFrom = (
       ranges: state.binding.ranges.map(({ name }) => name),
       sorts: state.binding.sorts,
       ...(copyIn === undefined ? {} : { copyIn }),
+      ...(queries === undefined
+        ? {}
+        : { queries: { module: queries.binding.module, through: queries.binding.through } }),
       can: state.binding.can,
       related: state.binding.related !== undefined,
     },

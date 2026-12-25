@@ -285,7 +285,7 @@ const WEB: Readonly<Record<(typeof WEB_KEYS)[number], ConfigSchema>> = {
     examples: [{ mode: "system", primary: "#0b5fff", radius: 8 }],
   },
   data: oneOfThoseBuilt(
-    `What the generated pages keep answers in: one cache for a caller, which every page reads through. Left out, each page keeps its own. It needs "list" to be "page", and "app".${
+    `What the generated pages keep answers in: one cache for a caller, which every page reads through. Left out, each page keeps its own. It needs "list" to be "page", and "app", and the library among the project's packages: the run says which to add. The cache is one caller's, is in memory and is never stored.${
       dataPlanned.length === 0
         ? ""
         : ` On the roadmap and not built yet: ${dataPlanned.join(", ")}.`

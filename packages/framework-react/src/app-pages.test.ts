@@ -397,7 +397,7 @@ describe("pages whose records point at another resource's", () => {
 });
 
 describe("the module of pages, where the app keeps one cache", () => {
-  const data = { from: "./data", provider: "DataProvider" } as const;
+  const data = { from: "./data", provider: "DataProvider", cache: "cacheFor" } as const;
   const bare = page({
     name: "Supplier",
     slug: "suppliers",
@@ -462,5 +462,86 @@ describe("the module of pages, where the app keeps one cache", () => {
 
     expect(empty).not.toContain("DataProvider");
     expect(syntaxErrors(empty)).toEqual([]);
+  });
+
+  // A page shows the records its own point at by what they are called, and
+  // asks their resource for them: a read like any other, so through the cache.
+  describe("for a page whose records point at another resource", () => {
+    const through = (
+      name: string,
+      slug: string,
+    ): NonNullable<AppPageInput["client"]["through"]> => ({
+      from: `../resources/${slug}/queries`,
+      name,
+    });
+    const supplier = page({
+      name: "Supplier",
+      slug: "suppliers",
+      related: [{ field: "parentId", to: "Supplier" }],
+      client: {
+        from: "../resources/suppliers/client",
+        factory: "createSupplierClient",
+        through: through("supplierReads", "suppliers"),
+      },
+      page: {
+        from: "../resources/suppliers/SupplierListPage",
+        component: "SupplierListPage",
+        can: { create: false, edit: false, remove: false },
+      },
+    });
+    const order = page({
+      ...guarded,
+      related: [{ field: "supplierId", to: "Supplier" }],
+      client: { ...page().client, through: through("purchaseOrderReads", "purchase-orders") },
+    });
+    const pointing = flat(emitAppPages({ authentication: "oidc", pages: [order, supplier], data }));
+
+    it("parses", () => {
+      expect(
+        syntaxErrors(emitAppPages({ authentication: "oidc", pages: [order, supplier], data })),
+      ).toEqual([]);
+    });
+
+    it("hands it a client of the other resource that reads through the viewer's cache", () => {
+      expect(pointing).toContain('import { DataProvider, cacheFor } from "./data";');
+      expect(pointing).toContain('import { supplierReads } from "../resources/suppliers/queries";');
+      expect(pointing).toContain("const cache = cacheFor(api, viewer);");
+      expect(pointing).toMatch(
+        /const supplierClient = useMemo\( \(\) => supplierReads\(cache, createSupplierClient\(\{ url: `\$\{api\.url\}\/suppliers`, fetch: api\.fetch \}\)\), \[cache, api\.url, api\.fetch\], \);/,
+      );
+      // Only what is used is imported: nothing points at a purchase order.
+      expect(pointing).not.toContain("purchaseOrderReads");
+    });
+
+    it("wraps the page's own client the same way where its records point at their own resource", () => {
+      expect(pointing).toContain(
+        "const supplierClient = useMemo(() => supplierReads(cache, client), [cache, client]);",
+      );
+      expect(pointing).toMatch(/related=\{\{ parentId: \{ client: supplierClient,/);
+    });
+
+    it("names no cache where nothing a page shows is another resource's", () => {
+      expect(source).not.toMatch(/cacheFor|Reads\b/);
+    });
+
+    it("hands the clients as they were where there is no cache", () => {
+      const without = flat(emitAppPages({ authentication: "oidc", pages: [order, supplier] }));
+
+      expect(without).not.toMatch(/cacheFor|supplierReads|queries/);
+      expect(without).toContain(
+        "const supplierClient = useMemo( () => createSupplierClient({ url: `${api.url}/suppliers`, fetch: api.fetch }), [api.url, api.fetch], );",
+      );
+      expect(without).toMatch(/related=\{\{ parentId: \{ client: client,/);
+      // To the letter: a project with no cache is written as one whose
+      // resources have no module of queries to name.
+      const unnamed = [order, supplier].map(({ client, ...rest }) => ({
+        ...rest,
+        client: { from: client.from, factory: client.factory },
+      }));
+
+      expect(emitAppPages({ authentication: "oidc", pages: [order, supplier] })).toBe(
+        emitAppPages({ authentication: "oidc", pages: unnamed }),
+      );
+    });
   });
 });

@@ -32,4 +32,10 @@ export type {
 } from "./app-pages.js";
 export { emitAppPages } from "./app-pages.js";
 export type { DataProviderInput, Queries, QueriesBinding, QueriesInput } from "./tanstack-query.js";
-export { DATA_PROVIDER, QUERIES_MODULE, emitDataProvider, emitQueries } from "./tanstack-query.js";
+export {
+  DATA_CACHE,
+  DATA_PROVIDER,
+  QUERIES_MODULE,
+  emitDataProvider,
+  emitQueries,
+} from "./tanstack-query.js";

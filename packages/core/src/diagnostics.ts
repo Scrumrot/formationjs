@@ -104,6 +104,9 @@ export type DiagnosticCode =
   // A list is followed, and the entry point the project was created with does
   // not close its streams when the process stops: the lines that do.
   | "project/follow-unclosed"
+  // The pages read through a cache ("data"), and the project's package.json
+  // does not list the library they import: the command that adds it.
+  | "project/data-uninstalled"
   | "project/schema-passed-over"
   | "project/adopt-refused"
   | "project/adopted"

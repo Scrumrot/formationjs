@@ -215,10 +215,11 @@
           ]
         },
         "data": {
-          "description": "What the generated pages keep answers in: one cache for a caller, which every page reads through. Left out, each page keeps its own. It needs \"list\" to be \"page\", and \"app\". On the roadmap and not built yet: tanstack-query, redux-toolkit.",
+          "description": "What the generated pages keep answers in: one cache for a caller, which every page reads through. Left out, each page keeps its own. It needs \"list\" to be \"page\", and \"app\", and the library among the project's packages: the run says which to add. The cache is one caller's, is in memory and is never stored. On the roadmap and not built yet: redux-toolkit.",
           "type": "string",
-          "minLength": 1,
-          "not": {}
+          "enum": [
+            "tanstack-query"
+          ]
         }
       },
       "required": [

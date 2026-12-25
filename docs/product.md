@@ -1358,8 +1358,8 @@ question the registry already asks, and is listed there as `planned` before it i
   record, and the two pages. Only those will be able to carry an edit, and a law holds
   the list and that no such file is part of what a server loads (`laws/drawing.test.ts`).
   Recording an edit and applying it at each run is not begun.
-- **A data layer for the pages: TanStack Query, then Redux Toolkit** (asked for
-  2026-12-23). The `state` choice is about a form's own state, and Redux is not offered
+- **A data layer for the pages: TanStack Query, then Redux Toolkit. Built for TanStack
+  Query** (asked for 2026-12-23, built 2026-12-24). The `state` choice is about a form's own state, and Redux is not offered
   there: a form's keystrokes in a store shared by the whole app is what its own
   maintainers advise against. Where Redux Toolkit fits is the part formation does not
   generate at all today. A generated page asks the client by hand in a hook and keeps
@@ -1372,7 +1372,39 @@ question the registry already asks, and is listed there as `planned` before it i
   API slice the project adds to its own store, because teams that already hold a Redux
   store are common where the contracts are. Each is a dependency named to the owner
   before it is added. Until then a project can run RTK Query's own generator over the
-  `/openapi.json` every service publishes, and the README should say so. Not begun.
+  `/openapi.json` every service publishes, and the README should say so.
+  **What is built:** `"data": "tanstack-query"` under `web`. Each resource gets
+  `queries.ts` and the app gets `data.tsx` beside the module of pages. Every read a page
+  makes goes through the cache (the list, a record, the record a form opens on, another
+  resource's records shown by name), and every write names every answer the pages keep
+  as stale, because a record rule or a label can go through another resource's record.
+  The package (`@tanstack/react-query` at `^5.108.9`, approved by name) is in no
+  template: a run tells a project that set the key to add it
+  (`project/data-uninstalled`), so a project without the key does not have it.
+  `create` has no option for it. **A cache is one caller's:** it is found by who is
+  looking and by what the app sends with, one found for somebody new is empty, one no
+  page is drawn under is emptied (sign-out, a 401 and a new token in the `fullstack`
+  app), an answer that arrives after the caller changed is dropped, what was held for
+  a list is drawn only while the routes are asked and goes when they answer (a refusal
+  leaves a page the rows the routes answered it with, which for one just opened is
+  none), with View, Edit and Remove on its rows disabled meanwhile, the routes are
+  asked each time whatever the computer's clock says (by a negative `staleTime`, which
+  the library does not document, beside its documented ways), an `unauthenticated`
+  reply drops what is held without asking anything and without taking any page off the
+  question it reads (an answer being asked again for a page on screen is left to the
+  reply on its way), and nothing is stored. Held
+  against the library in `examples/golden` (a `cached` tree under each target and
+  `src/data-layer.test.tsx`) and by laws (`laws/choices.test.ts`). **What does not
+  hold:** an app that sends as somebody else under the same `viewer` and the same
+  `fetch` has told the cache nothing (a card changed under an open tab with no 401):
+  a page already drawn keeps what it shows as it does with no cache, and a page opened
+  then draws what is held for it, which can be five minutes old, for as long as its
+  one request takes;
+  a write made round the cache (the resource map's `Create`) and somebody else's write
+  are seen when a page next asks. **Not built:** a followed list feeding the cache (a
+  followed list works as it did with the key set, and no generated page follows one
+  yet), a created app that has the key from the start with a journey of its own
+  (`scripts/golden-app.mjs`), and Redux Toolkit, which is still refused at `web.data`.
 - **A followed list that keeps to its turn** (from a review of 2026-12-23). Built. A
   create ends the wait of every stream in its process, and each looks for what is new.
   Where the resource has a record rule, the look is also made for whoever is not given the

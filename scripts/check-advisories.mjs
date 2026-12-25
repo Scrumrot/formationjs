@@ -12,9 +12,13 @@
 // advisories for npm, the RustSec ones for crates and the Go ones that cover
 // Terraform's providers:
 //
-//   floors     the lowest version every range in a template lets in, and
+//   floors     the lowest version every range in a template lets in,
 //              every range a package published from here asks its own
-//              installer for: that is what arrives beside the CLI
+//              installer for (that is what arrives beside the CLI), and
+//              every range examples/golden holds: the CLI names those to a
+//              project that is there already (`adopt`, and a run that
+//              finds the pages' cache library unlisted), and no template
+//              lists some of them
 //   resolved   every package pnpm-lock.yaml holds, every package the docs
 //              site's own lock file holds, and every crate in the lock files
 //              of the Rust examples: what the tests ran against, what builds
@@ -84,7 +88,15 @@ const rangesIn = (path, tables) => {
       // This repository's own packages are in no registry to be asked about,
       // and are named by `workspace:` or by the `{{cli}}` a template fills in.
       .filter(([name]) => !name.startsWith("@formationjs/"))
-      .map(([name, range]) => ({ ecosystem: "npm", name, range, where: shown(path) }))
+      .map(([name, range]) => {
+        // A package installed under another name ("mui7":
+        // "npm:@mui/material@^7.3.11") is asked about as what it is.
+        const aliased = /^npm:(.+)@([^@]+)$/.exec(range);
+
+        return aliased === null
+          ? { ecosystem: "npm", name, range, where: shown(path) }
+          : { ecosystem: "npm", name: aliased[1], range: aliased[2], where: shown(path) };
+      })
   );
 };
 
@@ -102,6 +114,10 @@ const npmFloors = [
     .filter((entry) => entry.isDirectory())
     .map((entry) => join(root, "packages", entry.name, "package.json"))
     .flatMap((path) => rangesIn(path, ["dependencies", "peerDependencies"])),
+  // What generated code is compiled and run against, and so the ranges the
+  // CLI gives a project to install: tests hold the two the same
+  // (adopt.test.ts, project-data.test.ts in packages/cli).
+  ...rangesIn(join(root, "examples", "golden", "package.json"), ["dependencies"]),
 ];
 
 /**
@@ -308,7 +324,7 @@ const report = [
 ];
 
 console.log(
-  `Asked about ${floors.length} ranges in the templates and published packages, ${npmResolved.length} packages, ${siteResolved.length} of the docs site's and ${cargoResolved.length} crates in the lock files, and ${providers.length} Terraform providers.`,
+  `Asked about ${floors.length} ranges in the templates, the published packages and examples/golden, ${npmResolved.length} packages, ${siteResolved.length} of the docs site's and ${cargoResolved.length} crates in the lock files, and ${providers.length} Terraform providers.`,
 );
 
 if (report.length > 0) {
