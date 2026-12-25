@@ -444,7 +444,7 @@ for every resource, into the resource's own folder:
 - `theme` is what the app looks like, as a few tokens (from 0.7.0). It is described
   under [What it looks like](#what-it-looks-like), with `layout`, which says where a
   resource's fields go.
-- `data` is what the pages keep answers in (from 0.7.0): `tanstack-query`, for one cache
+- `data` is what the pages keep answers in (from 0.8.0): `tanstack-query`, for one cache
   that every page of a caller reads through. Left out, each page keeps what it was
   answered for itself, and every file is written as it was. It is described under
   [One cache for the pages](#one-cache-for-the-pages).
@@ -756,7 +756,7 @@ migration holds a statement that cannot run.
 
 Without `data`, a generated page asks its client in a hook and keeps the answer for
 itself. Two pages that show one record ask twice, and one does not learn of the other's
-write. `"data": "tanstack-query"` under `web` (from 0.7.0) puts
+write. `"data": "tanstack-query"` under `web` (from 0.8.0) puts
 [TanStack Query](https://tanstack.com/query) between the pages and the client:
 
 ```json
@@ -1955,8 +1955,8 @@ something only an apply there shows.
 
 ### GraphQL beside the routes
 
-A project whose API is Hono can answer GraphQL as well, at one more route. It is turned on
-in the config, in a project that lists the package:
+A project whose API is Hono can answer GraphQL as well (from 0.8.0), at one more route. It
+is turned on in the config, in a project that lists the package:
 
 ```bash
 npm install graphql@^16.15.0
