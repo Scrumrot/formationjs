@@ -408,8 +408,8 @@ const inCheckout = (range: string): boolean => /^(workspace|file|link|portal):/.
  * `range` is what the project was created with, or for a record made before
  * that was kept, what it names now.
  *
- * `keys` is the flags for the two keys that are no template's choice
- * (`--data`, `--graphql`), as the create put them on record. Unlike the
+ * `keys` is the flags for the three keys that are no template's choice
+ * (`--data`, `--graphql`, `--mcp`), as the create put them on record. Unlike the
  * choices they are not read from the config as it is now: a key can be set
  * there at any time, and a flag for one that was set later made a
  * `package.json` with a package this project's first one never had. It also
@@ -919,7 +919,7 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
       // Carried on, or the next upgrade would read the template without the
       // packages and take them out. Where there was no record, one is begun
       // once every file is this version's (`version` above moves on the
-      // same condition): it says the files were written with neither key.
+      // same condition): it says the files were written with none of the keys.
       ...(keys !== undefined ? { keys } : behind ? {} : { keys: {} }),
       name,
       files: [...next.keys()],

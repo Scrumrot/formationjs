@@ -5,7 +5,8 @@
     "out": "src",
     "app": "src/app.ts",
     "audit": "reads-and-writes",
-    "graphql": "graph"
+    "graphql": "graph",
+    "mcp": "tools"
   },
   "resources": [
     {

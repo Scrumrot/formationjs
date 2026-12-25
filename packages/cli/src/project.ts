@@ -20,6 +20,7 @@ import {
 import {
   composeApp as composeHonoApp,
   emitGraphRoutes as emitHonoGraphRoutes,
+  emitToolRoutes as emitHonoToolRoutes,
 } from "@formationjs/api-hono";
 import { planMigration } from "@formationjs/db-postgres";
 import type { Diagnostic, GeneratedFile, Outcome } from "@formationjs/core";
@@ -95,6 +96,7 @@ import type {
   GraphRoutesInput,
   MigrationPlanner,
   Mounted,
+  ToolRoutesInput,
 } from "@formationjs/server-kit";
 import {
   CALLER_PATH,
@@ -107,11 +109,20 @@ import {
   HANDLERS_MODULE,
   HEALTH_PATH,
   MIGRATION_SNAPSHOT,
+  MODEL_MODULE,
+  TOOLS_FOLDER,
+  TOOLS_MODULE,
+  TOOLS_PATH,
+  TOOLS_ROUTES_MODULE,
   emitGraph,
   emitGraphSchema,
+  emitTools,
   graphIdentifies,
   graphRecords,
   graphSchemaOf,
+  toolProblems,
+  toolsIdentify,
+  toolsRecord,
 } from "@formationjs/server-kit";
 
 import { everyEntry } from "./add-all.js";
@@ -201,6 +212,18 @@ export const graphBindings: Readonly<
   hono: emitHonoGraphRoutes,
   express: emitExpressGraphRoutes,
   fastify: emitFastifyGraphRoutes,
+};
+
+/**
+ * How a request reaches the module that answers an agent's tools, for each
+ * framework a binding is written for. Partial like the graph's: the registry
+ * names the frameworks the tools are built beside (`agentSurfaces`), and
+ * refuses the others before this is asked.
+ */
+export const toolBindings: Readonly<
+  Partial<Record<ApiFrameworkId, (input: ToolRoutesInput) => string>>
+> = {
+  hono: emitHonoToolRoutes,
 };
 
 export const migrationPlanners: Readonly<Partial<Record<DatabaseId, MigrationPlanner>>> = {
@@ -1666,6 +1689,7 @@ const settleProject = async (
     // and beside which framework, is said there, and "none" resolves as
     // saying nothing.
     ...(config.server.graphql === undefined ? {} : { graphql: config.server.graphql }),
+    ...(config.server.mcp === undefined ? {} : { mcp: config.server.mcp }),
   });
 
   if (resolution.kind === "invalid") {
@@ -2007,6 +2031,12 @@ export const generateProject = async (
           config.server.openapi,
           entries.filter((entry) => entry.resource.mount !== undefined),
         )),
+    ...(server.mcp === undefined || config.server.app === undefined
+      ? []
+      : toolsAnsweredTwice(
+          config.server.openapi,
+          entries.filter((entry) => entry.resource.mount !== undefined),
+        )),
   ];
 
   if (hasErrors(first) || resources.length !== generated.length) return failed(first);
@@ -2015,17 +2045,23 @@ export const generateProject = async (
   // just generated, and the modules that answer it. After the resources and
   // only when every one of them was generated, since it is a schema of all of
   // them and its fields ask their handlers.
+  //
+  // Both surfaces are told of each resource as it was read, so the resources
+  // are read once for the two, and not at all for a project with neither.
+  const read =
+    server.graphql === undefined && server.mcp === undefined
+      ? []
+      : await settled.value.readAs(config.resources);
   const graph =
     server.graphql === undefined
       ? undefined
-      : graphOf(
-          config,
-          server.api,
-          await settled.value.readAs(config.resources),
-          resources,
-          audited,
-        );
-  const all = [...first, ...(graph?.diagnostics ?? [])];
+      : graphOf(config, server.api, read, resources, audited);
+  // And the tools for an agent, where the config asks for them: one more
+  // surface over what was just generated, made the same way and for the same
+  // reason after it.
+  const tools =
+    server.mcp === undefined ? undefined : toolsFor(config, server.api, read, resources, audited);
+  const all = [...first, ...(graph?.diagnostics ?? []), ...(tools?.diagnostics ?? [])];
 
   if (hasErrors(all)) return failed(all);
 
@@ -2148,6 +2184,7 @@ export const generateProject = async (
                 ...(config.server.openapi === undefined ? {} : { openapi: config.server.openapi }),
                 ...(audited === undefined ? {} : { audited }),
                 ...(graph?.kind === "ok" ? { graph: graph.value.mount } : {}),
+                ...(tools?.kind === "ok" ? { tools: tools.value.mount } : {}),
                 ...(auth === undefined
                   ? {}
                   : { auth: { id: auth, securityScheme: SECURITY_SCHEMES[auth] } }),
@@ -2163,6 +2200,15 @@ export const generateProject = async (
           file: withHeader(file),
           what: "a module that answers GraphQL",
           // Beside the app module, which is the key that says where that is.
+          key: ["server", "app"],
+          named: false,
+        }))
+      : []),
+    ...(tools?.kind === "ok"
+      ? tools.value.files.map((file) => ({
+          file: withHeader(file),
+          what: "a module that answers an agent's tools",
+          // Beside the app module too.
           key: ["server", "app"],
           named: false,
         }))
@@ -2306,6 +2352,115 @@ const graphAnsweredTwice = (
       ]
     : []),
 ];
+
+/**
+ * What would be answered at the path the tools are, as the config's problem:
+ * a resource served under it, which is mounted first and would take every
+ * message for a record to create, and a description served at it. The one
+ * address is the surface's own (`TOOLS_PATH`), so it is the other that moves.
+ */
+const toolsAnsweredTwice = (
+  openapi: string | undefined,
+  entries: readonly Entry[],
+): readonly Diagnostic[] => [
+  ...entries
+    .filter(({ resource }) => servedAt(resource) === TOOLS_PATH)
+    .map(({ index, resource }) =>
+      invalidConfig(
+        `"${resource.name}" would be served under ${TOOLS_PATH}, which is where a project that sets "mcp" answers an agent. A resource is mounted first, so a message sent there would be taken for a record to create. Give the resource a different "plural", or set "mcp" to "none".`,
+        ["resources", String(index), "plural"],
+      ),
+    ),
+  ...(openapi === TOOLS_PATH
+    ? [
+        invalidConfig(
+          `"openapi" is "${openapi}", which is where a project that sets "mcp" answers an agent. Serve the description at a path of its own, such as "/openapi.json".`,
+          ["server", "openapi"],
+        ),
+      ]
+    : []),
+];
+
+/** The modules that answer an agent's tools, from the project's root, and how the app module mounts them. */
+type Tooled = Readonly<{
+  files: readonly GeneratedFile[];
+  mount: Readonly<{ from: string; identifies: boolean; records: boolean }>;
+}>;
+
+/**
+ * A project's tools for an agent: the module that answers a message, and the
+ * framework's route to it, written beside the app module that mounts them.
+ *
+ * `read` and `resources` are as `graphOf` takes them: every resource of the
+ * config as it was read, and what was generated for each, in one order.
+ */
+const toolsFor = (
+  config: ProjectConfig,
+  api: ApiFrameworkId | undefined,
+  read: readonly (Resource | undefined)[],
+  resources: readonly GeneratedResource[],
+  audited: Audited | undefined,
+): Outcome<Tooled> => {
+  const appModule = config.server.app;
+  const binding = api === undefined ? undefined : toolBindings[api];
+
+  // The route is one more thing the app module mounts, as the graph's is. A
+  // project without one would be written two modules that nothing reaches.
+  if (appModule === undefined || binding === undefined) {
+    return failed([
+      invalidConfig(
+        `"mcp" is set, and the route that answers it is mounted by the project's app module, which this project has none of. Set "app" under "server" to the module to write, or set "mcp" to "none".`,
+        ["server", "mcp"],
+      ),
+    ]);
+  }
+
+  const out = posixPath(config.server.out);
+  const served = resources.flatMap((resource, index) => {
+    const one = read[index];
+
+    return resource.mount === undefined || one === undefined
+      ? []
+      : [{ generated: resource, mount: resource.mount, resource: one }];
+  });
+  const problems = toolProblems(served.map((one) => one.resource));
+
+  if (problems.length > 0) return failed(problems);
+
+  const folder = posix.join(posix.dirname(posixPath(appModule)), TOOLS_FOLDER);
+  const module = (name: string): string => posix.join(folder, name);
+  // Each as the import that reaches it from the tools' own folder, without an
+  // extension: what ends a relative import is the delivery's to settle.
+  const from = (path: string): string => importFrom(module(TOOLS_MODULE), path);
+  const input = {
+    served: served.map(({ generated, mount, resource }) => ({
+      resource,
+      name: mount.name,
+      handlers: from(`${out}/${generated.folder}/${HANDLERS_MODULE}`),
+      model: from(`${out}/${generated.folder}/${MODEL_MODULE}`),
+      guarded: mount.access !== undefined && isGuarded(mount.access),
+    })),
+    ...(audited === undefined ? {} : { audited }),
+    app: from(posixPath(appModule).replace(/\.[^./]+$/, "")),
+  };
+  const identifies = toolsIdentify(input);
+  const records = toolsRecord(input);
+
+  return ok({
+    files: [
+      { path: `${module(TOOLS_MODULE)}.ts`, content: emitTools(input) },
+      {
+        path: `${module(TOOLS_ROUTES_MODULE)}.ts`,
+        content: binding({ app: input.app, identifies, records }),
+      },
+    ],
+    mount: {
+      from: importFrom(appModule, module(TOOLS_ROUTES_MODULE)),
+      identifies,
+      records,
+    },
+  });
+};
 
 /** The modules that answer GraphQL, from the project's root, and how the app module mounts them. */
 type Graphed = Readonly<{
@@ -3351,6 +3506,11 @@ export type CreateOptions = ProjectRunOptions &
      * of the registry's, beside an API it is built for, or `none`.
      */
     graphql?: string;
+    /**
+     * A surface for an agent beside the routes ("mcp" under "server"): one of
+     * the registry's, beside an API it is built for, or `none`.
+     */
+    mcp?: string;
   }>;
 
 /** `Hono` for `hono`; an id the registry does not know is shown as it was typed. */
@@ -3752,11 +3912,12 @@ export const executeCreate = async (
 
   if (misnamed.length > 0) return failedRun({ command: "create" }, "usage", misnamed);
 
-  // And the two keys that are not a template's to offer, held to the registry
+  // And the three keys that are not a template's to offer, held to the registry
   // and to what the template is, before the lock for the same reason.
   const asked = configAsked(source.name, configFor(template, chosen.choices), {
     ...(options.data === undefined ? {} : { data: options.data }),
     ...(options.graphql === undefined ? {} : { graphql: options.graphql }),
+    ...(options.mcp === undefined ? {} : { mcp: options.mcp }),
   });
 
   if (asked.kind === "failed") {
@@ -3856,9 +4017,9 @@ export const executeCreate = async (
         ...(ours ? { id: options.template } : {}),
         ...(options.version === undefined ? {} : { version: options.version }),
         ...(range === undefined ? {} : { cli: range }),
-        // Which of the two keys the skeleton's manifest was written with, so
+        // Which of the three keys the skeleton's files were written with, so
         // that an upgrade lists the same packages and not the ones of a key
-        // somebody sets later. Empty says neither, and is still written: it
+        // somebody sets later. Empty says none, and is still written: it
         // is how a record of this version is told from an older one.
         keys: keysOf(config),
         name,

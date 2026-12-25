@@ -162,7 +162,7 @@ describe("reading the config", () => {
     expect(problems({ server: { databse: "postgres" }, resources: [] })).toEqual([
       [
         "server.databse",
-        'Unknown key "databse". Known here: api, db, client, auth, out, app, migrations, openapi, logs, audit, imports, graphql.',
+        'Unknown key "databse". Known here: api, db, client, auth, out, app, migrations, openapi, logs, audit, imports, graphql, mcp.',
       ],
     ]);
   });
@@ -434,6 +434,30 @@ describe("writing the config", () => {
     ]);
     expect(problems({ server: { graphql: "" } })).toEqual([
       ["server.graphql", expect.stringContaining('"graphql"')],
+    ]);
+  });
+
+  it('keeps "mcp" where a project has it, after "graphql", and gives none to a project that does not', () => {
+    const written = serializeConfig(
+      config({ server: { mcp: "tools", graphql: "graph", api: "hono" }, resources: [] }),
+    );
+
+    expect(Object.keys((JSON.parse(written) as { server: object }).server)).toEqual([
+      "api",
+      "out",
+      "graphql",
+      "mcp",
+    ]);
+    // A word, kept as it was written, as "graphql" is: the registry says
+    // which words there are, where the project is generated.
+    expect(config(written).server.mcp).toBe("tools");
+    expect(config({ server: { api: "hono", mcp: "none" } }).server.mcp).toBe("none");
+    expect(serializeConfig(config({ server: { api: "hono" } }))).not.toContain("mcp");
+    expect(problems({ server: { mcp: true } })).toEqual([
+      ["server.mcp", expect.stringContaining('"mcp"')],
+    ]);
+    expect(problems({ server: { mcp: "" } })).toEqual([
+      ["server.mcp", expect.stringContaining('"mcp"')],
     ]);
   });
 });

@@ -491,6 +491,15 @@ export type AppOptions = Readonly<{
    * is the module it always was.
    */
   graph?: Readonly<{ from: string; identifies: boolean; records: boolean }>;
+  /**
+   * The route that answers an agent's tools, where the project serves them
+   * (its own MCP endpoint): where the module that makes it is, from the app
+   * module, and which of the app's `identify` and `audit` it takes. It is
+   * mounted after every resource and after GraphQL, at the one address the
+   * surface has, and is handed the name the app says of itself. Left out,
+   * the app has no such route and is the module it always was.
+   */
+  tools?: Readonly<{ from: string; identifies: boolean; records: boolean }>;
 }>;
 
 /** Emits the module that mounts every resource, for one API framework. */

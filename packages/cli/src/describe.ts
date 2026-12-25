@@ -15,6 +15,8 @@ import {
   databases,
   frameworkIds,
   frameworks,
+  agentSurfaceIds,
+  agentSurfaces,
   graphIds,
   graphs,
   schemaLibraries,
@@ -196,7 +198,7 @@ export const CHOICES: Readonly<Record<string, () => readonly Choice[]>> = {
       (id) => auths[id],
     ),
   // The registry's list, and not the templates': no template has a file for
-  // either of these two, so which of them a project can be created with is
+  // any of these three, so which of them a project can be created with is
   // what the registry says is written. `none` first, which is no library of
   // the registry's and is what leaving the flag out means.
   "create --data": () => [
@@ -205,6 +207,7 @@ export const CHOICES: Readonly<Record<string, () => readonly Choice[]>> = {
   ],
   // The registry has `none` among these itself.
   "create --graphql": () => choicesFrom(graphIds, (id) => graphs[id]),
+  "create --mcp": () => choicesFrom(agentSurfaceIds, (id) => agentSurfaces[id]),
   "resource --operations": operationChoices,
   // `add` takes the same two closed sets as `resource`, and an agent that was
   // told the values for one was left to guess that they hold for the other.

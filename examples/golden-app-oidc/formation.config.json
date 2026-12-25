@@ -10,6 +10,7 @@
     "migrations": "migrations",
     "openapi": "/openapi.json",
     "graphql": "graph",
+    "mcp": "tools",
     "audit": "reads-and-writes"
   },
   "resources": [

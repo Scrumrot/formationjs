@@ -73,12 +73,14 @@ export type TemplateRecord = Readonly<{
    */
   cli?: string;
   /**
-   * The two keys of a config that no template offers (`data` under `web`,
-   * `graphql` under `server`), as the config had them when the template's
-   * files were written: a create's flags, or what the template's own config
-   * set. Each has a package the template's `package.json` was then written
-   * with (`create-keys.ts`), so this says which packages in that file were
-   * the template's doing. An upgrade reads the template with these and with
+   * The three keys of a config that no template offers (`data` under `web`,
+   * `graphql` and `mcp` under `server`), as the config had them when the
+   * template's files were written: a create's flags, or what the template's
+   * own config set. The first two each have a package the template's
+   * `package.json` was then written with (`create-keys.ts`), so this says
+   * which packages in that file were the template's doing. `mcp` has none,
+   * and is kept so that the command that makes the first files again makes
+   * the same config. An upgrade reads the template with these and with
    * no others: a key somebody set in the config since, and installed the
    * package for, is the project's.
    *
@@ -97,7 +99,7 @@ export type TemplateRecord = Readonly<{
 }>;
 
 /** What `keys` of a template's record holds: see there. */
-export type TemplateKeys = Readonly<{ data?: string; graphql?: string }>;
+export type TemplateKeys = Readonly<{ data?: string; graphql?: string; mcp?: string }>;
 
 export const emptyManifest: Manifest = { version: 1, files: {} };
 
@@ -125,7 +127,7 @@ const templateIn = (value: unknown): TemplateRecord | undefined => {
   const { id, version, cli, keys, name, files } = value as Readonly<
     Partial<Record<"id" | "version" | "cli" | "keys" | "name" | "files", unknown>>
   >;
-  // Only the two names, and only as strings: anything else in there was not
+  // Only the three names, and only as strings: anything else in there was not
   // written by formation, and is not passed on to a command line.
   const held = paths(keys);
 
@@ -140,6 +142,7 @@ const templateIn = (value: unknown): TemplateRecord | undefined => {
               keys: {
                 ...(held["data"] === undefined ? {} : { data: held["data"] }),
                 ...(held["graphql"] === undefined ? {} : { graphql: held["graphql"] }),
+                ...(held["mcp"] === undefined ? {} : { mcp: held["mcp"] }),
               },
             }),
         name,

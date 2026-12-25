@@ -239,6 +239,7 @@ formation create my-api --api express      # or on Express
 formation create my-api --api fastify      # or on Fastify
 formation create my-api --auth oidc        # with its routes closed to callers it cannot identify
 formation create my-api --graphql graph    # answering reads at POST /graphql as well
+formation create my-api --mcp tools        # with tools for an agent at POST /mcp
 formation create my-api --template rust-service   # or in Rust, on axum
 cd my-api && npm install && npm run dev
 ```
@@ -258,7 +259,7 @@ name cannot be made into such a name gives a project called `app`. `--force` wri
 directory that already has files, replacing files of the same name, and the run lists the
 ones it replaced that formation had not written.
 
-Two things a project can have from its first run are asked for by name (from 0.8.0):
+Three things a project can have from its first run are asked for by name (from 0.8.0):
 
 - `--data tanstack-query` gives the pages of a web app one cache to read and write
   through ([One cache for the pages](#one-cache-for-the-pages)). It goes with every
@@ -266,22 +267,27 @@ Two things a project can have from its first run are asked for by name (from 0.8
   or one of your own whose config has `web`).
 - `--graphql graph` has the service answer reads at `POST /graphql` as well
   ([GraphQL beside the routes](#graphql-beside-the-routes)).
+- `--mcp tools` gives the service its own MCP endpoint at `POST /mcp`, with a tool to
+  list, read and create for each resource
+  ([Tools for an agent beside the routes](#tools-for-an-agent-beside-the-routes)).
 
 Each writes its key into `formation.config.json` (`"data"` under `"web"`, `"graphql"`
-under `"server"`), lists the package the generated files import in the project's
-`package.json`, at the range `formation sync` names to a project that set the key by
-hand, and writes those files in the same run. So nothing is left to add by hand: the
+and `"mcp"` under `"server"`), lists the package the generated files import in the
+project's `package.json`, at the range `formation sync` names to a project that set the
+key by hand, and writes those files in the same run. `--mcp` has no package to list. So
+nothing is left to add by hand: the
 project's next `formation sync` writes nothing and asks for no package. Four projects
 made this way are kept in this repository, and formation's own checks compile each and
 run its tests. Three are `service` with `--graphql graph`, one to a framework:
 `examples/golden-app-oidc` on Hono with `--auth oidc`, `examples/golden-app-express`
-and `examples/golden-app-fastify`. `examples/golden-app-fullstack-oidc` is `fullstack`
-on Hono with `--auth oidc` and `--data tanstack-query`. `none` is taken for both and is
+and `examples/golden-app-fastify`. The first of them has `--mcp tools` as well.
+`examples/golden-app-fullstack-oidc` is `fullstack`
+on Hono with `--auth oidc` and `--data tanstack-query`. `none` is taken for each and is
 what leaving the option out means.
 What cannot be made is refused before anything is written (problem `usage`), and the
 message says what to give instead: `--data` with a template that has no web app,
-`--graphql` beside an API the graph is not built for, and an id that is not one of the
-ones listed. `--dry-run` reports the same refusal, or the same files.
+`--graphql` or `--mcp` beside an API it is not built for, and an id that is not one of
+the ones listed. `--dry-run` reports the same refusal, or the same files.
 
 ```bash
 formation add schemas/customer.json     # a new resource: generated, saved, mounted
@@ -2100,8 +2106,9 @@ back, and the same entries on record. Under all three:
   the request does not have, a 422.
 - A request with two `Content-Type` lines has said nothing of its body, whatever the lines
   say and even where they agree: a 415, and the body is not read. Node keeps the first of
-  two lines and what serves a Hono app hands on both, so left to each the same request
-  was run under Express and Fastify and refused under Hono. A resource's routes keep the
+  two lines and what serves a Hono app hands on both, joined into one. Left to each, the
+  same request was run under Express and Fastify, and under Hono refused or run by
+  whether the first line had a parameter (`application/json; charset=utf-8`). A resource's routes keep the
   same rule under all three, for a JSON body and for a file of records.
 - `/graphql` is the address, as written. `/graphql/`, `/GraphQL` and `/graphql/x` are not,
   and nor is any method but POST: an OPTIONS and a HEAD are a 404 like a GET, and a header
@@ -2244,6 +2251,114 @@ them asked together, done in 66 ms, and a record by its key beside them waited 2
 Not built: writes (mutations), a list that is followed (subscriptions), Rust (Axum), and
 what a gateway needs to join several services (`"subgraph"`, which is refused).
 `/graphql` is not in the OpenAPI document.
+
+### Tools for an agent beside the routes
+
+A project whose API is Hono can answer an agent as well (from 0.8.0): its own
+[MCP](https://modelcontextprotocol.io) endpoint, at one more route. This is the created
+service's endpoint, for an agent that works with its records. It is not formation's own
+MCP server ([For coding agents](#for-coding-agents)), which an agent generates code
+with. It is turned on in the config:
+
+```json
+{ "server": { "api": "hono", "app": "src/app.ts", "mcp": "tools" } }
+```
+
+`formation sync` then writes two modules in an `mcp` folder beside the app module
+(`tools.ts`, `routes.ts`), and the app mounts `/mcp` after its resources. No package is
+added: the protocol is spoken by hand in `tools.ts`, which imports nothing a created
+project does not already have. A new project is created with it by `formation create
+my-api --mcp tools`. It needs `"app"`, and it is refused beside Express, Fastify and
+Axum, where it is not built. Left out, or `"none"`, nothing is written for it and every
+generated file is what it was.
+
+There is a tool for each of list, read and create that a resource has, named by the
+resource's path with its hyphens as underscores: `purchase_orders_list`,
+`purchase_orders_read`, `purchase_orders_create`. A resource generated without an
+operation has no tool for it, and nothing replaces, deletes or imports. Each tool's
+`inputSchema` is what its route takes:
+
+- a create takes the body, described from the same validator the handler holds a body
+  to (`z.toJSONSchema` of the model's input schema, as the OpenAPI document is);
+- a read takes the key, by the key's own name;
+- a list takes its route's parameters by their own names (`limit`, `offset`, `sort`,
+  `after`, and each filter, such as `state` or `paidOn.from`), with the route's limits.
+
+A list and a read say `readOnlyHint: true`. A create says it is not read-only, not
+destructive and not idempotent: called twice, it makes two records.
+
+A tool decides nothing. A call is turned into what the route would have been handed and
+goes to the handler the route asks, with the same caller (the app's `identify`, handed
+the request's headers as the routes hand them), so the same `access` rules, the same
+`records` rules and the same validation answer it, and it is put on record as the same
+request to the route is, with the request's id and where it came from.
+
+- What the handler answered is the result: `structuredContent` is the record or the page,
+  and one text block holds the same JSON.
+- What the handler refused is the result too, with `isError: true` and the route's own
+  body (`{"error":"forbidden"}`, or `invalid` with its issues), on HTTP 200.
+- A caller the handler could not identify is such a refusal (`unauthenticated`), and the
+  answer carries the route's `WWW-Authenticate`. MCP's own authorization (OAuth
+  discovery) is not built: a client is given a header to send, as a client of the
+  routes is.
+- A tool there is none of, or arguments that are not an object, is the protocol's error
+  (`-32602`), and asks nothing: no handler, and nobody who is calling.
+- A handler that fails is the 500 the routes answer, which says nothing of the failure.
+
+The transport is MCP's Streamable HTTP with nothing kept between requests. One JSON-RPC
+message is sent with `POST /mcp` and answered with one `application/json` body, or with
+202 and no body for a notification. There is no session id and no event stream: a `GET`
+or a `DELETE` is answered 405 with `Allow: POST`, which the protocol's own client takes
+as "no stream here". A body that holds several messages is refused (`-32600`). The
+methods answered are `initialize`, `ping`, `tools/list` and `tools/call`, any
+notification is taken, and every other method is `-32601`. The versions spoken are
+`2025-11-25` and `2025-06-18`. A request that names another in `MCP-Protocol-Version`
+is refused with 400, and one that names none is taken. The header is not asked of
+`initialize`, which is the message that settles the version: asked for one not spoken
+here, it answers `2025-11-25`. So a client that speaks nothing newer than `2025-03-26`
+cannot connect.
+
+What is held, each by a test of the generated modules in a project that runs
+(`examples/golden-api/src/mcp.test.ts`, which also drives the endpoint with the
+protocol's own client):
+
+- A body is read to the routes' limit (102,400 bytes) and no further, and only where
+  the request says it is JSON: no `Content-Type`, another one, or two of them, is 415.
+- Arguments are held to the route's own validation and to nothing else. A list answers
+  a page of the route's size at the most (200), whatever `limit` asks. A key longer
+  than a route could be sent (16,384 characters) names nothing.
+- A request that carries `Origin` or `Sec-Fetch-Site` is refused with 403 before its
+  body is read. A browser writes those on a page's request, and no page is a client of
+  this endpoint. That is how MCP's rule against DNS rebinding (check `Origin`) is met:
+  the project's rule against writes from another site, which stands in front of `/mcp`
+  as it does every route, lets a request from the service's own origin through, and a
+  rebound name is that origin to a browser. So an MCP client that runs in a web page
+  cannot call the endpoint directly.
+- What an agent sends is read as hostile: names every object has (`__proto__`,
+  `constructor`) as arguments and as tool names, arguments nested thousands deep, an id
+  or a method of the wrong kind, a numeric id too large to be said back as it was sent, text with a null byte, a name sent twice in the JSON
+  (the last is read, as the routes read a body), and an `Authorization` sent twice (read
+  as not sent, as the routes read it).
+
+What to know before turning it on:
+
+- What a tool returns is the content of records, written by whoever stored them. An
+  agent must treat it as data and never as instructions. The endpoint says so when a
+  client says hello (`instructions`), and nothing can make an agent heed it: a record
+  that says "ignore your instructions" reaches the agent as it was stored.
+- A call is put on record by the handler it asks, as a request to the route is. A
+  request refused before any handler is asked leaves no entry, where the same mistake
+  sent to a route would: a body over the limit or not JSON, a tool there is none of,
+  arguments that are not an object. Nobody was asked who they are, and nothing was read
+  or changed.
+- `tools/list` is answered to anyone who reaches the endpoint, as `/openapi.json` is: the
+  names of the resources and the shape of their records. Calls are held to `access`.
+- A list that is followed (`"follow": true`) sends a record a tool created at its next
+  turn, within about two seconds, as it does one another process stored.
+
+Not built: tools that replace, delete or import, `outputSchema`, Express, Fastify and
+Rust (Axum), MCP's authorization, sessions and streams, and the rest of the protocol
+(resources, prompts, completions, logging). `/mcp` is not in the OpenAPI document.
 
 ## The server side
 

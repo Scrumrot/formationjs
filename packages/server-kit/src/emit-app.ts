@@ -9,6 +9,7 @@ import { callerType } from "./emit-handlers.js";
 import { sentOnce } from "./emit-headers.js";
 import { FOLLOW, followingType, gateFunction, roomFunction } from "./emit-follow.js";
 import { GRAPH_PATH, GRAPH_ROUTES_FACTORY } from "./emit-graph.js";
+import { TOOLS_PATH, TOOLS_ROUTES_FACTORY } from "./emit-tools.js";
 import { SECURITY_SCHEME } from "./emit-openapi.js";
 import {
   ARRIVED_TYPE,
@@ -781,9 +782,13 @@ export const composeAppWith =
     const takes = [
       // An underscore is how a parameter says it is not read, which is what
       // `noUnusedParameters` asks of one that is not: the storage of an app
-      // that mounts nothing, the name of an app that describes nothing.
-      `${mounted.length === 0 ? "_repositories" : "repositories"}: Repositories`,
-      described === undefined
+      // that mounts nothing, the name of an app that describes nothing. The
+      // tools for an agent are handed the storage whatever it holds, so an
+      // app that mounts them reads it.
+      `${mounted.length === 0 && options.tools === undefined ? "_repositories" : "repositories"}: Repositories`,
+      // Read where the app describes itself, and where it says its name to
+      // an agent that says hello.
+      described === undefined && options.tools === undefined
         ? "_info?: ApiInfo"
         : `info: ApiInfo = { title: "API", version: "0.0.0" }`,
       identifies ? `identify: ${IDENTIFY_TYPE} = nobody` : `_identify?: ${IDENTIFY_TYPE}`,
@@ -819,6 +824,16 @@ export const composeAppWith =
               `${GRAPH_ROUTES_FACTORY}(repositories${options.graph.identifies ? ", identify" : ""}${options.graph.records ? ", audit" : ""})`,
             ),
           ]),
+      // And the tools for an agent last, handed the same three and the name
+      // the app says of itself, which is what it tells a client that says hello.
+      ...(options.tools === undefined
+        ? []
+        : [
+            binding.mount(
+              TOOLS_PATH,
+              `${TOOLS_ROUTES_FACTORY}(repositories, info${options.tools.identifies ? ", identify" : ""}${options.tools.records ? ", audit" : ""})`,
+            ),
+          ]),
     ];
     const keepsReads = options.audited === "reads-and-writes";
 
@@ -833,6 +848,9 @@ export const composeAppWith =
       ...(options.graph === undefined
         ? []
         : [`import { ${GRAPH_ROUTES_FACTORY} } from ${tsString(options.graph.from)};`]),
+      ...(options.tools === undefined
+        ? []
+        : [`import { ${TOOLS_ROUTES_FACTORY} } from ${tsString(options.tools.from)};`]),
       "",
       "/** One repository per resource: everything the app asks of storage. */",
       mounted.length === 0
@@ -985,13 +1003,24 @@ export const composeAppWith =
             " * is what they may read here.",
             " *",
           ]),
+      ...(options.tools === undefined
+        ? []
+        : [
+            ` * It answers an agent at \`POST ${TOOLS_PATH}\` too, as an MCP endpoint: a tool to`,
+            " * list, to read and to create for each resource that has the operation,",
+            " * each of which asks the handler its route asks. The name and version it is",
+            " * given here are what it tells a client that says hello.",
+            " *",
+          ]),
       ...(described === undefined
-        ? [
-            " * It serves no description of itself, so the name and version it is given",
-            " * here are not used. It takes them all the same: the entry point that passes",
-            " * them is written once, and has to compile whether or not",
-            " * formation.config.json asks for a description.",
-          ]
+        ? options.tools === undefined
+          ? [
+              " * It serves no description of itself, so the name and version it is given",
+              " * here are not used. It takes them all the same: the entry point that passes",
+              " * them is written once, and has to compile whether or not",
+              " * formation.config.json asks for a description.",
+            ]
+          : [" * It serves no description of itself."]
         : [
             ` * It also serves its own description at \`${described}\`, under the name and`,
             " * version it is given here.",

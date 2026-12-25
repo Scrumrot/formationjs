@@ -372,6 +372,14 @@ sets a key is checked with the package listed as `create` would list it. It does
 try `--data` and `--graphql` on a template that does not set them: neither adds a file
 of the template's, so there is nothing of the template's to find wrong.
 
+A third key is taken the same way and brings no package (from 0.8.0): `"mcp": "tools"`
+under `server`, which `formation create` takes as `--mcp`. It gives a service its own
+MCP endpoint at `POST /mcp`, in two generated modules that import nothing but the web
+framework and `zod`, which a template with an API on Hono lists already. A template
+needs nothing for it and has no layer for it. It is refused for a template whose API
+the tools are not built beside (anything but Hono today) or whose config names no
+`app`, and `--mcp none` takes the key out of a project whose template sets it.
+
 That is what formation's own templates come to today, and it follows the adapters, which
 change. The check does not go by this table: it reads what was generated for your
 manifest and names each package that no `package.json` of yours lists. For the versions,

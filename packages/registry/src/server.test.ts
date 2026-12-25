@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { graphIds, graphs, resolveServer } from "./server.js";
+import { agentSurfaceIds, agentSurfaces, graphIds, graphs, resolveServer } from "./server.js";
 
 const messages = (selection: Parameters<typeof resolveServer>[0]): readonly string[] => {
   const resolution = resolveServer(selection);
@@ -180,6 +180,62 @@ describe("resolving the server half of a stack", () => {
       ["none", "available", []],
       ["graph", "available", ["hono", "express", "fastify"]],
       ["subgraph", "planned", []],
+    ]);
+  });
+
+  it("names tools for an agent, and serves them beside the one framework they are built for", () => {
+    // None asked for and none by saying nothing are one stack, as with a graph.
+    expect(resolveServer({ api: "hono", mcp: "none" })).toEqual(resolveServer({ api: "hono" }));
+    expect(resolveServer({ api: "axum", database: "postgres", mcp: "none" })).toEqual(
+      resolveServer({ api: "axum", database: "postgres" }),
+    );
+    // Beside Hono, with any of the rest of a stack, a graph included: each is
+    // a surface of its own over the same handlers.
+    expect(resolveServer({ api: "hono", mcp: "tools" })).toEqual({
+      kind: "valid",
+      server: { api: "hono", mcp: "tools" },
+    });
+    expect(
+      resolveServer({
+        api: "hono",
+        database: "postgres",
+        auth: "oidc",
+        graphql: "graph",
+        mcp: "tools",
+      }),
+    ).toEqual({
+      kind: "valid",
+      server: { api: "hono", database: "postgres", auth: "oidc", graphql: "graph", mcp: "tools" },
+    });
+    // Beside each of the others it is refused in the registry's words, as a
+    // graph is beside Axum: where it is built, what it does there, and that
+    // the rest is not built yet.
+    expect(
+      (["express", "fastify", "axum"] as const).map((api) => messages({ api, mcp: "tools" })),
+    ).toEqual(
+      (["express", "fastify", "axum"] as const).map((api) => [
+        `mcp "tools" is built beside --api hono, where an agent lists, reads and creates records through the handlers the routes ask. Beside --api ${api} it is on the roadmap but not implemented yet.`,
+      ]),
+    );
+    // And with no service at all there are no handlers for a tool to ask.
+    expect(messages({ database: "postgres", mcp: "tools" })).toEqual([
+      'mcp "tools" is served beside a service\'s routes, through the handlers they ask, so it needs --api hono beside it.',
+    ]);
+    expect(messages({ api: "hono", mcp: "/mcp" })).toEqual([
+      'Unknown mcp "/mcp". Known: none, tools.',
+    ]);
+    expect(messages({ mcp: "none" })).toEqual([
+      "Nothing to generate: pass --api (hono, express, fastify, axum), --db (postgres, sqlite, mysql), or both.",
+    ]);
+  });
+
+  it("lists every surface for an agent with the frameworks it is built for: one, beside Hono", () => {
+    expect(agentSurfaceIds).toEqual(["none", "tools"]);
+    expect(
+      agentSurfaceIds.map((id) => [id, agentSurfaces[id].status, agentSurfaces[id].frameworks]),
+    ).toEqual([
+      ["none", "available", []],
+      ["tools", "available", ["hono"]],
     ]);
   });
 });

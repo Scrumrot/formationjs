@@ -173,6 +173,18 @@ export type ServerConfig = Readonly<{
    * are and which of them is built.
    */
   graphql?: string;
+  /**
+   * A surface for an agent over the same resources, beside the routes: the
+   * project's own MCP endpoint. `tools` for a tool to list, to read and to
+   * create for each resource, or `none`. Left out, it is `none`, and nothing
+   * is written that was not written before there was a key.
+   *
+   * A word and not a path, for the reason `graphql` is: the endpoint is at
+   * one fixed place. It has no key on a resource either. A tool opens what a
+   * resource's `access` opens and nothing else, since it asks the handler the
+   * route asks. Not judged here: the registry says which words there are.
+   */
+  mcp?: string;
 }>;
 
 /**
@@ -316,9 +328,9 @@ const WEB_STRINGS = ["state", "ui", "list", "out", "app"] as const;
 // for that reason alone: they are read in one pass, in their order, and it
 // comes after a key that is not one of them.
 export const WEB_KEYS = [...WEB_STRINGS, "theme", "data"] as const;
-// `logs`, then `audit`, then `imports`, then `graphql` last, in the order they
-// came: a key added at the end is one line added to a config written back,
-// where anywhere else it would move others.
+// `logs`, then `audit`, then `imports`, then `graphql`, then `mcp` last, in
+// the order they came: a key added at the end is one line added to a config
+// written back, where anywhere else it would move others.
 export const SERVER_KEYS = [
   "api",
   "db",
@@ -332,6 +344,7 @@ export const SERVER_KEYS = [
   "audit",
   "imports",
   "graphql",
+  "mcp",
 ] as const;
 const RESOURCE_STRINGS = ["library", "select", "export", "name", "key", "plural", "label"] as const;
 // `records` after `access`: what it says narrows what `access` said just before

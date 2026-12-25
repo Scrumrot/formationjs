@@ -29,12 +29,14 @@ const NOTHING = ":\n\n";
 const { server, resources } = JSON.parse(
   readFileSync(new URL("../formation.config.json", import.meta.url), "utf8"),
 ) as Readonly<{
-  server: Readonly<{ audit?: string }>;
+  server: Readonly<{ audit?: string; mcp?: string }>;
   resources: readonly Readonly<{ schema: string; wake?: unknown }>[];
 }>;
 const READS_KEPT = server.audit === "reads-and-writes";
 const WOKEN =
   resources.find(({ schema }) => schema === "schemas/message.json")?.wake === "shows-writes";
+// Whether the project answers an agent's tools, one of which then stores a message.
+const TOOLED = server.mcp === "tools";
 
 /** A message made some seconds from a moment, under a key that sorts as it is numbered. */
 const message = (id: number, stamp: number): Message => ({
@@ -235,6 +237,56 @@ describe("a list that is followed", () => {
 
     return { ...app, mine: await saying("a reader"), theirs: await saying("a stranger") };
   };
+
+  // The tools make handlers of their own from the repositories, so a message
+  // one of them stored is to this list what another process stored: sent at the
+  // list's turn, and no wait ended for it, also where a route's write ends one.
+  // The README says as much of a project with both.
+  it.skipIf(!TOOLED)(
+    "sends a message an agent's tool stored at its next turn, and not before",
+    async () => {
+      const { app, memory, open, turn, wake, asked } = started();
+      const thread = await memory.threads.create("a reader", {
+        subject: "A thread",
+        members: ["a reader"],
+      });
+
+      if (thread.kind !== "created") throw new Error(thread.kind);
+
+      const stream = await open();
+      const heard: (string | undefined)[] = [];
+
+      await stream.next();
+
+      const next = stream.next().then((text) => heard.push(text));
+      const answer = await app.request("/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: {
+            name: "messages_create",
+            arguments: { threadId: thread.record.id, body: "From a tool" },
+          },
+        }),
+      });
+
+      expect(answer.status).toBe(200);
+      expect(await answer.json()).toMatchObject({
+        result: { structuredContent: { body: "From a tool", author: "a reader" } },
+      });
+      // Stored, and nobody was told: nobody waits to look.
+      expect(await wake()).toBe(0);
+      expect(asked).toHaveBeenCalledTimes(1);
+      expect(heard).toEqual([]);
+      turn();
+      await next;
+      expect(heard).toHaveLength(1);
+      expect(heard[0]).toContain('"body":"From a tool"');
+    },
+  );
 
   // As the project is: `"follow": true` on a list whose records are not every caller's.
   it.skipIf(WOKEN)(

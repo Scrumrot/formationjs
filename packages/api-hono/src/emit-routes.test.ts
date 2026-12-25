@@ -97,7 +97,7 @@ describe("the operations decide what is emitted", () => {
     const source = routes([field("total", text)]);
     const reading = source.slice(source.indexOf("const bodyOf = "));
 
-    expect(reading).toContain('if (!sendsJson(c.req.header("Content-Type"))) return UNSUPPORTED;');
+    expect(reading).toContain("if (!sendsJson(contentTypeOf(c))) return UNSUPPORTED;");
     // Ahead of the read, and ahead of what some middleware already read.
     expect(reading.indexOf("UNSUPPORTED")).toBeGreaterThan(-1);
     expect(reading.indexOf("UNSUPPORTED")).toBeLessThan(reading.indexOf("textOf(c.req.raw.body)"));
@@ -262,6 +262,30 @@ describe("the routes of a resource that asks who is calling, as written", () => 
         .split("c.req.header(").length,
     ).toBe(2);
     expect(source).not.toContain("c.req.header(name)");
+  });
+
+  // Hono has two `Content-Type` lines as one value, joined by a comma, and a
+  // first line with a parameter read there as JSON: `application/json;a=b`
+  // and then `text/plain` was a body that was read. So the lines are counted
+  // in the request as Node took it in, as the other two frameworks count them.
+  it("ask what a body is called of the request's own lines, where two are none", () => {
+    const source = routes([field("total", text)]);
+    const asking = source.slice(
+      source.indexOf("const contentTypeOf = "),
+      source.indexOf("const textOf = "),
+    );
+
+    expect(asking).toContain("?.incoming");
+    expect(asking).toContain("?.rawHeaders;");
+    expect(asking).toContain(
+      `const said = raw.filter((_, at) => at % 2 === 1 && raw[at - 1]?.toLowerCase() === "content-type");`,
+    );
+    expect(asking).toContain("return said.length === 1 ? said[0] : undefined;");
+    // Whether a create's body is a file of records is asked the same way.
+    expect(source).toContain("sendsCsv(contentTypeOf(c))");
+    expect(source).not.toContain('sendsCsv(c.req.header("Content-Type"))');
+    // Hono's joined value is the fallback, where there is no request of Node's.
+    expect(source.split('c.req.header("Content-Type")')).toHaveLength(2);
   });
 
   it("say, where the code is, what cannot be told without Node's request", () => {

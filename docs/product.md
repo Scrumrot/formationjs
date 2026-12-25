@@ -1674,7 +1674,8 @@ question the registry already asks, and is listed there as `planned` before it i
 
 And what else a schema can drive, put to the owner on 2026-12-24 and taken as far as each
 fits. A schema already says what the fields are, which must be there and what they may
-hold, and each of these needs nothing more than that and one keyword. None is begun.
+hold, and each of these needs nothing more than that and one keyword. The first is built
+on Hono. None of the others is begun.
 
 - **Tools for an agent, a resource at a time.** A project's MCP server, generated: for each
   resource a tool to list, to read and to create, with the schema as the tool's input. It
@@ -1682,6 +1683,91 @@ hold, and each of these needs nothing more than that and one keyword. None is be
   are the same ones and are written once. What it does not do is decide anything: an agent
   that may not create a record is refused as a person is. First on Hono, where GraphQL
   went first for the same reason.
+
+  Built, on Hono (2026-12-25, from 0.8.0). `"mcp": "tools"` under `server`, beside
+  `graphs` in the registry as `agentSurfaces` (`none`, `tools`), refused beside Express,
+  Fastify and Axum in the registry's words and in a project with no `app`. `formation
+sync` writes two modules in an `mcp` folder beside the app module and the app mounts
+  `/mcp` after the resources and the graph. `tools.ts` is the kit's (`emitTools` in
+  `@formationjs/server-kit`) and has no framework in it: it reads one JSON-RPC message,
+  answers `initialize`, `ping`, `tools/list` and `tools/call`, takes any notification,
+  and refuses the rest. `routes.ts` is the binding (`emitToolRoutes` in
+  `@formationjs/api-hono`), as thin as the graph's: it hands over the method, the header
+  lines, a way to read the body, who is calling and how the request arrived, with the
+  lines a resource's routes read those with. `formation create --mcp tools` writes the
+  key at create, as `--graphql` does, with no package to list; the MCP tool
+  `create_project` takes `mcp`, and `npm create formation` hands the flag on.
+
+  No dependency in a generated project. The protocol is spoken by hand, checked against
+  the SDK's own schemas and driven by the SDK's own client in the tests, and the SDK is
+  not what a created service runs. Streamable HTTP with nothing kept: one message to a
+  POST, one JSON answer, 202 for a notification, no session id, no stream (a GET or a
+  DELETE is 405 with `Allow: POST`), no batch. The versions spoken are `2025-11-25` and
+  `2025-06-18`, the two with no batches: a client that speaks nothing newer than
+  `2025-03-26` cannot connect.
+
+  A tool for each of list, read and create a resource has, named by the resource's path
+  (`purchase_orders_list`). A create's input is `z.toJSONSchema` of the validator the
+  handler holds a body to, a read's is the key, a list's is the parameters the OpenAPI
+  document describes the route with (`listParameters`, one list for both). A call is
+  turned into what the route would have been handed and goes to the handler: a list as
+  a query, with `Accept` not sent, a read by its key, a create with its arguments as the
+  body. What the handler answers is the result (`structuredContent` and the same JSON
+  as text), what it refuses is the result with `isError` and the route's body, and a
+  401 carries the route's `WWW-Authenticate`. A handler that throws is the routes' 500.
+
+  Decided along the way, and written into the generated module and the README:
+  - A request that carries `Origin` or `Sec-Fetch-Site` is refused with 403 before its
+    body is read. The rule where a project listens (`refusingElsewhere`) stands in front
+    of `/mcp` as it does every path, and passes a request from the service's own origin,
+    which is what a rebound name is to a browser. No page is a client of this endpoint,
+    so the tools refuse every request a browser marks. This is how MCP's rule about
+    `Origin` is met. The cost: a client that runs in a web page cannot call it.
+  - A caller the handler cannot identify is a tool's error on HTTP 200 with the
+    challenge, as on the graph. MCP's OAuth discovery is not built.
+  - A list is handed its parameters and eight names more at the most, so a body of
+    names it does not have is not said back name by name. A call that sent more is
+    still refused: nothing is answered short of an argument it was sent.
+  - A project with no resource that lists, reads or creates gets an endpoint that lists
+    no tool, and is not refused as a graph with nothing to ask is: an empty list is a
+    true answer, and an empty `type Query` is no schema.
+  - `tools/list` is answered to anyone, as `/openapi.json` is.
+  - A request refused before a handler is asked leaves no entry on record: a body that
+    was not read, a tool there is none of, arguments that are not an object. The audit is
+    the handlers', and nobody was asked who they are. The README says so.
+
+  Held by `examples/golden-api/src/mcp.test.ts` (the guarded project, over HTTP on a
+  socket: every refusal and limit a message at a time, each tool's answer and entry on
+  record beside its route's, what an agent may send that no honest client does, and
+  the SDK's own `Client` over `StreamableHTTPClientTransport`), by the emitters' tests,
+  by `laws/tools.test.ts` (projects made at random: the tools are the operations there
+  are, names never meet, and every input is JSON Schema by Ajv, read from the module as
+  it is served), and by the journey of `examples/golden-app-oidc`, created with `--mcp
+tools` (`scripts/mcp-in-app.ts`, and nine faults planted for it in
+  `scripts/golden-app.mjs`: mounted elsewhere, the caller, the record and the name not
+  handed on, the address a request came from dropped, its id not sent back, JSON-only
+  left off, the tools' own rule about a browser left off, and a route that hears a POST
+  alone).
+
+  Known and not closed:
+  - A tool's create does not wake a followed list early. The tools make their own
+    handlers from the repositories, as the graph does, so a record a tool stored is
+    sent to followers at the list's next turn (about two seconds), as one another
+    process stored is.
+  - What a tool returns is records' content, and an agent may take it for instructions.
+    The endpoint says so in `instructions`. Nothing can hold an agent to it.
+  - No `outputSchema`, so a client is not told the shape of what comes back.
+  - A client that sends `Accept: text/event-stream` alone is answered JSON: `Accept` is
+    not read.
+  - Nothing limits how often a caller calls, here or on the routes: a created service
+    has no rate limit of its own.
+  - The module's protocol code is the same text in every project and has no home but
+    the emitter: a fix to it reaches a project at its next `sync`.
+
+  Not built: tools that replace, delete or import, Express, Fastify and Rust, MCP's
+  authorization, sessions, streams and resumption, resources, prompts, completions and
+  logging.
+
 - **A record's states, and the moves between them.** A field of a closed set of words
   (`draft`, `submitted`, `approved`) with a keyword that says which word may follow which,
   and who may make the move. The server refuses a move that is not listed with a `409`

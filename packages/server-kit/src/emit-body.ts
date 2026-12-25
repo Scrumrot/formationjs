@@ -38,8 +38,11 @@
  * Whether a body is JSON is asked of the request's `Content-Type` where it has
  * one line of it (`contentTypeOf`). Node's own `headers` keeps the first of
  * two and says nothing of the second, and `@hono/node-server` hands on both,
- * joined, which is no media type: a body under two lines was read on Express
- * and Fastify and refused on Hono. Two lines are none, on all three.
+ * joined, which is a media type or none by whether the first line had a
+ * parameter: a body under two lines was read on Express and Fastify, and on
+ * Hono where the first said `application/json; charset=utf-8`. Two lines are
+ * none, on all three. The Hono binding counts the lines itself (`contentTypeOf`
+ * in its `emit-routes.ts`), since what it is handed is not Node's request.
  */
 
 /** What a module that reads a body this way imports for it: Node's name for a request. */
@@ -64,9 +67,8 @@ export const contentTypeOf: readonly string[] = [
   " * `undefined` for a request with two such lines, whatever they say and even",
   " * where they agree. Node keeps the first and says nothing of the second, and",
   " * whatever stood in front of this service may have gone by the last: one",
-  " * body, taken for two types. A server that hands on both (the one a project",
-  " * on Hono is served by does) hands on no media type at all, and the body is",
-  " * refused there. So two are none, here too, and the body is not read.",
+  " * body, taken for two types. So two are none, under every framework, and",
+  " * the body is not read.",
   " */",
   `const ${CONTENT_TYPE_OF} = (raw: readonly string[]): string | undefined => {`,
   `const said = raw.filter((_, at) => at % 2 === 1 && raw[at - 1]?.toLowerCase() === "content-type");`,
