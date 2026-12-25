@@ -919,6 +919,36 @@ describe("a field that follows a reference", () => {
     expect(definition(document, "type Message")).toContain("  thread_idRecord: Thread");
   });
 
+  // What serves the schema asks a handler for exactly these fields, and
+  // takes every other field of a record from the record. So the list is the
+  // fields the document has, each with the field that holds its key: one that
+  // is missing here is a field answered `null` for ever, and one that is here
+  // and not in the document is never asked.
+  it("says as data which fields they are, each with the field that holds its key", () => {
+    const both = message(pointing("threadId"), pointing("thread_id"), field("about", text));
+    const neither = message(
+      pointing("threadId"),
+      field("thread", text),
+      field("threadIdRecord", text),
+    );
+    const unread = written(
+      resourcesOf(
+        { ...thread, options: { operations: ["list", "create"] } },
+        { name: "Message", fields: [pointing("threadId")] },
+      ),
+    );
+
+    expect(both.schema.follows).toEqual([
+      { type: "Message", name: "thread", by: "threadId", resource: "Thread" },
+      { type: "Message", name: "thread_idRecord", by: "thread_id", resource: "Thread" },
+    ]);
+    both.schema.follows.forEach(({ name }) => {
+      expect(definition(both.text, "type Message")).toContain(`  ${name}: Thread`);
+    });
+    expect(neither.schema.follows).toEqual([]);
+    expect(unread.schema.follows).toEqual([]);
+  });
+
   it("is only where the other resource can be read at all", () => {
     const unread = written(
       resourcesOf(

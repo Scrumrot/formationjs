@@ -2703,6 +2703,31 @@ const unidentified = (resource: Resource, audited: Audited | undefined): readonl
  * sentence of the refusal then names too.
  */
 const jsonRequestHelpers = (names: ServerNames, both: boolean): readonly string[] => [
+  ...sendsJsonLines,
+  "",
+  "/**",
+  " * What a binding passes in place of a body it did not read, because the request",
+  " * did not say it was JSON (`sendsJson`). It asks before it reads, so nothing of",
+  " * such a body is parsed, counted or held.",
+  " */",
+  `export const UNSUPPORTED = Symbol("${UNSUPPORTED_ERROR}");`,
+  "",
+  `const NOT_SAID_JSON: ${names.answerType} = {`,
+  "status: 415,",
+  "body: {",
+  `error: "${UNSUPPORTED_ERROR}",`,
+  `message: ${JSON.stringify(unsupportedMessage(both))},`,
+  "},",
+  "};",
+];
+
+/**
+ * `sendsJson`, as a module that reads a body as JSON declares it. Apart from
+ * the rest of what a resource's handlers say of a body, because the module
+ * that answers GraphQL asks the same question of its one request and is no
+ * resource's: it is written these lines and not a second way of asking.
+ */
+export const sendsJsonLines: readonly string[] = [
   "/**",
   " * Whether a request's `Content-Type` says its body is JSON: whether its type is",
   " * `application/json`, in any case and whatever parameters follow it. A body is",
@@ -2721,21 +2746,6 @@ const jsonRequestHelpers = (names: ServerNames, both: boolean): readonly string[
   String.raw`/^[\t\x20-\x7e]*$/.test(contentType) &&`,
   String.raw`(contentType.split(";")[0] ?? "").replace(/^[ \t]+|[ \t]+$/g, "").toLowerCase() ===`,
   `"${JSON_MEDIA_TYPE}";`,
-  "",
-  "/**",
-  " * What a binding passes in place of a body it did not read, because the request",
-  " * did not say it was JSON (`sendsJson`). It asks before it reads, so nothing of",
-  " * such a body is parsed, counted or held.",
-  " */",
-  `export const UNSUPPORTED = Symbol("${UNSUPPORTED_ERROR}");`,
-  "",
-  `const NOT_SAID_JSON: ${names.answerType} = {`,
-  "status: 415,",
-  "body: {",
-  `error: "${UNSUPPORTED_ERROR}",`,
-  `message: ${JSON.stringify(unsupportedMessage(both))},`,
-  "},",
-  "};",
 ];
 
 /** Binds `id` from the text in the URL, answering 404 first when it cannot be a key. */

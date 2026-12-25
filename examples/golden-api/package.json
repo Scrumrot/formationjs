@@ -12,6 +12,7 @@
   "dependencies": {
     "express": "^5.3.0",
     "fastify": "^5.12.8",
+    "graphql": "^16.15.0",
     "hono": "^4.13.26",
     "zod": "^4.6.7"
   },

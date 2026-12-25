@@ -215,10 +215,10 @@ const SERVER: Readonly<Record<(typeof SERVER_KEYS)[number], ConfigSchema>> = {
     IMPORT_ENDINGS,
   ),
   // The words the registry lists as available, like every choice above. So
-  // "graph" and "subgraph" are not offered while they are planned: an editor
-  // that completed one would complete a config `sync` refuses.
+  // "subgraph" is not offered while it is planned: an editor that completed
+  // it would complete a config `sync` refuses.
   graphql: oneOf(
-    'A second surface over the same resources, beside the routes: GraphQL. Left out, it is "none", and nothing is written for it. A surface that serves a schema is planned and not built yet, so "none" is the one word taken today.',
+    'A second surface over the same resources, beside the routes: GraphQL. "graph" answers reads at POST /graphql, through the handlers the routes ask: one record, a list, and the record a field points at. It needs "api": "hono", an "app" module, and the graphql package among the project\'s dependencies. Left out, it is "none", and nothing is written for it.',
     available(graphIds, graphs),
     { default: NO_GRAPH },
   ),

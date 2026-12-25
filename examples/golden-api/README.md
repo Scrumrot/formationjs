@@ -106,6 +106,22 @@ the moment differs, which is what the word says and
 `laws/following.test.ts`'s to bound. Two writes that overlap need two connections, so that case runs only with
 `GOLDEN_DATABASE_URL` set; it works in a schema of its own, `golden_followed`, and drops it.
 
+**GraphQL answers what the routes answer, and no more than a request may ask**
+(`src/graphql.test.ts`, `src/graphql-walk.test.ts`). Three projects with `"graphql": "graph"`
+are synced by `pnpm generate` and asked over real connections. `linked/` is open and keeps
+no record of reads: a member points at a team, at another member, at a badge and at a desk.
+`followed/hono/` asks who is calling and puts every read on record. `guarded/` is the one
+where a record is harder to read than what points at it: anyone lists the receipts, and the
+ledger a receipt is entered in asks a role. A query is answered what the route answers the
+same caller, by key, through a reference and in a list, with the same entries on record. A
+request its sender got wrong is refused before anything is read, whatever its variables
+hold and however deep what it hands a field is nested, and a value storage holds that the
+schema says it cannot is an error at its field and not a failure. The walk that counts
+what a query would cost is held by counting its visits, with no clock: documents of 8,000
+characters that unfold past the limit, in each way a fragment can be asked for again, are
+refused within 10,001 visits, and fragments written inside one another are gone into
+twelve deep and no deeper.
+
 **The client keeps its word** (`src/client.test.ts`). No method rejects, whatever throws
 on the way to a request, and no reply is typed as something it is not: a 422 or a 200
 from something other than these routes is `unexpected`.

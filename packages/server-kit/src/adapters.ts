@@ -483,6 +483,14 @@ export type AppOptions = Readonly<{
    * which of their routes are handed the app's `audit`. Left out, the writes.
    */
   audited?: Audited;
+  /**
+   * The route that answers GraphQL, where the project serves it: where the
+   * module that makes it is, from the app module, and which of the app's
+   * `identify` and `audit` it takes. It is mounted after every resource, at
+   * the one address the surface has. Left out, the app has no such route and
+   * is the module it always was.
+   */
+  graph?: Readonly<{ from: string; identifies: boolean; records: boolean }>;
 }>;
 
 /** Emits the module that mounts every resource, for one API framework. */

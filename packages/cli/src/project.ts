@@ -11,7 +11,8 @@ import {
 } from "@formationjs/api-axum";
 import { composeApp as composeExpressApp } from "@formationjs/api-express";
 import { composeApp as composeFastifyApp } from "@formationjs/api-fastify";
-import { composeApp as composeHonoApp } from "@formationjs/api-hono";
+import { composeApp as composeHonoApp, emitGraphRoutes } from "@formationjs/api-hono";
+import type { GraphRoutesInput } from "@formationjs/api-hono";
 import { planMigration } from "@formationjs/db-postgres";
 import type { Diagnostic, GeneratedFile, Outcome } from "@formationjs/core";
 import { failed, hasErrors, legible, ok } from "@formationjs/core";
@@ -74,9 +75,31 @@ import type {
   ReferenceTarget,
   Resource,
 } from "@formationjs/resource";
-import { AUDITED, operations as allOperations, isAudited, readAccess } from "@formationjs/resource";
+import {
+  AUDITED,
+  operations as allOperations,
+  isAudited,
+  isGuarded,
+  readAccess,
+} from "@formationjs/resource";
 import type { AppComposer, MigrationPlanner, Mounted } from "@formationjs/server-kit";
-import { CALLER_PATH, HEALTH_PATH, MIGRATION_SNAPSHOT } from "@formationjs/server-kit";
+import {
+  CALLER_PATH,
+  GRAPH_DEPENDENCY,
+  GRAPH_FOLDER,
+  GRAPH_MODULE,
+  GRAPH_PATH,
+  GRAPH_ROUTES_MODULE,
+  GRAPH_SCHEMA_MODULE,
+  HANDLERS_MODULE,
+  HEALTH_PATH,
+  MIGRATION_SNAPSHOT,
+  emitGraph,
+  emitGraphSchema,
+  graphIdentifies,
+  graphRecords,
+  graphSchemaOf,
+} from "@formationjs/server-kit";
 
 import { everyEntry } from "./add-all.js";
 import { attempt, codeOf, messageOf } from "./cause.js";
@@ -150,6 +173,18 @@ export const appComposers: Readonly<Partial<Record<ApiFrameworkId, AppComposer>>
   hono: composeHonoApp,
   express: composeExpressApp,
   fastify: composeFastifyApp,
+};
+
+/**
+ * How a request reaches the module that answers GraphQL, for each framework a
+ * binding is written for. Partial like the composers: the registry names the
+ * frameworks a graph is built beside (`graphs`), and refuses the others
+ * before this is asked.
+ */
+export const graphBindings: Readonly<
+  Partial<Record<ApiFrameworkId, (input: GraphRoutesInput) => string>>
+> = {
+  hono: emitGraphRoutes,
 };
 
 export const migrationPlanners: Readonly<Partial<Record<DatabaseId, MigrationPlanner>>> = {
@@ -1611,9 +1646,9 @@ const settleProject = async (
     ...(config.server.db === undefined ? {} : { database: config.server.db }),
     ...(config.server.client === undefined ? {} : { client: config.server.client }),
     ...(config.server.auth === undefined ? {} : { auth: config.server.auth }),
-    // Held to the registry's words like the four above, and to nothing else
-    // yet: both words that would serve a graph are planned there, so a config
-    // that says one is refused here, and "none" resolves as saying nothing.
+    // Held to the registry's words like the four above: which word is built,
+    // and beside which framework, is said there, and "none" resolves as
+    // saying nothing.
     ...(config.server.graphql === undefined ? {} : { graphql: config.server.graphql }),
   });
 
@@ -1946,9 +1981,37 @@ export const generateProject = async (
           ),
           auth !== undefined,
         );
-  const all = [...diagnostics, ...clashes, ...taken];
+  const first = [
+    ...diagnostics,
+    ...clashes,
+    ...taken,
+    ...(server.graphql === undefined || config.server.app === undefined
+      ? []
+      : graphAnsweredTwice(
+          config.server.openapi,
+          entries.filter((entry) => entry.resource.mount !== undefined),
+        )),
+  ];
 
-  if (hasErrors(all) || resources.length !== generated.length) return failed(all);
+  if (hasErrors(first) || resources.length !== generated.length) return failed(first);
+
+  // The second surface, where the config asks for one: the schema of what was
+  // just generated, and the modules that answer it. After the resources and
+  // only when every one of them was generated, since it is a schema of all of
+  // them and its fields ask their handlers.
+  const graph =
+    server.graphql === undefined
+      ? undefined
+      : graphOf(
+          config,
+          server.api,
+          await settled.value.readAs(config.resources),
+          resources,
+          audited,
+        );
+  const all = [...first, ...(graph?.diagnostics ?? [])];
+
+  if (hasErrors(all)) return failed(all);
 
   const out = posixPath(config.server.out);
   const composer =
@@ -2068,6 +2131,7 @@ export const generateProject = async (
               content: composer(mounted, {
                 ...(config.server.openapi === undefined ? {} : { openapi: config.server.openapi }),
                 ...(audited === undefined ? {} : { audited }),
+                ...(graph?.kind === "ok" ? { graph: graph.value.mount } : {}),
                 ...(auth === undefined
                   ? {}
                   : { auth: { id: auth, securityScheme: SECURITY_SCHEMES[auth] } }),
@@ -2078,6 +2142,15 @@ export const generateProject = async (
             named: true,
           },
         ]),
+    ...(graph?.kind === "ok"
+      ? graph.value.files.map((file) => ({
+          file: withHeader(file),
+          what: "a module that answers GraphQL",
+          // Beside the app module, which is the key that says where that is.
+          key: ["server", "app"],
+          named: false,
+        }))
+      : []),
     ...(web?.app === undefined
       ? []
       : [
@@ -2162,6 +2235,7 @@ export const generateProject = async (
     web?.data === undefined || web.app === undefined
       ? []
       : await dataUnlisted(root, web.app, web.data.library);
+  const unlisted = graph?.kind === "ok" ? await graphUnlisted(root) : [];
 
   return ok(
     {
@@ -2185,8 +2259,181 @@ export const generateProject = async (
         .filter((name, at, all) => all.indexOf(name) === at)
         .sort(),
     },
-    [...everything, ...unclosed, ...uninstalled],
+    [...everything, ...unclosed, ...uninstalled, ...unlisted],
   );
+};
+
+/**
+ * What would be answered at the path GraphQL is, as the config's problem: a
+ * resource served under it, which is mounted first and would answer every
+ * query as a create, and a description served at it. The one address is the
+ * surface's own (`GRAPH_PATH`), so it is the other that moves.
+ */
+const graphAnsweredTwice = (
+  openapi: string | undefined,
+  entries: readonly Entry[],
+): readonly Diagnostic[] => [
+  ...entries
+    .filter(({ resource }) => servedAt(resource) === GRAPH_PATH)
+    .map(({ index, resource }) =>
+      invalidConfig(
+        `"${resource.name}" would be served under ${GRAPH_PATH}, which is where a project that sets "graphql" answers its queries. A resource is mounted first, so a query sent there would be taken for a record to create. Give the resource a different "plural", or set "graphql" to "none".`,
+        ["resources", String(index), "plural"],
+      ),
+    ),
+  ...(openapi === GRAPH_PATH
+    ? [
+        invalidConfig(
+          `"openapi" is "${openapi}", which is where a project that sets "graphql" answers its queries. Serve the description at a path of its own, such as "/openapi.json".`,
+          ["server", "openapi"],
+        ),
+      ]
+    : []),
+];
+
+/** The modules that answer GraphQL, from the project's root, and how the app module mounts them. */
+type Graphed = Readonly<{
+  files: readonly GeneratedFile[];
+  mount: Readonly<{ from: string; identifies: boolean; records: boolean }>;
+}>;
+
+/**
+ * A project's GraphQL surface: its schema as a module, the module that
+ * answers a request, and the framework's route to it, written beside the app
+ * module that mounts them.
+ *
+ * `read` is every resource of the config as it was read, in the config's
+ * order, and `resources` what was generated for each, in the same order: one
+ * says what the schema holds, and the other where a resource's handlers are.
+ */
+const graphOf = (
+  config: ProjectConfig,
+  api: ApiFrameworkId | undefined,
+  read: readonly (Resource | undefined)[],
+  resources: readonly GeneratedResource[],
+  audited: Audited | undefined,
+): Outcome<Graphed> => {
+  const appModule = config.server.app;
+  const binding = api === undefined ? undefined : graphBindings[api];
+
+  // The route is one more thing the app module mounts. A project without one
+  // mounts its resources itself, and would be written three modules that
+  // nothing reaches: a surface asked for and not served.
+  if (appModule === undefined || binding === undefined) {
+    return failed([
+      invalidConfig(
+        `"graphql" is set, and the route that answers it is mounted by the project's app module, which this project has none of. Set "app" under "server" to the module to write, or set "graphql" to "none".`,
+        ["server", "graphql"],
+      ),
+    ]);
+  }
+
+  const out = posixPath(config.server.out);
+  // Every resource that has routes, each with the resource it was read as. A
+  // run that gets here generated every entry, so the two lists are in step.
+  const served = resources.flatMap((resource, index) => {
+    const one = read[index];
+
+    return resource.mount === undefined || one === undefined
+      ? []
+      : [{ generated: resource, mount: resource.mount, resource: one }];
+  });
+  const schema = graphSchemaOf(served.map((one) => one.resource));
+
+  if (schema.kind === "failed") return failed(schema.diagnostics);
+
+  const folder = posix.join(posix.dirname(posixPath(appModule)), GRAPH_FOLDER);
+  const module = (name: string): string => posix.join(folder, name);
+  // Each as the import that reaches it from the graph's own folder, without
+  // an extension: what ends a relative import is the delivery's to settle.
+  const from = (path: string): string => importFrom(module(GRAPH_MODULE), path);
+  const input = {
+    schema: schema.value,
+    served: served.map(({ generated, mount, resource }) => ({
+      resource,
+      name: mount.name,
+      handlers: from(`${out}/${generated.folder}/${HANDLERS_MODULE}`),
+      guarded: mount.access !== undefined && isGuarded(mount.access),
+    })),
+    ...(audited === undefined ? {} : { audited }),
+    app: from(posixPath(appModule).replace(/\.[^./]+$/, "")),
+  };
+  const identifies = graphIdentifies(input);
+  const records = graphRecords(audited);
+
+  return ok(
+    {
+      files: [
+        { path: `${module(GRAPH_SCHEMA_MODULE)}.ts`, content: emitGraphSchema(schema.value) },
+        { path: `${module(GRAPH_MODULE)}.ts`, content: emitGraph(input) },
+        {
+          path: `${module(GRAPH_ROUTES_MODULE)}.ts`,
+          content: binding({ app: input.app, identifies, records }),
+        },
+      ],
+      mount: {
+        from: importFrom(appModule, module(GRAPH_ROUTES_MODULE)),
+        identifies,
+        records,
+      },
+    },
+    schema.diagnostics,
+  );
+};
+
+/**
+ * What a project that serves GraphQL is told when the package its generated
+ * modules import is not among its dependencies.
+ *
+ * `sync` writes modules and never a `package.json`, which is its owner's. So
+ * a project that turns the surface on gets three modules that import a
+ * package it does not have, and would learn that from a failed build. It is
+ * told here, with the command, on the run that makes it wanted and on each
+ * one after it until it is there.
+ *
+ * Only of a `package.json` at the project's root that could be read: where
+ * there is none, the project's dependencies are kept somewhere this does not
+ * know of, and nothing is said of a file that was not read.
+ */
+const graphUnlisted = async (root: string): Promise<readonly Diagnostic[]> => {
+  const read = await readText(join(root, "package.json"));
+  // A file that is not JSON, or not an object, is one this cannot speak of:
+  // whatever reads it for the project says what is wrong with it.
+  const manifestOf = (text: string): Readonly<Record<string, unknown>> | undefined => {
+    try {
+      const parsed: unknown = JSON.parse(text);
+
+      return typeof parsed === "object" && parsed !== null
+        ? (parsed as Readonly<Record<string, unknown>>)
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const listed = (text: string): boolean => {
+    const manifest = manifestOf(text);
+
+    return (
+      manifest === undefined ||
+      [manifest.dependencies, manifest.devDependencies].some(
+        (section) =>
+          typeof section === "object" &&
+          section !== null &&
+          Object.hasOwn(section, GRAPH_DEPENDENCY.name),
+      )
+    );
+  };
+
+  return read.kind !== "text" || listed(read.text)
+    ? []
+    : [
+        {
+          severity: "warning",
+          code: "graphql/package-missing",
+          message: `"graphql" is set, and what answers it imports the package ${GRAPH_DEPENDENCY.name}, which package.json does not list: the project will not build until it does. Add it: npm install ${GRAPH_DEPENDENCY.name}@${GRAPH_DEPENDENCY.range}`,
+          source: "package.json",
+        },
+      ];
 };
 
 /**

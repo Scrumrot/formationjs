@@ -1,0 +1,445 @@
+import type { FieldNode, FieldShape } from "@formationjs/core";
+import type { Audited, Resource, ResourceOptions } from "@formationjs/resource";
+import { resourceFromForm, targetFromForm } from "@formationjs/resource";
+import { describe, expect, it } from "vitest";
+
+import type { GraphInput } from "./emit-graph.js";
+import {
+  GRAPH_DEPENDENCY,
+  GRAPH_LIMITS,
+  emitGraph,
+  emitGraphSchema,
+  graphIdentifies,
+  graphRecords,
+} from "./emit-graph.js";
+import { graphSchemaOf, graphSchemaText } from "./emit-graphql-schema.js";
+import { CSV_LIMIT, MAX_BODY_BYTES, MAX_LIMIT } from "./emit-handlers.js";
+
+// What the graph's modules are written as, for projects built by hand: which
+// handlers a module asks and what it hands them, by what a project is. That
+// the modules compile and answer as they should is asked of three projects
+// that run (`examples/golden-api/src/graphql.test.ts`), and of projects made
+// at random (`laws/surfaces.test.ts`).
+
+type Extra = Partial<Pick<FieldNode, "optional" | "nullable" | "description" | "references">>;
+
+const field = (name: string, shape: FieldShape, extra: Extra = {}): FieldNode => ({
+  path: [name],
+  label: name,
+  optional: false,
+  nullable: false,
+  ...extra,
+  shape,
+});
+
+const text: FieldShape = { kind: "string" };
+const uuid: FieldShape = { kind: "string", format: "uuid" };
+
+type Stated = Readonly<{
+  name: string;
+  fields: readonly FieldNode[];
+  options?: ResourceOptions;
+  guarded?: boolean;
+}>;
+
+/** A project of these resources, as whatever writes the modules is told of it. */
+const project = (stated: readonly Stated[], audited?: Audited): GraphInput => {
+  const forms = stated.map(({ name, fields, options }) => ({
+    form: { name, fields, diagnostics: [] },
+    options: options ?? {},
+  }));
+  const others = forms.flatMap(({ form, options }) => targetFromForm(form, options));
+  const resources = forms.map(({ form, options }): Resource => {
+    const outcome = resourceFromForm(form, { ...options, others });
+
+    if (outcome.kind === "failed") throw new Error(JSON.stringify(outcome.diagnostics));
+
+    return outcome.value;
+  });
+  const schema = graphSchemaOf(resources);
+
+  if (schema.kind === "failed") throw new Error(JSON.stringify(schema.diagnostics));
+
+  return {
+    schema: schema.value,
+    served: resources.map((resource, at) => ({
+      resource,
+      name: `${resource.name.charAt(0).toLowerCase()}${resource.name.slice(1)}s`,
+      handlers: `../${resource.name.toLowerCase()}s/handlers`,
+      guarded: stated[at]?.guarded === true,
+    })),
+    ...(audited === undefined ? {} : { audited }),
+    app: "../app",
+  };
+};
+
+const thread: Stated = { name: "Thread", fields: [field("subject", text)] };
+const message: Stated = {
+  name: "Message",
+  fields: [field("threadId", uuid, { references: { resource: "Thread" } }), field("body", text)],
+};
+
+/** The lines of a module that hold some words, each without what indents it. */
+const lines = (module: string, words: string): readonly string[] =>
+  module
+    .split("\n")
+    .filter((line) => line.includes(words))
+    .map((line) => line.trim());
+
+describe("what one request may ask for", () => {
+  it("is counted from what a page of a list is on the routes", () => {
+    // The largest page and one record each of its records points at, and the
+    // most records one request to the routes is handed. Ten lists, which are
+    // the costly reads, and a key no longer than a route could be sent one.
+    expect(GRAPH_LIMITS).toEqual({
+      depth: 12,
+      calls: MAX_LIMIT + 1,
+      lists: 10,
+      cost: CSV_LIMIT,
+      document: 8_000,
+      key: 16_384,
+    });
+    expect([MAX_LIMIT, CSV_LIMIT]).toEqual([200, 10_000]);
+  });
+
+  it("is written into the module, with the size of a body the routes read", () => {
+    const module = emitGraph(project([thread]));
+
+    expect(lines(module, "export const MAX_")).toEqual([
+      `export const MAX_BODY_BYTES = ${MAX_BODY_BYTES};`,
+      "export const MAX_DOCUMENT = 8_000;",
+      "export const MAX_DEPTH = 12;",
+      "export const MAX_CALLS = 201;",
+      "export const MAX_LISTS = 10;",
+      "export const MAX_COST = 10_000;",
+      "export const MAX_KEY = 16_384;",
+    ]);
+  });
+
+  it("is counted in one walk that stops at the limit, and the lists of a request are asked in turn", () => {
+    const module = emitGraph(project([thread, message]));
+
+    // One count, handed in and handed back, and nothing visited once it is over.
+    expect(
+      lines(module, "if (found.cost > MAX_COST || found.deep || found.nested) return found;"),
+    ).toHaveLength(1);
+    expect(lines(module, "NOTHING,")).toHaveLength(1);
+    expect(lines(module, "lists: own.lists + each,")).toHaveLength(1);
+    expect(lines(module, ": sum.lists > MAX_LISTS")).toHaveLength(1);
+    // Each list waits for the one asked before it.
+    expect(lines(module, "turn.last.then(")).toEqual([
+      "const answer = turn.last.then(() => lists[of](query));",
+    ]);
+  });
+
+  it("follows fragments written inside one another as deep as fields may go, in the count and for the record", () => {
+    const module = emitGraph(project([thread, message], "reads-and-writes"));
+
+    // Counted from the last field in, so a field starts the count again.
+    expect(lines(module, "at.inline >= MAX_DEPTH")).toEqual(["return at.inline >= MAX_DEPTH"]);
+    expect(lines(module, "inline: at.inline + 1")).toHaveLength(1);
+    expect(lines(module, "inline: 0")).toEqual([
+      "{ ...at, within: inside, level: at.level + 1, each: of, inline: 0 },",
+      '{ within: { kind: "query" }, level: 1, each: 1, inline: 0, open: [] },',
+    ]);
+    expect(lines(module, ": sum.nested")).toHaveLength(1);
+    // The walk for the record goes a call deeper for each as well, and is
+    // held to the same number.
+    expect(lines(module, "inline >= MAX_DEPTH")).toEqual([
+      "return at.inline >= MAX_DEPTH",
+      "return inline >= MAX_DEPTH",
+    ]);
+    // A project that keeps its writes alone has no such walk to hold.
+    expect(lines(emitGraph(project([thread, message])), "inline >= MAX_DEPTH")).toEqual([
+      "return at.inline >= MAX_DEPTH",
+    ]);
+  });
+
+  it("hands a handler no more of a key than a route could be sent, ended so that it names nothing", () => {
+    const module = emitGraph(project([thread, message], "reads-and-writes"));
+
+    expect(lines(module, "key.length > MAX_KEY")).toEqual([
+      "key.length > MAX_KEY ? `${key.slice(0, MAX_KEY)}\\u0000` : key;",
+    ]);
+    // Where a handler is asked, and where a refused request is put on record.
+    expect(lines(module, "keyed(")).toEqual([
+      "? keyed(value.value)",
+      "? keyed(String(sent))",
+      "const key = keyed(asked);",
+    ]);
+  });
+
+  it("names the one package the modules import, at a range with a floor to ask about", () => {
+    expect(GRAPH_DEPENDENCY).toEqual({ name: "graphql", range: "^16.15.0" });
+    expect(lines(emitGraph(project([thread])), `from "graphql"`)).toEqual([
+      `} from "graphql";`,
+      `} from "graphql";`,
+    ]);
+  });
+});
+
+describe("the schema, as a module", () => {
+  /** The text a schema module holds, read back out of it as the module would build it. */
+  const held = (module: string): string =>
+    module
+      .split("\n")
+      .filter((line) => line.startsWith('"'))
+      .map((line) => JSON.parse(line.replace(/,$/, "")) as string)
+      .join("\n");
+
+  it("holds the document a client is given, line for line", () => {
+    const { schema } = project([thread, message]);
+    const module = emitGraphSchema(schema);
+
+    expect(module).toContain("export const schemaText = [");
+    expect(module.trimEnd().endsWith('].join("\\n");')).toBe(true);
+    expect(held(module)).toBe(graphSchemaText(schema));
+  });
+
+  it("holds what a description says whatever is in it", () => {
+    // What ends a string, what escapes in one, what a template would read, and
+    // a character a line of a module may not hold as itself.
+    const said = 'Says "so", a \\ and a ${thing} and a line\u2028separator.';
+    const { schema } = project([
+      { name: "Thread", fields: [field("subject", text, { description: said })] },
+    ]);
+    const module = emitGraphSchema(schema);
+
+    expect(graphSchemaText(schema)).toContain("separator");
+    expect(held(module)).toBe(graphSchemaText(schema));
+    expect(module).not.toContain("\u2028");
+  });
+});
+
+describe("what a request hands over", () => {
+  const dated: Stated = {
+    name: "Visit",
+    fields: [field("on", { kind: "date", time: false, encoding: "iso-string" })],
+  };
+
+  it("is text and nothing else for a scalar the schema declares, where it declares one", () => {
+    const module = emitGraph(project([thread, dated]));
+
+    expect(lines(module, "GraphQLScalarType")).toEqual([
+      "GraphQLScalarType,",
+      "if (type instanceof GraphQLScalarType) {",
+    ]);
+    expect(lines(module, ".forEach((name) => {")).toEqual(['["Date"].forEach((name) => {']);
+    expect(lines(module, "parseValue: written,")).toHaveLength(1);
+    // A schema with none has nothing to tell, and imports nothing to tell it with.
+    const plain = emitGraph(project([thread, message]));
+
+    expect(plain).not.toContain("GraphQLScalarType");
+    expect(plain).not.toContain("parseValue");
+  });
+
+  it("is read for every field and directive before any field is asked", () => {
+    const module = emitGraph(project([thread, message], "reads-and-writes"));
+    const at = (words: string): number => module.indexOf(words);
+
+    expect(at("const handed = handedOn(")).toBeGreaterThan(at("getVariableValues(schema"));
+    expect(at("const result = await execute({")).toBeGreaterThan(at("const handed = handedOn("));
+    expect(lines(module, "Do not fit where the query uses them")).toHaveLength(1);
+    // Nothing of a request is walked to be said as text.
+    expect(module).not.toContain("JSON.stringify(value)");
+  });
+
+  it("is read by the library only where what the library throws is caught and made a refusal", () => {
+    const module = emitGraph(project([thread, message], "reads-and-writes"));
+    const at = (words: string): number => module.indexOf(words);
+
+    // The check of a document throws on one nested deeper than it can follow,
+    // and that is the document's fault: refused in the words of any that does
+    // not fit, by the one line that puts a refusal on record first.
+    expect(lines(module, "validate(schema")).toEqual([
+      "const checked = tried(() => validate(schema, document, RULES, { maxErrors: 1 }));",
+    ]);
+    expect(lines(module, "const unfit =")).toEqual([
+      'const unfit = checked.kind === "unread" ? checked : checked.value[0];',
+    ]);
+    expect(lines(module, "Does not fit the schema")).toEqual([
+      'return refuse([{ path: "query", message: "Does not fit the schema" }], unfit.locations);',
+    ]);
+    // The variables, and what each field and directive is handed, the same way.
+    expect(module).toContain("const variables = tried(() =>\ngetVariableValues(schema,");
+    expect(lines(module, "getVariableValues(")).toHaveLength(1);
+    expect(lines(module, "getArgumentValues(")).toEqual([
+      "const taken = tried(() => getArgumentValues(field, selection, handing.variables));",
+    ]);
+    expect(lines(module, "included(selection")).toContain(
+      "const kept = tried(() => included(selection, handing.variables));",
+    );
+    // What is caught there is taken for the request's fault, so a fault in
+    // the schema is looked for when the module loads, and not where a query
+    // is checked.
+    expect(at("assertValidSchema(schema);")).toBeGreaterThan(
+      at("const schema = buildSchema(schemaText);"),
+    );
+    expect(at("assertValidSchema(schema);")).toBeLessThan(at("export const createGraph"));
+  });
+
+  it("is refused by the list's own handler where a filter is: nothing here puts a list on record", () => {
+    const module = emitGraph(project([thread, { ...message, guarded: true }], "reads-and-writes"));
+
+    expect(module).not.toContain(".unread(");
+    expect(module).not.toContain("unread:");
+    expect(lines(module, ".list(root.of, refusedBy(empty))")).toHaveLength(1);
+    // The one entry this module writes is of a request that was not run.
+    expect(lines(module, "audit?.(")).toEqual([
+      "await audit?.(entryOf(one, caller, status, request.arrived));",
+    ]);
+  });
+});
+
+describe("what the module asks", () => {
+  it("is each resource's handlers, made from the app's repositories, and never a repository", () => {
+    const module = emitGraph(project([thread, message]));
+
+    expect(lines(module, "Handlers")).toEqual([
+      'import { createThreadHandlers } from "../threads/handlers";',
+      'import { createMessageHandlers } from "../messages/handlers";',
+      "threads: createThreadHandlers(repositories.threads),",
+      "messages: createMessageHandlers(repositories.messages),",
+    ]);
+    // The one thing a repository is here for is to be handed to its handlers.
+    expect(lines(module, "repositories.")).toEqual([
+      "threads: createThreadHandlers(repositories.threads),",
+      "messages: createMessageHandlers(repositories.messages),",
+    ]);
+    expect(lines(module, "handlers.")).toEqual([
+      "threads: (key) => handlers.threads.read(key),",
+      "messages: (key) => handlers.messages.read(key),",
+      "threads: (query) => handlers.threads.list(`/?${query}`, undefined),",
+      "messages: (query) => handlers.messages.list(`/?${query}`, undefined),",
+    ]);
+  });
+
+  it("has a field of Query for each handler that reads, and a field for each record pointed at", () => {
+    const module = emitGraph(project([thread, message]));
+
+    expect(lines(module, 'operation: "')).toEqual(
+      expect.arrayContaining([
+        '["thread", { operation: "read", of: "threads", type: "Thread" }],',
+        '["threads", { operation: "list", of: "threads", type: "Thread" }],',
+        '["message", { operation: "read", of: "messages", type: "Message" }],',
+        '["messages", { operation: "list", of: "messages", type: "Message" }],',
+      ]),
+    );
+    expect(lines(module, 'by: "threadId"')).toHaveLength(1);
+    expect(lines(module, 'by: "threadId"')[0]).toContain('of: "threads", type: "Thread"');
+  });
+
+  it("has none for a handler the resource does not have", () => {
+    const module = emitGraph(
+      project([thread, { ...message, options: { operations: ["list", "create"] } }]),
+    );
+
+    expect(lines(module, 'operation: "')).not.toEqual(
+      expect.arrayContaining([expect.stringContaining('["message",')]),
+    );
+    expect(lines(module, "handlers.messages.")).toEqual([
+      "messages: (query) => handlers.messages.list(`/?${query}`, undefined),",
+    ]);
+    expect(lines(module, "type Readable =")).toEqual(['type Readable = "threads";']);
+    expect(lines(module, "type Listable =")).toEqual(['type Listable = "threads" | "messages";']);
+  });
+
+  it("leaves out a resource the schema has nothing to ask of", () => {
+    const module = emitGraph(
+      project([thread, { ...message, options: { operations: ["create"] } }]),
+    );
+
+    // Its type is still in the document, and nothing answers it: no handlers
+    // are made for it, and no field of `Query` is its.
+    expect(lines(module, "MessageHandlers")).toEqual([]);
+    expect(lines(module, "messages")).toEqual([]);
+    expect(lines(module, "ThreadHandlers(")).toEqual([
+      "threads: createThreadHandlers(repositories.threads),",
+    ]);
+  });
+});
+
+describe("who is asking", () => {
+  it("is not asked where no resource asks", () => {
+    const input = project([thread, message]);
+    const module = emitGraph(input);
+
+    expect(graphIdentifies(input)).toBe(false);
+    expect(module).not.toContain("who:");
+    expect(module).not.toContain("request.who");
+    expect(module).not.toContain("Caller");
+    expect(lines(module, "export type GraphRequest")).toEqual([
+      "export type GraphRequest = Readonly<{",
+    ]);
+  });
+
+  it("is asked once, and handed to the handlers of the resources that ask and to no other", () => {
+    const input = project([thread, { ...message, guarded: true }]);
+    const module = emitGraph(input);
+
+    expect(graphIdentifies(input)).toBe(true);
+    expect(module).toContain("who: () => Promise<Caller>;");
+    expect(lines(module, "request.who()")).toHaveLength(1);
+    expect(lines(module, "handlers.")).toEqual([
+      "threads: (key, _caller) => handlers.threads.read(key),",
+      "messages: (key, caller) => handlers.messages.read(caller, key),",
+      "threads: (query, _caller) => handlers.threads.list(`/?${query}`, undefined),",
+      "messages: (query, caller) => handlers.messages.list(caller, `/?${query}`, undefined),",
+    ]);
+    expect(lines(module, "guarded: ")).toEqual(
+      expect.arrayContaining([
+        'threads: { slug: "threads", guarded: false },',
+        'messages: { slug: "messages", guarded: true },',
+      ]),
+    );
+  });
+
+  it("is not asked for a resource that asks and has nothing in the schema", () => {
+    const input = project([
+      thread,
+      { ...message, guarded: true, options: { operations: ["create"] } },
+    ]);
+
+    expect(graphIdentifies(input)).toBe(false);
+    expect(emitGraph(input)).not.toContain("Caller");
+  });
+});
+
+describe("what goes on record", () => {
+  it("is nothing of a read where the project keeps its writes alone", () => {
+    expect([graphRecords(undefined), graphRecords("writes")]).toEqual([false, false]);
+
+    const module = emitGraph(project([thread, message], "writes"));
+
+    // No handler that reads writes an entry in such a project, so none is
+    // handed what would write one, and nothing here writes one either.
+    expect(module).not.toContain("audit");
+    expect(module).not.toContain("Arrived");
+    expect(module).not.toContain("request.arrived");
+    expect(module).not.toContain("entryOf");
+  });
+
+  it("is every handler asked, and a request refused whole, where the project keeps its reads", () => {
+    expect(graphRecords("reads-and-writes")).toBe(true);
+
+    const module = emitGraph(project([thread, { ...message, guarded: true }], "reads-and-writes"));
+
+    expect(lines(module, "Handlers(")).toEqual([
+      "threads: createThreadHandlers(repositories.threads, audit),",
+      "messages: createMessageHandlers(repositories.messages, audit),",
+    ]);
+    expect(lines(module, "handlers.")).toEqual([
+      "threads: (key, _caller, arrived) => handlers.threads.read(key, arrived),",
+      "messages: (key, caller, arrived) => handlers.messages.read(caller, key, arrived),",
+      "threads: (query, _caller, arrived) => handlers.threads.list(`/?${query}`, undefined, arrived),",
+      "messages: (query, caller, arrived) => handlers.messages.list(caller, `/?${query}`, undefined, arrived),",
+    ]);
+    expect(module).toContain("arrived: Arrived;");
+    // On record first, and then answered: at a limit, and where who is asking
+    // could not be found out.
+    expect(lines(module, "await record(")).toEqual([
+      "await record(500);",
+      "await record(422, caller);",
+    ]);
+  });
+});

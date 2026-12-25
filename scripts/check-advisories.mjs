@@ -12,13 +12,13 @@
 // advisories for npm, the RustSec ones for crates and the Go ones that cover
 // Terraform's providers:
 //
-//   floors     the lowest version every range in a template lets in,
-//              every range a package published from here asks its own
-//              installer for (that is what arrives beside the CLI), and
-//              every range examples/golden holds: the CLI names those to a
-//              project that is there already (`adopt`, and a run that
-//              finds the pages' cache library unlisted), and no template
-//              lists some of them
+//   floors     the lowest version every range in a template lets in, every
+//              range a run tells a project to install, every range a
+//              package published from here asks its own installer for (that
+//              is what arrives beside the CLI), and every range
+//              examples/golden holds: the CLI names those to a project that
+//              is there already (`adopt`, and a run that finds the pages'
+//              cache library unlisted), and no template lists some of them
 //   resolved   every package pnpm-lock.yaml holds, every package the docs
 //              site's own lock file holds, and every crate in the lock files
 //              of the Rust examples: what the tests ran against, what builds
@@ -101,12 +101,40 @@ const rangesIn = (path, tables) => {
 };
 
 /**
+ * What a project is told to install by a run, and by no template: the package
+ * a project that answers GraphQL depends on, which `sync` names with its
+ * range in the line that says it is missing. It is in no `package.json` of a
+ * template, so it is read where the generator says it, and a generator that
+ * no longer says it there stops this check: a floor that is not found is one
+ * nobody is checking.
+ */
+const SAID_BY_A_RUN = [
+  {
+    path: join(root, "packages", "server-kit", "src", "emit-graph.ts"),
+    said: /GRAPH_DEPENDENCY = \{ name: "([^"]+)", range: "([^"]+)" \}/,
+  },
+];
+
+const toldFloors = SAID_BY_A_RUN.map(({ path, said }) => {
+  const found = said.exec(readFileSync(path, "utf8"));
+
+  if (found === null) {
+    throw new Error(
+      `${shown(path)} no longer says which package a run tells a project to install (${said.source}). Change this check to read it where it is now.`,
+    );
+  }
+
+  return { ecosystem: "npm", name: found[1], range: found[2], where: shown(path) };
+});
+
+/**
  * What a created project is told to install, and what installing a package
  * published from here brings with it. A published package's development
  * dependencies are not asked for by its installer, and are in the lock file,
  * which is asked about whole.
  */
 const npmFloors = [
+  ...toldFloors,
   ...templates
     .filter((path) => path.endsWith("package.json"))
     .flatMap((path) => rangesIn(path, ["dependencies", "devDependencies"])),

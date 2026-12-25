@@ -1953,6 +1953,174 @@ validated endpoints. None of it has been applied in GovCloud, and whether GovClo
 everything asked for (EKS Auto Mode, PostgreSQL 18, the post-quantum key exchange) is
 something only an apply there shows.
 
+### GraphQL beside the routes
+
+A project whose API is Hono can answer GraphQL as well, at one more route. It is turned on
+in the config, in a project that lists the package:
+
+```bash
+npm install graphql@^16.15.0
+```
+
+```json
+{ "server": { "api": "hono", "app": "src/app.ts", "graphql": "graph" } }
+```
+
+`formation sync` then writes three modules in a `graphql` folder beside the app module
+(`schema.ts`, `graph.ts`, `routes.ts`), and the app mounts `POST /graphql` after its
+resources. `sync` never writes a `package.json`, so it says that the package is missing
+(`graphql/package-missing`) until it is listed. No template sets the key yet, and it is
+refused beside Express, Fastify and Axum, where it is not built. Left out, or `"none"`,
+nothing is written for it and every generated file is what it was.
+
+It reads, and nothing else: one record by its key, a list with the filters, the sort, the
+`limit`, the `offset` and the cursor its route has, and the record a field points at
+(`x-formation-references`), which the routes have no way to give in the same request.
+
+```graphql
+{
+  messages(filter: { threadId: { is: "0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b" } }, limit: 20) {
+    total
+    next
+    items {
+      body
+      thread {
+        subject
+      }
+    }
+  }
+}
+```
+
+The schema is `src/graphql/schema.ts`: the document as text, and what is executed is built
+from that text and from nothing else. What GraphQL cannot say of a resource is left out of
+it and reported by the run, never approximated.
+
+Every field asks the generated handler its route asks, and never a repository. So who may
+ask (`"access"`), which records are a caller's (`"records"`) and what is put on record
+(`"audit"`) are decided in one place for both, and nothing has to be said twice:
+
+- A record that is not the caller's is `null`: asked for by its key, through a field that
+  points at it, or in a list, where it is not among the items. It is a 404 on the routes.
+- A caller who may not ask gets `null` for that field and an error whose `extensions` are
+  the route's own body (`{ "error": "unauthenticated" }`, `{ "error": "forbidden" }`).
+  The request is still a 200, since the query was run, and a 401's `WWW-Authenticate`
+  is sent with it. The other fields are answered.
+- Who is calling is found out once for a request, as the routes find it out, and only where
+  the query reaches something that asks.
+- Where reads are put on record, each handler a query asks writes the entry its route
+  writes, all under one request id, which comes back as `X-Request-Id`. A record that
+  several fields point at is read once, and is one entry.
+- A value that is held and is not what the schema says its field holds, a state outside
+  its `enum` or nothing where there is always something, is `null` with an error at that
+  field and `{ "error": "unfit" }` under `extensions`. A route hands such a value over as
+  it is held. Where the schema says the field always holds something, the record is `null`
+  with it, and so is a page that has such a record: that is the language's rule. The other
+  fields are answered, and what the handlers put on record stands.
+- A failure of storage or of the service is the routes' 500 and a line on standard error.
+  Nothing of it is in the answer, and neither is what the other fields had answered.
+  Nothing a request says is answered that way: what is wrong with a request is refused
+  before any handler is asked.
+
+What a request has to be is held before any handler is asked, and refused as the routes
+refuse it. One query, as JSON, in a POST: `query`, with `variables` and `operationName`
+where they are wanted. A body not sent as `application/json` is a 415 and is not read, so a
+form or a script on another site cannot have a browser send one unasked, and in a created
+project the rule about other sites is in front of this route as it is in front of every
+write. A body over 102,400 bytes is a 413, and one that is not JSON a 400. A list of queries
+is refused: one request is one query. So are a mutation and a subscription, which the
+schema does not have. A GET is not answered. The answer is `application/json` and is never
+cached.
+
+Variables are held to what the query declares them as, and to where it uses them: a
+variable that may be null, sent as null where a field, a filter or a directive needs a
+value, is a 422 for the whole request, before anything is read. `Date` and `DateTime` take
+text and nothing else, and whether the text is a date is the handler's to say, as it is of
+a parameter. A filter's field given with nothing in it is refused by the list's own
+handler, after it has asked who is calling: a caller who may not list is told that, as on
+the route, and not what was wrong with the filter. A key over 16,384 characters names
+nothing, since no route could be sent one that long (Node reads that many bytes of a
+request's first lines): its handler answers as it does for a record that is not there,
+storage is not asked, and no more of the key than that is put on record.
+
+The schema does not describe itself. `__schema` and `__type` are refused, and a query that
+does not fit the schema is told where and nothing more: no field is suggested, and no type
+is named. `__typename` is answered. Give a client the schema from `src/graphql/schema.ts`.
+A document the check cannot follow to its end, as one that hands a field a value nested
+hundreds deep, is refused the same way, and is on record as a refusal where reads are.
+
+What one request may ask for has five limits. They are fixed, they are the same in every
+project, and each is counted from the query and its variables before anything is read:
+
+| Limit    | Is                | Because                                                                                                                |
+| -------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Document | 8,000 characters  | a query is checked against the schema before any handler asks who sent it, and that takes longer than its length grows |
+| Depth    | 12 fields         | a list is two deep before a record's own fields, and each record another points at is one more                         |
+| Reads    | 201 handler calls | the largest page the routes give, 200, and one record each of its records points at                                    |
+| Lists    | 10 of those calls | a list is a page and a count, and either may read a whole table: a query asks for few, and for one at a time           |
+| Cost     | 10,000            | the most records one request to the routes is handed, a list as a file: 50 fields of each record of the largest page   |
+
+Depth counts fields. A fragment written where it stands (`... { }`) is not a field, so
+those have the same number of their own: 12 inside one another with no field between
+them, and a thirteenth is a 422. A document has room for about 1,600 of them, and
+everything that follows a document goes a call deeper for each.
+
+Cost counts every field and every fragment spread once for each record it is asked of, and
+a list counts each record of its page besides, asked for or not. So a field asked for twice
+costs twice, through a fragment too. The count is one walk of the document that stops at
+the limit: it visits 10,001 selections at the most, however far the fragments of a document
+would unfold. A request over a limit is a 422 that says which, and where reads are put on
+record it is an entry, as a refusal is on the routes. A client that needs more reads on
+with `after`, or asks the routes, where a list as a file gives up to 10,000 records.
+
+The lists of one query are read one after another, so at any moment a query asks the
+database for what one request to a list's route asks: a page and its count. Records are
+read by their keys as the query comes to them.
+
+A field below `Query` may not be given another name (an alias): it takes no argument, so
+under another name it could only be the same value again. A field of `Query` may, since
+two of one name with different arguments are two questions. So one record can be asked
+for under as many names as a request has reads, 201, and is then answered 201 times,
+though it is read once and is one entry on record. That is not refused, because refusing it
+would bound nothing: a page of 200 records that all point at one record answers that record
+200 times with no name changed, and a page on the routes is 200 records. What is bounded is
+how many times, 201, and how many fields in all, 10,000. How many bytes an answer is has no
+limit of its own, here or on the routes: it is what the records hold.
+
+Measured on this repository's own example (`examples/golden-api`, the embedded Postgres,
+one machine): the largest query that passes is a page of 200 records with the record each
+points at. It is counted as 201 reads, costs the database 200 statements (two for the page
+and one for each record pointed at, each read once), and is answered in 110 to 175 ms. A
+query over a limit is refused in 1 to 11 ms. That holds for a document whose fragments
+unfold to millions of fields, in each way a fragment can be asked for again: each is
+refused in 1 to 7 ms, after 10,001 visits at the most (`src/graphql-walk.test.ts` counts
+them).
+
+The check against the schema is the costliest thing a request can have done, and it is
+done before any handler asks who is calling, so anybody can have it done. The costliest
+8,000 characters found take 50 to 105 ms to check: one name nested in itself
+(`a{a{a{a{a}}}}`), as often as fits, in the operation or in a fragment nothing spreads.
+Fifty of them sent at once by nobody signed in were answered in 3.1 to 3.8 seconds, one
+after another. What bounds the check is the library's own budget of 500,000 comparisons:
+when that is spent it gives the check up, and the document is refused. That shape has
+spent it by 4,000 characters, so the limit on a document halves the worst (about 150 ms
+at the size of a body the routes read) and does not make it small.
+
+Measured on a Postgres server, with a pool of ten connections and a table of 300,000
+records: a record by its key is one statement and 2 ms over its route, and a list narrowed
+by text its field contains is two statements and 1.7 seconds. Before lists had a limit of
+their own, one query could ask for 150 such lists at once. It held all ten connections
+for 42 seconds, and a record asked for by its key over the routes meanwhile was answered
+after 20 seconds. With ten lists, read one after another, the costliest such query takes
+what ten requests to the list's route take in a row (17 seconds), holds two connections at
+a time as one of them does, and the record beside it is answered in 4 ms. Records are not
+held to a turn: a page of 200 and the record each points at are 202 statements, 200 of
+them asked together, done in 66 ms, and a record by its key beside them waited 29 ms.
+
+Not built: writes (mutations), a list that is followed (subscriptions), Express, Fastify
+and Rust, and what a gateway needs to join several services (`"subgraph"`, which is
+refused). `/graphql` is not in the OpenAPI document.
+
 ## The server side
 
 The same schema, read as a stored entity instead of a form:

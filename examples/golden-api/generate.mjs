@@ -113,3 +113,16 @@ execFileSync(process.execPath, [cli, "sync", "--force"], {
     cwd: fileURLToPath(new URL(`./followed/${project}`, import.meta.url)),
   }),
 );
+
+// And a project where one resource is harder to read than what points at it
+// (guarded/): anyone may list the receipts, and reading the ledger a receipt
+// is entered in asks a role. It is there for what GraphQL answers when a
+// handler refuses one record, or the record a field of a list points at: a
+// caller who lacks the role, and nobody at all. No other project here has a
+// `read` that asks a role. In memory, since who may read is decided before
+// storage is asked, and with reads on record. A receipt also has an enum and
+// a day, for what is answered of a stored value that is not one.
+execFileSync(process.execPath, [cli, "sync", "--force"], {
+  stdio: "inherit",
+  cwd: fileURLToPath(new URL("./guarded", import.meta.url)),
+});

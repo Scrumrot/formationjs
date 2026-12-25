@@ -226,13 +226,13 @@ describe("the config's schema: its choices are the ones formation takes", () => 
   });
 
   it("graphql", () => {
-    // The seam is there and nothing is built on it yet: the one word taken
-    // is the one that means no graph. A word made available in the registry
-    // is offered here the same day, and this still holds.
+    // No graph, and the one that is built. What a gateway needs is planned,
+    // and is not offered until the registry says it is there: a word made
+    // available there is offered here the same day, and this still holds.
     expect(serverChoices("graphql")).toEqual(
       graphIds.filter((id) => takes(resolveServer({ api: "hono", graphql: id }))),
     );
-    expect(serverChoices("graphql")).toEqual(["none"]);
+    expect(serverChoices("graphql")).toEqual(["none", "graph"]);
   });
 
   it("ui, alone and with each major it is generated for", () => {

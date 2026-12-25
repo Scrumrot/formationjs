@@ -136,6 +136,9 @@ export type DiagnosticCode =
   | "graphql/enum-as-text"
   | "graphql/argument-left-out"
   | "graphql/reference-unnamed"
+  // And one said beside a project that serves its schema: the package the
+  // generated modules import is not among the project's dependencies.
+  | "graphql/package-missing"
   // Migration: from the tables a database has to the ones the schemas describe
   | "migration/destructive"
   | "migration/not-attempted"

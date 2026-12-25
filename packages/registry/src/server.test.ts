@@ -121,7 +121,7 @@ describe("resolving the server half of a stack", () => {
     ]);
   });
 
-  it("names a second surface, and takes only the word that means there is none", () => {
+  it("names a second surface, and serves one beside the framework it is built for", () => {
     // No graph asked for and no graph by saying nothing are one stack, as
     // open routes are: nothing downstream asks the question two ways, and a
     // project that says "none" is generated as one that says nothing.
@@ -129,21 +129,41 @@ describe("resolving the server half of a stack", () => {
     expect(resolveServer({ api: "axum", database: "postgres", graphql: "none" })).toEqual(
       resolveServer({ api: "axum", database: "postgres" }),
     );
-    // The two words that would serve one are listed and not built. Each is
-    // refused in the words every planned option is refused in, whatever the
-    // framework beside it.
+    // A graph is taken beside Hono, with any of the rest of a stack: it asks
+    // the handlers, which are the same whatever is beside them.
+    expect(resolveServer({ api: "hono", graphql: "graph" })).toEqual({
+      kind: "valid",
+      server: { api: "hono", graphql: "graph" },
+    });
+    expect(
+      resolveServer({ api: "hono", database: "postgres", auth: "oidc", graphql: "graph" }),
+    ).toEqual({
+      kind: "valid",
+      server: { api: "hono", database: "postgres", auth: "oidc", graphql: "graph" },
+    });
+    // Beside another framework it is refused in words that say where it is
+    // built and what it does there, so the way on is in the message.
+    expect(
+      (["express", "fastify", "axum"] as const).map((api) => messages({ api, graphql: "graph" })),
+    ).toEqual(
+      (["express", "fastify", "axum"] as const).map((api) => [
+        `graphql "graph" is built beside --api hono, where it answers reads and the record a reference points at. Beside --api ${api} it is on the roadmap but not implemented yet.`,
+      ]),
+    );
+    // And with no service at all there are no handlers for it to ask.
+    expect(messages({ database: "postgres", graphql: "graph" })).toEqual([
+      'graphql "graph" is served beside a service\'s routes, through the handlers they ask, so it needs --api hono beside it.',
+    ]);
+    // What a gateway needs is listed and not built, beside any framework.
     expect(
       (["hono", "express", "fastify", "axum"] as const).map((api) =>
-        messages({ api, graphql: "graph" }),
+        messages({ api, graphql: "subgraph" }),
       ),
     ).toEqual(
       Array.from({ length: 4 }, () => [
-        'graphql "graph" is on the roadmap but not implemented yet.',
+        'graphql "subgraph" is on the roadmap but not implemented yet.',
       ]),
     );
-    expect(messages({ api: "hono", graphql: "subgraph" })).toEqual([
-      'graphql "subgraph" is on the roadmap but not implemented yet.',
-    ]);
     expect(messages({ api: "hono", graphql: "/graphql" })).toEqual([
       'Unknown graphql "/graphql". Known: none, graph, subgraph.',
     ]);
@@ -153,11 +173,11 @@ describe("resolving the server half of a stack", () => {
     ]);
   });
 
-  it("lists every graph with the frameworks it is built for, and none is built for any yet", () => {
+  it("lists every graph with the frameworks it is built for: one, beside Hono", () => {
     expect(graphIds).toEqual(["none", "graph", "subgraph"]);
     expect(graphIds.map((id) => [id, graphs[id].status, graphs[id].frameworks])).toEqual([
       ["none", "available", []],
-      ["graph", "planned", []],
+      ["graph", "available", ["hono"]],
       ["subgraph", "planned", []],
     ]);
   });

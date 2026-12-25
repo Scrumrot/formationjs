@@ -57,10 +57,18 @@ const apps = [
     // to do. So what is committed, typechecked, tested, built and started
     // here is the output with reads on record, and every other app is the
     // output with the setting left out.
+    //
+    // And it is the one app that answers GraphQL, turned on the same way and
+    // for the same reason: no option creates a project with it yet. The
+    // package is added to its dependencies and "graphql": "graph" to its
+    // config before that sync (see `answeringGraphQL`). Here, because what a
+    // query is answered turns on who asks and on what is put on record, and
+    // this is the app that has both.
     directory: "examples/golden-app-oidc",
     name: "@formationjs/example-golden-app-oidc",
     options: ["--auth", "oidc"],
     reads: true,
+    graph: true,
   },
 
   {
@@ -463,6 +471,54 @@ const withReadsTheOtherWay = (config) => {
   };
 };
 
+/**
+ * The package a project that answers GraphQL depends on, and the range it is
+ * asked for at: read from the one place that says it, so that the example is
+ * never left on a version the generator has moved on from.
+ */
+const graphDependency = () => {
+  const said = /GRAPH_DEPENDENCY = \{ name: "([^"]+)", range: "([^"]+)" \}/.exec(
+    readFileSync(join(root, "packages", "server-kit", "src", "emit-graph.ts"), "utf8"),
+  );
+
+  if (said === null) {
+    throw new Error(
+      "packages/server-kit/src/emit-graph.ts no longer says which package a project that answers GraphQL depends on (GRAPH_DEPENDENCY). Change this to read it where it is now.",
+    );
+  }
+
+  return { name: said[1], range: said[2] };
+};
+
+/**
+ * Turns GraphQL on in a project, as a person does it: the package among its
+ * dependencies, and the key in its config. The next sync writes
+ * `src/graphql/` and mounts it. And puts the test of it beside the app's own
+ * (`scripts/graphql-in-app.ts`), which is what notices the faults in
+ * `graphFaults`.
+ */
+const answeringGraphQL = (directory) => {
+  const { name, range } = graphDependency();
+
+  rewriteJson(join(directory, "package.json"), (manifest) => ({
+    ...manifest,
+    // In the order of their names, as the template's own are.
+    dependencies: Object.fromEntries(
+      Object.entries({ ...manifest.dependencies, [name]: range }).sort(([one], [other]) =>
+        one < other ? -1 : 1,
+      ),
+    ),
+  }));
+  rewriteJson(join(directory, "formation.config.json"), (config) => ({
+    ...config,
+    server: { ...config.server, graphql: "graph" },
+  }));
+  copyFileSync(
+    join(root, "scripts", "graphql-in-app.ts"),
+    join(directory, "test", "graphql.test.ts"),
+  );
+};
+
 const variants = [
   {
     // The created project's own README: to put every read on record, set
@@ -616,7 +672,15 @@ const variants = [
         join(project.copy, "tsconfig.app.json"),
         `${JSON.stringify({ extends: "./tsconfig.json", include: ["src/app.ts"] }, null, 2)}\n`,
       );
-      rewriteJson(config, (current) => ({ ...current, resources: [] }));
+      // In the app that answers GraphQL the key goes with the resources. A
+      // schema with nothing to ask by is refused, which the CLI's own tests
+      // say, and what is asked here is the app module of a project that
+      // mounts nothing.
+      rewriteJson(config, (current) => {
+        const { graphql: _graphql, ...server } = current.server;
+
+        return { ...current, server, resources: [] };
+      });
       project.formation("sync");
       project.typecheck("-p", "tsconfig.app.json");
       rewriteJson(config, withoutDescription);
@@ -1853,6 +1917,93 @@ const crossSiteFaults = [
   ),
 ];
 
+// ---- A query, in the project as it is served --------------------------------------
+//
+// What `POST /graphql` answers is decided in modules that are tested by
+// themselves: the examples of `examples/golden-api` hold the generated
+// `src/graphql/` to every refusal and every limit. What is left to go wrong
+// is where a project puts those modules together, and each fault below is one
+// of those places: the line of `src/app.ts` that mounts the route and what it
+// is handed there, what the project listens with, and the two things a
+// request has only on a real connection, which are its id sent back and the
+// address it came from.
+//
+// They are made in the app that answers GraphQL, as it was created, and each
+// names the tests of `scripts/graphql-in-app.ts` that are written for it.
+
+const GRAPH_ROUTES = "src/graphql/routes.ts";
+const GRAPH = "src/graphql/graph.ts";
+const MOUNTED = '  app.route("/graphql", createGraphRoutes(repositories, identify, audit));\n';
+
+const GRAPH_NOTICES = {
+  answers: "answers a query at POST /graphql with what the routes answer the same caller",
+  who: "asks who is calling as the routes do, by the project's own check of a token",
+  elsewhere:
+    "refuses a query a page of another site had a browser send, before the app hears of it",
+  type: "reads no body that is not said to be JSON, which is all a page of another site can send unasked",
+  record:
+    "puts what a query read on record as the routes do, under the request the server gave an id",
+  refusal: "puts a query refused for what it asks on record as a refusal, and asks storage nothing",
+};
+
+const graphFaults = [
+  {
+    name: "an app that answers queries at some other address",
+    file: "src/app.ts",
+    from: MOUNTED,
+    to: '  app.route("/graph", createGraphRoutes(repositories, identify, audit));\n',
+    caught: [GRAPH_NOTICES.answers],
+  },
+  {
+    // The routes beside it go on asking, so a test of them notices nothing.
+    name: "a query answered as somebody, whoever sent it",
+    file: "src/app.ts",
+    from: MOUNTED,
+    to: `  app.route("/graphql", createGraphRoutes(repositories, async () => (${SOMEBODY}), audit));\n`,
+    caught: [GRAPH_NOTICES.who],
+  },
+  {
+    name: "what a query reads kept off the record the app was given",
+    file: "src/app.ts",
+    from: MOUNTED,
+    to: '  app.route("/graphql", createGraphRoutes(repositories, identify));\n',
+    caught: [GRAPH_NOTICES.record, GRAPH_NOTICES.refusal],
+  },
+  {
+    // The name is still read, so that the fault compiles.
+    name: "a query from another site handed on to the app",
+    file: "src/listen.ts",
+    from: "    refusingElsewhere(server);\n",
+    to: "    void refusingElsewhere;\n",
+    caught: [GRAPH_NOTICES.elsewhere],
+  },
+  {
+    // Still asked, so that the fault compiles, and of a type that is always
+    // the right one.
+    name: "a query read as JSON whatever the request calls its body",
+    file: GRAPH_ROUTES,
+    from: 'sendsJson(c.req.header("Content-Type"))',
+    to: 'sendsJson("application/json")',
+    caught: [GRAPH_NOTICES.type],
+  },
+  {
+    name: "a query whose caller is never told the id its entries are under",
+    file: GRAPH_ROUTES,
+    from: '  c.header("X-Request-Id", arrived.request);\n',
+    to: "",
+    caught: [GRAPH_NOTICES.record],
+  },
+  {
+    // The id is still handed on, so that each entry is under its request:
+    // what is lost is where the request came from.
+    name: "a record a query read put on record with no word of where the request came from",
+    file: GRAPH,
+    from: "handlers.tasks.read(caller, key, arrived),",
+    to: "handlers.tasks.read(caller, key, { request: arrived.request }),",
+    caught: [GRAPH_NOTICES.record],
+  },
+];
+
 /** Turns the asking of callers on in a copy of an app created asking nobody. */
 const turnAskingOn = (copy) => {
   rewriteJson(join(copy, "formation.config.json"), withCallersTheOtherWay);
@@ -1903,7 +2054,7 @@ const chosen = (directory) =>
 
 apps
   .filter((app) => chosen(app.directory))
-  .forEach(({ directory, name, options, reads }) => {
+  .forEach(({ directory, name, options, reads, graph }) => {
     execFileSync(
       process.execPath,
       // The goldens are recreated wholesale; nobody hand-edits them.
@@ -1911,9 +2062,14 @@ apps
       inherit,
     );
 
-    // See the note on the app that has this.
+    // See the notes on the app that has these.
     if (reads === true) {
       rewriteJson(join(root, directory, "formation.config.json"), withReadsTheOtherWay);
+    }
+
+    if (graph === true) answeringGraphQL(join(root, directory));
+
+    if (reads === true || graph === true) {
       execFileSync(process.execPath, [cli, "sync"], {
         cwd: join(root, directory),
         stdio: "inherit",
@@ -2201,6 +2357,11 @@ BY_FRAMEWORK.filter(chosen).forEach((directory) =>
       if (fault.woken === true) askingForTheWake(copy, formation);
     },
   ),
+);
+// And in the app that answers GraphQL, as it was created: see the note over
+// `graphFaults`. Numbered from three hundred, for the reason given below.
+(chosen(IDENTIFYING) ? graphFaults : []).forEach((fault, position) =>
+  checkFault(IDENTIFYING, fault, 300 + position),
 );
 // And in the whole app that goes by a certificate, as it was created: see
 // the note over `crossSiteFaults`. Numbered from a hundred, past every fault
