@@ -1199,6 +1199,11 @@ const pagesOf = (
                 component: page.record.componentName,
                 key: page.record.key,
                 related: page.record.related,
+                // Who may make each move, as the routes were written with it:
+                // the page for one record offers no more than they allow.
+                ...(page.record.moves === undefined
+                  ? {}
+                  : { moves: { grants: resource.mount?.moves?.may ?? [] } }),
               },
             }),
         ...(page.related.length === 0 ? {} : { related: page.related }),

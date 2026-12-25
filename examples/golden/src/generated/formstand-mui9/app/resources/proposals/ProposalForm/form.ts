@@ -5,10 +5,12 @@ import {
   type FieldFormApi,
   useField,
   useFormError,
+  useFormSelector,
   useIsDirty,
   useIsSubmitting,
 } from "formstand";
-import type { z } from "zod";
+import { useEffect, useRef } from "react";
+import { z } from "zod";
 
 import { proposalInputSchema } from "./schema";
 
@@ -22,13 +24,12 @@ import { proposalInputSchema } from "./schema";
  */
 export type ProposalValues = Readonly<{
   title: string;
-  status: "draft" | "proposed" | "accepted" | "withdrawn" | undefined;
 }>;
 
 /** What `onSubmit` receives: the schema's parsed output. */
 export type ProposalData = z.output<typeof proposalInputSchema>;
 
-export const proposalInitialValues: ProposalValues = { title: "", status: "draft" };
+export const proposalInitialValues: ProposalValues = { title: "" };
 
 /**
  * A record this form can open on, taken as loosely as one may arrive: the
@@ -38,7 +39,6 @@ export const proposalInitialValues: ProposalValues = { title: "", status: "draft
  */
 export type ProposalStored = Readonly<{
   title?: string | null | undefined;
-  status?: "draft" | "proposed" | "accepted" | "withdrawn" | null | undefined;
 }>;
 
 /**
@@ -51,8 +51,74 @@ export type ProposalStored = Readonly<{
  */
 export const proposalValuesFrom = (stored: ProposalStored): ProposalValues => ({
   title: stored.title ?? "",
-  status: stored.status ?? undefined,
 });
+
+// ---- Given -------------------------------------------------------------------
+
+/**
+ * The values of the fields this form draws no control for, as the schema
+ * takes them. Whoever draws the form knows them and hands them to it.
+ */
+export type ProposalGiven = Readonly<Pick<z.input<typeof proposalInputSchema>, "status">>;
+
+/**
+ * The same values, read off a record the form is opened on, as the record has
+ * them. What it lacks stays missing, and is not blank as it is in
+ * `proposalValuesFrom`: no control shows these, so a blank would be written to
+ * the record with nobody having chosen it. The schema is still asked: a
+ * missing field it states a default for is saved with that default, as one
+ * left out of any request is, and a group is read by the fields it names, so
+ * a key beyond them is not sent back. The cast is for what is missing and
+ * required, which validation reports.
+ */
+export const proposalGivenFrom = (
+  stored: Readonly<{
+    status?: "draft" | "proposed" | "accepted" | "withdrawn" | null | undefined;
+  }>,
+): ProposalGiven => ({ status: stored.status ?? undefined }) as unknown as ProposalGiven;
+
+/**
+ * What the form was last given. Held here and not among its values: nobody
+ * types them, so they are no edit, and `reset()` has nothing to put in their
+ * place. One for the module, as the form itself is.
+ */
+const held: { given: ProposalGiven | undefined } = { given: undefined };
+
+/** The form's values with the given ones put in: what is checked, and what is sent. */
+const withGiven = (values: unknown): unknown =>
+  typeof values === "object" && values !== null ? { ...values, ...held.given } : values;
+
+/** What each given field is called, for an error that has no control to stand beside. */
+const GIVEN_LABELS: Readonly<Record<string, string>> = {
+  status: "Status",
+};
+
+/**
+ * What is said of an issue at a path in a given field: the message, under
+ * the field's label, and under where in the field it is for one that holds
+ * more than a value. `undefined` for a path in any other field.
+ */
+const ofGiven = (path: string, message: string): string | undefined => {
+  const [name = "", ...rest] = path.split(".");
+  const label = Object.hasOwn(GIVEN_LABELS, name) ? GIVEN_LABELS[name] : undefined;
+
+  return label === undefined
+    ? undefined
+    : `${label}${rest.length === 0 ? "" : ` (${rest.join(".")})`}: ${message}`;
+};
+
+/** The first error about a given field, as the form says it, of errors held by path. */
+const firstOfGiven = (
+  errors: Readonly<Record<string, unknown>> | undefined,
+  read: (error: unknown) => string | undefined,
+): string | undefined =>
+  Object.entries(errors ?? {})
+    .map(([path, error]) => {
+      const message = read(error);
+
+      return message === undefined ? undefined : ofGiven(path, message);
+    })
+    .find((said) => said !== undefined);
 
 // ---- Paths -------------------------------------------------------------------
 
@@ -60,9 +126,19 @@ export const proposalValuesFrom = (stored: ProposalStored): ProposalValues => ({
 // a text control — fails to compile at the hook instead of rendering blank.
 export type ProposalTextPath = "title";
 
-export type ProposalChoicePath = "status";
+export type ProposalPath = ProposalTextPath;
 
-export type ProposalPath = ProposalTextPath | ProposalChoicePath;
+// ---- What is checked ---------------------------------------------------------
+
+/**
+ * The schema, as this form is checked by it: the same rules, asked of the
+ * form's values with the given ones put in. The cast says it is the same
+ * schema to everything that uses it, which it is but for what it is handed.
+ */
+const checked = z.preprocess(
+  withGiven,
+  proposalInputSchema,
+) as unknown as typeof proposalInputSchema;
 
 // ---- Submits -----------------------------------------------------------------
 
@@ -95,7 +171,7 @@ const sameValues = (one: unknown, other: unknown): boolean =>
 
 // ---- Form --------------------------------------------------------------------
 
-const proposalFormMade = createForm(proposalInputSchema, {
+const proposalFormMade = createForm(checked, {
   // The cast is deliberate. A form starts blank, and "blank" has no spelling in
   // the schema's input type for a required number or a required choice; the
   // working values admit `undefined` there and validation reports the gap.
@@ -148,8 +224,6 @@ export type FieldHandle<Value> = Readonly<{
   onBlur: () => void;
 }>;
 
-export type ChoiceOption = Readonly<{ value: string | number; label: string }>;
-
 /**
  * What a server said is wrong with what the form sent: a message, at the
  * dotted path of the value it is about ("lines.0.sku"), or at "" for one
@@ -197,7 +271,7 @@ export type FormHandle = Readonly<{
 }>;
 
 /** Every path this form shows an error at. "*" stands for any row. */
-const SHOWN_AT: readonly string[] = ["title", "status"];
+const SHOWN_AT: readonly string[] = ["title"];
 
 /**
  * What a submit was answered with, as this form shows it: one message for
@@ -205,6 +279,7 @@ const SHOWN_AT: readonly string[] = ["title", "status"];
  * one shown, as it is for the schema's own. An issue about something this
  * form has no control for is shown as the form's, with its path named, and is
  * never dropped. An answer that is no list of issues holds none.
+ * One about a field the form is given is named by the field's label.
  */
 const placedIssues = (outcome: SubmitOutcome): Readonly<Record<string, string>> =>
   (Array.isArray(outcome) ? (outcome as readonly SubmitIssue[]) : []).reduce<
@@ -220,7 +295,12 @@ const placedIssues = (outcome: SubmitOutcome): Readonly<Record<string, string>> 
     // Asked of the object's own keys: "constructor" is a path a server can name.
     return Object.hasOwn(placed, at)
       ? placed
-      : { ...placed, [at]: shown ? issue.message : `${issue.path}: ${issue.message}` };
+      : {
+          ...placed,
+          [at]: shown
+            ? issue.message
+            : (ofGiven(issue.path, issue.message) ?? `${issue.path}: ${issue.message}`),
+        };
   }, {});
 
 // ---- Hooks -------------------------------------------------------------------
@@ -240,40 +320,57 @@ export const useProposalText = (path: ProposalTextPath): FieldHandle<string> => 
   };
 };
 
-export const useProposalChoice = (
-  path: ProposalChoicePath,
-  options: readonly ChoiceOption[],
-): FieldHandle<string> => {
-  const field = useField(untyped, path);
-  const value = field.value;
-
-  return {
-    name: field.path,
-    // The control speaks text; the form keeps the option's own value, so a
-    // numeric enum stays a number in what gets submitted.
-    value: typeof value === "string" || typeof value === "number" ? String(value) : "",
-    error: field.firstError,
-    // No option chosen is written as the field's blank even where the schema
-    // requires a choice: "" is not one of the options, so it could only ever
-    // be reported as an invalid value rather than a missing one.
-    setValue: (text) =>
-      field.setValue(
-        options.find((option) => String(option.value) === text)?.value ?? field.emptyValue,
-      ),
-    onBlur: field.onBlur,
-  };
+// Takes what the form is given now. What the schema said of what it was given
+// before goes with that. What a server said of it is the form's own error, as
+// anything of the server's with no control to stand beside is, and stands
+// until the next submit.
+const holdGiven = (given: ProposalGiven): void => {
+  held.given = given;
+  ["status"].forEach((name) => untyped.clearErrors(name));
 };
 
-export const useProposalForm = (): FormHandle => {
+export const useProposalForm = (given?: ProposalGiven, startsAgain = false): FormHandle => {
+  // What this form was last given, as text: a group written where the form is
+  // drawn is a new object on every render, and says the same.
+  const last = useRef<string | undefined>(undefined);
+
+  // The form hands its own; anyone else who takes this handle (a page, to
+  // reset it) hands none, and changes nothing.
+  useEffect(() => {
+    if (given === undefined) return;
+
+    const now = JSON.stringify(given);
+    const other = last.current !== now;
+
+    last.current = now;
+    holdGiven(given);
+    // Only where whoever draws the form asked for it. Otherwise what was
+    // typed stays, and is sent with what the form is given now.
+    if (startsAgain && other)
+      proposalForm.reset(
+        proposalInitialValues as unknown as Parameters<typeof proposalForm.reset>[0],
+      );
+  }, [given?.status]);
+
   const submitting = useIsSubmitting(proposalForm);
   const edited = useIsDirty(proposalForm);
-  const error = useFormError(proposalForm)?.[0];
+  const ofForm = useFormError(proposalForm)?.[0];
+  // A given field has no control to stand beside, so what is wrong with one
+  // is said here.
+  const ofFields = useFormSelector(untyped, (state) =>
+    firstOfGiven(state.errors, (error) =>
+      Array.isArray(error) && typeof error[0] === "string" ? error[0] : undefined,
+    ),
+  );
+  const error = ofForm ?? ofFields;
 
   return {
     submitting,
     edited,
     error,
     handleSubmit: (onValid) => (event) => {
+      // This form's own, where two of it are on one screen.
+      if (given !== undefined) holdGiven(given);
       const begun = proposalFormResets.count;
       const sent = proposalForm.getState().values;
 

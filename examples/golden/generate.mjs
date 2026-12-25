@@ -144,10 +144,11 @@ targets.forEach(({ state, ui }) => {
 //
 // And a proposal, whose status has moves ("x-formation-moves" in its schema,
 // and a role asked of one of them under "moves"). The service refuses a
-// change of status that is not a listed move, and the client hands the form a
-// reply of its own for that. The pages draw nothing new for it: they compile
-// against the wider reply under every target, and `moves.test.tsx` holds the
-// form to the one sentence it says.
+// change of status that is not a listed move, and the client has a reply of
+// its own for that. The page for one proposal draws a button for each move
+// its status allows, the form is given the status and offers none, and the
+// module of pages tells the page who may make which. `moves.test.tsx` draws
+// both pages and holds them to what each move comes to.
 targets.forEach(({ state, ui }) => {
   const folder = `src/generated/${state}-${ui.replace("@", "")}/app`;
   const open = { read: "signed-in", write: "signed-in" };
@@ -198,6 +199,9 @@ targets.forEach(({ state, ui }) => {
 // itself and holds the cache to whose it is: two pages on one record, a write
 // on one, and then somebody else looking.
 //
+// And the proposal again, so that `moves.test.tsx` makes its moves through
+// the cache as well: a move is a write, and the cache is told of it.
+//
 // Under every target: a page's hook is written for its form's state library,
 // and the spec is one file that every target's types are checked against.
 targets.forEach(({ state, ui }) => {
@@ -220,6 +224,11 @@ targets.forEach(({ state, ui }) => {
         // to a topic changes what a list of decisions answers.
         records: { read: "topicId", write: "all" },
         layout: { given: ["topicId"], detailsBlank: "hide" },
+      },
+      {
+        schema: "../../../../schemas/proposal.json",
+        access: open,
+        moves: { accepted: ["moderator"] },
       },
     ],
   };
@@ -286,6 +295,33 @@ pages.forEach(({ folder, operations, form }) =>
     { stdio: "inherit" },
   ),
 );
+
+// And a memo, whose status has moves and is not required by its schema
+// (`schemas/memo.json`): a default says what a memo starts as, and a stored
+// one may be held without the field. The type of a record then leaves it out,
+// which the page for one memo has to be written for: it reads such a memo as
+// at the word it starts as, as the routes do. Nothing renders these. They are
+// here to be typechecked, since a hook that hands a word that may be absent
+// to something that takes a word is a file that does not compile.
+//
+// Twice: with the page asking the client itself, and reading through a cache.
+// Under one target: the hook is the same text under every state library.
+[
+  { folder: "unrequired", web: {} },
+  { folder: "unrequired-cached", web: { data: "tanstack-query" } },
+].forEach(({ folder, web }) => {
+  const path = `src/generated/zustand-mui9/pages/${folder}`;
+  const config = {
+    server: { api: "hono", client: "fetch", out: "resources", app: "app.ts" },
+    web: { state: "zustand", ui: "mui@9", list: "page", app: "web/pages.tsx", ...web },
+    resources: [{ schema: "../../../../../schemas/memo.json" }],
+  };
+
+  mkdirSync(path, { recursive: true });
+  writeFileSync(`${path}/formation.config.json`, `${JSON.stringify(config, null, 2)}\n`);
+  execFileSync(process.execPath, [prettier, "--write", `${path}/formation.config.json`]);
+  execFileSync(process.execPath, [cli, "sync", "--force"], { cwd: path, stdio: "inherit" });
+});
 
 // A form's state module imports its schema under the name the schema was
 // exported by, and declares constants of its own beside it. These are forms

@@ -224,6 +224,7 @@ export const ProposalListPage = ({
           </DialogHeader>
           <ProposalForm
             onSubmit={page.save}
+            given={page.editing.given}
             submitLabel={page.editing.record !== undefined ? "Save" : "Create"}
             onCancel={page.close}
           />

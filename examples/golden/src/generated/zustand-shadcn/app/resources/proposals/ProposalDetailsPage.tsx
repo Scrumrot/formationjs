@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import type { MouseEvent } from "react";
 import type { ProposalClient } from "./client";
 import { ProposalDetails } from "./ProposalDetails";
-import { useProposalDetailsPage } from "./useProposalDetailsPage";
+import { type ProposalDetailsPageMay, useProposalDetailsPage } from "./useProposalDetailsPage";
 
 export type ProposalDetailsPageProps = Readonly<{
   /** The routes, called. Make it once, outside the component or in a `useMemo`: a new client is a reason to ask for the proposal again. */
@@ -14,11 +14,13 @@ export type ProposalDetailsPageProps = Readonly<{
   id: string;
   /** Given, a link back to the list is drawn over the page: where it leads, and what a click on it does (in an app that changes page without loading again, that). Left out, there is no link. */
   back?: Readonly<{ href: string; onClick: (event: MouseEvent<HTMLElement>) => void }> | undefined;
+  /** Which moves whoever is looking may make: a button is left out for one they may not. It decides which buttons are drawn and nothing else. The routes hold the rules, and a move they refuse is said on this page whatever this says. Left out, every move the proposal's state allows is offered. */
+  may?: ProposalDetailsPageMay | undefined;
 }>;
 
-/** One proposal, as a page of its own: asked for by its key, and drawn by ProposalDetails once it arrives. Everything it does is in `useProposalDetailsPage`; this is what it looks like. It knows nothing of how the app is routed: whoever draws it hands it the key from the address, and a link back to the list. */
-export const ProposalDetailsPage = ({ client, id, back }: ProposalDetailsPageProps) => {
-  const page = useProposalDetailsPage({ client, id });
+/** One proposal, as a page of its own: asked for by its key, and drawn by ProposalDetails once it arrives. Everything it does is in `useProposalDetailsPage`; this is what it looks like. It knows nothing of how the app is routed: whoever draws it hands it the key from the address, and a link back to the list. Under the proposal is a button for each move its state allows now, and what came of the last one pressed. */
+export const ProposalDetailsPage = ({ client, id, back, may }: ProposalDetailsPageProps) => {
+  const page = useProposalDetailsPage({ client, id, may });
 
   return (
     <div className="flex flex-col gap-4">
@@ -48,6 +50,41 @@ export const ProposalDetailsPage = ({ client, id, back }: ProposalDetailsPagePro
         </p>
       ) : null}
       {page.record !== undefined ? <ProposalDetails record={page.record} /> : null}
+      {page.moved !== undefined ? (
+        <div role="status" tabIndex={-1} ref={page.said} className="text-sm font-medium">
+          {page.moved}
+        </div>
+      ) : null}
+      {page.unmoved !== undefined ? (
+        <Alert variant="destructive" role="alert" tabIndex={-1} ref={page.said}>
+          <AlertDescription>
+            <p>{page.unmoved}</p>
+          </AlertDescription>
+        </Alert>
+      ) : null}
+      {page.moves.length !== 0 ? (
+        <div
+          role="group"
+          aria-labelledby="proposal-details-page-moves"
+          className="flex flex-wrap items-center gap-2"
+        >
+          <p id="proposal-details-page-moves" className="text-muted-foreground text-sm">
+            Move to
+          </p>
+          {page.moves.map((move) => (
+            <Button
+              key={move.word}
+              type="button"
+              variant="outline"
+              disabled={page.busy}
+              aria-busy={page.moving === move.word}
+              onClick={move.make}
+            >
+              {move.label}
+            </Button>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 };

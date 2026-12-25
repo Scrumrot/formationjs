@@ -4,7 +4,13 @@ import { useEffect, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import type { ProposalClient, ProposalWire } from "./client";
 import type { ProposalFilter, ProposalSort } from "./repository";
-import { type ProposalData, proposalValuesFrom, useProposalForm } from "./ProposalForm";
+import {
+  type ProposalData,
+  type ProposalGiven,
+  proposalGivenFrom,
+  proposalValuesFrom,
+  useProposalForm,
+} from "./ProposalForm";
 
 // What the proposal page does. What it looks like is ProposalListPage's, which calls
 // the hook at the foot of this file and draws what it returns. Nothing here
@@ -185,11 +191,15 @@ type View = Readonly<{
    * holds where the answer said the row was out of date and the form was
    * somebody's by then: they had typed in it, or pressed Save on it. What it
    * holds is kept, and nothing more is sent from it.
+   *
+   * `given` is the values of the fields the form has no control for, read off
+   * the same record the form was filled from. For a new one it is `NEW_GIVEN`.
    */
   editing: Readonly<{
     open: boolean;
     record: ProposalWire | undefined;
     opening: number;
+    given: ProposalGiven;
     version: string | undefined;
     behind: boolean;
     answered: Readonly<{ record: ProposalWire; version: string | undefined }> | undefined;
@@ -293,6 +303,13 @@ const importedFrom = (reply: ImportReply): Imported => {
   }
 };
 
+/**
+ * What a new proposal is given: the word its state starts as. The routes store
+ * that word for a new proposal and refuse any other, and no control of the form
+ * picks one. A proposal is moved from it on the page for one proposal.
+ */
+const NEW_GIVEN: ProposalGiven = { status: "draft" };
+
 const START: View = {
   asked: { offset: 0, narrowed: UNNARROWED, sorted: undefined },
   loading: true,
@@ -307,6 +324,7 @@ const START: View = {
     open: false,
     record: undefined,
     opening: 0,
+    given: NEW_GIVEN,
     version: undefined,
     behind: false,
     answered: undefined,
@@ -452,6 +470,9 @@ export const useProposalListPage = ({ client, pageSize, may }: ProposalListPageO
         version: answered.version,
         behind: behind && theirs,
         answered: undefined,
+        // With the form's own values, and never without them: what the row
+        // held may be what somebody has since replaced.
+        ...(behind && !theirs ? { given: proposalGivenFrom(answered.record) } : {}),
       },
     }));
     // Only `answered`: it is acted on once, as it arrives, with the form and
@@ -525,6 +546,7 @@ export const useProposalListPage = ({ client, pageSize, may }: ProposalListPageO
         open: true,
         record: undefined,
         opening: held.editing.opening + 1,
+        given: NEW_GIVEN,
         version: undefined,
         behind: false,
         answered: undefined,
@@ -542,6 +564,7 @@ export const useProposalListPage = ({ client, pageSize, may }: ProposalListPageO
         open: true,
         record,
         opening: held.editing.opening + 1,
+        given: proposalGivenFrom(record),
         version: undefined,
         behind: false,
         answered: undefined,
@@ -549,6 +572,27 @@ export const useProposalListPage = ({ client, pageSize, may }: ProposalListPageO
       },
       viewing: { ...held.viewing, open: false },
     }));
+  };
+
+  /**
+   * Saves an edit made before the proposal's own answer arrived, or where it
+   * never did. The form is given the proposal's state from the record it was
+   * filled from, and that is then the list's row, which may be behind. Its
+   * word sent back with no version could move the proposal, or be refused as
+   * a move nobody asked for. So the proposal is asked for first. Where it is
+   * as the row was, the save is sent under the version it has now. Where it
+   * is not, the save is not sent, as for any change that came in while the
+   * form was open.
+   */
+  const unread = async (record: ProposalWire, data: ProposalData) => {
+    const now = await client.read(record.id);
+
+    if (now.kind !== "found") return now;
+
+    // Compared as text, as the row is with the record's own answer above.
+    return JSON.stringify(now.record) === JSON.stringify(record)
+      ? client.update(record.id, data, now.version)
+      : { kind: "changed" as const };
   };
 
   const close = (): void =>
@@ -579,7 +623,9 @@ export const useProposalListPage = ({ client, pageSize, may }: ProposalListPageO
     const reply =
       record === undefined
         ? await client.create(data)
-        : await client.update(record.id, data, version);
+        : await (version === undefined
+            ? unread(record, data)
+            : client.update(record.id, data, version));
 
     if (reply.kind === "created" || reply.kind === "replaced") {
       // The page in view is fetched again: the record may be on it. And the

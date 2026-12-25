@@ -3,13 +3,21 @@
 import { useMemo } from "react";
 import type { ReactElement } from "react";
 
+import type { ExpenseFormProps } from "../resources/expenses/ExpenseForm";
+import type { ExpenseWire } from "../resources/expenses/client";
 import type { TaskFormProps } from "../resources/tasks/TaskForm";
 import type { TaskWire } from "../resources/tasks/client";
+import { ExpenseDetails } from "../resources/expenses/ExpenseDetails";
+import { ExpenseDetailsPage } from "../resources/expenses/ExpenseDetailsPage";
+import { ExpenseForm, useExpenseForm } from "../resources/expenses/ExpenseForm";
+import { ExpenseListPage } from "../resources/expenses/ExpenseListPage";
 import { TaskDetails } from "../resources/tasks/TaskDetails";
 import { TaskDetailsPage } from "../resources/tasks/TaskDetailsPage";
 import { TaskForm, useTaskForm } from "../resources/tasks/TaskForm";
 import { TaskListPage } from "../resources/tasks/TaskListPage";
+import { createExpenseClient } from "../resources/expenses/client";
 import { createTaskClient } from "../resources/tasks/client";
+import { expenseOutcome } from "../resources/expenses/outcome";
 import { taskOutcome } from "../resources/tasks/outcome";
 import type { Api } from "./pages";
 
@@ -61,6 +69,37 @@ const TaskCreate = ({
   );
 };
 
+const ExpenseCreate = ({
+  api,
+  onCreated,
+  said,
+  ...form
+}: Creating<ExpenseFormProps, "expenses", Parameters<typeof expenseOutcome>[1]>): ReactElement => {
+  const client = useMemo(
+    () => createExpenseClient({ url: `${api.url}/expenses`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+  const { reset } = useExpenseForm();
+
+  return (
+    <ExpenseForm
+      {...form}
+      onSubmit={async (data, still) => {
+        const reply = await client.create(data);
+
+        if (reply.kind === "created") {
+          // Somebody may have typed on, or be on another thread: what the form
+          // holds by now is only emptied where it is what was just saved.
+          if (still()) reset();
+          onCreated({ resource: "expenses", record: reply.record });
+        }
+
+        return expenseOutcome(reply, said);
+      }}
+    />
+  );
+};
+
 export const resources = {
   tasks: {
     name: "Task",
@@ -79,16 +118,34 @@ export const resources = {
     ListPage: TaskListPage,
     RecordPage: TaskDetailsPage,
   },
+  expenses: {
+    name: "Expense",
+    title: "Expenses",
+    path: "/expenses",
+    key: "id",
+    followed: false,
+    given: ["status"],
+    pointsAt: {},
+    clientFor: (api: Api) => createExpenseClient({ url: `${api.url}/expenses`, fetch: api.fetch }),
+    Form: ExpenseForm,
+    useForm: useExpenseForm,
+    outcomeOf: expenseOutcome,
+    Create: ExpenseCreate,
+    Details: ExpenseDetails,
+    ListPage: ExpenseListPage,
+    RecordPage: ExpenseDetailsPage,
+  },
 } as const;
 
 export type ResourceName = keyof typeof resources;
 
 /** In the order formation.config.json lists them. */
-export const resourceNames: readonly ResourceName[] = ["tasks"];
+export const resourceNames: readonly ResourceName[] = ["tasks", "expenses"];
 
 /** One record of each resource, as its client hands it back. */
 export type ResourceRecords = Readonly<{
   tasks: TaskWire;
+  expenses: ExpenseWire;
 }>;
 
 export type RecordOf<Name extends keyof ResourceRecords> = ResourceRecords[Name];
@@ -147,10 +204,11 @@ const DETAILS: {
   ) => ReactElement;
 } = {
   tasks: TaskDetails,
+  expenses: ExpenseDetails,
 };
 
 /** The resources a record of which can be drawn. */
-export type DetailedName = "tasks";
+export type DetailedName = "tasks" | "expenses";
 
 /**
  * A record of whichever resource it is, drawn by that resource's own details.

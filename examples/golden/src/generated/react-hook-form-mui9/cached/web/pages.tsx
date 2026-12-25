@@ -7,9 +7,12 @@ import { DataProvider, cacheFor } from "./data";
 import type { TopicWire } from "../resources/topics/client";
 import { DecisionDetailsPage } from "../resources/decisions/DecisionDetailsPage";
 import { DecisionListPage } from "../resources/decisions/DecisionListPage";
+import { ProposalDetailsPage } from "../resources/proposals/ProposalDetailsPage";
+import { ProposalListPage } from "../resources/proposals/ProposalListPage";
 import { TopicDetailsPage } from "../resources/topics/TopicDetailsPage";
 import { TopicListPage } from "../resources/topics/TopicListPage";
 import { createDecisionClient } from "../resources/decisions/client";
+import { createProposalClient } from "../resources/proposals/client";
 import { createTopicClient } from "../resources/topics/client";
 import { topicReads } from "../resources/topics/queries";
 
@@ -296,6 +299,87 @@ const DecisionRecordPage = ({ api, viewer, id, navigation }: RecordPageProps): R
   );
 };
 
+/** Who each thing the Proposals page does is open to, as formation.config.json has it. */
+const PROPOSAL_OPEN_TO = {
+  list: "signed-in",
+  read: "signed-in",
+  create: "signed-in",
+  update: "signed-in",
+  delete: "signed-in",
+} as const satisfies Readonly<Record<string, Grant>>;
+
+/**
+ * Who may make a move on the Proposals page's records besides whoever may
+ * change one, by the word moved to, as formation.config.json has it under
+ * "moves". A list and not an object keyed by the words: a word is the
+ * schema's text, and some texts are no key of an object written out.
+ */
+const PROPOSAL_MOVES: readonly Readonly<{ to: string; grant: Grant }>[] = [
+  { to: "accepted", grant: ["moderator"] },
+];
+
+const ProposalPage = ({ api, viewer, navigation }: PageProps): ReactElement => {
+  // Made when the API it calls changes and not on every render: a new client
+  // is a reason for the page to load again.
+  const client = useMemo(
+    () => createProposalClient({ url: `${api.url}/proposals`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+
+  return (
+    // Under the app's cache, which is this viewer's: what the page reads is
+    // what every other page of theirs was answered, and what it writes they see.
+    <DataProvider api={api} viewer={viewer}>
+      <ProposalListPage
+        client={client}
+        // Which buttons are drawn, and no more than that: the routes hold the
+        // same rules, and are what keeps anyone out.
+        may={{
+          create: allows(viewer, PROPOSAL_OPEN_TO.create),
+          edit: allows(viewer, PROPOSAL_OPEN_TO.update),
+          remove: allows(viewer, PROPOSAL_OPEN_TO.delete),
+        }}
+        // Given somewhere to go, View goes to the record's own page, which has
+        // an address. Without, the record is opened over the list.
+        onView={
+          navigation === undefined
+            ? undefined
+            : (record) => navigation.go(`/proposals/${encodeURIComponent(String(record.id))}`)
+        }
+      />
+    </DataProvider>
+  );
+};
+
+const ProposalRecordPage = ({ api, viewer, id, navigation }: RecordPageProps): ReactElement => {
+  // Made when the API it calls changes and not on every render: a new client
+  // is a reason for the page to load again.
+  const client = useMemo(
+    () => createProposalClient({ url: `${api.url}/proposals`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+
+  return (
+    // Under the app's cache, which is this viewer's: what the page reads is
+    // what every other page of theirs was answered, and what it writes they see.
+    <DataProvider api={api} viewer={viewer}>
+      <ProposalDetailsPage
+        client={client}
+        id={id}
+        back={navigation?.linkTo("/proposals")}
+        // Which moves are offered, and no more than that: the routes hold the
+        // same rules, and are what keeps anyone out.
+        may={{
+          edit: allows(viewer, PROPOSAL_OPEN_TO.update),
+          // A word no grant names asks nothing more than the update does.
+          move: (to) =>
+            PROPOSAL_MOVES.every((move) => move.to !== to || allows(viewer, move.grant)),
+        }}
+      />
+    </DataProvider>
+  );
+};
+
 /** In the order formation.config.json lists its resources, which is the navigation's order. */
 export const pages: readonly AppPage[] = [
   {
@@ -316,6 +400,16 @@ export const pages: readonly AppPage[] = [
     record: {
       shownTo: (viewer) => allows(viewer, DECISION_OPEN_TO.read),
       Page: DecisionRecordPage,
+    },
+  },
+  {
+    path: "/proposals",
+    title: "Proposals",
+    shownTo: (viewer) => allows(viewer, PROPOSAL_OPEN_TO.list),
+    Page: ProposalPage,
+    record: {
+      shownTo: (viewer) => allows(viewer, PROPOSAL_OPEN_TO.read),
+      Page: ProposalRecordPage,
     },
   },
 ];

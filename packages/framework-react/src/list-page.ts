@@ -7,7 +7,7 @@ import type {
 } from "@formationjs/core";
 import { LIST_RANGE_DAYS, ZOD_DATE } from "@formationjs/core";
 
-import { RELATED_TYPES, keyOf, labelOf, relatedOptionsType } from "./related.js";
+import { RELATED_TYPES, keyOf, labelOf, owned, relatedOptionsType } from "./related.js";
 import { inOrder, quoted, sayingFor, sayingForWrite } from "./sayings.js";
 
 /**
@@ -172,8 +172,19 @@ export type ListPageStateInput = Readonly<{
      * their type, and the function that reads them off a record. The page
      * then edits and does not create. A record it opens the form on has the
      * values; for a new one only a screen that knows them does.
+     *
+     * But for `start`, set where the one field the form is given is a
+     * record's state, with the word a record starts as. The page then knows
+     * the value a new record is given, so it creates too. The state is given
+     * and not picked because a change of it is a move, which the page for
+     * one record makes: a save from the form sends back the word the record
+     * holds. Both texts are the schema's and are written as strings.
      */
-    given?: Readonly<{ type: string; from: string }>;
+    given?: Readonly<{
+      type: string;
+      from: string;
+      start?: Readonly<{ field: string; word: string }>;
+    }>;
   }>;
   /**
    * What the client's list can be narrowed by: `list` takes a `filter`
@@ -654,7 +665,14 @@ export const emitListPageState = (input: ListPageStateInput): ListPageState => {
   // A page can only do what the client has a method for, and can only create
   // or edit where there is a form to do it in.
   const given = form?.given;
-  const create = form === undefined || given !== undefined ? undefined : calls.create;
+  // What a new record is given, where the page can say: the word its state
+  // starts as.
+  const start = given?.start;
+  const create =
+    form === undefined || (given !== undefined && start === undefined) ? undefined : calls.create;
+  // What the form is given while it is open on no record.
+  const givenAfresh =
+    given === undefined ? "" : start === undefined ? `${given.from}({})` : "NEW_GIVEN";
   const update = form === undefined ? undefined : calls.update;
   const remove = calls.delete;
   const givenOfRecord = given === undefined ? "" : `, given: ${given.from}(record)`;
@@ -691,12 +709,20 @@ export const emitListPageState = (input: ListPageStateInput): ListPageState => {
     ...(imported?.call.others.filter((kind) => !ofAFile(kind)) ?? []),
     ...saves.flatMap((call) => call.others.filter((kind) => kind !== INVALID)),
     ...(remove?.others ?? []),
+    // A save that asks for the record first can end as that read does.
+    ...(given?.start !== undefined && update?.others.includes(CHANGED) === true
+      ? (calls.read?.others ?? [])
+      : []),
   ]);
   // A save is kept from undoing somebody else's where the update can be held
   // to a version and there is a way to learn which version a row is. Without
   // either, an edit writes over whatever is there, as every edit once did.
   const read = update?.others.includes(CHANGED) === true ? calls.read : undefined;
   const kept = read !== undefined;
+  // Where the form is given the record's state, an edit saved before the
+  // record's own answer arrived would send the word the list's row held. The
+  // save then asks for the record first (`unread`, below).
+  const readsFirst = read !== undefined && start !== undefined && update !== undefined;
   const version = when(kept, ", version, behind");
   // `conflict` from a create is a key that is taken. From anything that
   // writes over a record it is a write that could not be made as things
@@ -788,7 +814,10 @@ export const emitListPageState = (input: ListPageStateInput): ListPageState => {
     }
 
     `;
-  const sent = (call: string): string => `${writer}.${call}(${id}, data${when(kept, ", version")})`;
+  const sent = (call: string): string =>
+    readsFirst
+      ? `(version === undefined ? unread(record, data) : ${writer}.${call}(${id}, data, version))`
+      : `${writer}.${call}(${id}, data${when(kept, ", version")})`;
   // A save is noted before its answer, in the page's own state and not read
   // off the form's "submitting": it is beside the record's own answer there,
   // so the two are read together, it is one thing under every state library,
@@ -1617,7 +1646,7 @@ ${when(
    * the dialog was opened again shuts nothing.${when(kept, "\n   *\n   * `version` is which version of the record the form was filled from, once\n   * the record's own answer has said: a save names it, and is refused where\n   * the record is no longer that one. Until then, and where the answer never\n   * comes, a save names none and writes over whatever is there.\n   *\n   * `answered` is that answer, from when it arrives until it has been acted\n   * on. `sent` is whether a save has been made from this opening. `behind`\n   * holds where the answer said the row was out of date and the form was\n   * somebody's by then: they had typed in it, or pressed Save on it. What it\n   * holds is kept, and nothing more is sent from it.")}${when(
      given !== undefined,
      "\n   *\n   * `given` is the values of the fields the form has no control for, read off\n   * the same record the form was filled from.",
-   )}
+   )}${when(start !== undefined, " For a new one it is `NEW_GIVEN`.")}
    */
   editing: Readonly<{ open: boolean; record: ${record} | undefined; opening: number${given === undefined ? "" : `; given: ${given.type}`}${when(kept, `; version: string | undefined; behind: boolean; answered: Readonly<{ record: ${record}; version: string | undefined }> | undefined; sent: boolean`)} }>;
 `,
@@ -1657,7 +1686,17 @@ const saveFile = (text: string, name: string): void => {
 };
 
 `,
-)}${when(can.import, importHelpers)}const START: View = {
+)}${when(can.import, importHelpers)}${when(
+    given !== undefined && start !== undefined,
+    `/**
+ * What a new ${noun} is given: the word its state starts as. The routes store
+ * that word for a new ${noun} and refuse any other, and no control of the form
+ * picks one. A ${noun} is moved from it on the page for one ${noun}.
+ */
+const NEW_GIVEN: ${given?.type ?? ""} = { ${owned(start?.field ?? "")}: ${quoted(start?.word ?? "")} };
+
+`,
+  )}const START: View = {
   asked: { offset: 0${when(narrows, ", narrowed: UNNARROWED")}${when(sorts, ", sorted: undefined")} },
   loading: true,
   rows: [],
@@ -1665,7 +1704,7 @@ const saveFile = (text: string, name: string): void => {
   total: 0,
 ${when(counts, "  written: 0,\n")}  answered: undefined,
   problem: undefined,
-${when(data !== undefined, "  failed: undefined,\n  meanwhile: undefined,\n")}${when(narrows, "  narrowing: UNNARROWED,\n")}${when(views, "  viewing: { open: false, record: undefined },\n")}${when(edits, `  editing: { open: false, record: undefined, opening: 0${given === undefined ? "" : `, given: ${given.from}({})`}${when(kept, AFRESH)} },\n`)}${when(can.remove, "  removing: undefined,\n")}${when(can.import, "  importing: false,\n  imported: undefined,\n")}};
+${when(data !== undefined, "  failed: undefined,\n  meanwhile: undefined,\n")}${when(narrows, "  narrowing: UNNARROWED,\n")}${when(views, "  viewing: { open: false, record: undefined },\n")}${when(edits, `  editing: { open: false, record: undefined, opening: 0${given === undefined ? "" : `, given: ${givenAfresh}`}${when(kept, AFRESH)} },\n`)}${when(can.remove, "  removing: undefined,\n")}${when(can.import, "  importing: false,\n  imported: undefined,\n")}};
 
 /** Where the last page starts. */
 const lastOffset = (total: number, pageSize: number): number =>
@@ -1887,7 +1926,7 @@ ${
     form.reset();
     setView((held) => ({
       ...held,
-      editing: { open: true, record: undefined${OPENED_AGAIN}${when(kept, AFRESH)} },
+      editing: { open: true, record: undefined${OPENED_AGAIN}${when(start !== undefined, ", given: NEW_GIVEN")}${when(kept, AFRESH)} },
     }));
   };
 `,
@@ -1909,6 +1948,30 @@ ${
       editing: { open: true, record${OPENED_AGAIN}${givenOfRecord}${when(kept, AFRESH)} },
     }));`
 }
+  };
+`,
+  )}${when(
+    readsFirst,
+    `
+  /**
+   * Saves an edit made before the ${noun}'s own answer arrived, or where it
+   * never did. The form is given the ${noun}'s state from the record it was
+   * filled from, and that is then the list's row, which may be behind. Its
+   * word sent back with no version could move the ${noun}, or be refused as
+   * a move nobody asked for. So the ${noun} is asked for first. Where it is
+   * as the row was, the save is sent under the version it has now. Where it
+   * is not, the save is not sent, as for any change that came in while the
+   * form was open.
+   */
+  const unread = async (record: ${record}, data: ${form?.dataType ?? ""}) => {
+    const now = await client.${read?.name ?? ""}(${id});
+
+    if (now.kind !== ${quoted(read?.done ?? "")}) return now;
+
+    // Compared as text, as the row is with the record's own answer above.
+    return JSON.stringify(now.record) === JSON.stringify(record)
+      ? ${writer}.${update?.name ?? ""}(${id}, data, now.version)
+      : { kind: ${quoted(CHANGED)} as const };
   };
 `,
   )}${when(

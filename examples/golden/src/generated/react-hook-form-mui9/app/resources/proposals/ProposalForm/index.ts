@@ -3,5 +3,17 @@
 export { ProposalForm } from "./ProposalForm";
 export type { ProposalFormProps } from "./ProposalForm";
 export { proposalInputSchema } from "./schema";
-export { proposalForm, useProposalForm, proposalInitialValues, proposalValuesFrom } from "./form";
-export type { ProposalValues, ProposalData, ProposalPath, ProposalStored } from "./form";
+export {
+  proposalForm,
+  useProposalForm,
+  proposalInitialValues,
+  proposalValuesFrom,
+  proposalGivenFrom,
+} from "./form";
+export type {
+  ProposalValues,
+  ProposalData,
+  ProposalPath,
+  ProposalStored,
+  ProposalGiven,
+} from "./form";

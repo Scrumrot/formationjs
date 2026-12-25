@@ -1,6 +1,7 @@
 import type {
   ComponentIR,
   ControlKind,
+  DetailsPageSite,
   DetailsPart,
   DetailsSite,
   ElementNode,
@@ -1577,7 +1578,105 @@ const listPage: UiAdapter["listPage"] = ({
   ]);
 };
 
-const detailsPage: UiAdapter["detailsPage"] = ({ title, back, loading, problem, reload, body }) =>
+/** What a page for one record is told of the moves its record's state allows, where it has such a state. */
+type MovesSite = NonNullable<DetailsPageSite["moves"]>;
+
+/**
+ * What came of the last move, and the moves there are now, under the record.
+ *
+ * Each sentence is an `Alert`, which is a `div` and takes a ref: the state
+ * puts focus there when the button that was pressed has gone with the word it
+ * moved the record from, so each can be focused and neither is a stop on the
+ * way through the page (`tabIndex={-1}`). One that was made is a status,
+ * said when whoever listens is next idle. One that was not is an alert. That
+ * is the role an `Alert` has unless it is told another, and it is written
+ * out so that the markup says which of the two each is.
+ *
+ * The buttons are a group named by the words over them. Each is a real
+ * button, so it is reached and pressed by keyboard as any other is. While a
+ * move is under way all of them are disabled and the one pressed says so, in
+ * the kit's own way (`loading`) and to whatever reads the page (`aria-busy`).
+ * No group is drawn where there is no move to make: a name with nothing
+ * under it would be read out and lead nowhere.
+ */
+const movesOf = (site: MovesSite): readonly ElementNode[] => [
+  when(
+    isDefined(site.made),
+    element(
+      "Alert",
+      [
+        staticProp("severity", "success"),
+        staticProp("role", "status"),
+        staticProp("tabIndex", -1),
+        exprProp("ref", site.said),
+      ],
+      [exprNode(site.made)],
+    ),
+  ),
+  when(
+    isDefined(site.refused),
+    element(
+      "Alert",
+      [
+        staticProp("severity", "error"),
+        staticProp("role", "alert"),
+        staticProp("tabIndex", -1),
+        exprProp("ref", site.said),
+      ],
+      [exprNode(site.refused)],
+    ),
+  ),
+  when(
+    binary("!==", member(site.items, "length"), lit(0)),
+    element(
+      "Stack",
+      [
+        staticProp("role", "group"),
+        staticProp("aria-labelledby", site.id),
+        staticProp("direction", "row"),
+        staticProp("spacing", 1),
+        // Onto a second line where a phone has no room for them in one, with
+        // the same gap between the lines as between the buttons.
+        staticProp("useFlexGap"),
+        exprProp("sx", object({ alignItems: lit("center"), flexWrap: lit("wrap") })),
+      ],
+      [
+        element(
+          "Typography",
+          [staticProp("id", site.id), staticProp("variant", "body2"), QUIET],
+          [text(site.label)],
+        ),
+        {
+          kind: "each",
+          items: site.items,
+          item: "move",
+          key: member(ref("move"), "word"),
+          body: element(
+            "Button",
+            [
+              staticProp("variant", "outlined"),
+              exprProp("loading", binary("===", site.moving, member(ref("move"), "word"))),
+              exprProp("disabled", site.busy),
+              exprProp("aria-busy", binary("===", site.moving, member(ref("move"), "word"))),
+              eventProp("click", member(ref("move"), "make")),
+            ],
+            [exprNode(member(ref("move"), "label"))],
+          ),
+        },
+      ],
+    ),
+  ),
+];
+
+const detailsPage: UiAdapter["detailsPage"] = ({
+  title,
+  back,
+  loading,
+  problem,
+  reload,
+  body,
+  moves,
+}) =>
   stack([
     when(
       back.given,
@@ -1611,6 +1710,7 @@ const detailsPage: UiAdapter["detailsPage"] = ({ title, back, loading, problem, 
       ),
     ),
     body,
+    ...(moves === undefined ? [] : movesOf(moves)),
   ]);
 
 /**

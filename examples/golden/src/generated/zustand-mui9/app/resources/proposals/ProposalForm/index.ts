@@ -8,5 +8,12 @@ export {
   useProposalForm,
   proposalInitialValues,
   proposalValuesFrom,
+  proposalGivenFrom,
 } from "./store";
-export type { ProposalValues, ProposalData, ProposalPath, ProposalStored } from "./store";
+export type {
+  ProposalValues,
+  ProposalData,
+  ProposalPath,
+  ProposalStored,
+  ProposalGiven,
+} from "./store";

@@ -605,3 +605,146 @@ describe("a choice changes what it is about, and nothing else", () => {
     });
   });
 });
+
+/**
+ * A task whose state has moves, and the same task with none: one schema but
+ * for the table under `x-formation-moves`.
+ */
+const stated = (moves: boolean): JsonSchema => ({
+  ...TASK,
+  required: ["id", "title", "state"],
+  properties: {
+    ...TASK.properties,
+    state: {
+      type: "string",
+      enum: ["open", "doing", "done"],
+      default: "open",
+      ...(moves ? { "x-formation-moves": { open: ["doing"], doing: ["done", "open"] } } : {}),
+    },
+  },
+});
+
+const MOVED = stated(true);
+
+// The buttons of a record's moves are one more thing a page does, and the
+// laws above are asked over schemas that have none. So they are asked again
+// here of one that has, with what the buttons themselves change: the form,
+// which is given the state where a page makes the moves.
+describe("a record's moves change what makes them, and the other choices hold as they did", () => {
+  it("the table of moves changes what refuses a move, what makes one, and the form that no longer does", async () => {
+    const [without, withMoves] = (await Promise.all([made(stated(false)), made(MOVED)])).map(
+      (outcome) => (outcome.kind === "ok" ? outcome.value : undefined),
+    );
+
+    // The service's side is what it was before a page made a move. On the
+    // browser's: the page for one record and what it does, the form and the
+    // list's page that now gives it the state, and what the list's page does.
+    expect(
+      without === undefined || withMoves === undefined
+        ? undefined
+        : [...differing(without, withMoves)]
+            .map((path) => (path.startsWith(`${withMoves.form?.folder ?? ""}/`) ? "form" : path))
+            .filter((path, at, all) => all.indexOf(path) === at)
+            .sort(),
+    ).toEqual([
+      "TaskDetailsPage.tsx",
+      "TaskListPage.tsx",
+      "client.ts",
+      "example.ts",
+      "form",
+      "handlers.ts",
+      "openapi.ts",
+      "repository.postgres.ts",
+      "repository.ts",
+      "useTaskDetailsPage.ts",
+      "useTaskListPage.ts",
+    ]);
+  });
+
+  it("the cache changes what the two pages do, and not the markup of the page that draws the buttons", async () => {
+    const pair = await bothWays(MOVED, CACHED);
+
+    expect(pair === undefined ? undefined : [...differing(...pair)].sort()).toEqual([
+      "TaskListPage.tsx",
+      "TaskListTable.tsx",
+      QUERIES,
+      "useTaskDetailsPage.ts",
+      "useTaskListPage.ts",
+    ]);
+  });
+
+  it("with a cache, a move is asked through it: the page asks its client for nothing itself", async () => {
+    const [plain, cached] = (await bothWays(MOVED, CACHED)) ?? [];
+    const hook = (resource: GeneratedResource | undefined): string =>
+      (resource === undefined ? undefined : filesOf(resource).get("useTaskDetailsPage.ts")) ?? "";
+
+    // That the reading finds something: without a cache the page asks the
+    // client for the record and for the move.
+    expect([...new Set(reachedOnClient(hook(plain)))].sort()).toEqual(["read", "revise"]);
+    expect(reachedOnClient(hook(cached))).toEqual([]);
+    // And the move is one of the writes that tell the cache.
+    expect(
+      toldMethods((cached === undefined ? undefined : filesOf(cached).get(QUERIES)) ?? ""),
+    ).toContain("revise");
+  });
+
+  it("the UI kit changes what is drawn, and no file that is not markup, with a cache or without", async () => {
+    const other = {
+      form: { stack: { stateLibrary: "zustand", uiLibrary: "shadcn" } },
+      listPage: { stack: { uiLibrary: "shadcn" } },
+    } as const;
+    const pairs = await Promise.all([
+      bothWays(MOVED, { ...EVERYTHING, ...other }),
+      bothWays(MOVED, { ...CACHED, ...other }, CACHED),
+    ]);
+
+    expect(pairs.map((pair) => pair !== undefined)).toEqual([true, true]);
+    expect(
+      pairs.flatMap((pair) =>
+        pair === undefined ? [] : differing(...pair).filter((path) => !path.endsWith(".tsx")),
+      ),
+    ).toEqual([]);
+    // That it is about the buttons too: the page that draws them is one of
+    // the files a kit changes.
+    expect(pairs.map((pair) => (pair === undefined ? [] : differing(...pair)))).toEqual(
+      pairs.map(() => expect.arrayContaining(["TaskDetailsPage.tsx"])),
+    );
+  });
+
+  it("the state library changes the form's own folder, and nothing outside it", async () => {
+    const pairs = await Promise.all(
+      STATES.map((stateLibrary) =>
+        bothWays(MOVED, { ...EVERYTHING, form: { stack: { ...FORMED.stack, stateLibrary } } }),
+      ),
+    );
+
+    expect(pairs.map((pair) => pair !== undefined)).toEqual(STATES.map(() => true));
+    expect(
+      pairs.flatMap((pair) =>
+        pair === undefined
+          ? []
+          : differing(...pair).filter((path) => !path.startsWith(`${pair[0].form?.folder ?? ""}/`)),
+      ),
+    ).toEqual([]);
+  });
+
+  // The one place where asking for less changes a file that is still
+  // written, and it is meant: a form asked for with no page is the only thing
+  // that can make a move, so it keeps the state. With a page it is given it.
+  it("a form asked for with no page is the form of a resource with no moves", async () => {
+    const alone = { server: SERVED, form: FORMED };
+    const [withMoves, without, beside] = (
+      await Promise.all([made(MOVED, alone), made(stated(false), alone), made(MOVED)])
+    ).map((outcome) => (outcome.kind === "ok" ? outcome.value : undefined));
+    const formOf = (resource: GeneratedResource | undefined): readonly (readonly string[])[] =>
+      resource === undefined
+        ? []
+        : [...filesOf(resource)].filter(([path]) =>
+            path.startsWith(`${resource.form?.folder ?? ""}/`),
+          );
+
+    expect(formOf(withMoves).length).toBeGreaterThan(0);
+    expect(formOf(withMoves)).toEqual(formOf(without));
+    expect(formOf(beside)).not.toEqual(formOf(withMoves));
+  });
+});

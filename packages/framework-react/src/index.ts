@@ -17,7 +17,12 @@ export type {
   RelatedTarget,
 } from "./list-page.js";
 export { emitListPageState } from "./list-page.js";
-export type { DetailsPageKey, DetailsPageState, DetailsPageStateInput } from "./details-page.js";
+export type {
+  DetailsPageKey,
+  DetailsPageMoves,
+  DetailsPageState,
+  DetailsPageStateInput,
+} from "./details-page.js";
 export { emitDetailsPageState } from "./details-page.js";
 export type { EmittedOutcome, OutcomeInput } from "./outcome.js";
 export { emitOutcome } from "./outcome.js";

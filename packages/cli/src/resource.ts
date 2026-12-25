@@ -29,6 +29,7 @@ import {
 } from "@formationjs/core";
 import { postgresAdapter, tableDefinition } from "@formationjs/db-postgres";
 import type {
+  DetailsPageMoves,
   ListPageFilterKind,
   ListPageFilterRules,
   ListPageRelated,
@@ -90,6 +91,7 @@ import {
   inputFields,
   isAudited,
   managedWith,
+  movesFrom,
   rangeFields,
   readsRecords,
   resolveAccess,
@@ -489,6 +491,11 @@ export type GeneratedResource = Readonly<{
         key: string;
         /** Those of `related` that page takes, by field: fewer where what it shows was chosen. */
         related: readonly string[];
+        /**
+         * Set where that page makes the moves of its record's state, and so
+         * takes `may`: which of them whoever is looking may make.
+         */
+        moves?: true;
       }>;
       /**
        * The fields its records point at other resources' records by, each
@@ -955,6 +962,67 @@ const spoken = (pascal: string): string => {
   return `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
 };
 
+/**
+ * A record's state as the page for one record is told of it, where that page
+ * makes the moves: for a resource with such a field whose client can read one
+ * record and change one field of it. Anywhere else there is no button to
+ * make a move with, and nothing here is said.
+ *
+ * Each word goes with what a record shows for it, which is its option's
+ * label: the button that moves a record to a word says what the record will
+ * then say.
+ */
+const pageMovesOf = (
+  resource: Resource,
+  client: Emitted["client"],
+  byRecord: ByRecord | undefined,
+): DetailsPageMoves | undefined => {
+  const moves = resource.moves;
+  const revise = client?.calls?.revised;
+
+  if (moves === undefined || revise === undefined || client?.calls?.methods.read === undefined) {
+    return undefined;
+  }
+
+  const field = resource.fields.find((candidate) => fieldName(candidate) === moves.field);
+  const options = field?.shape.kind === "enum" ? field.shape.options : [];
+
+  return {
+    field: moves.field,
+    words: moves.words.map((word) => ({
+      word,
+      label: options.find((option) => option.value === word)?.label ?? word,
+      moves: movesFrom(moves, word),
+    })),
+    // A stored record's type leaves the field out where the schema does not
+    // require it and its validator does not fill it in, and holds `null`
+    // where the schema lets it. The routes read such a record as at the start
+    // word, so the page is told the word and reads it the same way.
+    ...(field !== undefined &&
+    ((field.optional && field.requiredInOutput !== true) || field.nullable)
+      ? { start: moves.start }
+      : {}),
+    revise,
+    ...(byRecord?.edit === true ? { byRecord: true } : {}),
+  };
+};
+
+/**
+ * A form's layout with one field taken out of its sections, and a section
+ * that held nothing else taken out with it. For the form of a resource whose
+ * state the form is given: a section may still name the state, which places
+ * it where the record is read.
+ */
+const withoutField = (layout: FormLayout, name: string): FormLayout => ({
+  sections: layout.sections
+    .map((section) => ({
+      ...section,
+      fields: section.fields.filter((field) => field !== name),
+      wide: section.wide.filter((field) => field !== name),
+    }))
+    .filter((section) => section.fields.length > 0),
+});
+
 const unlisted = (message: string): Outcome<GeneratedListTable> =>
   failed([{ severity: "error", code: "emit/capability-unsupported", message }]);
 
@@ -1177,6 +1245,11 @@ const listPageOf = (
   // What the pages keep answers in, where the project keeps them in a cache.
   data: ResourceRequest["data"],
 ): Outcome<GeneratedListPage> => {
+  // The record's state, where the page for one record makes its moves.
+  const moved = pageMovesOf(resource, client, byRecord);
+  // The fields the form is given that the page cannot say a new record's
+  // value of. The state is not one of them: a record starts as one word.
+  const unknown = given.filter((name) => moved === undefined || name !== moved.field);
   const calls = client?.calls;
   const list = calls?.methods.list;
 
@@ -1335,7 +1408,13 @@ const listPageOf = (
       // A page for one record, where the client can ask for one.
       ...(calls.methods.read === undefined
         ? {}
-        : { record: { key: resource.key.type, read: calls.methods.read } }),
+        : {
+            record: {
+              key: resource.key.type,
+              read: calls.methods.read,
+              ...(moved === undefined ? {} : { moves: moved }),
+            },
+          }),
       ...(form === undefined
         ? {}
         : {
@@ -1343,6 +1422,20 @@ const listPageOf = (
               component: form.componentName,
               from: `./${form.folder}`,
               ...form.names,
+              // The one field it is given is the record's state: the page
+              // knows what a new record starts as, so it still creates.
+              ...(form.names.given !== undefined &&
+              moved !== undefined &&
+              resource.moves !== undefined &&
+              given.length > 0 &&
+              unknown.length === 0
+                ? {
+                    given: {
+                      ...form.names.given,
+                      start: { field: moved.field, word: resource.moves.start },
+                    },
+                  }
+                : {}),
               ...(widest === 1 ? {} : { columns: widest }),
             },
           }),
@@ -1354,7 +1447,7 @@ const listPageOf = (
 
   // A page that has the form and no New has it for one reason: the form is
   // given fields a page of the whole list cannot know the values of.
-  const withheld = form !== undefined && given.length > 0 && calls.methods.create !== undefined;
+  const withheld = form !== undefined && unknown.length > 0 && calls.methods.create !== undefined;
   const lacking = [
     ...(calls.methods.create !== undefined && !paged.value.can.create && !withheld ? ["New"] : []),
     ...(calls.methods.update !== undefined && !paged.value.can.edit ? ["Edit"] : []),
@@ -1371,7 +1464,7 @@ const listPageOf = (
           {
             severity: "info" as const,
             code: "emit/capability-unsupported" as const,
-            message: `${paged.value.componentName} was written with no New${calls.imported === undefined ? "" : " or Import"} button: ${listed(given)} ${given.length === 1 ? "is" : "are"} given to ${form.componentName} by the screen that draws it, and a page of the whole list has no value to give. Draw ${form.componentName} on a screen that knows ${given.length === 1 ? "it" : "them"}.`,
+            message: `${paged.value.componentName} was written with no New${calls.imported === undefined ? "" : " or Import"} button: ${listed(unknown)} ${unknown.length === 1 ? "is" : "are"} given to ${form.componentName} by the screen that draws it, and a page of the whole list has no value to give. Draw ${form.componentName} on a screen that knows ${unknown.length === 1 ? "it" : "them"}.`,
           },
         ]
       : []),
@@ -1544,6 +1637,16 @@ const viewsOf = (
   // before either stops the run, so a layout wrong in its form and in its
   // list is told both.
   const asked = request.layout;
+  // The field the form is given because a page moves it: the record's state,
+  // where the page for one record is written with its buttons. A change of
+  // it from the form would be a move made with no button, and a form filled
+  // from a list's row would undo one made meanwhile. So the form draws no
+  // control for it and sends back the word it was given: the record's own,
+  // and for a new record the word a record starts as.
+  const held =
+    request.form === undefined || request.listPage === undefined
+      ? undefined
+      : pageMovesOf(resource, emitted.client, byRecord)?.field;
   const gives =
     asked?.given === undefined || request.form === undefined
       ? undefined
@@ -1554,8 +1657,15 @@ const viewsOf = (
       : formLayoutOf(
           asked.form,
           // The fields it has a control for. One it is given is in no
-          // section, and is not said to have been left out of them.
-          inputFields(resource).filter((field) => asked.given?.includes(fieldName(field)) !== true),
+          // section, and is not said to have been left out of them. But the
+          // state where a section names it: the record is read in the same
+          // sections, and that is where the section places it.
+          inputFields(resource).filter(
+            (field) =>
+              asked.given?.includes(fieldName(field)) !== true &&
+              (fieldName(field) !== held ||
+                asked.form?.some((section) => section.fields.includes(held)) === true),
+          ),
           resource.fields,
           resource.name,
           asked.at,
@@ -1606,11 +1716,20 @@ const viewsOf = (
   }
 
   const layout = sections?.value;
-  const given = gives?.value ?? [];
+  const told = gives?.value ?? [];
+  const given = held === undefined || told.includes(held) ? told : [...told, held];
   const formed =
     request.form === undefined
       ? undefined
-      : formOf(resource, described, emitted.input, request.form, layout, given);
+      : formOf(
+          resource,
+          described,
+          emitted.input,
+          request.form,
+          // The form has no control for the state, wherever a section puts it.
+          layout === undefined || held === undefined ? layout : withoutField(layout, held),
+          given,
+        );
 
   if (formed?.kind === "failed") return failed([...laid, ...formed.diagnostics]);
 
@@ -1737,6 +1856,7 @@ const viewsOf = (
                         componentName: listPage.record.componentName,
                         key: resource.key.name,
                         related: listPage.record.related,
+                        ...(listPage.record.moves === undefined ? {} : { moves: true as const }),
                       },
                     }),
                 ...(listPage.copyIn === undefined ? {} : { copyIn: listPage.copyIn }),

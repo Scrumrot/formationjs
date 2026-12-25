@@ -250,7 +250,7 @@ export const resources = {
     path: "/proposals",
     key: "id",
     followed: false,
-    given: [],
+    given: ["status"],
     pointsAt: {},
     clientFor: (api: Api) =>
       createProposalClient({ url: `${api.url}/proposals`, fetch: api.fetch }),

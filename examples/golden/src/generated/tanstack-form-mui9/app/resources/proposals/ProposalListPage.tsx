@@ -213,6 +213,7 @@ export const ProposalListPage = ({
           <Box sx={{ pt: 1 }}>
             <ProposalForm
               onSubmit={page.save}
+              given={page.editing.given}
               submitLabel={page.editing.record !== undefined ? "Save" : "Create"}
               onCancel={page.close}
             />

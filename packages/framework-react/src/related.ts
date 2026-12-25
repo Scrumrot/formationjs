@@ -26,6 +26,15 @@ export const keyed = (name: string): string =>
   /^[A-Za-z_$][\w$]*$/.test(name) ? name : quoted(name);
 
 /**
+ * A field's name as an object literal writes it where the field must be a
+ * property of the object itself: bare where it is a name, and otherwise under
+ * a computed key. `__proto__` is a name, and written bare it would set the
+ * object's prototype and be no field of it, so it is computed too.
+ */
+export const owned = (name: string): string =>
+  /^[A-Za-z_$][\w$]*$/.test(name) && name !== "__proto__" ? name : `[${quoted(name)}]`;
+
+/**
  * The types a hook that asks other resources declares: a link, what a record
  * pointed at is shown as, and another resource as the page is handed it.
  */

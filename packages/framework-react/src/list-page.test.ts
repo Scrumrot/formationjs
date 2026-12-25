@@ -262,6 +262,101 @@ describe("a list page whose form is given some of its fields", () => {
   });
 });
 
+describe("a list page whose form is given the record's state", () => {
+  const given = {
+    ...form,
+    given: {
+      type: "VisitGiven",
+      from: "visitGivenFrom",
+      start: { field: "status", word: "booked" },
+    },
+  };
+  const state = emitListPageState(input(everything, { form: given }));
+  const source = flat(state.file.content);
+
+  it("still creates: it knows the one value a new record is given", () => {
+    expect(state.binding.can).toMatchObject({ create: true, edit: true });
+    expect(source).toContain("client.create(");
+    expect(syntaxErrors(state.file.content)).toEqual([]);
+  });
+
+  it("gives a new record the word it starts as, and a record its own", () => {
+    expect(source).toContain('const NEW_GIVEN: VisitGiven = { status: "booked" };');
+    // A blank form is opened with it, and the page starts with it.
+    expect(source).toContain(
+      "editing: { open: true, record: undefined, opening: held.editing.opening + 1, given: NEW_GIVEN },",
+    );
+    expect(source).toContain(
+      "editing: { open: false, record: undefined, opening: 0, given: NEW_GIVEN },",
+    );
+    // Opened on a record, it is the word that record holds: a save is no move.
+    expect(source).toContain(
+      "editing: { open: true, record, opening: held.editing.opening + 1, given: visitGivenFrom(record) },",
+    );
+    expect(source).not.toContain("visitGivenFrom({})");
+  });
+
+  // Until the record's own answer has arrived the form holds the word the
+  // list's row had, and a row can be behind: sent back with no version, that
+  // word could move the record, or be refused as a move nobody asked for.
+  it("asks for the record before a save made with no version, and sends nothing over one that has changed", () => {
+    // Where a save is held to a version and the record can be asked for.
+    const versioned = {
+      ...everything,
+      read: call("read", "found", ["not_found", "unreachable"]),
+      update: call("update", "replaced", ["invalid", "too_large", "not_found", "changed"]),
+    };
+    const source = flat(written(versioned, { form: given }));
+
+    expect(source).toContain(
+      ": await (version === undefined ? unread(record, data) : client.update(record.id, data, version));",
+    );
+    expect(source).toContain("const now = await client.read(record.id);");
+    expect(source).toContain('if (now.kind !== "found") return now;');
+    expect(source).toContain(
+      'return JSON.stringify(now.record) === JSON.stringify(record) ? client.update(record.id, data, now.version) : { kind: "changed" as const };',
+    );
+    // A save that asks first can end as the read does, and has a sentence for it.
+    expect(source).toMatch(/type Refused = [^;]*"unreachable"/);
+    // Only there: a form that draws the state sends what somebody chose.
+    expect(flat(written(versioned, { form }))).not.toContain("unread(");
+    // And not where no save is held to a version: there is none to learn.
+    expect(flat(written(everything, { form: given }))).not.toContain("unread(");
+  });
+
+  it("writes the field and the word as text, whatever they hold", () => {
+    const odd = written(everything, {
+      form: {
+        ...given,
+        given: {
+          ...given.given,
+          start: { field: "sta*/ planted(0) /*te", word: 'x"; planted(1); "' },
+        },
+      },
+    });
+
+    expect(syntaxErrors(odd)).toEqual([]);
+    expect(flat(odd)).toContain(
+      'const NEW_GIVEN: VisitGiven = { ["sta*/ planted(0) /*te"]: "x\\"; planted(1); \\"" };',
+    );
+    // And a field that would be the object's prototype is a key of its own.
+    expect(
+      flat(
+        written(everything, {
+          form: { ...given, given: { ...given.given, start: { field: "__proto__", word: "a" } } },
+        }),
+      ),
+    ).toContain('const NEW_GIVEN: VisitGiven = { ["__proto__"]: "a" };');
+  });
+
+  it("is the page it was where the form is given no start", () => {
+    const plain = { ...form, given: { type: "VisitGiven", from: "visitGivenFrom" } };
+
+    expect(written(everything, { form: plain })).not.toContain("NEW_GIVEN");
+    expect(flat(written(everything, { form: plain }))).toContain("given: visitGivenFrom({})");
+  });
+});
+
 describe("a list page that narrows its list", () => {
   const narrowing = flat(written(everything, { form, filter }));
 
