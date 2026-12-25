@@ -36,6 +36,7 @@ import type { Command } from "commander";
 
 import { SCHEMA_MODULE } from "./ingest.js";
 import { likeParts } from "./like.js";
+import { takesList } from "./list-flag.js";
 
 /**
  * The CLI described as data, for whatever drives it without reading `--help`:
@@ -412,15 +413,15 @@ const describeCommand = (command: Command): DescribedCommand => {
       const flag = option.long ?? option.flags;
       const value = valueName(option.flags);
       const choices = CHOICES[`${name} ${flag}`]?.();
-      const list = Array.isArray(option.defaultValue);
+      const list = takesList(option);
 
       return {
         flag,
         ...(value === undefined ? {} : { value }),
         required: option.mandatory,
         list,
-        // A switch's default of `false` and a list's of `[]` say nothing a
-        // reader needs; a real default (a directory, a framework) does.
+        // A switch's default of `false` says nothing a reader needs, and a
+        // list has none; a real default (a directory, a framework) does.
         ...(option.defaultValue === undefined || option.defaultValue === false || list
           ? {}
           : { default: option.defaultValue as unknown }),

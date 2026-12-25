@@ -121,7 +121,7 @@ const resolverFormMade = createForm(resolver, {
  * component, so a form that should start fresh each time it mounts calls
  * `resolverForm.reset()` on mount.
  *
- * Everything formstand offers hangs off this object — `setError` for a
+ * Everything formstand offers hangs off this object: `setError` for a
  * verdict only the server knows, `useIsDirty(resolverForm)`, `diff()`,
  * the devtools panel. Its `reset` is formstand's, counted.
  */

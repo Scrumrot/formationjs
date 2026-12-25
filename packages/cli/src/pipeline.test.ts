@@ -343,9 +343,10 @@ describe("generateForm", () => {
   });
 
   it("emits identical source for MUI 7 and MUI 9", async () => {
-    // Nothing the adapter uses differs between the two majors today. If this
-    // starts failing, the majors have diverged and the docs that say
-    // otherwise need to change with it.
+    // For a form with no picker in it, as this one is, nothing the adapter
+    // writes differs between the two majors. A picker's does (`pickControl`
+    // in ui-mui). If this starts failing, the majors have diverged for an
+    // ordinary form, and the docs that say otherwise need to change with it.
     const [seven, nine] = await Promise.all(
       [7, 9].map((major) =>
         generateForm({
@@ -356,6 +357,10 @@ describe("generateForm", () => {
       ),
     );
 
+    // Both were made. Without this the comparison below also holds for two
+    // runs that failed, and it did: the majors were once handed over in the
+    // state library's place, and `false` was compared with `false`.
+    expect([seven?.kind, nine?.kind]).toEqual(["ok", "ok"]);
     expect(seven?.kind === "ok" && seven.value.files).toEqual(
       nine?.kind === "ok" && nine.value.files,
     );

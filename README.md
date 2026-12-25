@@ -160,11 +160,11 @@ generated Zod schema with messages written for the person filling in the form.
 ### Choosing `--state`
 
 Every state library produces the same hooks, over the same typed paths, returning the same
-handles — so `controls.tsx` and the form component are identical whichever you pick.
+handles. So `controls.tsx` and the form component are identical whichever you pick.
 
-- **`zustand`** writes the whole store into `store.ts`. No form library to install; about
-  150 lines of plumbing per form that are yours to read and change. It validates the whole
-  schema on every change.
+- **`zustand`** writes the whole store into `store.ts`. No form library to install: the
+  plumbing is a few hundred lines per form, written out where you can read it. It validates
+  the whole schema on every change.
 - **`formstand`** creates a formstand form in `form.ts` and wraps its hooks. Less generated
   code, and the exported form is a real formstand `Form`: dirty tracking, `diff()`, async
   validation, persistence and the devtools all work on it. Validation timing is
@@ -207,8 +207,8 @@ Under both, an error replaces the description under a control while it is showin
 ### Regenerating
 
 formation records a hash of what it wrote in `.formation/manifest.json`; re-running
-regenerates files you have not touched and refuses (writing nothing) if any file was
-edited, unless you pass `--force`. So code of your own goes in a file beside a generated
+regenerates files you have not touched and refuses (writing nothing) if a file it would
+change was edited, unless you pass `--force`. So code of your own goes in a file beside a generated
 one, and each says so at its top. A migration is the one file written once: it is yours to
 edit, and no run writes it again. Commit the manifest so the rule holds for your teammates
 too.
@@ -2673,8 +2673,8 @@ const orders = createOrderClient({ url: "/orders" });
   `--state` there is no form to open, so the page lists and removes, and the run says
   which buttons that left out.
 - **What it does and what it looks like are two files.** The hook has no markup and names
-  no UI kit; the component is one call to it and then markup. Change either without
-  reading the other.
+  no UI kit; the component is one call to it and then markup. Each can be read without
+  the other, and a page of your own can call the hook and draw something else.
 
 Not written yet: a range of a point in time to the hour or the minute (the routes and the
 client take `<field>.from` and `<field>.to` to the millisecond; the page draws days), and
@@ -3116,7 +3116,7 @@ Three things make the generators usable without a person in the loop:
   `available` or `planned` beside it (read off the registry), the files `generate` and
   `resource` write, and what each field of a run's result means.
 - **`--json`** on every command that generates (`generate`, `resource`, `create`, `sync`,
-  `add`), and on `check-template` and `suggest`, prints one document on stdout and nothing
+  `add`, `adopt`, `schemas`, `upgrade`), and on `check-template` and `suggest`, prints one document on stdout and nothing
   else there: the generated files, every diagnostic, and on failure a `problem` that says what kind of failure it was. `usage`:
   fix the command or the project's config. `input`: fix the schema. `blocked`: decide
   about edited files. `io`: the file system refused, so fix what the message names. `bug`:

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Delivery, Standing } from "./deliver.js";
 import type { RunResult } from "./run.js";
-import { crashedRun, deliveredRun, printRun } from "./run.js";
+import { blockedWithoutLines, crashedRun, deliveredRun, printRun } from "./run.js";
 
 // A delivery ends in one of a few ways, and each has to become a run a caller
 // can act on: which `problem` it is told, and what the message gives it to go
@@ -425,8 +425,11 @@ describe("a run on a terminal", () => {
     expect(complained(bare)).toEqual([
       "Refusing to overwrite a file changed since formation wrote it:",
       "  src/resources/tasks/TaskListPage.tsx",
-      "Nothing was written. Re-run with --force to replace it.",
+      // The way on that keeps the edit is named before the one that loses it,
+      // and what `--force` costs is said: this line once offered only that.
+      "Nothing was written. Run it again with --diff to see the lines that would be lost. --force replaces the file and discards them. Code of your own goes in a file beside a generated one.",
     ]);
+    expect(blockedWithoutLines(false)).toContain("--force replaces the files and discards them.");
   });
 
   it("says what a suggest that was not answered had sent", () => {

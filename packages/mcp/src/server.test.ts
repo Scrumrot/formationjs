@@ -398,7 +398,8 @@ describe("a web front for a Rust service", () => {
         "with the project's access rules in both",
         // What it does not do, said where it says what it does: no template
         // makes the package these files go in.
-        "the front end they are in is the project's own to provide, and no template creates one yet",
+        // Said of a project that came from rust-service: two templates make one now.
+        "the front end they are in is the project's own to provide where the project came from rust-service (rust-fullstack and rust-fullstack-single create one)",
         // Everything the web side imports, by name.
         'React, the UI library, zod and the state library "state" names installed, TypeScript with JSX turned on',
         "a rust-service project's .gitignore, .dockerignore and Dockerfile know nothing of it",

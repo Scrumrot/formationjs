@@ -322,5 +322,7 @@ export const pickSite = (site: PickSite): ElementNode =>
 /** A note where a field has no control, so the gap is in the file and not only on stderr. */
 export const unbound: UiAdapter["unbound"] = ({ field: node, reason }) =>
   comment(
-    `TODO(formation): "${node.path.join(".")}" has no control — ${reason}. Its value is still in the store.`,
+    // "Held by the form", and not "in the store": only one of the four state
+    // libraries writes a store, and the note is the same under all of them.
+    `TODO(formation): "${node.path.join(".")}" has no control: ${reason}. Its value is still held by the form.`,
   );

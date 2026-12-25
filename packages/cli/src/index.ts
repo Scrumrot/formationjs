@@ -43,6 +43,9 @@ export type {
   DescribedOption,
 } from "./describe.js";
 export { CHOICES, PRODUCES, describeProgram } from "./describe.js";
+// The parts `--without` takes, as the help says them: the MCP server's
+// description of the same argument is written from this and not by hand.
+export { likePartsSaid } from "./like.js";
 export { executeGenerate } from "./execute-generate.js";
 export { buildProgram } from "./program.js";
 export type { CheckTemplateOptions } from "./check-template.js";

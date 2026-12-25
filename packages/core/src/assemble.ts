@@ -145,7 +145,7 @@ const renderUnbound = (field: FieldNode, context: Context): Rendered => {
           {
             severity: "warning",
             code: "emit/capability-unsupported",
-            message: `No control was generated: ${reason}. The field is still in the store; bind it by hand.`,
+            message: `No control was generated: ${reason}. Its value is still held by the form; bind it by hand.`,
             path: field.path,
           },
         ]

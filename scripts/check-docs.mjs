@@ -239,6 +239,13 @@ export const OTHER_PROGRAMS_FLAGS = [
   "--ignore-scripts",
   "--help",
   "--version",
+  // kubectl's and docker's, which the pages on deploying and on the audit
+  // trail had to be worded around: `kubectl logs --tail=-1` could not be
+  // shown as code.
+  "--tail",
+  "--selector",
+  "--platform",
+  "--timeout",
 ];
 
 /** A value that is one of a list's, as opposed to a path or a placeholder (`<id>`, `./templates/api`). */

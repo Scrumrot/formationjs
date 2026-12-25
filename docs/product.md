@@ -531,7 +531,7 @@ Each one ends with something a golden project checks.
   carries the headers a request's `Connection` names, and sends one `X-Forwarded-For`
   and one `X-Forwarded-Proto`, which nothing generated decides anything from. And it
   hands on a header only when the header is on a list, where it once handed on every
-  one it did not take off (an outside review's finding, under NIST SC-7): what says
+  one it did not take off (a finding of a review by a reviewer model, under NIST SC-7): what says
   what a body is, what a deployment adds in `API_FORWARD_HEADERS`, and what says who is
   calling, which is `authorization` in a project that checks tokens and, in one that
   goes by a certificate, the headers the service's own settings name, read from the
@@ -673,7 +673,8 @@ Each one ends with something a golden project checks.
   published, which is the one thing about it a user's own build would not have. Nothing
   has been applied in GovCloud.
 
-  After those runs the deployment was hardened against a security review, and that work
+  After those runs the deployment was hardened against a security review (by a reviewer
+  model: no outside firm has audited any of this), and that work
   was applied nowhere until 10 December 2026 (below): a namespace per project that
   enforces the `restricted` Pod
   Security Standard, requests and a memory limit on every container, DNS and the
