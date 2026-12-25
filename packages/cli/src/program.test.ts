@@ -84,6 +84,50 @@ describe("a command line commander refuses, under --json", () => {
     expect(printed[0]?.diagnostics[0]?.code).toBe("stack/unknown-option");
   });
 
+  it("hands create its --data and --graphql, and a refusal of either is a usage document", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "formation-program-keys-"));
+    const from = process.cwd();
+
+    try {
+      process.chdir(cwd);
+
+      const [planned, refused] = await formation(
+        "create",
+        "app",
+        "--template",
+        "fullstack",
+        "--data",
+        "tanstack-query",
+        "--graphql",
+        "graph",
+        "--dry-run",
+        "--json",
+      ).then(() => formation("create", "app", "--data", "tanstack-query", "--json"));
+      const written = (planned?.files ?? []) as readonly Readonly<{
+        path: string;
+        content: string;
+      }>[];
+      const held = (path: string): string =>
+        written.find((file) => file.path === path)?.content ?? "";
+
+      expect(planned).toMatchObject({ ok: true, command: "create" });
+      expect(JSON.parse(held("formation.config.json"))).toMatchObject({
+        server: { graphql: "graph" },
+        web: { data: "tanstack-query" },
+      });
+      expect(Object.keys(JSON.parse(held("package.json")).dependencies)).toContain("graphql");
+      expect(written.map((file) => file.path)).toEqual(
+        expect.arrayContaining(["src/web/data.tsx", "src/graphql/routes.ts"]),
+      );
+      expect(refused).toMatchObject({ ok: false, command: "create", problem: "usage" });
+      expect(refused?.diagnostics[0]?.code).toBe("stack/incompatible");
+      expect(await readdir(cwd)).toEqual([]);
+    } finally {
+      process.chdir(from);
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   it("names check-template too, which generates nothing and is a command all the same", async () => {
     // Every document printed so far comes back, so the second run's is the second.
     await formation("check-template", "--json");

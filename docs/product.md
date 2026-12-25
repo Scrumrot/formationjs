@@ -1344,8 +1344,10 @@ question the registry already asks, and is listed there as `planned` before it i
   drift. The package is the project's to list: `sync` writes no `package.json`, and says
   `graphql/package-missing` with the command to run until `graphql` is among the
   dependencies. A project with nothing to ask, or with a resource or a description at
-  `/graphql`, is refused. No template turns the surface on yet.
-  `examples/golden-app-oidc` has it, turned on the way a person would.
+  `/graphql`, is refused. No template turns the surface on. `create --graphql graph`
+  does, for a new project: it writes the key, lists the package and writes the modules
+  in one run, and is refused beside an API the graph is not built for.
+  `examples/golden-app-oidc` is created that way.
 
   Every field that reads asks a resource's generated handler, the one its route asks,
   with the caller found once for the request and the request's own `Arrived`. So
@@ -1542,7 +1544,7 @@ question the registry already asks, and is listed there as `planned` before it i
   returns, so a failure that carried one would be answered by it. No such error is
   known outside Hono's own `HTTPException`, and the Hono routes are as they were.
 
-  Not built: mutations, `create --graphql`, typed unions, the subgraph, and Rust.
+  Not built: mutations, typed unions, the subgraph, and Rust.
   `/graphql` is not in the OpenAPI document. Left as it was: a resource's routes on
   Express still read a body with Express's parser, so they inflate one and obey its
   charset, and Express finds their paths in any case. That is pinned in
@@ -1596,7 +1598,12 @@ question the registry already asks, and is listed there as `planned` before it i
   The package (`@tanstack/react-query` at `^5.108.9`, approved by name) is in no
   template: a run tells a project that set the key to add it
   (`project/data-uninstalled`), so a project without the key does not have it.
-  `create` has no option for it. **A cache is one caller's:** it is found by who is
+  `create --data tanstack-query` makes a new project with the key set, the package
+  listed beside React at that range and the modules written, for every template with a
+  web app (the Rust ones too, in `web/`), and is refused for a template that has none.
+  `examples/golden-app-fullstack-oidc` is created that way, and the faults planted in
+  its cache's wiring are found by the tests the template writes.
+  **A cache is one caller's:** it is found by who is
   looking and by what the app sends with, one found for somebody new is empty, one no
   page is drawn under is emptied (sign-out, a 401 and a new token in the `fullstack`
   app), an answer that arrives after the caller changed is dropped, what was held for

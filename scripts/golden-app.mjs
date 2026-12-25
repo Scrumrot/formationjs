@@ -34,8 +34,8 @@ const smokeWeb = fileURLToPath(new URL("./smoke-web.mjs", import.meta.url));
 const apps = [
   { directory: "examples/golden-app", name: "@formationjs/example-golden-app", options: [] },
   {
-    // On Express, and answering GraphQL there: turned on after it is created,
-    // as in the app that asks who is calling below, which says why. The route
+    // On Express, and answering GraphQL there: created with `--graphql graph`,
+    // as the app that asks who is calling below is, which says why. The route
     // that reaches the graph is each framework's own, so each framework has an
     // app that mounts it, serves it and is asked over it by its own tests.
     // This one asks nobody and keeps no read on record, which is the route at
@@ -43,14 +43,14 @@ const apps = [
     // route the faults in `graphFaultsOf` are made in.
     directory: "examples/golden-app-express",
     name: "@formationjs/example-golden-app-express",
-    options: ["--api", "express"],
+    options: ["--api", "express", "--graphql", "graph"],
     graph: true,
   },
   {
     // The same on Fastify.
     directory: "examples/golden-app-fastify",
     name: "@formationjs/example-golden-app-fastify",
-    options: ["--api", "fastify"],
+    options: ["--api", "fastify", "--graphql", "graph"],
     graph: true,
   },
   {
@@ -68,16 +68,16 @@ const apps = [
     // here is the output with reads on record, and every other app is the
     // output with the setting left out.
     //
-    // And it answers GraphQL, turned on the same way and for the same reason:
-    // no option creates a project with it yet. The package is added to its
-    // dependencies and "graphql": "graph" to its config before that sync (see
-    // `answeringGraphQL`). Here, because what a query is answered turns on
-    // who asks and on what is put on record, and this is the app that has
-    // both as it is created. It is on Hono. The apps on Express and on
-    // Fastify answer GraphQL too, each through its own framework's route.
+    // And it answers GraphQL, which a create is asked for: `--graphql graph`
+    // writes the key, lists the package and generates `src/graphql/`. What is
+    // put in afterwards is the test of it (see `answeringGraphQL`). Here,
+    // because what a query is answered turns on who asks and on what is put
+    // on record, and this is the app that has both as it is created. It is on
+    // Hono. The apps on Express and on Fastify answer GraphQL too, each
+    // through its own framework's route.
     directory: "examples/golden-app-oidc",
     name: "@formationjs/example-golden-app-oidc",
-    options: ["--auth", "oidc"],
+    options: ["--auth", "oidc", "--graphql", "graph"],
     reads: true,
     graph: true,
   },
@@ -99,9 +99,15 @@ const apps = [
     // a person from the button, through an identity provider, to a page, with
     // the project's own service checking that provider's tokens. One web
     // framework is enough for it, for the reason given above.
+    //
+    // And it is the one app whose pages read and write through a cache
+    // (`--data tanstack-query`). Here, because whose a cache is turns on who
+    // is signed in, and this is the app that signs somebody in and can have
+    // their sign-in run out. Every other full-stack app is the output with
+    // the key left out, where each page keeps what it was answered.
     directory: "examples/golden-app-fullstack-oidc",
     name: "@formationjs/example-golden-app-fullstack-oidc",
-    options: ["--template", "fullstack", "--auth", "oidc"],
+    options: ["--template", "fullstack", "--auth", "oidc", "--data", "tanstack-query"],
   },
   {
     // The other way of asking: a proxy in front checks the caller's
@@ -483,50 +489,16 @@ const withReadsTheOtherWay = (config) => {
 };
 
 /**
- * The package a project that answers GraphQL depends on, and the range it is
- * asked for at: read from the one place that says it, so that the example is
- * never left on a version the generator has moved on from.
- */
-const graphDependency = () => {
-  const said = /GRAPH_DEPENDENCY = \{ name: "([^"]+)", range: "([^"]+)" \}/.exec(
-    readFileSync(join(root, "packages", "server-kit", "src", "emit-graph.ts"), "utf8"),
-  );
-
-  if (said === null) {
-    throw new Error(
-      "packages/server-kit/src/emit-graph.ts no longer says which package a project that answers GraphQL depends on (GRAPH_DEPENDENCY). Change this to read it where it is now.",
-    );
-  }
-
-  return { name: said[1], range: said[2] };
-};
-
-/**
- * Turns GraphQL on in a project, as a person does it: the package among its
- * dependencies, and the key in its config. The next sync writes
- * `src/graphql/` and mounts it. And puts the test of it beside the app's own
+ * Puts the test of a project's GraphQL beside the app's own
  * (`scripts/graphql-in-app.ts`), which is what notices the faults in
  * `graphFaultsOf`, with the way that test finds a caller: by the project's
  * own check of a token where it was created with one, and by taking a caller
  * at their word where it was created asking nobody and has no check to go
- * through.
+ * through. The surface itself the create wrote (`--graphql graph`): the key,
+ * the package among the dependencies, and `src/graphql/`. No template has a
+ * test of it, since no template has the surface.
  */
 const answeringGraphQL = (directory) => {
-  const { name, range } = graphDependency();
-
-  rewriteJson(join(directory, "package.json"), (manifest) => ({
-    ...manifest,
-    // In the order of their names, as the template's own are.
-    dependencies: Object.fromEntries(
-      Object.entries({ ...manifest.dependencies, [name]: range }).sort(([one], [other]) =>
-        one < other ? -1 : 1,
-      ),
-    ),
-  }));
-  rewriteJson(join(directory, "formation.config.json"), (config) => ({
-    ...config,
-    server: { ...config.server, graphql: "graph" },
-  }));
   copyFileSync(
     join(root, "scripts", "graphql-in-app.ts"),
     join(directory, "test", "graphql.test.ts"),
@@ -2121,6 +2093,72 @@ const askingAndKeeping = (copy) => {
   execFileSync(process.execPath, [cli, "sync"], { cwd: copy, stdio: "inherit" });
 };
 
+// ---- What the pages keep, and whose it is -----------------------------------------
+//
+// A project created with `--data` has its pages read and write through one
+// cache for whoever is looking. The modules that hold it are generated
+// (`src/web/data.tsx`, and `queries.ts` in each resource's folder) and are
+// run against the library where the generator is held
+// (`examples/golden/src/data-layer.test.tsx`). What is left to go wrong is
+// the wiring a whole app depends on: whose a cache is, and when
+// what it holds goes. Each fault below takes one of those away, in the app
+// that was created with the cache, and names the test of the project's own
+// `test/web.test.tsx` that is written for it.
+//
+// The first two are the two things that empty a cache, each by itself. An app
+// that stops drawing pages when a sign-in runs out is covered by either, so
+// a test of that app as a whole would be passed by one of them alone: the
+// tests named here ask each of them where the other does not reach.
+
+const CACHED = "examples/golden-app-fullstack-oidc";
+const CACHE = "src/web/data.tsx";
+const QUERIES = "src/resources/tasks/queries.ts";
+
+const CACHE_NOTICES = {
+  undrawn:
+    "is in one cache for whoever is looking, and is gone from it when the app stops drawing pages for them",
+  next: "is not drawn for the next person, where the app sends their requests with the same function",
+  unknown: "is dropped when the routes stop knowing who is asking, though a page is still drawn",
+};
+
+const cacheFaults = [
+  {
+    // Still read, so that the fault compiles. What somebody was answered
+    // then stays in memory after they have signed out, or after the app has
+    // been told their sign-in ran out and has stopped drawing their pages.
+    name: "what the cache held kept when no page is drawn under it any more: a sign-out, or a sign-in that has run out",
+    file: CACHE,
+    from: "          if ((drawing.get(cache) ?? 0) === 0) cache.clear();\n",
+    to: "          if ((drawing.get(cache) ?? 0) === 0) void cache;\n",
+    caught: [CACHE_NOTICES.undrawn],
+  },
+  {
+    // Asked of a key no reply is ever the answer to, so that the fault
+    // compiles and the drop is never made.
+    name: "a sign-in that has run out no longer dropping what the cache held, where pages go on being drawn",
+    file: QUERIES,
+    from: '  if (reply.kind === "unauthenticated") {\n',
+    to: '  if (reply.kind === "unauthenticated" && answering === EVERY) {\n',
+    caught: [CACHE_NOTICES.unknown],
+  },
+  {
+    name: "a cache found by where the API is, whoever is looking",
+    file: CACHE,
+    from: '  JSON.stringify([api.url, viewer.kind === "signed-in" ? [viewer.subject, viewer.roles] : null]);\n',
+    to: '  JSON.stringify([api.url, viewer.kind === "signed-in" ? [] : null]);\n',
+    caught: [CACHE_NOTICES.next],
+  },
+  {
+    // The cache is the next person's and empty, and the page above it was
+    // never started again: it goes on showing the rows it had.
+    name: "pages left drawn as they were when the cache under them becomes somebody else's",
+    file: CACHE,
+    from: "    <QueryClientProvider key={turn} client={cache}>\n",
+    to: "    <QueryClientProvider client={cache}>\n",
+    caught: [CACHE_NOTICES.next],
+  },
+];
+
 /** Turns the asking of callers on in a copy of an app created asking nobody. */
 const turnAskingOn = (copy) => {
   rewriteJson(join(copy, "formation.config.json"), withCallersTheOtherWay);
@@ -2186,7 +2224,9 @@ apps
 
     if (graph === true) answeringGraphQL(join(root, directory));
 
-    if (reads === true || graph === true) {
+    // Only for the config changed above: what a create is asked for with a
+    // flag it has written already.
+    if (reads === true) {
       execFileSync(process.execPath, [cli, "sync"], {
         cwd: join(root, directory),
         stdio: "inherit",
@@ -2500,6 +2540,11 @@ GRAPH_BARE.filter(chosen).forEach((directory, at) => {
     checkFault(directory, fault, first + bare.length + position, askingAndKeeping),
   );
 });
+// And in the app whose pages read through a cache, as it was created: see
+// the note over `cacheFaults`. Numbered from four hundred.
+(chosen(CACHED) ? cacheFaults : []).forEach((fault, position) =>
+  checkFault(CACHED, fault, 400 + position),
+);
 // And in the whole app that goes by a certificate, as it was created: see
 // the note over `crossSiteFaults`. Numbered from a hundred, past every fault
 // above, so that adding one there moves none of these.

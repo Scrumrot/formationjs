@@ -19,7 +19,8 @@
 //   node scripts/clean-room.mjs --template fullstack --auth client-certificate
 //                                                      the whole app, going by a certificate
 //   node scripts/clean-room.mjs --template fullstack --auth oidc
-//                                                      the whole app, checking tokens
+//                                                      the whole app, checking tokens,
+//                                                      its pages reading through a cache
 //   node scripts/clean-room.mjs --template service --auth client-certificate
 //   node scripts/clean-room.mjs --template service --auth oidc
 //                                                      the service alone, each way
@@ -212,6 +213,16 @@ const SIGN_INS = {
     },
   },
 };
+
+// What the pages of one journey's project read through: the whole app that
+// checks tokens is created with `--data tanstack-query`, and every other as
+// it was. One journey and not a job of its own: a project created with the
+// cache differs in the pages and in one package, and every step a journey
+// walks (the install, the tests, the build, the image, the cluster) is then
+// walked with it. The one that signs somebody in is the one whose cache has
+// somebody to be kept from the next, which is what the created tests hold.
+// Named by the variant's name and the way of asking, as a walked variant is.
+const CACHED = { "fullstack-oidc": "tanstack-query" };
 
 const CREATE = "create-formation";
 const CLI = "@formationjs/cli";
@@ -1243,6 +1254,17 @@ const journey = (variant) => {
             [
               config?.server?.auth === variant.auth,
               `created with --auth ${variant.auth}, formation.config.json says "auth": ${JSON.stringify(config?.server?.auth)}`,
+            ],
+            // And what the pages read through, where the journey asked: the
+            // key, and the package what is generated for it imports.
+            [
+              config?.web?.data === variant.data,
+              `created ${variant.data === undefined ? "without --data" : `with --data ${variant.data}`}, formation.config.json says "data": ${JSON.stringify(config?.web?.data)}`,
+            ],
+            [
+              variant.data === undefined ||
+                manifest?.devDependencies?.["@tanstack/react-query"] !== undefined,
+              "created with --data tanstack-query, and package.json does not list @tanstack/react-query beside React",
             ],
             [unoffered === undefined, unoffered],
             [manifest?.name === PROJECT, `the package is named ${manifest?.name}, not ${PROJECT}`],
@@ -3322,17 +3344,21 @@ const request = (argv) => {
     // with no sign-in.
     return {
       kind: "run",
-      variants: walked.map((variant) =>
-        values.auth === "none"
-          ? { ...variant, auth: "none", signIn }
-          : {
-              ...variant,
-              name: `${variant.name}-${values.auth}`,
-              typed: `${variant.typed} --auth ${values.auth}`,
-              auth: values.auth,
-              signIn,
-            },
-      ),
+      variants: walked.map((variant) => {
+        if (values.auth === "none") return { ...variant, auth: "none", signIn };
+
+        const name = `${variant.name}-${values.auth}`;
+        const data = Object.hasOwn(CACHED, name) ? CACHED[name] : undefined;
+
+        return {
+          ...variant,
+          name,
+          typed: `${variant.typed} --auth ${values.auth}${data === undefined ? "" : ` --data ${data}`}`,
+          auth: values.auth,
+          ...(data === undefined ? {} : { data }),
+          signIn,
+        };
+      }),
       keep: values.keep,
     };
   } catch (cause) {

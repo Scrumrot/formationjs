@@ -238,6 +238,7 @@ formation create my-api                    # on Hono
 formation create my-api --api express      # or on Express
 formation create my-api --api fastify      # or on Fastify
 formation create my-api --auth oidc        # with its routes closed to callers it cannot identify
+formation create my-api --graphql graph    # answering reads at POST /graphql as well
 formation create my-api --template rust-service   # or in Rust, on axum
 cd my-api && npm install && npm run dev
 ```
@@ -256,6 +257,30 @@ anything is written (problem `usage`, code `project/name-invalid`). A directory 
 name cannot be made into such a name gives a project called `app`. `--force` writes into a
 directory that already has files, replacing files of the same name, and the run lists the
 ones it replaced that formation had not written.
+
+Two things a project can have from its first run are asked for by name (from 0.8.0):
+
+- `--data tanstack-query` gives the pages of a web app one cache to read and write
+  through ([One cache for the pages](#one-cache-for-the-pages)). It goes with every
+  template that has a web app (`fullstack`, `rust-fullstack`, `rust-fullstack-single`,
+  or one of your own whose config has `web`).
+- `--graphql graph` has the service answer reads at `POST /graphql` as well
+  ([GraphQL beside the routes](#graphql-beside-the-routes)).
+
+Each writes its key into `formation.config.json` (`"data"` under `"web"`, `"graphql"`
+under `"server"`), lists the package the generated files import in the project's
+`package.json`, at the range `formation sync` names to a project that set the key by
+hand, and writes those files in the same run. So nothing is left to add by hand: the
+project's next `formation sync` writes nothing and asks for no package. Two projects
+made this way are kept in this repository, and formation's own checks compile each and
+run its tests: `examples/golden-app-oidc` is `service` on Hono with `--auth oidc` and
+`--graphql graph`, and `examples/golden-app-fullstack-oidc` is `fullstack` on Hono
+with `--auth oidc` and `--data tanstack-query`. `none` is taken for both and is what
+leaving the option out means.
+What cannot be made is refused before anything is written (problem `usage`), and the
+message says what to give instead: `--data` with a template that has no web app,
+`--graphql` beside an API the graph is not built for, and an id that is not one of the
+ones listed. `--dry-run` reports the same refusal, or the same files.
 
 ```bash
 formation add schemas/customer.json     # a new resource: generated, saved, mounted
@@ -766,12 +791,21 @@ write. `"data": "tanstack-query"` under `web` (from 0.8.0) puts
 It needs `list` to be `page`, and `app`. `redux-toolkit` is named and not built: a config
 that asks for it is refused at `web.data`.
 
-The package is the project's to add. Nothing formation runs installs one, so the run that
-writes the modules says which package they import and at what range, and says it again
-on every run until `package.json` lists it (`project/data-uninstalled`):
+A new project is created with it: `formation create my-app --template fullstack --data
+tanstack-query` (from 0.8.0) writes the key, lists the package beside React in the
+`package.json` the app's packages are in (`web/package.json` in a Rust project), and
+writes the modules below in the same run. It is refused, with the templates that take
+it, for a template that has no web app.
+
+In a project that exists already, set the key in the config and run `formation sync`.
+The package is then the project's to add. Nothing formation runs installs one, and
+`sync` never writes a `package.json`, so the run that writes the modules says which
+package they import and at what range, and says it again on every run until
+`package.json` lists it (`project/data-uninstalled`):
 `npm install @tanstack/react-query@^5.108.9`, with `--save-dev` where React is among the
-development packages, as it is in a project made from `fullstack`. No template lists it,
-so a project that does not set the key does not have it.
+development packages, as it is in a project made from `fullstack`. That is the range
+`create` lists. No template lists it, so a project that does not set the key does not
+have it.
 
 Two kinds of module are written, and written again on every run:
 
@@ -1973,6 +2007,11 @@ resources. `sync` never writes a `package.json`, so it says that the package is 
 `"fastify"`. No template sets the key yet, and it is refused beside Axum, where it is not
 built. Left out, or `"none"`, nothing is written for it and every generated file is what it
 was.
+
+A new project is created with all of that: `formation create my-api --graphql graph`
+(from 0.8.0) writes the key into its config, lists `graphql` among the dependencies in
+its `package.json` at that range, and writes the three modules in the same run. Beside
+an API the graph is not built for, it is refused before anything is written.
 
 It reads, and nothing else: one record by its key, a list with the filters, the sort, the
 `limit`, the `offset` and the cursor its route has, and the record a field points at

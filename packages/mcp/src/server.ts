@@ -540,6 +540,18 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
           .describe(
             "How the service finds out who is calling, where the template leaves it open: none (default: every route is open) oidc (a bearer token from an OpenID Connect provider, checked by the project's src/auth.ts, or src/auth.rs in a Rust project) or client-certificate (a proxy in front checks the caller's certificate, a smart card's for one, and the same file reads whose it was from a header the proxy writes). With either the config gets an access rule per resource, signed-in for everything, which is the user's to tighten: tell them it is there. See describe for the list.",
           ),
+        data: z
+          .string()
+          .optional()
+          .describe(
+            'What the app\'s pages read and write through, for a template with a web app (fullstack, rust-fullstack, rust-fullstack-single): none (default: each page keeps what it was answered) or tanstack-query (one cache for whoever is looking, which every generated page reads and writes through, emptied when they sign out or their sign-in runs out). It is written as "data" under "web" in the config, the package is listed in the app\'s package.json, and each resource gets queries.ts with data.tsx beside the module of pages. Refused for a template with no web app. See describe for the list.',
+          ),
+        graphql: z
+          .string()
+          .optional()
+          .describe(
+            'A second surface beside the routes: none (default: the routes are the one surface) or graph (reads answered at POST /graphql through the handlers the routes ask, so the same access rules hold). It is written as "graphql" under "server" in the config, the package is listed in package.json, and src/graphql/ is generated and mounted. Refused beside an api no graph is built for yet, in the registry\'s words, which name the ones it is built for. See describe for the list.',
+          ),
         ...run,
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
@@ -569,6 +581,8 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
           ...(args.name === undefined ? {} : { name: args.name }),
           ...(args.api === undefined ? {} : { api: args.api }),
           ...(args.auth === undefined ? {} : { auth: args.auth }),
+          ...(args.data === undefined ? {} : { data: args.data }),
+          ...(args.graphql === undefined ? {} : { graphql: args.graphql }),
         },
         cwd,
         cwd,

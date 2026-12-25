@@ -9,10 +9,14 @@ import {
   apiFrameworks,
   authIds,
   auths,
+  dataLibraries,
+  dataLibraryIds,
   databaseIds,
   databases,
   frameworkIds,
   frameworks,
+  graphIds,
+  graphs,
   schemaLibraries,
   schemaLibraryIds,
   stateLibraries,
@@ -34,6 +38,7 @@ import {
 } from "@formationjs/server-kit";
 import type { Command } from "commander";
 
+import { NO_KEY } from "./create-keys.js";
 import { SCHEMA_MODULE } from "./ingest.js";
 import { likeParts } from "./like.js";
 import { takesList } from "./list-flag.js";
@@ -190,6 +195,16 @@ export const CHOICES: Readonly<Record<string, () => readonly Choice[]>> = {
       ),
       (id) => auths[id],
     ),
+  // The registry's list, and not the templates': no template has a file for
+  // either of these two, so which of them a project can be created with is
+  // what the registry says is written. `none` first, which is no library of
+  // the registry's and is what leaving the flag out means.
+  "create --data": () => [
+    { id: NO_KEY, label: "None: each page keeps what it was answered", status: "available" },
+    ...choicesFrom(dataLibraryIds, (id) => dataLibraries[id]),
+  ],
+  // The registry has `none` among these itself.
+  "create --graphql": () => choicesFrom(graphIds, (id) => graphs[id]),
   "resource --operations": operationChoices,
   // `add` takes the same two closed sets as `resource`, and an agent that was
   // told the values for one was left to guess that they hold for the other.

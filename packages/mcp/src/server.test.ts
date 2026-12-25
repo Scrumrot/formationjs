@@ -601,6 +601,61 @@ describe("a whole project", () => {
     }
   });
 
+  it("creates a project with a cache for its pages and a graph beside its routes when it is told to, and says why not", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "formation-mcp-keys-"));
+
+    try {
+      const client = await connect(cwd);
+      const created = await call(client, "create_project", {
+        directory: "shop",
+        template: "fullstack",
+        data: "tanstack-query",
+        graphql: "graph",
+      });
+      const read = async (path: string): Promise<unknown> =>
+        JSON.parse(await readFile(join(cwd, "shop", path), "utf8"));
+      // Neither is a thing the template with no app, or an API with no graph, has.
+      const refused = await call(client, "create_project", {
+        directory: "other",
+        data: "tanstack-query",
+        dryRun: true,
+      });
+      const beside = await call(client, "create_project", {
+        directory: "other",
+        api: "hono",
+        graphql: "federation",
+      });
+
+      expect(created.failed).toBe(false);
+      expect(await read("formation.config.json")).toMatchObject({
+        server: { graphql: "graph" },
+        web: { data: "tanstack-query" },
+      });
+      expect(await read("package.json")).toMatchObject({
+        dependencies: { graphql: expect.any(String) },
+        devDependencies: { "@tanstack/react-query": expect.any(String) },
+      });
+      expect(created.value.files?.map((file) => file.path)).toEqual(
+        expect.arrayContaining(["src/web/data.tsx", "src/graphql/graph.ts"]),
+      );
+      expect(refused.failed).toBe(true);
+      expect(refused.value.diagnostics?.[0]?.message).toContain("has no web app");
+      expect(beside.failed).toBe(true);
+      expect(beside.value.diagnostics?.[0]?.message).toContain(
+        'Unknown graphql "federation". Known: none, graph',
+      );
+      expect(await readdir(cwd)).toEqual(["shop"]);
+      // And both are in what the tool says of itself, for whoever lists the tools.
+      expect(
+        (await client.listTools()).tools
+          .filter((tool) => tool.name === "create_project")
+          .map((tool) => Object.keys(tool.inputSchema.properties ?? {})),
+      ).toEqual([expect.arrayContaining(["data", "graphql"])]);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   it("grows a project in the session that created it, by being told where it is", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "formation-mcp-session-"));
 

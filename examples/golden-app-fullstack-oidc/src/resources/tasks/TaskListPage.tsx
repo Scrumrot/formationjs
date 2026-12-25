@@ -288,6 +288,7 @@ export const TaskListPage = ({ client, pageSize = 25, onView, may = {} }: TaskLi
         onView={onView ?? page.view}
         onEdit={page.edit}
         onRemove={page.remove}
+        held={page.held}
       />
       <Stack direction="row" spacing={2} sx={{ alignItems: "center", justifyContent: "flex-end" }}>
         <Typography variant="body2" role="status">

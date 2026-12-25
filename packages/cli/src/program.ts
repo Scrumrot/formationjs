@@ -255,6 +255,14 @@ export const buildProgram = (): Command => {
       "how the service finds out who is calling, where the template leaves it open (none, oidc, client-certificate)",
     )
     .option(
+      "--data <id>",
+      'what the app\'s pages read and write through, for a template with a web app (none, tanstack-query): one cache for whoever is looking, written as "data" under "web" in the config, with its package listed in package.json. Left out, or none, each page keeps what it was answered',
+    )
+    .option(
+      "--graphql <id>",
+      'a second surface beside the routes, for an API a graph is built beside (none, graph): reads answered at POST /graphql, written as "graphql" under "server" in the config, with its package listed in package.json. Left out, or none, the routes are the one surface',
+    )
+    .option(
       "--name <name>",
       "the package name, by npm's rules for a new package; default the directory's name",
     )
@@ -270,12 +278,16 @@ export const buildProgram = (): Command => {
       const name = optionalString(options["name"]);
       const api = optionalString(options["api"]);
       const auth = optionalString(options["auth"]);
+      const data = optionalString(options["data"]);
+      const graphql = optionalString(options["graphql"]);
 
       process.exitCode = await render(
         await executeCreate(directory, {
           template: String(options["template"]),
           ...(api === undefined ? {} : { api }),
           ...(auth === undefined ? {} : { auth }),
+          ...(data === undefined ? {} : { data }),
+          ...(graphql === undefined ? {} : { graphql }),
           ...(program.version() === undefined ? {} : { version: String(program.version()) }),
           cli: optionalString(options["cli"]) ?? `^${program.version() ?? "0.0.0"}`,
           force: options["force"] === true,

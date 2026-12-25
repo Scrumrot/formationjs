@@ -610,4 +610,45 @@ describe("parseManifest", () => {
       "a.ts": "abc",
     });
   });
+
+  // Which of `data` and `graphql` a template's files were written with: what
+  // `upgrade` lists packages by, and the flags of the command it prints.
+  const recordOf = (template: unknown): Manifest["template"] =>
+    parseManifest(JSON.stringify({ version: 1, files: {}, template })).template;
+
+  it("reads which keys a template's files were written with, and an empty record as one that is there", () => {
+    const template = { name: "app", files: [] };
+
+    expect(recordOf({ ...template, keys: { data: "tanstack-query", graphql: "graph" } })).toEqual({
+      ...template,
+      keys: { data: "tanstack-query", graphql: "graph" },
+    });
+    expect(recordOf({ ...template, keys: { graphql: "graph" } })?.keys).toEqual({
+      graphql: "graph",
+    });
+    // Written by a version that knows the keys, with neither: not the same
+    // as no record, which an upgrade's command is worded by.
+    expect(recordOf({ ...template, keys: {} })?.keys).toEqual({});
+  });
+
+  it("reads a record made before the keys were kept as one that names none", () => {
+    // As 0.7.0 wrote it. No key is made up for it, and the rest is read.
+    const old = { id: "fullstack", version: "0.7.0", cli: "^0.7.0", name: "app", files: ["a"] };
+
+    expect(recordOf(old)).toEqual(old);
+    expect(recordOf(old)).not.toHaveProperty("keys");
+  });
+
+  it("takes from the keys only the two names, and only text", () => {
+    const template = { name: "app", files: [] };
+
+    // A manifest is a file in a checkout: what it says ends on a command line.
+    expect(
+      recordOf({ ...template, keys: { data: 7, graphql: ["graph"], template: "../x", cli: "*" } })
+        ?.keys,
+    ).toEqual({});
+    expect(recordOf({ ...template, keys: "tanstack-query" })).not.toHaveProperty("keys");
+    expect(recordOf({ ...template, keys: ["data"] })).not.toHaveProperty("keys");
+    expect(recordOf({ ...template, keys: null })).not.toHaveProperty("keys");
+  });
 });

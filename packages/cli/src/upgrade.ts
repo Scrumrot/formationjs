@@ -6,10 +6,11 @@ import { basename, join, posix, resolve } from "node:path";
 import type { Diagnostic, GeneratedFile, Outcome } from "@formationjs/core";
 import { failed, ok } from "@formationjs/core";
 import type { ProjectConfig, TemplateChoices, TemplateSource } from "@formationjs/project";
-import { chooseOptions, readTemplate, templateIds } from "@formationjs/project";
+import { chooseOptions, configFor, readTemplate, templateIds } from "@formationjs/project";
 
 import { attempt, codeOf, messageOf } from "./cause.js";
 import { staysInside } from "./contain.js";
+import { configWith, keyFlags, withPackages } from "./create-keys.js";
 import type { DeliveredFile, TemplateOutcome } from "./deliver.js";
 import { deliver, forget } from "./deliver.js";
 import { formatFiles } from "./format.js";
@@ -406,17 +407,27 @@ const inCheckout = (range: string): boolean => /^(workspace|file|link|portal):/.
  *
  * `range` is what the project was created with, or for a record made before
  * that was kept, what it names now.
+ *
+ * `keys` is the flags for the two keys that are no template's choice
+ * (`--data`, `--graphql`), as the create put them on record. Unlike the
+ * choices they are not read from the config as it is now: a key can be set
+ * there at any time, and a flag for one that was set later made a
+ * `package.json` with a package this project's first one never had. It also
+ * sent somebody to type a flag at a version that has none: 0.7.0 refuses
+ * both.
  */
 const againWith = (
   manifest: Manifest,
   template: string,
   choices: TemplateChoices,
+  keys: readonly (readonly [string, string])[],
   range: string | undefined,
 ): string => {
   const { version, name } = manifest.template ?? {};
   const flags = [
     ["template", template],
     ...Object.entries(choices),
+    ...keys,
     ...(name === undefined ? [] : [["name", name]]),
     ...(range === undefined ? [] : [["cli", range]]),
   ]
@@ -771,6 +782,23 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
 
   if (read.kind === "failed") return failedRun(identity, "bug", read.diagnostics);
 
+  // As the create wrote them: with the package of each key it wrote the
+  // config with listed. Without this the template's manifest would be one
+  // package short of the one this project was created with, and the merge
+  // below would take the package out as something the template had dropped.
+  //
+  // Which keys those were is on record, and is not read from the config as
+  // it is now. A key set there since, with its package installed by hand, is
+  // the project's own change: read as the template's, it made a file no
+  // template had changed into a merge, with a warning that both sides had
+  // changed a package, or with the package listed a second time. No record
+  // is a project of 0.7.0 or earlier, which listed neither package.
+  const keys = manifest.template?.keys;
+  const template = withPackages(
+    read.value,
+    configWith(configFor(source.value.template, choices.value), keys ?? {}),
+  ).files;
+
   // What is generated comes first, as a question: a project whose generated
   // files cannot be written again would be left with a template's new entry
   // point beside the old app module it no longer fits.
@@ -779,7 +807,7 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
   if (!asked.ok) return { ...asked, command: "upgrade" };
 
   const formatted = await formatFiles(
-    read.value.map((file) => ({ file, destination: join(cwd, file.path) })),
+    template.map((file) => ({ file, destination: join(cwd, file.path) })),
     cwd,
   );
 
@@ -888,6 +916,11 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
         : { id: options.template ?? manifest.template?.id ?? source.value.name }),
       ...(version === undefined ? {} : { version }),
       ...(recordedRange === undefined ? {} : { cli: recordedRange }),
+      // Carried on, or the next upgrade would read the template without the
+      // packages and take them out. Where there was no record, one is begun
+      // once every file is this version's (`version` above moves on the
+      // same condition): it says the files were written with neither key.
+      ...(keys !== undefined ? { keys } : behind ? {} : { keys: {} }),
       name,
       files: [...next.keys()],
       recorded,
@@ -900,6 +933,7 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
         manifest,
         options.template ?? manifest.template?.id ?? source.value.name,
         choices.value,
+        keyFlags(keys, source.value.template.config),
         // Only where the template has the line: a project in Rust names no CLI.
         cliRangeIn(next.get(PACKAGE)) === undefined ? undefined : range,
       ),
