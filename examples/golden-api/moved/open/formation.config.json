@@ -1,0 +1,19 @@
+{
+  "server": {
+    "api": "hono",
+    "db": "postgres",
+    "client": "fetch",
+    "out": "src",
+    "app": "src/app.ts",
+    "migrations": "migrations",
+    "openapi": "/openapi.json"
+  },
+  "resources": [
+    {
+      "schema": "../schemas/parcel.json"
+    },
+    {
+      "schema": "../schemas/stage.ts"
+    }
+  ]
+}

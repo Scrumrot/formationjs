@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "migrations": ["0001_create_tables.sql"],
+  "tables": [
+    {
+      "name": "parcels",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "gen_random_uuid()",
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "label",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "parcels_label_min_length",
+              "expression": "char_length(\"label\") >= 1"
+            },
+            {
+              "name": "parcels_label_max_length",
+              "expression": "char_length(\"label\") <= 80"
+            }
+          ]
+        },
+        {
+          "name": "state",
+          "type": "text",
+          "nullable": false,
+          "default": "'__proto__'",
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "parcels_state_in",
+              "expression": "\"state\" in ('__proto__', 'constructor', 'toString')"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "stages",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "gen_random_uuid()",
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "stages_name_min_length",
+              "expression": "char_length(\"name\") >= 1"
+            },
+            {
+              "name": "stages_name_max_length",
+              "expression": "char_length(\"name\") <= 80"
+            }
+          ]
+        },
+        {
+          "name": "stage",
+          "type": "text",
+          "nullable": false,
+          "default": "'idea'",
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "stages_stage_in",
+              "expression": "\"stage\" in ('idea', 'trial', 'kept', 'dropped')"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

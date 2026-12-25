@@ -5,6 +5,7 @@ import type {
   DiagnosticCode,
   EnumOption,
   FieldCaller,
+  FieldMove,
   FieldNode,
   FieldReference,
   FieldShape,
@@ -32,7 +33,7 @@ import {
 } from "@formationjs/core";
 
 import type { JsonRecord } from "./select.js";
-import { CALLER, OWN_KEYWORDS, REFERENCES, keywordNames } from "./keyword-names.js";
+import { CALLER, MOVES, OWN_KEYWORDS, REFERENCES, keywordNames } from "./keyword-names.js";
 import {
   isNullSchema,
   isRecord,
@@ -2841,6 +2842,63 @@ const callerOf = (
   };
 };
 
+/**
+ * The moves a field says its value may make, where it is a record's state.
+ *
+ * Read where `referenceOf` reads, and for its reason: a type defined once
+ * (`$defs/Status`) can say them for every field that is one. What is checked
+ * here is the shape alone: an object, each of whose values is a list of text.
+ * Anything else is refused and not passed over. A list where the object
+ * should be, or one word where a list should be, left unread would be a field
+ * its author believes the server holds to its moves, changed by whoever likes
+ * to whatever they wrote.
+ *
+ * The answer is a list of pairs and never the object: see `FieldMove`. The
+ * keys are read with `Object.entries`, which gives an object's own keys and
+ * so gives `__proto__` where a JSON document wrote it. Whether each word is
+ * one of the field's, and the rest of what the keyword takes of a field, is
+ * asked where a resource is read.
+ */
+const movesOf = (
+  record: JsonRecord,
+  context: Context,
+): Readonly<{ moves?: readonly FieldMove[]; diagnostics: readonly Diagnostic[] }> => {
+  const said = own(record, MOVES);
+
+  if (said === undefined) return { diagnostics: [] };
+
+  const shown = JSON.stringify(said) ?? String(said);
+  const refused = (what: string): readonly Diagnostic[] => [
+    diagnose(
+      context,
+      "schema/keyword-unusable",
+      `"${MOVES}" says which word of a field may follow which, as an object: each word with the list of the words that may follow it ({ "draft": ["submitted"], "submitted": ["approved", "rejected"] }), and here ${what}.`,
+      "error",
+    ),
+  ];
+
+  if (!isRecord(said)) return { diagnostics: refused(`it is ${legible(shown)}`) };
+
+  const entries = Object.entries(said);
+  const unlisted = entries.filter(
+    ([, to]) =>
+      !Array.isArray(to) || !(to as readonly unknown[]).every((word) => typeof word === "string"),
+  );
+
+  return unlisted.length > 0
+    ? {
+        diagnostics: refused(
+          `${unlisted.map(([from]) => `"${legible(from)}"`).join(", ")} ${unlisted.length === 1 ? "is" : "are"} not followed by a list of text. A word that nothing may follow is left out, or given an empty list`,
+        ),
+      }
+    : {
+        moves: entries.flatMap(([from, to]) =>
+          (to as readonly string[]).map((word) => ({ from, to: word })),
+        ),
+        diagnostics: [],
+      };
+};
+
 const fieldOf = (
   name: string,
   schema: unknown,
@@ -2876,6 +2934,7 @@ const fieldOf = (
   const defaultValue = own(record, "default");
   const pointed = referenceOf(record, context);
   const filled = callerOf(record, context);
+  const moved = movesOf(record, context);
 
   return {
     field: {
@@ -2891,9 +2950,15 @@ const fieldOf = (
       ...(own(record, "readOnly") === true ? { readOnly: true } : {}),
       ...(pointed.reference === undefined ? {} : { references: pointed.reference }),
       ...(filled.caller === undefined ? {} : { caller: filled.caller }),
+      ...(moved.moves === undefined ? {} : { moves: moved.moves }),
       shape: shaped.shape,
     },
-    diagnostics: [...shaped.diagnostics, ...pointed.diagnostics, ...filled.diagnostics],
+    diagnostics: [
+      ...shaped.diagnostics,
+      ...pointed.diagnostics,
+      ...filled.diagnostics,
+      ...moved.diagnostics,
+    ],
   };
 };
 
@@ -3080,7 +3145,7 @@ export const fromJsonSchema = (
   if (hasErrors(text)) return failed(text.filter((entry) => entry.severity === "error"));
 
   // And so is one whose keyword of formation's own holds what it cannot mean
-  // (`referenceOf`, `callerOf`): read on, it would be a schema with a rule
+  // (`referenceOf`, `callerOf`, `movesOf`): read on, it would be a schema with a rule
   // left out.
   if (hasErrors(all)) return failed(all.filter((entry) => entry.severity === "error"));
 

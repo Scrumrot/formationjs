@@ -8,10 +8,13 @@ import { DecisionDetailsPage } from "../resources/decisions/DecisionDetailsPage"
 import { DecisionListPage } from "../resources/decisions/DecisionListPage";
 import { EstimateDetailsPage } from "../resources/estimates/EstimateDetailsPage";
 import { EstimateListPage } from "../resources/estimates/EstimateListPage";
+import { ProposalDetailsPage } from "../resources/proposals/ProposalDetailsPage";
+import { ProposalListPage } from "../resources/proposals/ProposalListPage";
 import { TopicDetailsPage } from "../resources/topics/TopicDetailsPage";
 import { TopicListPage } from "../resources/topics/TopicListPage";
 import { createDecisionClient } from "../resources/decisions/client";
 import { createEstimateClient } from "../resources/estimates/client";
+import { createProposalClient } from "../resources/proposals/client";
 import { createTopicClient } from "../resources/topics/client";
 
 // Every page of the app, one for each resource in formation.config.json that
@@ -359,6 +362,55 @@ const EstimateRecordPage = ({ api, id, navigation }: RecordPageProps): ReactElem
   );
 };
 
+/** Who each thing the Proposals page does is open to, as formation.config.json has it. */
+const PROPOSAL_OPEN_TO = {
+  list: "signed-in",
+  read: "signed-in",
+  create: "signed-in",
+  update: "signed-in",
+  delete: "signed-in",
+} as const satisfies Readonly<Record<string, Grant>>;
+
+const ProposalPage = ({ api, viewer, navigation }: PageProps): ReactElement => {
+  // Made when the API it calls changes and not on every render: a new client
+  // is a reason for the page to load again.
+  const client = useMemo(
+    () => createProposalClient({ url: `${api.url}/proposals`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+
+  return (
+    <ProposalListPage
+      client={client}
+      // Which buttons are drawn, and no more than that: the routes hold the
+      // same rules, and are what keeps anyone out.
+      may={{
+        create: allows(viewer, PROPOSAL_OPEN_TO.create),
+        edit: allows(viewer, PROPOSAL_OPEN_TO.update),
+        remove: allows(viewer, PROPOSAL_OPEN_TO.delete),
+      }}
+      // Given somewhere to go, View goes to the record's own page, which has
+      // an address. Without, the record is opened over the list.
+      onView={
+        navigation === undefined
+          ? undefined
+          : (record) => navigation.go(`/proposals/${encodeURIComponent(String(record.id))}`)
+      }
+    />
+  );
+};
+
+const ProposalRecordPage = ({ api, id, navigation }: RecordPageProps): ReactElement => {
+  // Made when the API it calls changes and not on every render: a new client
+  // is a reason for the page to load again.
+  const client = useMemo(
+    () => createProposalClient({ url: `${api.url}/proposals`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+
+  return <ProposalDetailsPage client={client} id={id} back={navigation?.linkTo("/proposals")} />;
+};
+
 /** In the order formation.config.json lists its resources, which is the navigation's order. */
 export const pages: readonly AppPage[] = [
   {
@@ -389,6 +441,16 @@ export const pages: readonly AppPage[] = [
     record: {
       shownTo: (viewer) => allows(viewer, ESTIMATE_OPEN_TO.read),
       Page: EstimateRecordPage,
+    },
+  },
+  {
+    path: "/proposals",
+    title: "Proposals",
+    shownTo: (viewer) => allows(viewer, PROPOSAL_OPEN_TO.list),
+    Page: ProposalPage,
+    record: {
+      shownTo: (viewer) => allows(viewer, PROPOSAL_OPEN_TO.read),
+      Page: ProposalRecordPage,
     },
   },
 ];

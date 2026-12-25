@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Parcel",
+  "description": "A record whose states are the three names every object has. They are words like any other, and a parcel moves between them by the moves listed and no others.",
+  "type": "object",
+  "required": ["id", "label", "state"],
+  "properties": {
+    "id": { "type": "string", "format": "uuid", "readOnly": true },
+    "label": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "state": {
+      "type": "string",
+      "enum": ["__proto__", "constructor", "toString"],
+      "default": "__proto__",
+      "x-formation-moves": {
+        "__proto__": ["constructor"],
+        "constructor": ["toString", "__proto__"]
+      }
+    }
+  }
+}

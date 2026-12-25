@@ -84,6 +84,10 @@ export type DiagnosticCode =
   // that cannot be: it is not a record's own required, read-only, plain
   // text, or nothing in the project knows who is calling.
   | "resource/caller-unusable"
+  // A field said to be a record's state (`x-formation-moves`) that cannot
+  // be: it is not a closed set of text with a default, it is not a client's
+  // to write, or a move names a word the field does not have.
+  | "resource/moves-unusable"
   // The field a record is known by where another points at it, stated and
   // not one that can be shown as a line of text.
   | "resource/label-unusable"
@@ -124,6 +128,10 @@ export type DiagnosticCode =
   // no generated code could keep. It stops a run, as a rule that is passed
   // over is one its author believes is enforced.
   | "project/records-unusable"
+  // What a config says under "moves", of who may make which move of a
+  // record's state, held against the schema and found to grant nothing that
+  // could be kept. It stops a run for the reason a record rule does.
+  | "project/moves-unusable"
   // A note, beside a form that was written: the fields its layout names in no
   // section, which are drawn after the sections and never dropped.
   | "project/layout-unplaced"

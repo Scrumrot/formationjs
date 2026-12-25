@@ -523,6 +523,48 @@
               }
             ]
           },
+          "moves": {
+            "description": "Who may move one of its records to a word of its state, besides whoever may update the record: a grant by the word moved to, for a resource whose schema gives a field moves (\"x-formation-moves\"). A word with no grant asks nothing more, and a move the schema does not list is refused whoever asks. It needs \"auth\", and can only narrow what \"access\" opens for an update.",
+            "type": "object",
+            "additionalProperties": {
+              "description": "Who may move a record to this word: \"anyone\", \"signed-in\", or a list of the roles that may.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "anyone",
+                    "signed-in"
+                  ]
+                },
+                {
+                  "title": "Named roles",
+                  "type": "array",
+                  "minItems": 1,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "pattern": "\\S",
+                    "not": {
+                      "enum": [
+                        "anyone",
+                        "signed-in"
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            "examples": [
+              {
+                "approved": [
+                  "approver"
+                ],
+                "rejected": [
+                  "approver"
+                ]
+              }
+            ]
+          },
           "follow": {
             "description": "Whether a caller may follow the list: be sent its records on one connection, and then each new one as it is made. Left out, or false, no route offers it. The list has to be in the order its records were made (a required, read-only date and time such as \"createdAt\"), and \"api\" has to be hono, express, fastify or axum.",
             "type": "boolean"

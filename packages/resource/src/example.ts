@@ -25,7 +25,8 @@ import {
  *
  * Two bodies, because a replace that sends back what is already stored proves
  * nothing: `replace` differs from `create` wherever the schema allows two
- * values.
+ * values. One field apart: the one that is a record's state, which both bodies
+ * hold the starting word of (`startingOut`).
  *
  * Three sources, most trusted first:
  *
@@ -867,7 +868,10 @@ export const exampleOf = (
 
   if (made.kind === "none") return made;
 
-  const chosen = { ...made, bodies: namingCaller(resource, made.bodies, readers) };
+  const chosen = {
+    ...made,
+    bodies: startingOut(resource, namingCaller(resource, made.bodies, readers)),
+  };
 
   // A record that has to point at another of its own kind has no first one:
   // nothing can be made for the example to point at but the example.
@@ -905,6 +909,32 @@ export const exampleOf = (
             refusal.path.length === 0 ? undefined : refusal.path,
           ),
         ],
+      };
+};
+
+/**
+ * Two bodies that both hold the word a record starts as, in the field that is
+ * its state (`Resource.moves`), where the resource has one.
+ *
+ * A create stores that word and no other, so a body made up with another (the
+ * second option, as any closed set is made up) would be refused. And the
+ * replace keeps it. Two bodies differ wherever the schema allows two values,
+ * and here it does not: a replace that names another word is a move, which
+ * the schema may not list from where a record starts, and a test that walks
+ * create, replace, and back again would be refused in a project nobody has
+ * touched. What a move is answered is for tests that know the moves.
+ *
+ * An example the schema states is otherwise used as written, and is changed
+ * here in that one field: as written it would be an example the routes refuse.
+ */
+const startingOut = (resource: Resource, bodies: ExampleBodies): ExampleBodies => {
+  const moves = resource.moves;
+
+  return moves === undefined
+    ? bodies
+    : {
+        create: { ...bodies.create, [moves.field]: moves.start },
+        replace: { ...bodies.replace, [moves.field]: moves.start },
       };
 };
 

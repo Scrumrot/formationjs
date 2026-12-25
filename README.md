@@ -310,7 +310,7 @@ formation add schemas/late-choice.json --like spend-decision
 formation add schemas/window.json --like spend-decision --without layout.form,layout.list
 ```
 
-It copies `label`, `operations`, `access`, `records`, `follow` and `layout`, and the run writes
+It copies `label`, `operations`, `access`, `records`, `moves`, `follow` and `layout`, and the run writes
 out the rules it copied. It never copies which schema an entry is or what it is called or
 known by (`name`, `key`, `plural`), and never a `wake`: that a list's writes may show is
 chosen for one list. A flag you give wins over what would be copied. A part
@@ -1398,6 +1398,124 @@ What it does not do, so that nobody assumes it:
   A page of your own asks nothing unless you write it to.
 - **Rust is not there yet.** `"api": "axum"` refuses a project that states `"records"` or
   marks a field `x-formation-caller`, in a sentence, until the Rust output keeps them.
+
+A field can be a record's **state**, and its schema can say which of its words may follow
+which (from 0.8.0, with a TypeScript API). The keyword is `"x-formation-moves"`, on a
+top-level field that is a closed set of text with a default:
+
+```json
+"status": {
+  "type": "string",
+  "enum": ["draft", "submitted", "approved", "rejected"],
+  "default": "draft",
+  "x-formation-moves": {
+    "draft": ["submitted"],
+    "submitted": ["approved", "rejected"],
+    "rejected": ["draft"]
+  }
+}
+```
+
+In Zod it is the same key in `.meta()`, on an enum with a `.default()`. Each key is a
+word of the field, and its list is the words that may follow it. A word with no entry, or
+with an empty list, has no move out of it: `approved` above. Staying on a word is always
+allowed and is never listed. The default is the word a record starts as.
+
+The routes hold every write to that, whether or not the project asks who is calling:
+
+- **A create stores the word a record starts as.** A create that names any other word is
+  a `422` with one issue at the field: `A new record starts as "draft"`. So is each such
+  row of a CSV file, at its row, with none of the file stored. So is a create by an
+  agent's tool, which is the same handler.
+- **A replace and a revise change the word only by a listed move.** Any other change is a
+  `409` whose body is
+  `{ "error": "not_a_move", "field": "status", "from": "draft", "moves": ["submitted"] }`:
+  the word the record holds, and the words the schema lists after it, whoever asks. A
+  word the schema does not know (written by SQL, or left from before the schema changed)
+  has no moves, so every change of it is refused with `"moves": []`.
+- **A `PUT` is always shown the record.** Where a resource has moves, no replace goes by a
+  key alone, with `If-Match` or without. A `PUT` that leaves the field out asks for its
+  default, which is a move like any other. Where the schema lists the field under
+  `required`, such a `PUT` is a `422` as it always was. A `PATCH` that leaves the field
+  out changes nothing of it, and one that sends `null` for a field a body may leave out
+  asks for the default.
+- **In this order.** A `PATCH` asks everything inside the change a repository is
+  handed: whose the record is (`"records"`), then the version (`If-Match`), then what is
+  wrong with the body, then the move, then what storage could not hold. A `PUT` checks
+  its body, and what storage could not hold, before it asks for the record, as it did
+  before there were moves: that says nothing of any record. Inside the change it then
+  asks whose the record is, the version, and the move. Either way, a caller the record
+  is not theirs to change, or whose version is stale, learns nothing from a `409`. A
+  write that loses a race is asked again, of the record as it then is.
+
+Who may make a move is the config's to say, on the resource, by the word moved to:
+
+```json
+{
+  "schema": "schemas/expense.json",
+  "access": { "read": "signed-in", "write": "signed-in" },
+  "records": { "read": "all", "write": "claimants" },
+  "moves": { "approved": ["approver"], "rejected": ["approver"] }
+}
+```
+
+A move is an update, and that grant besides where one is named: `"signed-in"` or a list
+of roles, as under `"access"`. A listed move its caller may not make is a `401` or a
+`403`, as an operation is. A move that is not listed is a `409` before any grant is
+asked: which moves there are is in the schema, which is no secret. A word with no grant
+asks nothing more than an update does. The roles named count wherever the roles of
+`"access"` count, `roles` in `src/app.ts` first of all.
+
+`sync` refuses the keyword, with `resource/moves-unusable` at the field: on a field that
+is not a closed set of text, that may be null, whose default is not one of its words or
+is missing, that is read-only or filled with who is calling, or that is nested in an
+object; a key or a listed word that is not one of the field's words; a word that lists
+itself, or lists a word twice; and a second field with the keyword, for now. A value
+that is not an object of lists of words is `schema/keyword-unusable`, as for any keyword,
+and so is the keyword said of a list's items, of one alternative of several, or of the
+schema itself. The record's key cannot be its state either: a closed set of words is
+refused as a key first, with `resource/key-unusable`.
+It refuses the config's `"moves"`, with `project/moves-unusable` at the word: in a
+project with no `"auth"`; on a resource whose schema gives no field moves, or that has no
+`update`; for a word that is not one of the field's, or that no move leads to; and for a
+grant that asks who is calling where `"access"` opens `update` to `"anyone"`.
+
+Around the routes:
+
+- **The client** answers such a `409` as
+  `{ kind: "not_a_move", field, from, moves }` from `update` and from `revise`, with
+  `moves` typed as the field's words. It reads the body narrowly: a `409` that is not
+  exactly that, for that field, with words of that field, is `{ kind: "conflict" }` as
+  before. The generated form says one sentence for it, and saves nothing.
+- **The OpenAPI document** describes both bodies of the `409` of a replace and of a
+  revise, and says in each operation's description that the moves are held.
+- **`src/app.ts`** publishes them as `moves`: each resource with a state, the field, the
+  word a record starts as, what may follow each word, and the grants. Only where some
+  resource has one, so a project with none is the files it was.
+- **The project's tests** are made of that table, as they are of `grants` and `records`:
+  a create that names another word is refused, from a body and from a file; a record is
+  brought to every word one can come to hold, and there every unlisted move is refused
+  by `PUT` and by `PATCH` and every listed one made; a move that asks a role is refused
+  to a caller an update lets through who lacks it; and a caller a record is not theirs
+  to change is answered for a move as for any other write, never with a `409`. A
+  resource whose example holds its own key has one record to ask, which is walked as far
+  as the moves lead, and the tests say so by name. `scripts/golden-app.mjs` plants seven
+  faults in the handlers and requires those cases to fail.
+- **GraphQL and the tools for an agent** are as they were: the graph only reads, and a
+  tool only lists, reads and creates.
+
+What this does not do:
+
+- **It holds one field, not the record.** Whoever may update a record may change its
+  other fields in any state, so `approved` does not close a record. A rule that does
+  is yours to write.
+- **A grant is by the word moved to, not by the pair.** Whoever may move a record to
+  `draft` may do so from every word that lists it.
+- **One field with moves a resource.**
+- **The form still offers every word.** It is told which moves there are only when the
+  service refuses one. A record's page with a button for each move is not built yet.
+- **Rust is not there yet.** `"api": "axum"` refuses a resource whose schema lists moves,
+  with `emit/capability-unsupported`, until the Rust output holds them.
 
 The split that keeps this from rotting the way scaffolds do: a **template** holds only what
 is decided once (layout, toolchain, the entry point that listens) and contains no resource,
@@ -3198,7 +3316,9 @@ answered 422 at create.
   (`created`, `invalid`, `too_large`, `not_found`, and the two no route chose,
   `unreachable` and `unexpected`) and none rejects. In a project that identifies its
   callers, a method whose route asks who is calling can also reply `unauthenticated`, and
-  `forbidden` where the rule names roles: each method has the refusals its own rule can
+  `forbidden` where the rule names roles, where `"records"` says whose a record is, or,
+  for `update` and `revise`, where `"moves"` asks a role of a move (from 0.8.0): each
+  method has the refusals its own rule can
   give and no other, so the compiler says where signing in has to be handled. Read, update and remove answer
   `not_found` without sending a request when a text or uuid key is `""`, `.` or `..`: a
   URL parser rewrites those addresses, so the request would arrive somewhere else. A

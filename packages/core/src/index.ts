@@ -46,6 +46,7 @@ export type {
   EnumOption,
   AskValidator,
   FieldCaller,
+  FieldMove,
   FieldNode,
   FieldReference,
   FieldShape,

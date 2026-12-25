@@ -47,6 +47,7 @@ const COPIED: Readonly<Record<keyof ResourceEntry, boolean>> = {
   operations: true,
   access: true,
   records: true,
+  moves: true,
   follow: true,
   wake: false,
   layout: true,
@@ -195,7 +196,11 @@ export const copyFrom = (
   });
 };
 
-/** What a run says it copied, with the two that decide who sees what written out. */
+/**
+ * What a run says it copied, with the three that decide who sees and does
+ * what written out: `access`, `records`, and `moves`, which gives a move to
+ * the roles it names.
+ */
 export const copiedSaid = (
   from: Known,
   { entry, parts }: Copied,
@@ -208,7 +213,9 @@ export const copiedSaid = (
       ? `Nothing was copied from ${calledOf(from)}: it states nothing that --like copies and no flag gave.`
       : `Copied from ${calledOf(from)}: ${parts
           .map((key) =>
-            key === "access" || key === "records" ? `${key} ${JSON.stringify(entry[key])}` : key,
+            key === "access" || key === "records" || key === "moves"
+              ? `${key} ${JSON.stringify(entry[key])}`
+              : key,
           )
           .join(
             ", ",

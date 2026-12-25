@@ -342,9 +342,9 @@ describe("a run on a terminal", () => {
     // Every key a file that is no drawing can follow from, the theme's among
     // them: the theme module is such a file, and nothing of a resource feeds it.
     expect(under("src/resources/tasks/handlers.ts", 3)).toEqual([
-      '    It follows from the schema and from formation.config.json: "access", "records" and',
-      '    "operations" on a resource, and "theme" under "web" for the theme. Change those, or',
-      "    put code of your own in a file beside it.",
+      '    It follows from the schema and from formation.config.json: "access", "records",',
+      '    "moves" and "operations" on a resource, and "theme" under "web" for the theme. Change',
+      "    those, or put code of your own in a file beside it.",
     ]);
     expect(under("src/app.ts", 2)).toEqual([
       "    formation has no record of writing this file.",

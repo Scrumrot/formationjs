@@ -9,9 +9,9 @@
     "app": "src/app.ts",
     "migrations": "migrations",
     "openapi": "/openapi.json",
+    "audit": "reads-and-writes",
     "graphql": "graph",
-    "mcp": "tools",
-    "audit": "reads-and-writes"
+    "mcp": "tools"
   },
   "resources": [
     {
@@ -19,6 +19,21 @@
       "access": {
         "read": "signed-in",
         "write": "signed-in"
+      }
+    },
+    {
+      "schema": "schemas/expense.json",
+      "access": {
+        "read": "signed-in",
+        "write": "signed-in"
+      },
+      "records": {
+        "read": "all",
+        "write": "claimants"
+      },
+      "moves": {
+        "approved": ["approver"],
+        "rejected": ["approver"]
       }
     }
   ]

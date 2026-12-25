@@ -1,0 +1,120 @@
+{
+  "version": 1,
+  "migrations": ["0001_create_tables.sql"],
+  "tables": [
+    {
+      "name": "claims",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "gen_random_uuid()",
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "title",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "claims_title_min_length",
+              "expression": "char_length(\"title\") >= 1"
+            },
+            {
+              "name": "claims_title_max_length",
+              "expression": "char_length(\"title\") <= 120"
+            }
+          ]
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "claims_amount_min",
+              "expression": "\"amount\" >= 0"
+            },
+            {
+              "name": "claims_amount_max",
+              "expression": "\"amount\" <= 100000"
+            }
+          ]
+        },
+        {
+          "name": "status",
+          "type": "text",
+          "nullable": false,
+          "default": "'draft'",
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "claims_status_in",
+              "expression": "\"status\" in ('draft', 'submitted', 'approved', 'rejected')"
+            }
+          ]
+        },
+        {
+          "name": "owner",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ]
+    },
+    {
+      "name": "permits",
+      "columns": [
+        {
+          "name": "code",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": true,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "holder",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "permits_holder_min_length",
+              "expression": "char_length(\"holder\") >= 1"
+            },
+            {
+              "name": "permits_holder_max_length",
+              "expression": "char_length(\"holder\") <= 80"
+            }
+          ]
+        },
+        {
+          "name": "state",
+          "type": "text",
+          "nullable": true,
+          "default": "'requested'",
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "permits_state_in",
+              "expression": "\"state\" in ('requested', 'granted', 'revoked')"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

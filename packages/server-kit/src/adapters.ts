@@ -2,6 +2,8 @@ import type { AskValidator, Diagnostic, GeneratedFile, RemoteRoutes } from "@for
 import type {
   Access,
   Audited,
+  MoveGrants,
+  Moves,
   Operation,
   RecordRules,
   RecordScopes,
@@ -79,6 +81,17 @@ export type Guard = Readonly<{
    * decides anything by this: that is `records`.
    */
   stated?: RecordRules;
+  /**
+   * Who may move a record to a word of its state, besides whoever may update
+   * one, where the project's config says (`moves`): a grant by the word moved
+   * to. Already held against the schema's moves, so each names a word some
+   * move leads to. A list and never an object keyed by the word: the words
+   * are a schema author's, and one may be a name every object has.
+   *
+   * It narrows what `access.update` opens and opens nothing. Left out, a
+   * move the schema lists is whoever's may update the record.
+   */
+  moves?: MoveGrants;
 }>;
 
 export type ServerBinding = Readonly<{
@@ -423,6 +436,15 @@ export type Mounted = Readonly<{
    * the config states none for this resource.
    */
   records?: RecordRules;
+  /**
+   * Present where a field of the resource is a record's state: the moves its
+   * schema lists (`Resource.moves`), and under `may` who may make one besides
+   * whoever may update the record, as the project's config says under
+   * `moves`. What the app publishes for a project's own tests to walk. Left
+   * out for every other resource, and the app module is then the one written
+   * before there were moves.
+   */
+  moves?: Moves & Readonly<{ may: MoveGrants }>;
   /** Present when a database adapter implemented the repository. */
   database?: Readonly<{ factory: string; clientType: string }>;
   /** Present when the repositories need a function only the app can write. */

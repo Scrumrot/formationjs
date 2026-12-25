@@ -432,6 +432,24 @@ In TypeScript (`src/app.ts`):
   call as three subjects (`a test`, `somebody else`, `a friend`) through the `identify`
   the tests hand `createApp`, so a template whose tests identify callers some other way
   has to be able to call as more than one.
+- `moves` (from 0.8.0), only where some resource's schema gives a field
+  `"x-formation-moves"`: each such resource with the field, the word a record starts as
+  (`start`), every word, the words that may follow each (`follows`), and who may make a
+  move besides whoever may update, as the config spells it under `"moves"` (`may`). A
+  project with no such field has no `moves`, and its app module is the file it was. So
+  a template's tests read the module as a whole and ask whether it has one
+  (`import * as published from "../src/app"`); a name imported from it would not compile
+  in a project with none. The template's tests are driven by it as they are by `grants`
+  and `records`: a create that names any word but the start is refused at the field,
+  from a body and from a file; a record is brought to every word one can come to hold,
+  and there every word that does not follow is refused with a `409` that names what
+  does, by a replace and by a revise, and every word that follows is stored (where the
+  example holds its own key there is one record, walked as far as the moves lead, and a
+  skipped case says so by name); a move the config asks roles for is
+  refused to a caller an update lets through who holds none of them; and a caller a
+  record is not theirs to change is answered for a move as for a write that moves
+  nothing. A resource with no example is asked nothing and skipped by name, as is a
+  grant no caller of the tests can be refused by.
 
 With a `web` section, the module its `app` names (`src/web/pages.tsx`) exports `pages`,
 `authentication` and `callerPath`, and the types `Api`, `AppPage`, `Navigation`, `Viewer`,

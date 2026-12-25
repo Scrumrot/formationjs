@@ -6,6 +6,7 @@ import type {
   Resource,
   SeenReference,
 } from "@formationjs/resource";
+import { commentText } from "@formationjs/core";
 import { fieldName, inputFields, managedWith, supports } from "@formationjs/resource";
 
 /**
@@ -118,6 +119,20 @@ export const asksWho = (kept: Kept | undefined): Readonly<Record<Asking, boolean
 };
 
 /**
+ * A schema's own text where a block comment of a generated module shows it:
+ * the name of a field, a word of a record's state.
+ *
+ * A comment has no escapes, so what cannot be seen is written as its number
+ * (core's `commentText`). And the two characters that end a block comment
+ * are written with a space between them: a word that is `*\/` would end the
+ * comment it is shown in, and what came after it in the schema would be code
+ * in a module that decides which writes are refused. The value itself is
+ * never taken from a comment, so this is a way to look at the text and not
+ * the text.
+ */
+export const inComment = (text: string): string => commentText(text).replace(/\*\//g, "* /");
+
+/**
  * Whether a repository still has `update`, the replace that is told a key and
  * a body and shown nothing.
  *
@@ -131,10 +146,17 @@ export const asksWho = (kept: Kept | undefined): Readonly<Record<Asking, boolean
  *
  * A resource that only has a field filled with its creator keeps it: a
  * replace never writes that field, and nothing is asked.
+ *
+ * Nor where a field of the resource is a record's state (`Resource.moves`).
+ * Whether a write is a move there is, is asked of the word the record holds,
+ * and a replace that was shown nothing would put any word over any other.
+ * That is read off the resource and not off `kept`, which is nothing in a
+ * project that asks nobody who they are: the moves hold there too.
  */
-export const replaces = (kept: Kept | undefined): boolean =>
-  kept === undefined ||
-  (kept.read === undefined && kept.update === undefined && kept.seen.length === 0);
+export const replaces = (kept: Kept | undefined, resource: Pick<Resource, "moves">): boolean =>
+  resource.moves === undefined &&
+  (kept === undefined ||
+    (kept.read === undefined && kept.update === undefined && kept.seen.length === 0));
 
 /**
  * Whether a handler has to know who is calling before it does anything else,

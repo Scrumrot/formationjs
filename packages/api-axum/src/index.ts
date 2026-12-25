@@ -319,6 +319,18 @@ export const emitAxumResource = ({
             )}. Which records a caller is given is generated for a TypeScript API (hono, express, fastify) and not yet for a Rust one: take it out, or generate this project with a TypeScript API.`,
           ),
         ]),
+    // Refused and not written without them, for the reason above. A schema
+    // that says "approved" follows "submitted" and a service that stores any
+    // word a body names is one that looks held and is not. Whatever the
+    // operations: the keyword also says where a record starts, which is a
+    // create's to hold to.
+    ...(resource.moves === undefined
+      ? []
+      : [
+          unsupported(
+            `The axum target cannot yet generate a resource whose state has moves: "${resource.moves.field}" of "${resource.name}" says which of its words may follow which ("x-formation-moves"), and a Rust service would store any word over any other. The moves are held by a TypeScript API (hono, express, fastify) and not yet by a Rust one: take the keyword out, or generate this project with a TypeScript API.`,
+          ),
+        ]),
     // A followed list on this target keeps to its turns: a record is sent at the
     // next one, and a write in the same process makes nobody look sooner. So the
     // one thing a config can ask of a wake that is not that is refused, in so

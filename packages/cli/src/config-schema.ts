@@ -87,7 +87,8 @@ export type ConfigSchema = Readonly<{
   type?: "object" | "array" | "string" | "integer" | "boolean";
   properties?: Readonly<Record<string, ConfigSchema>>;
   required?: readonly string[];
-  additionalProperties?: false;
+  /** `false` for a section, whose keys are a list. A schema where the keys are a schema author's own words. */
+  additionalProperties?: false | ConfigSchema;
   items?: ConfigSchema;
   enum?: readonly string[];
   minLength?: number;
@@ -433,6 +434,19 @@ const RESOURCE: Readonly<Record<(typeof RESOURCE_KEYS)[number], ConfigSchema>> =
     additionalProperties: false,
     properties: Object.fromEntries(recordRules.map((rule) => [rule, recordRule(rule)])),
     examples: [{ read: "members", write: "author" }],
+  },
+  moves: {
+    description:
+      'Who may move one of its records to a word of its state, besides whoever may update the record: a grant by the word moved to, for a resource whose schema gives a field moves ("x-formation-moves"). A word with no grant asks nothing more, and a move the schema does not list is refused whoever asks. It needs "auth", and can only narrow what "access" opens for an update.',
+    type: "object",
+    // Any key: the words are a field's own, which the schema knows and this
+    // file does not. A word no move leads to is said when the project is generated.
+    additionalProperties: {
+      ...grant("it"),
+      description:
+        'Who may move a record to this word: "anyone", "signed-in", or a list of the roles that may.',
+    },
+    examples: [{ approved: ["approver"], rejected: ["approver"] }],
   },
   follow: {
     description:

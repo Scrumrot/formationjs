@@ -141,6 +141,13 @@ targets.forEach(({ state, ui }) => {
 // major, and holds the colours text is drawn in to what text is read at.
 // shadcn has none: its colours are the app's own stylesheet, and the key is
 // refused there.
+//
+// And a proposal, whose status has moves ("x-formation-moves" in its schema,
+// and a role asked of one of them under "moves"). The service refuses a
+// change of status that is not a listed move, and the client hands the form a
+// reply of its own for that. The pages draw nothing new for it: they compile
+// against the wider reply under every target, and `moves.test.tsx` holds the
+// form to the one sentence it says.
 targets.forEach(({ state, ui }) => {
   const folder = `src/generated/${state}-${ui.replace("@", "")}/app`;
   const open = { read: "signed-in", write: "signed-in" };
@@ -168,6 +175,11 @@ targets.forEach(({ state, ui }) => {
         schema: "../../../../schemas/estimate.json",
         access: open,
         layout: { given: ["topicId"], detailsBlank: "hide" },
+      },
+      {
+        schema: "../../../../schemas/proposal.json",
+        access: open,
+        moves: { accepted: ["moderator"] },
       },
     ],
   };

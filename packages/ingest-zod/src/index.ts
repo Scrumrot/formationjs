@@ -137,6 +137,7 @@ const pickExport = (module: Loaded, requested: string | undefined): Picked => {
 type OverrideContext = Readonly<{
   zodSchema: Readonly<{
     _zod?: Readonly<{ def?: Readonly<{ type?: unknown; coerce?: unknown }> }>;
+    safeParse?: (value: unknown) => Readonly<{ success: boolean; data?: unknown }>;
   }>;
   // Zod's `override` hook works by mutating this object in place; there is no
   // return value to use instead. This is the one sanctioned mutation in the
@@ -155,9 +156,51 @@ const CHECK_NAMES: readonly unknown[] = [
   "regex",
 ];
 
+type Filled = Readonly<{ kind: "filled"; value: unknown }> | Readonly<{ kind: "unasked" }>;
+
+/**
+ * What a schema makes of a value that is not there, where it accepts that.
+ *
+ * Asked of the validator and not read off its parts: `.default()`,
+ * `.prefault()`, `.optional()` and `.catch()` can be laid over each other in
+ * any order, and only running them says which one answers. A schema that
+ * cannot be asked (an asynchronous refinement throws) or that refuses a
+ * missing value leaves the description as Zod wrote it. So does one that
+ * answers with what JSON has no plain word for (a `Date`, an object): Zod
+ * writes those into a document its own way, and only text, a number, a
+ * boolean and null are the same thing in both.
+ */
+const missing = (schema: OverrideContext["zodSchema"]): Filled => {
+  try {
+    const parsed = schema.safeParse?.(undefined);
+
+    return parsed?.success === true &&
+      (parsed.data === undefined ||
+        parsed.data === null ||
+        ["string", "number", "boolean"].includes(typeof parsed.data))
+      ? { kind: "filled", value: parsed.data }
+      : { kind: "unasked" };
+  } catch {
+    return { kind: "unasked" };
+  }
+};
+
 const override = (context: OverrideContext): void => {
   const target = context.jsonSchema;
   const def = context.zodSchema._zod?.def;
+
+  // Zod describes `.catch()` by writing the caught value over `default`. A
+  // default is read here as what a missing value becomes, and under
+  // `.default("draft").catch("void")` that is "draft": the catch only answers
+  // for a value that is there and wrong. Read as Zod writes it, a record's
+  // state would start at the word a broken value falls back to
+  // (`x-formation-moves`), and a form would open on it.
+  if (def?.type === "catch") {
+    const filled = missing(context.zodSchema);
+
+    if (filled.kind === "filled" && filled.value === undefined) delete target["default"];
+    if (filled.kind === "filled" && filled.value !== undefined) target["default"] = filled.value;
+  }
 
   // `z.date()` has no JSON Schema form. Marking it lets the JSON Schema ingest
   // produce a date field whose value is a `Date`, where the default

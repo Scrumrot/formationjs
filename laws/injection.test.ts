@@ -353,3 +353,157 @@ describe("a property called what every object already has", () => {
     expect(JSON.stringify(empty.data)).toBe(JSON.stringify({ id: ID }));
   });
 });
+
+/**
+ * The words of a record's state, which a schema lists three times over: as
+ * the field's closed set, as its default, and under `x-formation-moves` as
+ * what may follow what. The third is the one place a schema's text is a key
+ * of an object, and the handlers, the client and the description each write
+ * the words out again: as a table of moves, as the type of a refusal, and as
+ * the body of a 409.
+ *
+ * A word that ended the string it is written in would be code in a file that
+ * decides which writes are refused. So each word here ends something, and
+ * what is asked is what is asked above: every file parses, and each word is
+ * a string of the code, the same string, in each file that names the moves.
+ */
+describe("the words of a record's state", () => {
+  // The first is the word a record starts as, which the handlers also show in
+  // a comment: the one place a word is written where nothing is escaped.
+  // Each that could be code, were it ever written outside a string, would
+  // call one function (`planted`), which nothing generated is called.
+  const WORDS: readonly string[] = [
+    "*/ planted(1) /*",
+    'x"; planted(2); "',
+    "a'); planted(3); ('",
+    "`${planted(4)}`",
+    "${planted(5)}",
+    "</script><script>planted(6)</script>",
+    `he said "hi" ${BACKSLASH} \`\${1}\``,
+    `${BACKSLASH}u0041`,
+    `${BACKSLASH}n`,
+    `ends in one ${BACKSLASH}`,
+    "__proto__",
+    "constructor",
+    "toString",
+  ];
+  // What the field itself is called, which the handlers show in comments too.
+  const FIELD = "sta*/ planted(0) /*te";
+
+  /** A schema whose state has these words: each may be followed by the next, and the last by the first. */
+  const statedWith = (words: readonly string[]): JsonSchema => ({
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    title: "Thing",
+    type: "object",
+    properties: {
+      id: { type: "string", format: "uuid", readOnly: true },
+      title: short,
+      [FIELD]: {
+        type: "string",
+        enum: words,
+        default: words[0],
+        // Every word is a key and every word is listed. From entries, which
+        // is the one way `__proto__` is a key of an object written here.
+        "x-formation-moves": Object.fromEntries(
+          words.map((word, at) => [word, [words[(at + 1) % words.length]]]),
+        ),
+      },
+    },
+    required: ["id", FIELD],
+  });
+  const stated = statedWith(WORDS);
+  const TYPESCRIPT = ASKED.slice(0, 3);
+  // The files that write the moves out: what refuses a write, what reads the
+  // refusal, and what describes it.
+  const NAMING = ["handlers.ts", "client.ts", "openapi.ts"];
+
+  it("holds every word as a key of the schema it was written with", () => {
+    expect(
+      Object.keys(
+        (stated["properties"] as Readonly<Record<string, JsonSchema>>)[FIELD]?.[
+          "x-formation-moves"
+        ] as object,
+      ),
+    ).toEqual(WORDS);
+  });
+
+  it("is TypeScript a compiler reads, whichever framework it is for", async () => {
+    const written = await Promise.all(TYPESCRIPT.map((asked) => filesFor(stated, asked)));
+
+    expect(
+      written.flatMap((files) =>
+        files
+          .filter((file) => /\.tsx?$/.test(file.path))
+          .flatMap((file) => unreadable(file.path, file.content)),
+      ),
+    ).toEqual([]);
+  });
+
+  // Parsing is not enough. A word that ends the comment it is shown in and
+  // opens another before that comment's own end leaves a file that parses,
+  // with a call in it that the schema wrote.
+  it("is never code: no file calls what a word says", async () => {
+    const written = await Promise.all(TYPESCRIPT.map((asked) => filesFor(stated, asked)));
+    const identifiers = (node: ts.Node): readonly string[] => [
+      ...(ts.isIdentifier(node) ? [node.text] : []),
+      ...node.getChildren().flatMap(identifiers),
+    ];
+
+    expect(
+      written.flatMap((files) =>
+        files
+          .filter((file) => /\.tsx?$/.test(file.path))
+          .filter((file) =>
+            identifiers(
+              ts.createSourceFile(file.path, file.content, ts.ScriptTarget.ES2022, true),
+            ).includes("planted"),
+          )
+          .map((file) => file.path),
+      ),
+    ).toEqual([]);
+  });
+
+  it("is a string of the code in each file that names the moves, and the same string", async () => {
+    const written = await Promise.all(TYPESCRIPT.map((asked) => filesFor(stated, asked)));
+
+    expect(
+      written.flatMap((files) =>
+        NAMING.flatMap((path) => {
+          const file = files.find((one) => one.path === path);
+          const strings = new Set(file === undefined ? [] : stringsOf(file));
+
+          return [...WORDS, "not_a_move"]
+            .filter((text) => !strings.has(text))
+            .map((text) => `${path}: ${JSON.stringify(text)}`);
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  // What ends a line is not written anywhere a word is, in any language: a
+  // word that holds one is refused where the schema is read, as a name with a
+  // character nobody can see is, and no file is written to ask about.
+  it("is refused where a word holds a line break, with nothing written", async () => {
+    const outcomes = await Promise.all(
+      ["line\nbreak", "line\rbreak", "tab\tbed"].map((word) =>
+        made(statedWith(["draft", word]), TYPESCRIPT[0]),
+      ),
+    );
+
+    expect(outcomes.map((outcome) => outcome.kind)).toEqual(["failed", "failed", "failed"]);
+    expect(
+      outcomes.map((outcome) =>
+        outcome.diagnostics
+          .filter((entry) => entry.severity === "error")
+          .map((entry) => entry.code),
+      ),
+    ).toEqual(outcomes.map(() => ["schema/hidden-character"]));
+  });
+
+  it("is not written in Rust at all, and the run says why", async () => {
+    const outcome = await made(stated, { server: RUST });
+
+    expect(outcome.kind).toBe("failed");
+    expect(outcome.diagnostics.map((entry) => entry.code)).toContain("emit/capability-unsupported");
+  });
+});

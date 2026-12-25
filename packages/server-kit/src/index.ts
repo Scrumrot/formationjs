@@ -185,6 +185,7 @@ export {
   keptOf,
   namesCaller,
   ownHolds,
+  inComment,
   replaces,
   ruleInWords,
 } from "./records.js";

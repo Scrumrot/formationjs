@@ -97,7 +97,7 @@ describe("keptOf", () => {
   it("is nothing for a resource no rule narrows and nobody's name is written into", () => {
     expect(keptOf(plain, undefined)).toBeUndefined();
     expect(keptOf(plain, scopesOf(plain, { read: "all", write: "all" }))).toBeUndefined();
-    expect(replaces(undefined)).toBe(true);
+    expect(replaces(undefined, plain)).toBe(true);
     expect(asksWho(undefined)).toEqual({
       list: false,
       read: false,
@@ -174,7 +174,20 @@ describe("keptOf", () => {
     expect(found).toMatchObject({ ...expected, seen: [] });
     // Who made a note is written from who is calling, whatever the rules are.
     expect(found?.stamps.map((stamp) => stamp.name)).toEqual(["author"]);
-    expect(replaces(found)).toBe(replaced);
+    expect(replaces(found, note)).toBe(replaced);
+  });
+
+  it("takes the replace away where a field of the resource is a record's state, with no rule at all", () => {
+    // Whether a write is a move there is, is asked of the word a record
+    // holds: a replace that is shown nothing would put any word over any.
+    const moving = { ...plain, moves: { field: "status", start: "a", words: ["a"], moves: [] } };
+
+    expect(replaces(undefined, moving)).toBe(false);
+    expect(replaces(keptOf(note, scopesOf(note, { read: "all", write: "all" })), moving)).toBe(
+      false,
+    );
+    // And it is a method still, to the character, for every resource with none.
+    expect(replaces(undefined, { ...plain })).toBe(true);
   });
 
   it("keeps no rule for an operation the resource does not have", () => {
@@ -191,7 +204,7 @@ describe("keptOf", () => {
 
     expect(found).toMatchObject({ read: undefined, update: undefined, delete: undefined });
     expect(found?.seen.map((seen) => seen.field)).toEqual(["threadId"]);
-    expect(replaces(found)).toBe(false);
+    expect(replaces(found, label)).toBe(false);
     expect(asksWho(found)).toEqual({
       list: false,
       read: false,

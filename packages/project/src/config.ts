@@ -80,6 +80,14 @@ export type ResourceEntry = Readonly<{
    */
   records?: Readonly<Record<string, unknown>>;
   /**
+   * Who may move one of its records to a word of its state, besides whoever
+   * may update the record: a grant by the word moved to, as written. Held as
+   * the object it was, for the reason `access` is, and read by whoever
+   * generates from it (`readMoves` in `@formationjs/resource`): the words are
+   * a field's in the schema, which this file does not open.
+   */
+  moves?: Readonly<Record<string, unknown>>;
+  /**
    * Whether a caller may follow its list: be sent its records on one
    * connection, and then each new one as it is made. Left out, or false, no
    * route offers it. Whether a list can be followed turns on the schema, so
@@ -348,15 +356,17 @@ export const SERVER_KEYS = [
 ] as const;
 const RESOURCE_STRINGS = ["library", "select", "export", "name", "key", "plural", "label"] as const;
 // `records` after `access`: what it says narrows what `access` said just before
-// it. `follow` after both, since a list is followed by whoever they let list
-// it, and `wake` after `follow`, which it is said of. `layout` last, as what a
-// resource looks like comes after what it is.
+// it, and `moves` after `records` for the same reason. `follow` after all
+// three, since a list is followed by whoever they let list it, and `wake`
+// after `follow`, which it is said of. `layout` last, as what a resource
+// looks like comes after what it is.
 export const RESOURCE_KEYS = [
   "schema",
   ...RESOURCE_STRINGS,
   "operations",
   "access",
   "records",
+  "moves",
   "follow",
   "wake",
   "layout",
@@ -482,6 +492,7 @@ const parseResource = (value: unknown, index: number, source: string): Checked<R
   const operations = value["operations"];
   const access = value["access"];
   const records = value["records"];
+  const moves = value["moves"];
   const follow = value["follow"];
   const wake = value["wake"];
   const layout =
@@ -524,6 +535,15 @@ const parseResource = (value: unknown, index: number, source: string): Checked<R
           invalid(
             '"records" must be an object of rules, such as { "read": "members", "write": "author" }.',
             [...path, "records"],
+            source,
+          ),
+        ]),
+    ...(moves === undefined || isRecord(moves)
+      ? []
+      : [
+          invalid(
+            '"moves" must be an object of grants by the word a record is moved to, such as { "approved": ["approver"] }.',
+            [...path, "moves"],
             source,
           ),
         ]),
@@ -574,6 +594,7 @@ const parseResource = (value: unknown, index: number, source: string): Checked<R
             ...(records === undefined
               ? {}
               : { records: records as Readonly<Record<string, unknown>> }),
+            ...(moves === undefined ? {} : { moves: moves as Readonly<Record<string, unknown>> }),
             ...(follow === undefined ? {} : { follow: follow as boolean }),
             ...(wake === undefined ? {} : { wake: wake as Wake }),
             layout: layout?.value,
@@ -810,7 +831,7 @@ export const withResource = (config: ProjectConfig, entry: ResourceEntry): Proje
           ? // Its rules are kept where the new entry states none. They are
             // written by hand and never by a flag, and adding a
             // schema again to change its key must not reopen who may delete it,
-            // nor which records each caller is given. Whether its list is followed,
+            // nor which records each caller is given, nor who may move one. Whether its list is followed,
             // whether a write wakes it, and its layout are kept for the same reason:
             // no flag writes any of them.
             {
@@ -820,6 +841,9 @@ export const withResource = (config: ProjectConfig, entry: ResourceEntry): Proje
                 : {}),
               ...(entry.records === undefined && existing.records !== undefined
                 ? { records: existing.records }
+                : {}),
+              ...(entry.moves === undefined && existing.moves !== undefined
+                ? { moves: existing.moves }
                 : {}),
               ...(entry.follow === undefined && existing.follow !== undefined
                 ? { follow: existing.follow }

@@ -1383,3 +1383,245 @@ describe("which of its records a caller is given", () => {
     ]);
   });
 });
+
+describe("who may move a record to a word of its state", () => {
+  // Which moves there are is the schema's (`x-formation-moves`), and what a
+  // grant may say is decided in `packages/resource/src/access.test.ts`. Here
+  // it is what a project does with `moves` in its config: each refusal reaches
+  // whoever ran the command, with a code and at its place in the file, and
+  // nothing is written. And what is written where nothing is refused.
+  type Entry = Readonly<Record<string, unknown>>;
+
+  const text = { type: "string" };
+  const status = {
+    type: "string",
+    enum: ["draft", "submitted", "approved", "rejected"],
+    default: "draft",
+    "x-formation-moves": {
+      draft: ["submitted"],
+      submitted: ["approved", "rejected"],
+      rejected: ["draft"],
+    },
+  };
+  const schema = (title: string, properties: Entry): Entry => ({
+    title,
+    type: "object",
+    properties,
+    required: Object.keys(properties),
+  });
+  const claim = schema("Claim", { title: text, status });
+  const { "x-formation-moves": _listed, ...unmoving } = status;
+  const note = schema("Note", { title: text, status: unmoving });
+  const signedIn = { read: "signed-in", write: "signed-in" };
+  const approvers = { approved: ["approver"], rejected: ["approver"] };
+
+  /** A project that is a config and its schemas and nothing else, synced. */
+  const synced = async (
+    resources: readonly Readonly<{ schema: Entry; entry?: Entry }>[],
+    server: Entry = {},
+  ): Promise<RunResult> => {
+    const root = await mkdtemp(join(tmpdir(), "formation-moves-"));
+
+    try {
+      await mkdir(join(root, "schemas"));
+      await Promise.all(
+        resources.map((one, index) =>
+          writeFile(join(root, "schemas", `${index}.json`), JSON.stringify(one.schema), "utf8"),
+        ),
+      );
+      await writeFile(
+        join(root, "formation.config.json"),
+        JSON.stringify({
+          server: {
+            api: "hono",
+            auth: "oidc",
+            out: "src/resources",
+            app: "src/app.ts",
+            ...server,
+          },
+          resources: resources.map((one, index) => ({
+            schema: `schemas/${index}.json`,
+            access: signedIn,
+            ...one.entry,
+          })),
+        }),
+        "utf8",
+      );
+
+      return await executeSync(run, root);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  };
+  const refusals = (result: RunResult): readonly (readonly [string, string])[] =>
+    errors(result).map((diagnostic) => [diagnostic.code, (diagnostic.path ?? []).join(".")]);
+  const messages = (result: RunResult): readonly string[] =>
+    errors(result).map((diagnostic) => diagnostic.message);
+  const written = (result: RunResult, path: string): string =>
+    result.files.find((file) => file.path === path)?.content ?? "";
+  /** The lines of a file from the one that starts some way to the first that is `];` alone. */
+  const block = (source: string, start: string): string => {
+    const from = source.indexOf(start);
+
+    return from === -1 ? "" : source.slice(from, source.indexOf("\n];", from) + 3);
+  };
+
+  it("generates the grants a config states, and publishes them beside the moves", async () => {
+    const ran = await synced([{ schema: claim, entry: { moves: approvers } }]);
+    const handlers = written(ran, "src/resources/claims/handlers.ts");
+    const app = written(ran, "src/app.ts");
+
+    expect(errors(ran)).toEqual([]);
+    expect(handlers).toContain('  ["approved", ["approver"]],\n  ["rejected", ["approver"]],\n]);');
+    expect(handlers).toContain("const stopped = unmoved(current, parsed.data, caller);");
+    expect(block(app, "export const moves")).toContain('resource: "claims",');
+    expect(block(app, "export const moves")).toContain('field: "status",');
+    expect(block(app, "export const moves")).toContain('start: "draft",');
+    expect(block(app, "export const moves")).toContain(
+      '{ from: "submitted", to: ["approved", "rejected"] },',
+    );
+    expect(block(app, "export const moves")).toContain('{ to: "approved", grant: ["approver"] },');
+  });
+
+  it("counts a role only a move names among the roles the app asks its provider about", async () => {
+    const ran = await synced([{ schema: claim, entry: { moves: approvers } }]);
+    const without = await synced([{ schema: claim }]);
+
+    expect(written(ran, "src/app.ts")).toContain(
+      'export const roles: readonly string[] = ["approver"];',
+    );
+    expect(written(without, "src/app.ts")).toContain("export const roles: readonly string[] = [];");
+  });
+
+  it("holds the moves with no grant stated: a listed move is whoever's may update the record", async () => {
+    const ran = await synced([{ schema: claim }]);
+    const handlers = written(ran, "src/resources/claims/handlers.ts");
+
+    expect(errors(ran)).toEqual([]);
+    expect(handlers).toContain("const MOVES_FROM");
+    expect(handlers).not.toContain("MOVE_MAY");
+    expect(block(written(ran, "src/app.ts"), "export const moves")).toContain("may: [],");
+  });
+
+  it("holds them in a project that asks nobody who they are, and refuses grants there", async () => {
+    const open = await synced([{ schema: claim, entry: { access: undefined } }], { auth: "none" });
+    const granted = await synced(
+      [{ schema: claim, entry: { access: undefined, moves: approvers } }],
+      { auth: "none" },
+    );
+
+    expect(errors(open)).toEqual([]);
+    expect(written(open, "src/resources/claims/handlers.ts")).toContain(
+      "const stopped = unmoved(current, parsed.data);",
+    );
+    expect(granted).toMatchObject({ ok: false, problem: "usage", files: [] });
+    expect(refusals(granted)).toEqual([["project/moves-unusable", "resources.0.moves"]]);
+    expect(messages(granted)).toEqual([
+      '"moves" says who may move one of this resource\'s records to a word of its state, and nothing asks who is calling: the server\'s "auth" is "none" or not set. Set "auth" (oidc, client-certificate), or take "moves" out. Which moves there are is the schema\'s to say, and is held either way.',
+    ]);
+  });
+
+  it("refuses grants that are not grants: what is not an object, a role that is not a list, a list of none", async () => {
+    const list = await synced([{ schema: claim, entry: { moves: ["approver"] } }]);
+    const wrong = await synced([
+      { schema: claim, entry: { moves: { approved: "approver", rejected: [] } } },
+    ]);
+
+    // The file's own shape, with the file's own code.
+    expect(refusals(list)).toEqual([["project/config-invalid", "resources.0.moves"]]);
+    expect(wrong).toMatchObject({ ok: false, problem: "usage", files: [] });
+    expect(refusals(wrong)).toEqual([
+      ["project/moves-unusable", "resources.0.moves.approved"],
+      ["project/moves-unusable", "resources.0.moves.rejected"],
+    ]);
+    expect(messages(wrong)[0]).toContain('A role is written in a list: ["approver"].');
+  });
+
+  it("refuses a grant on a word the state does not have, or that no move leads to, at the word", async () => {
+    const ran = await synced([
+      { schema: claim, entry: { moves: { aproved: ["approver"], approved: ["approver"] } } },
+    ]);
+    const start = await synced([
+      {
+        schema: schema("Claim", {
+          title: text,
+          status: { ...status, "x-formation-moves": { draft: ["submitted"] } },
+        }),
+        entry: { moves: { draft: ["approver"] } },
+      },
+    ]);
+
+    expect(ran).toMatchObject({ ok: false, files: [] });
+    expect(refusals(ran)).toEqual([["project/moves-unusable", "resources.0.moves.aproved"]]);
+    expect(messages(ran)[0]).toContain('"moves" names "aproved"');
+    expect(refusals(start)).toEqual([["project/moves-unusable", "resources.0.moves.draft"]]);
+    expect(messages(start)).toEqual([
+      '"moves" names "draft", and no move of "status" leads to it: no word lists it under "x-formation-moves" in the schema. Nobody would ever be asked. Known: "submitted".',
+    ]);
+  });
+
+  it("refuses grants for a resource whose schema gives no field moves, or that nothing updates", async () => {
+    const unstated = await synced([{ schema: note, entry: { moves: approvers } }]);
+    const unchanged = await synced([
+      { schema: claim, entry: { operations: ["list", "read", "create"], moves: approvers } },
+    ]);
+
+    expect(refusals(unstated)).toEqual([["project/moves-unusable", "resources.0.moves"]]);
+    expect(messages(unstated)).toEqual([
+      '"moves" says who may move a Note to a word of its state, and its schema gives no field moves: none has "x-formation-moves". Add the keyword to the field that is the state, or take "moves" out.',
+    ]);
+    expect(refusals(unchanged)).toEqual([["project/moves-unusable", "resources.0.moves"]]);
+    expect(messages(unchanged)[0]).toContain('Claim has no "update" operation');
+  });
+
+  it("refuses a grant that asks who is calling where anyone may update", async () => {
+    const ran = await synced([
+      {
+        schema: claim,
+        entry: { access: { read: "anyone", write: "anyone" }, moves: approvers },
+      },
+    ]);
+    const open = await synced([
+      {
+        schema: claim,
+        entry: { access: { read: "anyone", write: "anyone" }, moves: { approved: "anyone" } },
+      },
+    ]);
+
+    expect(ran).toMatchObject({ ok: false, files: [] });
+    expect(refusals(ran)).toEqual([["project/moves-unusable", "resources.0.moves"]]);
+    expect(messages(ran)[0]).toContain('"access" opens "update" of Claim to "anyone"');
+    // A grant that asks nothing is no grant, and is no trouble.
+    expect(errors(open)).toEqual([]);
+  });
+
+  it("says each resource's refusal at its own place in the file", async () => {
+    const ran = await synced([
+      { schema: note },
+      { schema: claim, entry: { moves: { nowhere: "signed-in" } } },
+    ]);
+
+    expect(refusals(ran)).toEqual([["project/moves-unusable", "resources.1.moves.nowhere"]]);
+  });
+
+  it("refuses a resource with moves in a Rust project, in the Rust emitter's own words", async () => {
+    const ran = await synced([{ schema: claim }], { api: "axum", app: "src/app.rs" });
+
+    expect(ran).toMatchObject({ ok: false, files: [] });
+    expect(errors(ran).map((diagnostic) => diagnostic.code)).toEqual([
+      "emit/capability-unsupported",
+    ]);
+    expect(messages(ran)[0]).toContain("x-formation-moves");
+  });
+
+  it("writes a resource with no moves as it was written before there were any", async () => {
+    const ran = await synced([{ schema: note }]);
+
+    expect(errors(ran)).toEqual([]);
+    expect(
+      ran.files
+        .filter((file) => /\bmoves\b|MOVES_FROM|STARTS_AS|not_a_move/.test(file.content))
+        .map((file) => file.path),
+    ).toEqual([]);
+  });
+});

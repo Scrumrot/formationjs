@@ -7,6 +7,8 @@ import type { DecisionFormProps } from "../resources/decisions/DecisionForm";
 import type { DecisionWire } from "../resources/decisions/client";
 import type { EstimateFormProps } from "../resources/estimates/EstimateForm";
 import type { EstimateWire } from "../resources/estimates/client";
+import type { ProposalFormProps } from "../resources/proposals/ProposalForm";
+import type { ProposalWire } from "../resources/proposals/client";
 import type { TopicFormProps } from "../resources/topics/TopicForm";
 import type { TopicWire } from "../resources/topics/client";
 import { DecisionDetails } from "../resources/decisions/DecisionDetails";
@@ -17,15 +19,21 @@ import { EstimateDetails } from "../resources/estimates/EstimateDetails";
 import { EstimateDetailsPage } from "../resources/estimates/EstimateDetailsPage";
 import { EstimateForm, useEstimateForm } from "../resources/estimates/EstimateForm";
 import { EstimateListPage } from "../resources/estimates/EstimateListPage";
+import { ProposalDetails } from "../resources/proposals/ProposalDetails";
+import { ProposalDetailsPage } from "../resources/proposals/ProposalDetailsPage";
+import { ProposalForm, useProposalForm } from "../resources/proposals/ProposalForm";
+import { ProposalListPage } from "../resources/proposals/ProposalListPage";
 import { TopicDetails } from "../resources/topics/TopicDetails";
 import { TopicDetailsPage } from "../resources/topics/TopicDetailsPage";
 import { TopicForm, useTopicForm } from "../resources/topics/TopicForm";
 import { TopicListPage } from "../resources/topics/TopicListPage";
 import { createDecisionClient } from "../resources/decisions/client";
 import { createEstimateClient } from "../resources/estimates/client";
+import { createProposalClient } from "../resources/proposals/client";
 import { createTopicClient } from "../resources/topics/client";
 import { decisionOutcome } from "../resources/decisions/outcome";
 import { estimateOutcome } from "../resources/estimates/outcome";
+import { proposalOutcome } from "../resources/proposals/outcome";
 import { topicOutcome } from "../resources/topics/outcome";
 import type { Api } from "./pages";
 
@@ -147,6 +155,41 @@ const EstimateCreate = ({
   );
 };
 
+const ProposalCreate = ({
+  api,
+  onCreated,
+  said,
+  ...form
+}: Creating<
+  ProposalFormProps,
+  "proposals",
+  Parameters<typeof proposalOutcome>[1]
+>): ReactElement => {
+  const client = useMemo(
+    () => createProposalClient({ url: `${api.url}/proposals`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+  const { reset } = useProposalForm();
+
+  return (
+    <ProposalForm
+      {...form}
+      onSubmit={async (data, still) => {
+        const reply = await client.create(data);
+
+        if (reply.kind === "created") {
+          // Somebody may have typed on, or be on another thread: what the form
+          // holds by now is only emptied where it is what was just saved.
+          if (still()) reset();
+          onCreated({ resource: "proposals", record: reply.record });
+        }
+
+        return proposalOutcome(reply, said);
+      }}
+    />
+  );
+};
+
 export const resources = {
   topics: {
     name: "Topic",
@@ -201,18 +244,42 @@ export const resources = {
     ListPage: EstimateListPage,
     RecordPage: EstimateDetailsPage,
   },
+  proposals: {
+    name: "Proposal",
+    title: "Proposals",
+    path: "/proposals",
+    key: "id",
+    followed: false,
+    given: [],
+    pointsAt: {},
+    clientFor: (api: Api) =>
+      createProposalClient({ url: `${api.url}/proposals`, fetch: api.fetch }),
+    Form: ProposalForm,
+    useForm: useProposalForm,
+    outcomeOf: proposalOutcome,
+    Create: ProposalCreate,
+    Details: ProposalDetails,
+    ListPage: ProposalListPage,
+    RecordPage: ProposalDetailsPage,
+  },
 } as const;
 
 export type ResourceName = keyof typeof resources;
 
 /** In the order formation.config.json lists them. */
-export const resourceNames: readonly ResourceName[] = ["topics", "decisions", "estimates"];
+export const resourceNames: readonly ResourceName[] = [
+  "topics",
+  "decisions",
+  "estimates",
+  "proposals",
+];
 
 /** One record of each resource, as its client hands it back. */
 export type ResourceRecords = Readonly<{
   topics: TopicWire;
   decisions: DecisionWire;
   estimates: EstimateWire;
+  proposals: ProposalWire;
 }>;
 
 export type RecordOf<Name extends keyof ResourceRecords> = ResourceRecords[Name];
@@ -273,10 +340,11 @@ const DETAILS: {
   topics: TopicDetails,
   decisions: DecisionDetails,
   estimates: EstimateDetails,
+  proposals: ProposalDetails,
 };
 
 /** The resources a record of which can be drawn. */
-export type DetailedName = "topics" | "decisions" | "estimates";
+export type DetailedName = "topics" | "decisions" | "estimates" | "proposals";
 
 /**
  * A record of whichever resource it is, drawn by that resource's own details.

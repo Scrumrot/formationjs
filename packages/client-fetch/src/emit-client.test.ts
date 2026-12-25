@@ -1429,3 +1429,245 @@ describe("a client for routes that give a record to some callers and not to othe
     expect(kitOf(undefined)).not.toContain("forbidden");
   });
 });
+
+describe("a client for a resource whose state has moves", () => {
+  // That the routes answer the 409 is asserted where they run
+  // (examples/golden-api). Here it is what the client makes of one: a reply
+  // of its own for the routes' own body, and `conflict` for every other.
+  const words = ["draft", "submitted", "constructor"];
+  const status = (moves: FieldNode["moves"]): FieldNode => ({
+    ...field("status", {
+      kind: "enum",
+      options: words.map((value) => ({ value, label: value })),
+    }),
+    defaultValue: "draft",
+    ...(moves === undefined ? {} : { moves }),
+  });
+  const listed = [
+    { from: "draft", to: "submitted" },
+    { from: "submitted", to: "constructor" },
+  ];
+  const moving = (guard?: Guard, routes?: RemoteRoutes): ClientAdapterOutput => {
+    const outcome = resourceFromForm({
+      name: "Order",
+      fields: [field("total", text), status(listed)],
+      diagnostics: [],
+    });
+
+    if (outcome.kind === "failed") throw new Error("resource did not derive");
+
+    const kit = emitServerKit({
+      resource: outcome.value,
+      schemaModule: "schema",
+      schemaExport: "orderSchema",
+      schemaOrigin: "generated",
+      ...(guard === undefined ? {} : { guard }),
+    });
+
+    return fetchAdapter({
+      resource: outcome.value,
+      server: kit.binding,
+      ...(routes === undefined ? {} : { routes }),
+    });
+  };
+  const source = (guard?: Guard): string => moving(guard).files[0]?.content ?? "";
+  const replyType = (text: string, name: string): string =>
+    text.slice(text.indexOf(`export type ${name} =`)).split(";\n")[0] ?? "";
+  const NOT_A_MOVE =
+    'Readonly<{ kind: "not_a_move"; field: "status"; from: string; moves: readonly ("draft" | "submitted" | "constructor")[] }>';
+
+  it("gives a replace and a revise the reply, typed by the field and its words, and no other method", () => {
+    const text = source();
+
+    expect(replyType(text, "OrderUpdateReply")).toContain(NOT_A_MOVE);
+    expect(replyType(text, "OrderReviseReply")).toContain(NOT_A_MOVE);
+    expect(replyType(text, "OrderCreateReply")).not.toContain("not_a_move");
+    expect(replyType(text, "OrderRemoveReply")).not.toContain("not_a_move");
+    // A write still has `conflict` beside it: the record written to each time.
+    expect(replyType(text, "OrderUpdateReply")).toContain('Readonly<{ kind: "conflict" }>');
+    expect(moving().calls?.methods.update?.others).toContain("not_a_move");
+  });
+
+  it("is the client it always was for the same field with no moves", () => {
+    const plain = client([field("total", text), status(undefined)]);
+
+    expect(plain).not.toContain("not_a_move");
+    expect(plain).not.toContain("notAMoveIn");
+    expect(plain).not.toContain("STATE_WORDS");
+    // And the two differ in nothing else: the same lines with those taken out.
+    expect(
+      source()
+        .split("\n")
+        .filter((line) => plain.includes(line)).length,
+    ).toBeGreaterThan(plain.split("\n").length - 12);
+  });
+
+  it("has no such reply for routes that are not formation's own", () => {
+    const remote = moving(undefined, {
+      collection: "/orders",
+      list: { statuses: [200], items: "data", paging: { kind: "whole" }, parameters: [] },
+      read: { statuses: [200], record: undefined },
+      create: { statuses: [200, 201], record: "data" },
+      update: { statuses: [200], record: undefined, method: "PUT" },
+      delete: { statuses: [200, 204] },
+    });
+
+    expect(remote.files[0]?.content).toContain("update: async (");
+    expect(remote.files[0]?.content).not.toContain("not_a_move");
+    expect(remote.calls?.methods.update?.others).not.toContain("not_a_move");
+  });
+
+  it("gains `forbidden` on a write whoever is signed in may send, where a move asks for a role", () => {
+    const signedIn = { kind: "signed-in" } as const;
+    const access = {
+      list: signedIn,
+      read: signedIn,
+      create: signedIn,
+      update: signedIn,
+      delete: signedIn,
+    };
+    const without = source({ access, challenge: "Bearer" });
+    const withRole = source({
+      access,
+      challenge: "Bearer",
+      moves: [{ to: "constructor", grant: { kind: "roles", roles: ["approver"] } }],
+    });
+    const forbidden = (text: string): readonly boolean[] =>
+      ["OrderCreateReply", "OrderUpdateReply", "OrderReviseReply", "OrderRemoveReply"].map((name) =>
+        replyType(text, name).includes('kind: "forbidden"'),
+      );
+
+    expect(forbidden(without)).toEqual([false, false, false, false]);
+    expect(forbidden(withRole)).toEqual([false, true, true, false]);
+    // A move whoever is signed in may make asks nothing the update does not.
+    expect(
+      source({ access, challenge: "Bearer", moves: [{ to: "constructor", grant: signedIn }] }),
+    ).toBe(without);
+  });
+
+  describe("run", () => {
+    type Reply = Readonly<{ kind: string }>;
+    type Writes = Readonly<{
+      update: (id: string, body: unknown, version?: string) => Promise<Reply>;
+      revise: (id: string, changes: unknown, version?: string) => Promise<Reply>;
+    }>;
+
+    /** The emitted client over a `fetch` that answers every request with one response. */
+    const writing = async (status: number, body: string): Promise<Writes> => {
+      const { outputText } = ts.transpileModule(source(), {
+        compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+      });
+      const module = (await import(
+        /* @vite-ignore */ `data:text/javascript,${encodeURIComponent(outputText)}`
+      )) as Readonly<{ createOrderClient: (options: unknown) => Writes }>;
+
+      return module.createOrderClient({
+        url: "https://api.example.com/orders",
+        fetch: () =>
+          Promise.resolve(
+            new Response(body, { status, headers: { "content-type": "application/json" } }),
+          ),
+      });
+    };
+    const both = async (status: number, body: string): Promise<readonly Reply[]> => {
+      const { update, revise } = await writing(status, body);
+
+      return [await update("a", { total: "1", status: "draft" }), await revise("a", {})];
+    };
+    const told = { kind: "not_a_move", field: "status", from: "draft", moves: ["submitted"] };
+
+    it("reads the routes' own body into the reply, for a replace and for a revise", async () => {
+      expect(
+        await both(
+          409,
+          '{"error":"not_a_move","field":"status","from":"draft","moves":["submitted"]}',
+        ),
+      ).toEqual([told, told]);
+    });
+
+    it("reads a word no move leads from, and a word the schema does not know as the one held", async () => {
+      const ended = { kind: "not_a_move", field: "status", from: "archived", moves: [] };
+
+      expect(
+        await both(409, '{"error":"not_a_move","field":"status","from":"archived","moves":[]}'),
+      ).toEqual([ended, ended]);
+    });
+
+    it("reads a word that is a name every object has as a word", async () => {
+      const named = {
+        kind: "not_a_move",
+        field: "status",
+        from: "__proto__",
+        moves: ["constructor"],
+      };
+
+      expect(
+        await both(
+          409,
+          '{"error":"not_a_move","field":"status","from":"__proto__","moves":["constructor"]}',
+        ),
+      ).toEqual([named, named]);
+    });
+
+    it("makes the reply itself, and hands on nothing else a body holds", async () => {
+      const [reply] = await both(
+        409,
+        '{"error":"not_a_move","field":"status","from":"draft","moves":["submitted"],"kind":"replaced","record":{"total":"9"},"__proto__":{"polluted":true}}',
+      );
+
+      expect(reply).toEqual(told);
+      expect(Object.keys(reply ?? {}).sort()).toEqual(["field", "from", "kind", "moves"]);
+      expect(({} as Readonly<Record<string, unknown>>)["polluted"]).toBeUndefined();
+    });
+
+    it.each([
+      ["the lost race, which is the routes' own too", '{"error":"conflict"}'],
+      ["another field", '{"error":"not_a_move","field":"total","from":"draft","moves":[]}'],
+      ["no field", '{"error":"not_a_move","from":"draft","moves":[]}'],
+      [
+        "a word held that is no text",
+        '{"error":"not_a_move","field":"status","from":7,"moves":[]}',
+      ],
+      ["no word held", '{"error":"not_a_move","field":"status","moves":[]}'],
+      [
+        "moves that are no list",
+        '{"error":"not_a_move","field":"status","from":"draft","moves":"submitted"}',
+      ],
+      [
+        "moves that are an object with a length",
+        '{"error":"not_a_move","field":"status","from":"draft","moves":{"length":0}}',
+      ],
+      ["no moves", '{"error":"not_a_move","field":"status","from":"draft"}'],
+      [
+        "a move that is no word of the field",
+        '{"error":"not_a_move","field":"status","from":"draft","moves":["submitted","<img src=x>"]}',
+      ],
+      [
+        "a move that is no text",
+        '{"error":"not_a_move","field":"status","from":"draft","moves":[["submitted"]]}',
+      ],
+      [
+        "a move that is a name every list has",
+        '{"error":"not_a_move","field":"status","from":"draft","moves":["toString"]}',
+      ],
+      ["a list", '["not_a_move"]'],
+      ["null", "null"],
+      ["text", '"not_a_move"'],
+      ["what is not JSON", "<html>409 Conflict</html>"],
+      ["nothing", ""],
+    ])("takes a 409 with %s as the record written to: %s", async (_name, body) => {
+      expect(await both(409, body)).toEqual([{ kind: "conflict" }, { kind: "conflict" }]);
+    });
+
+    it("reads the body only of a 409", async () => {
+      const body = '{"error":"not_a_move","field":"status","from":"draft","moves":["submitted"]}';
+
+      expect(await both(412, body)).toEqual([{ kind: "changed" }, { kind: "changed" }]);
+      expect(await both(404, body)).toEqual([{ kind: "not_found" }, { kind: "not_found" }]);
+      expect(await both(500, body)).toEqual([
+        { kind: "unexpected", status: 500 },
+        { kind: "unexpected", status: 500 },
+      ]);
+    });
+  });
+});

@@ -1010,3 +1010,136 @@ describe("which records a caller is given, described", () => {
     expect(statusesOf(one, "get")).toContain("401");
   });
 });
+
+describe("a resource whose state has moves", () => {
+  // That real answers are as described is asserted where there are answers:
+  // `examples/golden-api/src/moved.test.ts` holds each to this by Ajv.
+  const status: FieldNode = {
+    ...field("status", {
+      kind: "enum",
+      options: ["draft", "submitted", "approved"].map((value) => ({ value, label: value })),
+    }),
+    defaultValue: "draft",
+    moves: [
+      { from: "draft", to: "submitted" },
+      { from: "submitted", to: "approved" },
+    ],
+  };
+  const fields = [field("title", text), status];
+  const signedIn = { kind: "signed-in" } as const;
+  const guard = (moves: NonNullable<Guard["moves"]>): Guard => ({
+    access: {
+      list: signedIn,
+      read: signedIn,
+      create: signedIn,
+      update: signedIn,
+      delete: signedIn,
+    },
+    challenge: "Bearer",
+    moves,
+  });
+  type Said = Readonly<{
+    description?: string;
+    responses: Readonly<
+      Record<
+        string,
+        Readonly<{
+          description: string;
+          content?: Readonly<Record<string, Readonly<{ schema: unknown }>>>;
+        }>
+      >
+    >;
+  }>;
+  const one = (fieldsOf: readonly FieldNode[], guarded?: Guard): Readonly<Record<string, Said>> => {
+    const resource = resourceOf(fieldsOf);
+
+    return pathItems(resource, serverNames(resource), guarded).one as unknown as Readonly<
+      Record<string, Said>
+    >;
+  };
+  const conflict = (said: Said | undefined): unknown =>
+    said?.responses["409"]?.content?.["application/json"]?.schema;
+  const NOT_A_MOVE = {
+    type: "object",
+    properties: {
+      error: { const: "not_a_move" },
+      field: { const: "status" },
+      from: { type: "string", description: "The word the record holds." },
+      moves: {
+        type: "array",
+        items: { enum: ["draft", "submitted", "approved"] },
+        description: "Each word that may follow it. None, where it is where a record ends.",
+      },
+    },
+    required: ["error", "field", "from", "moves"],
+  };
+  const CONFLICT = {
+    type: "object",
+    properties: { error: { const: "conflict" } },
+    required: ["error"],
+  };
+
+  it("describes both bodies a replace's 409 and a revise's can have", () => {
+    const said = one(fields);
+
+    expect(conflict(said["put"])).toEqual({ oneOf: [NOT_A_MOVE, CONFLICT] });
+    expect(conflict(said["patch"])).toEqual({ oneOf: [NOT_A_MOVE, CONFLICT] });
+    expect(said["put"]?.responses["409"]?.description).toContain("`not_a_move`");
+    expect(said["put"]?.responses["409"]?.description).toContain("`conflict`");
+  });
+
+  it("leaves a delete's 409 as it was: a delete moves nothing", () => {
+    const { moves: _moves, ...unmoving } = status;
+
+    expect(one(fields)["delete"]).toEqual(one([field("title", text), unmoving])["delete"]);
+  });
+
+  it("says in a replace and in a revise that the state changes only by a move", () => {
+    const said = one(fields);
+    const sentence =
+      "`status` is the record's state: it changes only to a word that may follow the one held, and stays as it is otherwise.";
+
+    expect(said["put"]?.description).toContain(sentence);
+    expect(said["patch"]?.description).toContain(sentence);
+    expect(said["get"]?.description ?? "").not.toContain("the record's state");
+  });
+
+  it("says what a replace does with a state left out only where a body may leave it out", () => {
+    const back = 'Left out of the body, it is asked to go back to "draft"';
+    const held = "The body has to hold it: one without it is not valid";
+    const optional = one([field("title", text), { ...status, optional: true }]);
+    const required = one([field("title", text), { ...status, optional: false }]);
+
+    expect(optional["put"]?.description).toContain(back);
+    expect(optional["put"]?.description).not.toContain(held);
+    // Required, a body without it is a 422 before any move is asked.
+    expect(required["put"]?.description).toContain(held);
+    expect(required["put"]?.description).not.toContain(back);
+    // A revise keeps what it does not name, either way.
+    expect(optional["patch"]?.description).toContain("Left out of the body, it is not changed.");
+    expect(required["patch"]?.description).toContain("Left out of the body, it is not changed.");
+  });
+
+  it("describes the 403 a move's roles can add, where an update alone would have none", () => {
+    const approvers = [{ to: "approved", grant: { kind: "roles", roles: ["approver"] } }] as const;
+
+    expect(Object.keys(one(fields, guard([]))["patch"]?.responses ?? {})).not.toContain("403");
+    expect(one(fields, guard(approvers))["patch"]?.responses["403"]?.description).toContain(
+      "holds no role that may move it to the word asked for",
+    );
+    expect(one(fields, guard(approvers))["put"]?.responses["403"]?.description).toContain(
+      "holds no role that may move it to the word asked for",
+    );
+    // Of an update only: no other operation moves a record.
+    expect(Object.keys(one(fields, guard(approvers))["delete"]?.responses ?? {})).not.toContain(
+      "403",
+    );
+  });
+
+  it("describes nothing of moves for a resource whose schema lists none", () => {
+    const { moves: _moves, ...unmoving } = status;
+
+    expect(JSON.stringify(one([field("title", text), unmoving]))).not.toContain("not_a_move");
+    expect(JSON.stringify(one([field("title", text), unmoving]))).not.toContain("record's state");
+  });
+});

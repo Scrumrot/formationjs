@@ -1,6 +1,7 @@
 import type {
   Diagnostic,
   FieldCaller,
+  FieldMove,
   FieldNode,
   FieldShape,
   FormIR,
@@ -144,6 +145,30 @@ export type Referrer = Readonly<{
   field: string;
 }>;
 
+/**
+ * The field of a resource that is its records' state, and the moves between
+ * its words (`FieldNode.moves`, held against the field: see `movesOf`).
+ *
+ * A list of pairs, as the IR has them, and for its reason: the words are the
+ * schema author's, and `__proto__`, `constructor` and `toString` are legal
+ * words of an enum. Whatever reads this looks a word up by going through a
+ * list (`movesFrom`), which cannot meet `Object.prototype`.
+ *
+ * Who may make a move is not here. That is said in a project's config, as who
+ * may do anything is (`access.ts` says why), and reaches generated code
+ * beside the grants.
+ */
+export type Moves = Readonly<{
+  /** The top-level field that holds the word. A client's own to write: never read-only, never the key. */
+  field: string;
+  /** The word a record starts as: the field's default, which every create stores. */
+  start: string;
+  /** Every word of the field, in schema order. All text. */
+  words: readonly string[];
+  /** Each move there is, in the order the schema lists them. A word never lists itself. */
+  moves: readonly FieldMove[];
+}>;
+
 export type Resource = Readonly<{
   /** PascalCase singular: `Order`. */
   name: string;
@@ -191,6 +216,12 @@ export type Resource = Readonly<{
    * deleted, so this is what a delete has to ask about.
    */
   referencedBy: readonly Referrer[];
+  /**
+   * The field that is a record's state, with the moves between its words,
+   * where the schema says one (`x-formation-moves`). Absent for most, and
+   * then every module is the one written before there was such a thing.
+   */
+  moves?: Moves;
   /**
    * The schema's examples of itself as a whole, as it wrote them and
    * unchecked: see `exampleOf`, which is what reads them.
@@ -1355,6 +1386,179 @@ const callerFields = (fields: readonly FieldNode[], key: ResourceKey): readonly 
           ];
     });
 
+// ---- A field that is a record's state ---------------------------------------------
+//
+// A schema says of a field which of its words may follow which
+// (`FieldNode.moves`). What that takes of the field is decided here, and the
+// field and its moves are put on the resource for everything generated to
+// read. Who may make a move is a project's config's to say.
+
+const unmovable = (message: string, path: readonly string[]): Diagnostic => ({
+  severity: "error",
+  code: "resource/moves-unusable",
+  message,
+  path,
+});
+
+/** The words of a field that is a closed set of text, or nothing where it is not one. */
+const wordsOf = (field: FieldNode): readonly string[] | undefined => {
+  const shape = field.shape;
+
+  return shape.kind === "enum" && shape.options.every((option) => typeof option.value === "string")
+    ? shape.options.map((option) => String(option.value))
+    : undefined;
+};
+
+const quoted = (words: readonly string[]): string =>
+  words.map((word) => `"${legible(word)}"`).join(", ");
+
+/** Each of some texts once, in the order first met. */
+const once = (texts: readonly string[]): readonly string[] => [...new Set(texts)];
+
+/** Everything that keeps one top-level field from being a record's state. */
+const unmovableBecause = (field: FieldNode, key: ResourceKey): readonly string[] => {
+  const words = wordsOf(field);
+  const moves = field.moves ?? [];
+  const start = statedDefault(field);
+  const named = once(moves.flatMap((move) => [move.from, move.to]));
+  const pairs = moves.map((move) => JSON.stringify([move.from, move.to]));
+
+  return [
+    ...(nameOf(field) === key.name
+      ? ["it is the record's key, which says which record and never changes"]
+      : []),
+    ...(field.readOnly === true
+      ? ["it is read-only, so the server fills it and no request moves it"]
+      : []),
+    ...(field.caller === undefined
+      ? []
+      : ['the server fills it with who is calling ("x-formation-caller"), and nobody moves that']),
+    ...(field.nullable ? ["it may be null, which is no word to move from or to"] : []),
+    ...(words === undefined
+      ? [
+          field.shape.kind === "enum"
+            ? "its options are not all text (a number is no word of a state)"
+            : `it holds ${kindNamed(field.shape)} and not one of a closed set of words`,
+        ]
+      : [
+          // The parenthesis is for the one case where the author did write
+          // a default: a field held to several schemas (`allOf`) keeps only
+          // what all of them agree on, and a default one of them states is
+          // not that. Told only "it has no default", they would be sent to
+          // write what they already wrote.
+          ...(typeof start === "string"
+            ? []
+            : [
+                `it has no default that is one of its words (${quoted(words)}), and a record needs a word to start as (a default that only one of several schemas joined by "allOf" states is not read: state it on the field itself)`,
+              ]),
+          ...(named.some((word) => !words.includes(word))
+            ? [
+                `${quoted(named.filter((word) => !words.includes(word)))} ${named.filter((word) => !words.includes(word)).length === 1 ? "is not one" : "are not"} of its words (${quoted(words)})`,
+              ]
+            : []),
+        ]),
+    ...(moves.some((move) => move.from === move.to)
+      ? [
+          `${quoted(once(moves.filter((move) => move.from === move.to).map((move) => move.from)))} ${once(moves.filter((move) => move.from === move.to).map((move) => move.from)).length === 1 ? "lists" : "list"} itself, and staying as it is is always allowed and never listed`,
+        ]
+      : []),
+    ...(pairs.some((pair, at) => pairs.indexOf(pair) !== at)
+      ? [
+          `a word is listed twice after the same word (${once(
+            moves
+              .filter((_, at) => pairs.indexOf(pairs[at] ?? "") !== at)
+              .map((move) => `"${legible(move.to)}" after "${legible(move.from)}"`),
+          ).join(", ")})`,
+        ]
+      : []),
+  ];
+};
+
+/**
+ * The field said to be a record's state, with its moves, or everything that
+ * keeps the fields that say so from being one.
+ *
+ * Refused and not passed over, as a caller's field is: moves that were
+ * dropped would be a status its schema's own writer believes the server
+ * holds, changed by whoever may update the record to whatever they wrote. A
+ * field inside a nested value is refused for the reason a caller's is there:
+ * a nested value is stored whole and taken whole, so nothing compares one
+ * part of it with what that part was.
+ *
+ * One such field a resource, for now. Two states of one record are two
+ * answers to "which moves are there from here", and the one refusal a write
+ * is answered with names one field.
+ */
+const movesOf = (
+  fields: readonly FieldNode[],
+  key: ResourceKey,
+): Readonly<{ moves?: Moves; diagnostics: readonly Diagnostic[] }> => {
+  const said = flattenFields(fields).filter((field) => field.moves !== undefined);
+  const own = said.filter((field) => field.path.length === 1);
+  const [first] = own;
+  const diagnostics = [
+    ...said.flatMap((field) => {
+      const name = legible(field.path.join("."));
+
+      if (field.path.length > 1) {
+        return [
+          unmovable(
+            `"${name}" is said to be a record's state ("x-formation-moves"), from inside a nested value. Only a record's own fields can be: a nested value is stored whole and taken whole from whoever sends it, so nothing holds one part of it to the word it was. Move the field to the top of the schema, or take "x-formation-moves" off it.`,
+            field.path,
+          ),
+        ];
+      }
+
+      const reasons = unmovableBecause(field, key);
+
+      return reasons.length === 0
+        ? []
+        : [
+            unmovable(
+              `"${name}" is said to be a record's state, with the moves between its words ("x-formation-moves"), and it cannot be: ${reasons.join("; ")}. Such a field is one of the record's own that a client writes, never null, and a closed set of text with a default that is one of its words: \`"enum": ["draft", "submitted"], "default": "draft"\` in a document, \`z.enum(["draft", "submitted"]).default("draft")\` in Zod. Each word it lists, and each word listed after one, is a word of that set.`,
+              field.path,
+            ),
+          ];
+    }),
+    ...own
+      .slice(1)
+      .map((field) =>
+        unmovable(
+          `"${legible(nameOf(field))}" is said to be a record's state ("x-formation-moves"), and "${legible(first === undefined ? "" : nameOf(first))}" is already. A resource has one field with moves, for now: take the keyword off one of them.`,
+          field.path,
+        ),
+      ),
+  ];
+  const words = first === undefined ? undefined : wordsOf(first);
+  const start = first === undefined ? undefined : statedDefault(first);
+
+  return diagnostics.length > 0 ||
+    first === undefined ||
+    words === undefined ||
+    typeof start !== "string"
+    ? { diagnostics }
+    : {
+        moves: { field: nameOf(first), start, words, moves: first.moves ?? [] },
+        diagnostics,
+      };
+};
+
+/**
+ * The words that may follow one word, in the order the schema lists them.
+ * None for a word the schema does not know: a record that holds one (written
+ * by SQL, or from before the schema changed) has no move out of it.
+ *
+ * By going through the list, and so by comparing text with text: never by
+ * looking the word up as a key of an object, which `constructor` would find
+ * on every object there is.
+ */
+export const movesFrom = (moves: Moves, word: string): readonly string[] =>
+  moves.moves.filter((move) => move.from === word).map((move) => move.to);
+
+/** The words some move leads to, each once, in the order of the field's own words. */
+export const movedTo = (moves: Moves): readonly string[] =>
+  moves.words.filter((word) => moves.moves.some((move) => move.to === word));
+
 /**
  * Every field among a project's resources that points at a record, as the
  * resource pointed at is told of it: read off the resources once each is
@@ -1573,12 +1777,16 @@ export const resourceFromForm = (
     ),
   });
   const pointed = form.fields.map((field) => referenceOf(field, self, options.others));
+  const moved: ReturnType<typeof movesOf> =
+    options.heldElsewhere === true ? { diagnostics: [] } : movesOf(form.fields, key);
   const unpointable = [
     ...pointed.flatMap((entry) => entry.diagnostics),
     ...nestedReferences(form.fields),
     // Not asked of records an API formation did not write holds: there the
     // keyword says what that API does, and nothing here fills the field.
     ...(options.heldElsewhere === true ? [] : callerFields(form.fields, key)),
+    // Nor is this, for the same reason: the moves are that API's to keep.
+    ...moved.diagnostics,
   ];
 
   if (unpointable.length > 0) return failed(unpointable);
@@ -1605,6 +1813,7 @@ export const resourceFromForm = (
         .map((reference) => ({ from: self, field: reference.field })),
       ...(options.referrers ?? []).filter((referrer) => referrer.from.name !== form.name),
     ],
+    ...(moved.moves === undefined ? {} : { moves: moved.moves }),
     ...(options.follow === true
       ? {
           followed: true as const,

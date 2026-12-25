@@ -485,7 +485,7 @@ export const buildProgram = (): Command => {
     .option("--except <list>", "with --all: comma-separated names of schemas to leave out", list)
     .option(
       "--like <resource>",
-      "the name of a resource already in the config. Copies the parts of its entry that a schema does not say: its label, operations, access, records, follow and layout. Never its schema, name, plural or key, and never a wake it asked for. A flag given here wins over what is copied, and a copied part that names a field this schema does not have is refused, not dropped",
+      "the name of a resource already in the config. Copies the parts of its entry that a schema does not say: its label, operations, access, records, moves, follow and layout. Never its schema, name, plural or key, and never a wake it asked for. A flag given here wins over what is copied, and a copied part that names a field this schema does not have is refused, not dropped",
     )
     .option(
       "--without <list>",

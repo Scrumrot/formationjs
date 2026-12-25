@@ -42,7 +42,8 @@ import { isNullSchema, isRecord, own, resolvePointer } from "./select.js";
  *   that came from Zod has a `required` list nobody wrote.
  * - **A discriminator's `propertyName`**, which is a property's name.
  * - **What a keyword of formation's own says**, where that is text: the
- *   name of a resource, the word for how a date is held (`ownValues`).
+ *   name of a resource, the word for how a date is held, and each word of
+ *   the moves of a record's state (`ownValues`).
  *
  * The keys of a discriminator's `mapping` are the values the union is told
  * apart by. A value is data, and is kept; what is asked of them is what is
@@ -151,8 +152,11 @@ export const REFERENCES = "x-formation-references";
 /** Which caller the server writes into a field. */
 export const CALLER = "x-formation-caller";
 
+/** The moves between the words of a field that is a record's state. */
+export const MOVES = "x-formation-moves";
+
 /** The keywords a schema's author writes, which are the ones a message lists. */
-const WRITTEN = [REFERENCES, CALLER] as const;
+const WRITTEN = [REFERENCES, CALLER, MOVES] as const;
 
 type Written = (typeof WRITTEN)[number];
 
@@ -331,6 +335,11 @@ const OF_ONE: Readonly<Record<Written, Readonly<{ inside: string; one: string }>
       "a list holds what whoever sent it wrote, and the server writes one caller into one field of text",
     one: "one text",
   },
+  [MOVES]: {
+    inside:
+      "a list is stored whole and taken whole from whoever sends it, so no item of it is held to the word it was before",
+    one: "one word of a closed set",
+  },
 };
 
 /**
@@ -370,9 +379,14 @@ const misplacedKeywords = (schema: JsonRecord, where: Where): readonly Diagnosti
   return OF_A_FIELD.filter((keyword) => own(schema, keyword) !== undefined).map((keyword) => {
     const { place, why } = said(ofField(where.path), keyword);
 
+    // The outermost schema is the record and no field of it. The reasons
+    // above are about a list, and there is none here: what is missing is
+    // which field was meant, and that is the whole of the advice.
     return stops(
       "schema/keyword-unusable",
-      `"${keyword}" is said of a field, a property of the schema, and here it is said of ${where.path.length === 0 ? "the schema itself" : place}. Nothing is generated from it there: ${why}. Take the keyword off, or make the field ${OF_ONE[keyword].one}.`,
+      where.path.length === 0
+        ? `"${keyword}" is said of a field, a property of the schema, and here it is said of the schema itself. Nothing is generated from it there: the schema is the whole record, and nothing says which of its fields is meant. Put the keyword on that field.`
+        : `"${keyword}" is said of a field, a property of the schema, and here it is said of ${place}. Nothing is generated from it there: ${why}. Take the keyword off, or make the field ${OF_ONE[keyword].one}.`,
       where,
     );
   });
@@ -391,6 +405,13 @@ const misplacedKeywords = (schema: JsonRecord, where: Where): readonly Diagnosti
  * all the same (a table's name keeps the letters), from a schema that does
  * not say what it shows; and `"object"` spelled that way was no statement at
  * all, and a date held as a `Date` was read as text.
+ *
+ * One keyword says an object and not text: the moves of a record's state,
+ * each word with the words that may follow it. Every one of those is matched
+ * against the field's own words, so each is asked about as a name is. A word
+ * spelled with a character nobody can see would otherwise be refused further
+ * on as "not a word of the field", beside an enum that shows the very same
+ * letters.
  */
 const ownValues = (schema: JsonRecord, where: Where): readonly Diagnostic[] =>
   OWN_KEYWORDS.flatMap((keyword) => {
@@ -402,8 +423,28 @@ const ownValues = (schema: JsonRecord, where: Where): readonly Diagnostic[] =>
           () => `The value "${legible(value)}" of "${keyword}" of ${ofField(where.path)}`,
           where,
         )
-      : [];
+      : keyword === MOVES
+        ? wordsOf(value).flatMap((word) =>
+            refused(
+              word,
+              () => `The word "${legible(word)}" in "${keyword}" of ${ofField(where.path)}`,
+              where,
+            ),
+          )
+        : [];
   });
+
+/**
+ * Every word a statement of the moves names, each once: the words moved from
+ * (its keys) and the words moved to (what each key lists). Of whatever is
+ * there: a value that is not the object the keyword takes is refused where it
+ * is read (`movesOf` in `from-json-schema.ts`), and has no words to ask
+ * about here.
+ */
+const wordsOf = (value: unknown): readonly string[] =>
+  isRecord(value)
+    ? [...new Set(Object.entries(value).flatMap(([from, to]) => [from, ...strings(to)]))]
+    : [];
 
 /**
  * What one schema object's own names hold, before anything inside it, and
