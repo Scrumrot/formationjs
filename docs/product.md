@@ -1347,7 +1347,8 @@ question the registry already asks, and is listed there as `planned` before it i
   `/graphql`, is refused. No template turns the surface on. `create --graphql graph`
   does, for a new project: it writes the key, lists the package and writes the modules
   in one run, and is refused beside an API the graph is not built for.
-  `examples/golden-app-oidc` is created that way.
+  `examples/golden-app-oidc`, `examples/golden-app-express` and
+  `examples/golden-app-fastify` are created that way.
 
   Every field that reads asks a resource's generated handler, the one its route asks,
   with the caller found once for the request and the request's own `Arrived`. So
@@ -1536,13 +1537,25 @@ question the registry already asks, and is listed there as `planned` before it i
   - On Express, a file of records was taken for bytes by `instanceof Uint8Array`, which
     Node's `Buffer` is not under jsdom's globals: a full-stack project on Express failed
     its own import test as created.
+    Closed after the second review, in the same change:
+  - A failure that fails again when it is printed (`util.inspect.custom`) left
+    `contained` by its `catch`, with the status the second failure carried. The write
+    is guarded, and the route says that it failed where it cannot say with what.
+  - Behind `express.raw()` a resource's routes on Express took bytes for a parsed body,
+    as the graph's route had: a create was a 422, and a PATCH was answered 200 with the
+    change dropped. Older than this change, and in 0.7.0. Bytes are read as the JSON
+    they are.
+  - Hono answers an error that has a `getResponse` method with what the method returns,
+    so a failure that carried one was answered by it. Every app the Hono binding makes
+    (a resource's routes, the graph's, and the app that mounts them) is given its own
+    handling of an error, which writes the failure down and answers Hono's 500. Held
+    under all three with the rest, and for Hono's routes mounted in an app of somebody's
+    own.
 
   Known and not closed: the list of what the three differ in is not complete, and the
   parity test does not run `@hono/node-server` itself, which `examples/golden-api` does
   not install. A `Host` that is no host name is that server's 400 and is held by no
-  test. And Hono answers an error that has a `getResponse` method with what the method
-  returns, so a failure that carried one would be answered by it. No such error is
-  known outside Hono's own `HTTPException`, and the Hono routes are as they were.
+  test.
 
   Not built: mutations, typed unions, the subgraph, and Rust.
   `/graphql` is not in the OpenAPI document. Left as it was: a resource's routes on

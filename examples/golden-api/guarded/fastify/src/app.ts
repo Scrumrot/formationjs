@@ -338,7 +338,7 @@ export type AuditEntry = Readonly<{
   /** Which record: as the address named it, or as a create made it. A list names none. */
   key?: string;
   caller?: Caller;
-  /** What it was answered with. Something was changed for the 200, 201 and 204 of a write only. */
+  /** What it was answered with. Something was changed for the 200, 201 and 204 of a write. For a 500 it is not known. */
   status: number;
   /** How many records a list handed over, for one that was answered with a page. */
   returned?: number;
@@ -467,7 +467,13 @@ const contained = async <Answer>(route: () => Promise<Answer>): Promise<Answer> 
   try {
     return await route();
   } catch (cause) {
-    console.error(cause);
+    // Guarded: a value can be made that fails when it is printed, and what it
+    // failed with would leave here in place of what is meant to.
+    try {
+      console.error(cause);
+    } catch {
+      console.error("A route failed with something that could not be printed.");
+    }
 
     throw new Error("Internal Server Error");
   }

@@ -271,12 +271,13 @@ Each writes its key into `formation.config.json` (`"data"` under `"web"`, `"grap
 under `"server"`), lists the package the generated files import in the project's
 `package.json`, at the range `formation sync` names to a project that set the key by
 hand, and writes those files in the same run. So nothing is left to add by hand: the
-project's next `formation sync` writes nothing and asks for no package. Two projects
+project's next `formation sync` writes nothing and asks for no package. Four projects
 made this way are kept in this repository, and formation's own checks compile each and
-run its tests: `examples/golden-app-oidc` is `service` on Hono with `--auth oidc` and
-`--graphql graph`, and `examples/golden-app-fullstack-oidc` is `fullstack` on Hono
-with `--auth oidc` and `--data tanstack-query`. `none` is taken for both and is what
-leaving the option out means.
+run its tests. Three are `service` with `--graphql graph`, one to a framework:
+`examples/golden-app-oidc` on Hono with `--auth oidc`, `examples/golden-app-express`
+and `examples/golden-app-fastify`. `examples/golden-app-fullstack-oidc` is `fullstack`
+on Hono with `--auth oidc` and `--data tanstack-query`. `none` is taken for both and is
+what leaving the option out means.
 What cannot be made is refused before anything is written (problem `usage`), and the
 message says what to give instead: `--data` with a template that has no web app,
 `--graphql` beside an API the graph is not built for, and an id that is not one of the
@@ -2110,6 +2111,11 @@ back, and the same entries on record. Under all three:
 - A body that stops arriving is ended by what serves the app (`src/timeout.ts`), which
   answers 408 and closes the connection. The route takes the read that was cut off for
   what it is, a request out of time, and not for a body that is not JSON.
+- A route that fails is a 500 that says nothing of what failed, whatever the error
+  carries: a `status`, `headers`, a framework's own error code, or the `getResponse`
+  method Hono answers an error by. What failed is written to standard error by the
+  route. A resource's routes keep the same rule, so refuse by what a handler returns
+  and not by what is thrown.
 
 What still differs is each framework's own. The same test holds each of these:
 

@@ -417,9 +417,11 @@ decided in `session.ts`:
 - Who the viewer is, and the roles they hold, is asked of the service (`/whoami`) and not
   read out of the token. The buttons the app offers follow what the service says.
 
-When the service stops taking a token (it ran out, or was revoked), the next request any
-page makes is answered 401, and the app goes back to asking the viewer to sign in, saying
-that the sign-in ran out. If somebody signs in and the service does not know them, the app
+When a token runs out, the next request any page makes is answered 401, and the app goes
+back to asking the viewer to sign in, saying that the sign-in ran out. The service checks
+a token itself and asks the provider nothing about it, so a sign-in taken away at the
+provider goes on being taken here until its token runs out. How long that is, the
+provider sets. If somebody signs in and the service does not know them, the app
 says that the two halves are pointed at different providers, since signing in again would
 end the same way.
 

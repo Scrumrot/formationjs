@@ -72,7 +72,13 @@ const contained = async <Answer>(route: () => Promise<Answer>): Promise<Answer> 
   try {
     return await route();
   } catch (cause) {
-    console.error(cause);
+    // Guarded: a value can be made that fails when it is printed, and what it
+    // failed with would leave here in place of what is meant to.
+    try {
+      console.error(cause);
+    } catch {
+      console.error("A route failed with something that could not be printed.");
+    }
 
     throw new Error("Internal Server Error");
   }
@@ -139,12 +145,27 @@ const tooLarge = (refused: unknown): boolean =>
  * What the parser read as JSON, or `MALFORMED` when it is not JSON or there was
  * no body. A body that an app-wide parser has already turned into a value is
  * used as it is.
+ *
+ * Bytes are not such a value. They are what `express.raw()` leaves, where an
+ * app of somebody's own lists it ahead of these routes, and are read as the
+ * text they are. Taken for a parsed body, a record sent as JSON was refused
+ * for lacking every field, and a change to one was answered as made and
+ * changed nothing. Asked of the value and not of where it was made
+ * (`instanceof`): bytes are bytes whichever set of globals their `Buffer`
+ * came from.
  */
 const jsonOf = (body: unknown): unknown => {
-  if (typeof body !== "string") return body === undefined ? MALFORMED : body;
+  const text =
+    typeof body === "string"
+      ? body
+      : ArrayBuffer.isView(body)
+        ? new TextDecoder().decode(new Uint8Array(body.buffer, body.byteOffset, body.byteLength))
+        : undefined;
+
+  if (text === undefined) return body === undefined ? MALFORMED : body;
 
   try {
-    return JSON.parse(body) as unknown;
+    return JSON.parse(text) as unknown;
   } catch {
     return MALFORMED;
   }

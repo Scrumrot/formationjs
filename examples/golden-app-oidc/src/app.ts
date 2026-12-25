@@ -301,7 +301,7 @@ export type AuditEntry = Readonly<{
   /** Which record: as the address named it, or as a create made it. A list names none. */
   key?: string;
   caller?: Caller;
-  /** What it was answered with. Something was changed for the 200, 201 and 204 of a write only. */
+  /** What it was answered with. Something was changed for the 200, 201 and 204 of a write. For a 500 it is not known. */
   status: number;
   /** How many records a list handed over, for one that was answered with a page. */
   returned?: number;
@@ -523,6 +523,23 @@ export const createApp = (
   audit: Audit = toOutput,
 ): Hono => {
   const app = new Hono();
+  // Hono answers an error that has a `getResponse` method with what the method
+  // returns. Its own `HTTPException` has one, and so may an error from anything
+  // built on Hono: a failure of storage, of finding out who is calling or of
+  // the record that carried one would be answered as the failure said. So a
+  // failure of these routes is answered here. It is written down for whoever
+  // runs the service, and answered with the 500 Hono gives any other error.
+  app.onError((cause, c) => {
+    // Guarded: a value can be made that fails when it is printed, and what it
+    // failed with would leave here in place of what is meant to.
+    try {
+      console.error(cause);
+    } catch {
+      console.error("A route failed with something that could not be printed.");
+    }
+
+    return c.text("Internal Server Error", 500);
+  });
 
   app.get("/health", (c) => c.json({ ok: true }));
   app.get("/whoami", async (c) =>

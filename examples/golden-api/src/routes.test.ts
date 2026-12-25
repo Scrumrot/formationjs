@@ -4758,6 +4758,34 @@ describe("a body the app has already read", () => {
     expect(created.status).toBe(201);
     expect((created.body as Order).notes).toBe("Parsed once.");
   });
+
+  it("is read as the JSON it is where an app-wide Express parser left it as bytes", async () => {
+    // As an app does that checks what a webhook was signed with: the body is
+    // kept as the bytes it arrived as, for every route. Bytes taken for a
+    // parsed body have no field of a record, so a create was refused for
+    // lacking every one, and a change was answered as made with nothing in it.
+    const app = await listening(
+      express()
+        .use(express.raw({ type: () => true }))
+        .use("/orders", createExpressOrderRoutes(createMemoryOrderRepository())),
+    );
+    const created = await send(app, "POST", "/orders", { ...validOrder, notes: "Kept as bytes." });
+    const { id } = created.body as Order;
+    const changed = await send(app, "PATCH", `/orders/${id}`, { notes: "Changed." });
+    const replaced = await send(app, "PUT", `/orders/${id}`, { ...validOrder, notes: "Replaced." });
+    const malformed = await app("/orders", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{not json",
+    });
+
+    expect(created.status).toBe(201);
+    expect((created.body as Order).notes).toBe("Kept as bytes.");
+    expect([changed.status, (changed.body as Order).notes]).toEqual([200, "Changed."]);
+    expect([replaced.status, (replaced.body as Order).notes]).toEqual([200, "Replaced."]);
+    expect(((await send(app, "GET", `/orders/${id}`)).body as Order).notes).toBe("Replaced.");
+    expect([malformed.status, await malformed.json()]).toEqual([400, { error: "malformed" }]);
+  });
 });
 
 describe("what only the in-memory repository does", () => {

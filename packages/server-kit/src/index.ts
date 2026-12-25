@@ -117,7 +117,7 @@ export {
 } from "./emit-openapi.js";
 export { HEADER_LINES, SENT_ONCE, sentOnce } from "./emit-headers.js";
 export { CONTENT_TYPE_OF, contentTypeOf, nodeBodyImport, nodeBodyOf } from "./emit-body.js";
-export { CONTAINED, FAILED_MESSAGE, contained } from "./emit-failure.js";
+export { CONTAINED, FAILED_MESSAGE, answeredOnHono, contained } from "./emit-failure.js";
 export type { GraphInput, GraphRoutesInput, GraphServed } from "./emit-graph.js";
 export {
   GRAPH_DEPENDENCY,

@@ -72,7 +72,13 @@ const contained = async <Answer>(route: () => Promise<Answer>): Promise<Answer> 
   try {
     return await route();
   } catch (cause) {
-    console.error(cause);
+    // Guarded: a value can be made that fails when it is printed, and what it
+    // failed with would leave here in place of what is meant to.
+    try {
+      console.error(cause);
+    } catch {
+      console.error("A route failed with something that could not be printed.");
+    }
 
     throw new Error("Internal Server Error");
   }

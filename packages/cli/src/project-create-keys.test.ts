@@ -214,6 +214,9 @@ describe("create --graphql", () => {
   );
   const built = (api: string): boolean =>
     graphs.graph.frameworks.some((framework) => framework === api);
+  /** A list as the registry's refusal says one: "a", "a or b", "a, b or c". */
+  const oneOf = (ids: readonly string[]): string =>
+    ids.length < 2 ? ids.join("") : `${ids.slice(0, -1).join(", ")} or ${ids.at(-1) ?? ""}`;
 
   it("has an API a graph is built beside to be tried on, and one it is not", () => {
     expect(OFFERED.some(({ api }) => built(api))).toBe(true);
@@ -238,7 +241,7 @@ describe("create --graphql", () => {
           expect(errors(created).map((entry) => [entry.code, entry.message])).toEqual([
             [
               "stack/incompatible",
-              `graphql "graph" is built beside --api ${graphs.graph.frameworks.join(", ")}, where it answers reads and the record a reference points at. Beside --api ${api} it is on the roadmap but not implemented yet.`,
+              `graphql "graph" is built beside --api ${oneOf(graphs.graph.frameworks)}, where it answers reads and the record a reference points at. Beside --api ${api} it is on the roadmap but not implemented yet.`,
             ],
           ]);
           expect(await readdir(directory)).toEqual([]);

@@ -22,9 +22,14 @@
  * framework sees it.
  *
  * - What failed is written to the process's errors, as it is, for whoever
- *   runs the service. From here, and not left to the framework: Express
- *   writes only the `stack` of what it is handed, and Fastify, made with no
- *   logger, writes nothing.
+ *   runs the service. From here, and not left to the framework: the
+ *   framework is handed an error that says nothing, so whatever it writes
+ *   says nothing either, and Fastify, made with no logger, writes nothing
+ *   at all.
+ * - The write is guarded. A value can be made that fails when it is printed
+ *   (`util.inspect.custom`), and `console.error` lets that second error out.
+ *   Unguarded, it left by the `catch` in place of the error that says
+ *   nothing, with whatever status it carried: the one way round all of this.
  * - The framework is handed an `Error` with a fixed message and nothing else:
  *   no status, no headers, no code and no cause. It answers that as it
  *   answers any failure, which is a 500, in the app formation generates and
@@ -38,9 +43,12 @@
  * cannot read, or one over their limit, is refused before a route is asked,
  * so it is never inside `contained`.
  *
- * The Hono binding has none of this. Hono reads one thing off an error it is
- * handed, a method (`getResponse`), and answers every other with a 500 in
- * its own words.
+ * The Hono binding needs less, and has it too (`answeredOnHono`). Hono reads
+ * one thing off an error it is handed, a method (`getResponse`), and answers
+ * every other with a 500 in its own words. So there the failure is not
+ * replaced on its way to the framework: each generated app is given the
+ * handler Hono asks, which writes the failure down and answers that 500
+ * whatever the error has.
  */
 
 /** The name generated code calls it by. */
@@ -48,6 +56,44 @@ export const CONTAINED = "contained";
 
 /** The message of the error a framework is handed: the words of the status it answers with. */
 export const FAILED_MESSAGE = "Internal Server Error";
+
+/**
+ * Writing a failure down, where it may be anything at all. `cause` is the
+ * name the lines around these call it by.
+ */
+const WRITTEN: readonly string[] = [
+  "// Guarded: a value can be made that fails when it is printed, and what it",
+  "// failed with would leave here in place of what is meant to.",
+  "try {",
+  "console.error(cause);",
+  "} catch {",
+  `console.error("A route failed with something that could not be printed.");`,
+  "}",
+];
+
+/**
+ * What a generated Hono app is given after it is made, as `app`: Hono's own
+ * handling of an error, with the one thing it reads off an error taken out.
+ *
+ * Given to every app the Hono binding makes (a resource's routes, the
+ * graph's, and the app that mounts them), and not to the outermost alone.
+ * Hono asks the handler of the app a route was declared on, also once that
+ * app is mounted in another, so routes mounted in an app of somebody's own
+ * are covered as well.
+ */
+export const answeredOnHono: readonly string[] = [
+  "// Hono answers an error that has a `getResponse` method with what the method",
+  "// returns. Its own `HTTPException` has one, and so may an error from anything",
+  "// built on Hono: a failure of storage, of finding out who is calling or of",
+  "// the record that carried one would be answered as the failure said. So a",
+  "// failure of these routes is answered here. It is written down for whoever",
+  "// runs the service, and answered with the 500 Hono gives any other error.",
+  "app.onError((cause, c) => {",
+  ...WRITTEN,
+  "",
+  `return c.text(${JSON.stringify(FAILED_MESSAGE)}, 500);`,
+  "});",
+];
 
 /**
  * The declaration, for a module with a route in it. `framework` is the name
@@ -76,7 +122,7 @@ export const contained = (framework: "Express" | "Fastify"): readonly string[] =
   "try {",
   "return await route();",
   "} catch (cause) {",
-  "console.error(cause);",
+  ...WRITTEN,
   "",
   `throw new Error(${JSON.stringify(FAILED_MESSAGE)});`,
   "}",

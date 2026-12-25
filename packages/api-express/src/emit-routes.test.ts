@@ -116,7 +116,7 @@ describe("the operations decide what is emitted", () => {
     );
     // And nothing parses JSON anywhere else in the module.
     expect(source.slice(0, source.indexOf("const bodyOf = "))).not.toMatch(
-      /JSON\.parse\((?!body\))/,
+      /JSON\.parse\((?!text\))/,
     );
   });
 
@@ -263,7 +263,13 @@ describe("what a route fails with is kept from Express", () => {
         "try {",
         "return await route();",
         "} catch (cause) {",
+        "// Guarded: a value can be made that fails when it is printed, and what it",
+        "// failed with would leave here in place of what is meant to.",
+        "try {",
         "console.error(cause);",
+        "} catch {",
+        'console.error("A route failed with something that could not be printed.");',
+        "}",
         "",
         'throw new Error("Internal Server Error");',
         "}",

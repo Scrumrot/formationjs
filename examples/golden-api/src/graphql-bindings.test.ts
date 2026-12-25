@@ -3,10 +3,12 @@ import { createServer } from "node:http";
 import type { Server } from "node:http";
 import { connect } from "node:net";
 import type { AddressInfo } from "node:net";
+import { inspect } from "node:util";
 import { gzipSync } from "node:zlib";
 
 import express from "express";
 import Fastify from "fastify";
+import { Hono } from "hono";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { answeredWithin } from "../../../packages/project/templates/service/base/src/timeout";
@@ -21,6 +23,9 @@ import { createReceiptRoutes as createFastifyReceiptRoutes } from "../guarded/fa
 import { createApp as createOnHono, memoryRepositories } from "../guarded/src/app";
 import type { Audit, AuditEntry, Caller, Identify, Repositories } from "../guarded/src/app";
 import { MAX_BODY_BYTES, MAX_DOCUMENT } from "../guarded/src/graphql/graph";
+import { createGraphRoutes as createHonoGraphRoutes } from "../guarded/src/graphql/routes";
+import { createLedgerRoutes as createHonoLedgerRoutes } from "../guarded/src/ledgers";
+import { createReceiptRoutes as createHonoReceiptRoutes } from "../guarded/src/receipts";
 import { handing } from "./serving";
 
 // GraphQL is answered by one module, which has no web framework in it, and
@@ -1502,7 +1507,36 @@ describe("a failure that carries what a framework would answer it with", () => {
     // The code Fastify gives its own refusal of a `Content-Type`, which the
     // route that answers GraphQL there looks for, to answer it itself.
     ["the code of a refusal of Fastify's own", { code: "FST_ERR_CTP_INVALID_MEDIA_TYPE" }],
+    // The one thing Hono reads off an error it is handed: its own
+    // `HTTPException` has the method, and so may an error from anything built
+    // on Hono.
+    [
+      "an answer of its own for Hono to send (getResponse)",
+      {
+        getResponse: () => new Response("hunter2", { status: 403, headers: { [WHY]: "hunter2" } }),
+      },
+    ],
   ];
+
+  /** The line a route writes in place of a failure that could not be printed. */
+  const UNPRINTED = "A route failed with something that could not be printed.";
+
+  /**
+   * A failure that fails again when it is printed, with something that carries
+   * a status of its own. What `console.error` does with a value is ask it how
+   * it is printed, so the write of the first lets the second out.
+   */
+  const unprintable = (): Error =>
+    Object.assign(new Error(SECRET), {
+      status: 403,
+      [inspect.custom]: () => {
+        throw Object.assign(new Error(SECRET), {
+          status: 403,
+          statusCode: 403,
+          headers: { [WHY]: "hunter2" },
+        });
+      },
+    });
 
   type From = Readonly<{
     /** What fails. */
@@ -1566,9 +1600,19 @@ describe("a failure that carries what a framework would answer it with", () => {
     ),
   });
 
-  /** What each of some servers answers a request, and how often what failed was written down. */
+  /**
+   * What each of some servers answers a request, how often what failed was
+   * written down, and how often the line for a failure that could not be.
+   *
+   * Nothing is printed, and each value is still asked how it would be, as
+   * `console.error` asks: a failure that fails at that has to fail here too.
+   */
   const answersOf = async (ports: readonly number[], request: Asked) => {
-    const written = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const written = vi.spyOn(console, "error").mockImplementation((...said: unknown[]) => {
+      said.forEach((one) => {
+        inspect(one);
+      });
+    });
     const got = await Promise.all(ports.map((port) => sent(port, request)));
 
     // Express writes a failure down a turn of the event loop after it has
@@ -1578,10 +1622,11 @@ describe("a failure that carries what a framework would answer it with", () => {
     });
 
     const told = written.mock.calls.filter(tells).length;
+    const unprinted = written.mock.calls.filter(([said]) => said === UNPRINTED).length;
 
     written.mockRestore();
 
-    return { answers: got.map(([first]) => shown(first)), told, sent: got.flat() };
+    return { answers: got.map(([first]) => shown(first)), told, unprinted, sent: got.flat() };
   };
 
   /** Nothing of what failed, or of what it carried, is in an answer. */
@@ -1615,14 +1660,40 @@ describe("a failure that carries what a framework would answer it with", () => {
     },
   );
 
+  it.each(
+    FROM.flatMap(({ from, changed, asked }) =>
+      Object.entries(asked).map(([at, request]) => ({ from, at, changed, request })),
+    ),
+  )(
+    "from $from, asked at $at, with something that fails again when it is printed: the 500 any failure is, from all three",
+    async ({ changed, request }) => {
+      const asking = async (failure: () => Error) =>
+        answersOf(
+          (await served(changed(failure))).map(({ port }) => port),
+          request,
+        );
+      const plain = await asking(() => new Error(SECRET));
+      const marked = await asking(unprintable);
+
+      expect(plain.answers.map(({ status }) => status)).toEqual(BINDINGS.map(() => 500));
+      expect(marked.answers).toEqual(plain.answers);
+      saysNothing([...plain.sent, ...marked.sent]);
+      // Each said that it failed, where it could not say with what.
+      expect(plain.unprinted).toBe(0);
+      expect(marked.unprinted).toBe(BINDINGS.length);
+    },
+  );
+
   // The routes as an app of somebody's own takes them in: mounted on an
-  // Express app as `express()` makes one, and registered on a Fastify instance
-  // made with no options. Neither has the error handling the generated app
-  // module gives its own: Express answers a failure with a page that shows the
-  // error it was handed (nothing has said this is production), and Fastify
-  // with that error's message, and writes it nowhere. So what the routes hand
-  // on has to be an error that says nothing, and the routes have to be what
-  // writes the failure down.
+  // Express app as `express()` makes one, registered on a Fastify instance
+  // made with no options, and mounted on a Hono app as `new Hono()` makes one.
+  // None has the error handling the generated app module gives its own:
+  // Express answers a failure with a page that shows the error it was handed
+  // (nothing has said this is production), Fastify with that error's message,
+  // writing it nowhere, and Hono with whatever an error's `getResponse`
+  // returns. So what the routes hand Express and Fastify has to be an error
+  // that says nothing, the routes on Hono have to answer a failure themselves,
+  // and on all three the routes have to be what writes the failure down.
   const OWN: Readonly<Record<string, (parts: Parts) => Promise<Server>>> = {
     express: ({ repositories, identify: who, record }) => {
       const app = express();
@@ -1654,35 +1725,41 @@ describe("a failure that carries what a framework would answer it with", () => {
 
       return app.server;
     },
+    hono: ({ repositories, identify: who, record }) => {
+      const app = new Hono();
+
+      app.route("/ledgers", createHonoLedgerRoutes(repositories.ledgers, who, record));
+      app.route("/receipts", createHonoReceiptRoutes(repositories.receipts, who, record));
+      app.route("/graphql", createHonoGraphRoutes(repositories, who, record));
+
+      return listeningOn(createServer(handing(app)));
+    },
+  };
+
+  /** The ports of those apps, each with one thing in it failing. */
+  const ownPorts = async (changed: Changed): Promise<readonly number[]> => {
+    const stored = await stocked();
+    const { stored: storing = (kept: Repositories) => kept, ...rest } = changed;
+    const servers = await Promise.all(
+      Object.values(OWN).map((own) =>
+        own({ repositories: storing(stored), identify, record: () => undefined, ...rest }),
+      ),
+    );
+
+    return servers.map((server) => (server.address() as AddressInfo).port);
   };
 
   it.each(CASES.filter(({ at }) => at !== "the app's own route for who is calling"))(
     "from $from, asked at $at, with $carrying, in an app of somebody's own: a 500 that says nothing, and written down",
     async ({ carried, changed, request }) => {
-      const asking = async (failure: () => Error) => {
-        const stored = await stocked();
-        const { stored: storing = (kept: Repositories) => kept, ...rest } = changed(failure);
-        const servers = await Promise.all(
-          Object.values(OWN).map((own) =>
-            own({
-              repositories: storing(stored),
-              identify,
-              record: () => undefined,
-              ...rest,
-            }),
-          ),
-        );
-
-        return answersOf(
-          servers.map((server) => (server.address() as AddressInfo).port),
-          request,
-        );
-      };
+      const asking = async (failure: () => Error) =>
+        answersOf(await ownPorts(changed(failure)), request);
       const plain = await asking(() => new Error(SECRET));
       const marked = await asking(() => Object.assign(new Error(SECRET), carried));
+      const all = Object.keys(OWN).map(() => 500);
 
-      expect(plain.answers.map(({ status }) => status)).toEqual([500, 500]);
-      expect(marked.answers.map(({ status }) => status)).toEqual([500, 500]);
+      expect(plain.answers.map(({ status }) => status)).toEqual(all);
+      expect(marked.answers.map(({ status }) => status)).toEqual(all);
       // The headers are those of any failure, and none of them the failure's.
       expect(marked.answers.map(({ headers }) => headers)).toEqual(
         plain.answers.map(({ headers }) => headers),
@@ -1694,10 +1771,34 @@ describe("a failure that carries what a framework would answer it with", () => {
         error: "Internal Server Error",
         message: "Internal Server Error",
       });
-      // Neither framework writes anything down here: Express takes a test for
-      // a test and Fastify was given no logger. The routes do, once each.
-      expect(plain.told).toBe(2);
-      expect(marked.told).toBe(2);
+      // Hono's own words for one, which the routes there send themselves.
+      expect(marked.answers[2]?.text).toBe("Internal Server Error");
+      // No framework writes anything down here: Express takes a test for a
+      // test, Fastify was given no logger, and Hono is not asked. The routes
+      // do, once each.
+      expect(plain.told).toBe(Object.keys(OWN).length);
+      expect(marked.told).toBe(Object.keys(OWN).length);
+    },
+  );
+
+  it.each(
+    FROM.flatMap(({ from, changed, asked }) =>
+      Object.entries(asked)
+        .filter(([at]) => at !== "the app's own route for who is calling")
+        .map(([at, request]) => ({ from, at, changed, request })),
+    ),
+  )(
+    "from $from, asked at $at, with something that fails again when it is printed, in an app of somebody's own: a 500 that says nothing",
+    async ({ changed, request }) => {
+      const plain = await answersOf(await ownPorts(changed(() => new Error(SECRET))), request);
+      const marked = await answersOf(await ownPorts(changed(unprintable)), request);
+
+      expect(marked.answers.map(({ status }) => status)).toEqual(Object.keys(OWN).map(() => 500));
+      expect(marked.answers.map(({ headers }) => headers)).toEqual(
+        plain.answers.map(({ headers }) => headers),
+      );
+      saysNothing([...plain.sent, ...marked.sent]);
+      expect(marked.unprinted).toBe(Object.keys(OWN).length);
     },
   );
 });
