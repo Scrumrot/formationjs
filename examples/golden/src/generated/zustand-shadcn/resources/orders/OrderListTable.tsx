@@ -207,15 +207,17 @@ export const OrderListTable = ({
       <TableBody>
         {rows.length === 0 ? (
           <TableRow>
-            <TableCell colSpan={12}>{emptyLabel}</TableCell>
+            <TableCell colSpan={12} className="py-6 text-muted-foreground">
+              {emptyLabel}
+            </TableCell>
           </TableRow>
         ) : null}
         {rows.map((row) => (
           <TableRow key={row.id}>
-            <TableCell>{row.customer.name}</TableCell>
-            <TableCell>{row.customer.email}</TableCell>
-            <TableCell>{row.customer.website ?? ""}</TableCell>
-            <TableCell>
+            <TableCell className="whitespace-normal">{row.customer.name}</TableCell>
+            <TableCell className="whitespace-normal">{row.customer.email}</TableCell>
+            <TableCell className="whitespace-normal">{row.customer.website ?? ""}</TableCell>
+            <TableCell className="whitespace-normal">
               {row.currency === "USD"
                 ? "US dollar"
                 : row.currency === "EUR"
@@ -224,7 +226,7 @@ export const OrderListTable = ({
                     ? "Pound sterling"
                     : String(row.currency)}
             </TableCell>
-            <TableCell>
+            <TableCell className="whitespace-normal">
               {row.priority === undefined
                 ? ""
                 : row.priority === 1
@@ -235,22 +237,22 @@ export const OrderListTable = ({
                       ? "Urgent"
                       : String(row.priority)}
             </TableCell>
-            <TableCell>
+            <TableCell className="whitespace-normal">
               {Number.isNaN(Date.parse(row.placedAt))
                 ? row.placedAt
                 : momentFormat.format(Date.parse(row.placedAt))}
             </TableCell>
-            <TableCell>
+            <TableCell className="whitespace-normal">
               {row.deliverBy === undefined || row.deliverBy === null
                 ? ""
                 : Number.isNaN(Date.parse(row.deliverBy))
                   ? row.deliverBy
                   : writtenDayFormat.format(Date.parse(row.deliverBy))}
             </TableCell>
-            <TableCell>{row.express ? "Yes" : "No"}</TableCell>
+            <TableCell className="whitespace-normal">{row.express ? "Yes" : "No"}</TableCell>
             <TableCell className="text-right">{row.discount ?? ""}</TableCell>
-            <TableCell>{row.notes ?? ""}</TableCell>
-            <TableCell>{row.reference ?? ""}</TableCell>
+            <TableCell className="min-w-48 whitespace-normal">{row.notes ?? ""}</TableCell>
+            <TableCell className="whitespace-normal">{row.reference ?? ""}</TableCell>
             {onView !== undefined || onEdit !== undefined || onRemove !== undefined ? (
               <TableCell className="text-right">
                 <div className="flex justify-end gap-2">

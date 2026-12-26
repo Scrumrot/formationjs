@@ -274,7 +274,7 @@ tokens.
   each as it arrived, a header sent twice as two, and a request with too many header
   lines is refused: more on all of it below.
 - **Sends a Content-Security-Policy with no `unsafe-inline` in it.** Scripts from this
-  origin only. MUI writes `<style>` elements as it draws, so styles are let in from this
+  origin only. {{ui}} writes `<style>` elements as it draws, so styles are let in from this
   origin or carrying a number made for that one answer, which `web/src/web/main.tsx`
   hands to what writes them. Requests go to this origin and to the origins the settings
   name. Beside it: no framing, no guessing at a file's type, no referrer, and

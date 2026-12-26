@@ -1,0 +1,136 @@
+/*
+ * How the app looks: Tailwind, and the kit's colours as variables. This file is
+ * the project's own.
+ *
+ * `source` is where Tailwind reads the classes that are used: `src`, and
+ * nothing beside it. Left out, it reads every file of the project that git
+ * keeps, a README too, and the stylesheet follows words nobody meant as one.
+ */
+@import "tailwindcss" source("..");
+
+/*
+ * Dark is a class on the page and not a question asked of the reader's system,
+ * so that "mode" in formation.config.json can say either. `theme.ts`, which is
+ * generated from it, puts the class there.
+ */
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * The kit's neutral palette, as it comes, but for three that were not enough
+ * to read by (4.5 to 1, WCAG 2 level AA) or to see by (3 to 1), and two that are
+ * not the kit's:
+ *
+ * - `--muted-foreground`, light: #737373 is 4.35 to 1 on `--muted`.
+ * - `--destructive`, light: #e7000b is 4.38 to 1 there.
+ * - `--ring`, light: #a1a1a1 is 2.6 to 1 on the page, and it is what says
+ *   where the keyboard is. The kit then draws it at half its strength
+ *   (`ring-ring/50`), which leaves this one 1.96 to 1 in light and 1.87 in
+ *   dark, so it is drawn whole here, below and in `components/ui`.
+ * - `--primary-hover` and `--link` are not the kit's: see `components/ui/button.tsx`.
+ *
+ * Written as hex and not as the kit's `oklch`, which is the same colours, so
+ * that a value here can be held to another by whatever measures them.
+ *
+ * What "theme" in formation.config.json says is set over these as the app
+ * starts (`theme.ts`): "primary" is the first four of the light and the dark,
+ * "radius" and "font" the two at the top, and "density" Tailwind's own
+ * `--spacing`. Everything else is changed here.
+ */
+:root {
+  --radius: 0.625rem;
+  --font-family:
+    ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol",
+    "Noto Color Emoji";
+
+  --primary: #171717;
+  --primary-foreground: #fafafa;
+  --primary-hover: #2e2e2e;
+  --link: #171717;
+
+  --background: #ffffff;
+  --foreground: #0a0a0a;
+  --card: #ffffff;
+  --card-foreground: #0a0a0a;
+  --popover: #ffffff;
+  --popover-foreground: #0a0a0a;
+  --secondary: #f5f5f5;
+  --secondary-foreground: #171717;
+  --muted: #f5f5f5;
+  --muted-foreground: #6b6b6b;
+  --accent: #f5f5f5;
+  --accent-foreground: #171717;
+  --destructive: #d4000a;
+  --border: #e5e5e5;
+  --input: #e5e5e5;
+  --ring: #737373;
+
+  /* What the browser draws itself, a date's calendar and a scrollbar, is told too. */
+  color-scheme: light;
+}
+
+.dark {
+  --primary: #e5e5e5;
+  --primary-foreground: #171717;
+  --primary-hover: #cfcfcf;
+  --link: #e5e5e5;
+
+  --background: #0a0a0a;
+  --foreground: #fafafa;
+  --card: #171717;
+  --card-foreground: #fafafa;
+  --popover: #171717;
+  --popover-foreground: #fafafa;
+  --secondary: #262626;
+  --secondary-foreground: #fafafa;
+  --muted: #262626;
+  --muted-foreground: #a1a1a1;
+  --accent: #262626;
+  --accent-foreground: #fafafa;
+  --destructive: #ff6467;
+  --border: #ffffff1a;
+  --input: #ffffff26;
+  --ring: #737373;
+
+  color-scheme: dark;
+}
+
+/* The variables above under the names Tailwind makes classes of: `bg-primary`, `rounded-md`. */
+@theme inline {
+  --font-sans: var(--font-family);
+
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-hover: var(--primary-hover);
+  --color-link: var(--link);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring;
+  }
+
+  body {
+    @apply bg-background font-sans text-foreground antialiased;
+  }
+}

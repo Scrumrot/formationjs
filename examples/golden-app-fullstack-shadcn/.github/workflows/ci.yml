@@ -1,0 +1,104 @@
+name: CI
+
+# What `npm test` checks on your machine, checked for every push and pull
+# request, and two things more: that the image still builds, and that nothing
+# it is installed with has a known vulnerability.
+#
+# This file is the project's own. Nothing regenerates it.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # And once a week with nothing pushed. A package is found to be bad after
+  # it was installed, not before, and a project nobody is changing is the one
+  # nobody would otherwise hear about.
+  schedule:
+    - cron: "17 6 * * 1"
+
+# A newer push to the same branch makes the older run's answer irrelevant.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          # The same line as the tag of NODE_IMAGE in the Dockerfile.
+          node-version: 26
+          # Keyed on package-lock.json, which therefore has to be committed.
+          cache: npm
+
+      # Exactly what the lock file says, and a failure if package.json has
+      # moved on without it.
+      - run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      # Every resource is written to and read back, in memory and in an
+      # embedded Postgres set up by this project's own migrations. No database
+      # service is needed for it.
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      # Every package this was installed with, by name, version and where it
+      # came from, in a form the tools that read such lists read (CycloneDX).
+      # Kept with the run: on the day a package turns out to be bad, this is
+      # what says whether that build had it.
+      - name: List what it is made of
+        run: npm run --silent sbom > sbom.cdx.json
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: sbom.cdx.json
+
+  # Whether anything in package-lock.json has since been found to have a
+  # vulnerability. Its own job, so that a finding does not hide whether the
+  # tests pass, and a failing test does not hide a finding.
+  advisories:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+
+      # Nothing is installed: it reads the lock file and asks the registry the
+      # packages come from. It fails on a finding rated high or critical, in
+      # what the server runs on and in what only builds and tests it alike: a
+      # build tool with a hole in it has it on the machine that builds.
+      # `--audit-level=moderate` asks for more, and `--omit=dev` for less.
+      #
+      # `npm audit fix` moves the lock file to fixed versions where the ranges
+      # in package.json let it. A registry of your own has to be one that
+      # answers this question, and not every mirror does.
+      - name: Known vulnerabilities
+        run: npm audit --audit-level=high
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Built and thrown away: this says the Dockerfile still works, and
+      # publishes nothing. Pushing an image to a registry is a decision about
+      # where this runs, which is yours to add.
+      - name: Build the image
+        run: docker build --tag api .

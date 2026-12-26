@@ -22,6 +22,8 @@ import { withStarterAccess } from "./config.js";
  *
  *   templates/<id>/base/                 what every project of this kind gets
  *   templates/<id>/<option>/<choice>/    what one choice of one option adds
+ *   templates/<id>/<option>/<choice>+<other>/
+ *                                        what it adds beside another option's
  *
  * and a project is the base with the chosen layers laid over it: a file in a
  * layer replaces the base's file at the same path. So every file in a template
@@ -58,14 +60,16 @@ export type TemplateId =
 
 /**
  * The options a template leaves open. `api` and `auth` are each named for the
- * key of the config's `server` it sets, and `tests` sets none (see
- * `IN_CONFIG`). The first choice listed is the default.
+ * key of the config's `server` it sets, `ui` for the one of its `web`, and
+ * `tests` sets none (see `IN_CONFIG`). The first choice listed is the default.
  */
 export type TemplateOptions = Readonly<{
   /** What answers HTTP. */
   api?: readonly string[];
   /** How the service finds out who is calling. */
   auth?: readonly string[];
+  /** What draws the app. */
+  ui?: readonly string[];
   /** What runs the app in a browser. */
   tests?: readonly string[];
 }>;
@@ -206,6 +210,11 @@ export const templates: Readonly<Record<TemplateId, Template>> = {
     options: {
       api: ["hono", "express", "fastify"],
       auth: ["none", "oidc", "client-certificate"],
+      // What draws the app. The `web-app` part holds the app as MUI draws it,
+      // and its `shadcn` layer replaces what of it names a kit: the frame,
+      // the entry and the build. The packages of each are this template's
+      // to list, since a part names none.
+      ui: ["mui", "shadcn"],
       // Off unless it is asked for: the browser it runs is a large download.
       tests: ["none", "playwright"],
     },
@@ -263,7 +272,11 @@ export const templates: Readonly<Record<TemplateId, Template>> = {
     // the container that serves the app is told, and a README that speaks
     // of the way the project was created with and of no other. A choice is
     // listed because its half is there.
-    options: { auth: ["none", "oidc", "client-certificate"] },
+    //
+    // And what draws the app, as in `fullstack`: the kit's layer is the
+    // part's, placed under `web` with the rest of it, and no Rust knows
+    // which was chosen.
+    options: { auth: ["none", "oidc", "client-certificate"], ui: ["mui", "shadcn"] },
   },
   // The same crate and the same app again, deployed as one container and not
   // two: the Rust program serves the built app itself (its `src/web.rs`),
@@ -309,7 +322,7 @@ export const templates: Readonly<Record<TemplateId, Template>> = {
     // certificate tells the app nothing, since a page cannot read the
     // certificate its connection was made with and asks the service instead:
     // its half is the tests, and where a caller asks who they are.
-    options: { auth: ["none", "oidc", "client-certificate"] },
+    options: { auth: ["none", "oidc", "client-certificate"], ui: ["mui", "shadcn"] },
   },
 };
 
@@ -460,32 +473,104 @@ export const templateIds = Object.keys(templates) as readonly TemplateId[];
 
 // Exhaustive on purpose: a new option has to be listed here to be laid over
 // the base at all, and the order here is the order layers are applied in.
-const OPTION_ORDER: Readonly<Record<TemplateOption, number>> = { api: 0, auth: 1, tests: 2 };
+// `ui` is after `auth`, because where the two write one file it is the kit
+// that has something to add to it (see `pairedWith`).
+const OPTION_ORDER: Readonly<Record<TemplateOption, number>> = {
+  api: 0,
+  auth: 1,
+  ui: 2,
+  tests: 3,
+};
 
 export const templateOptionNames = (Object.keys(OPTION_ORDER) as readonly TemplateOption[])
   .slice()
   .sort((left, right) => OPTION_ORDER[left] - OPTION_ORDER[right]);
 
 /**
- * Whether a choice is written into the project's config, under `server`.
+ * The layers that are for two choices made together and not for either
+ * alone: `ui/shadcn+client-certificate` is read after `ui/shadcn`, in a
+ * project created with both.
  *
- * `tests` is not. A config says what is generated, and is read again by every
+ * There because a file is replaced whole. Going by a certificate has a
+ * `vite.config.ts` of its own and so has shadcn/ui, and whichever were laid
+ * last would take the other's half away. With a file for the pair, each is
+ * still a whole file with no condition in it. One config that asked, as it
+ * ran, which project it was in was the alternative, and nobody would have
+ * written that for a project that is only ever one of them.
+ *
+ * The second name is a choice of an option listed before the first's, so a
+ * pair has one name and one place. A choice's name holds no `+`
+ * (`manifest.ts`), so neither can be taken for the other.
+ */
+export const pairedWith = (
+  option: TemplateOption,
+  choice: string,
+  choices: TemplateChoices,
+): readonly string[] =>
+  templateOptionNames.slice(0, templateOptionNames.indexOf(option)).flatMap((earlier) => {
+    const other = choices[earlier];
+
+    return other === undefined ? [] : [`${choice}+${other}`];
+  });
+
+/**
+ * Whether a directory under an option is a layer some project can get: a
+ * choice the option offers, or one beside a choice of an earlier option (see
+ * `pairedWith`).
+ */
+export const isLayer = (
+  options: TemplateOptions,
+  option: TemplateOption,
+  directory: string,
+): boolean =>
+  (options[option] ?? []).some(
+    (choice) =>
+      choice === directory ||
+      templateOptionNames
+        .slice(0, templateOptionNames.indexOf(option))
+        .some((earlier) =>
+          (options[earlier] ?? []).some((other) => directory === `${choice}+${other}`),
+        ),
+  );
+
+/**
+ * Which section of the project's config a choice is written into, or nothing
+ * for one that no key says.
+ *
+ * `tests` is none. A config says what is generated, and is read again by every
  * sync. These are files a create writes once and the project then owns, so a
  * key for them would be one that changing does nothing. Which choice was made
  * is put on record with the template's name, for an upgrade to read
  * (`TemplateRecord`, in the CLI).
  */
-const IN_CONFIG: Readonly<Record<TemplateOption, boolean>> = {
-  api: true,
-  auth: true,
-  tests: false,
-};
+const IN_CONFIG = {
+  api: "server",
+  auth: "server",
+  ui: "web",
+  tests: undefined,
+} as const satisfies Readonly<Record<TemplateOption, "server" | "web" | undefined>>;
 
 /** An option whose choice the config holds. */
 export type ConfiguredOption = Exclude<TemplateOption, "tests">;
 
 export const isConfigured = (option: TemplateOption): option is ConfiguredOption =>
-  IN_CONFIG[option];
+  IN_CONFIG[option] !== undefined;
+
+/** The section of the config that holds a choice, under the option's own name. */
+export const sectionOf = (option: ConfiguredOption): "server" | "web" => IN_CONFIG[option];
+
+/** The choices that one section of the config holds. */
+const choicesIn = (
+  section: "server" | "web",
+  choices: TemplateChoices,
+): Readonly<Partial<Record<ConfiguredOption, string>>> =>
+  Object.fromEntries(
+    templateOptionNames.filter(isConfigured).flatMap((option) => {
+      const choice = choices[option];
+
+      return choice === undefined || sectionOf(option) !== section ? [] : [[option, choice]];
+    }),
+  );
 
 export type ChosenOptions =
   | Readonly<{ kind: "chosen"; choices: TemplateChoices }>
@@ -542,16 +627,12 @@ export const chooseOptions = (template: Template, requested: TemplateChoices): C
 export const configFor = (template: Template, choices: TemplateChoices): ProjectConfig =>
   withStarterAccess({
     ...template.config,
-    server: {
-      ...template.config.server,
-      ...Object.fromEntries(
-        templateOptionNames.filter(isConfigured).flatMap((option) => {
-          const choice = choices[option];
-
-          return choice === undefined ? [] : [[option, choice]];
-        }),
-      ),
-    },
+    server: { ...template.config.server, ...choicesIn("server", choices) },
+    // A template with no web app has no such section, and is given none: one
+    // that offers `ui` all the same is refused where its manifest is read.
+    ...(template.config.web === undefined
+      ? {}
+      : { web: { ...template.config.web, ...choicesIn("web", choices) } }),
   });
 
 export type TemplateVariables = Readonly<{
@@ -561,6 +642,8 @@ export type TemplateVariables = Readonly<{
   cli: string;
   /** What answers HTTP, as a person would name it: `Hono`. */
   api: string;
+  /** What draws the app, as a person would name it: `MUI`. Empty for a project with no web app. */
+  ui: string;
   /**
    * The name as Rust spells a crate in a path: a hyphen is an underscore
    * there (`my-api` is `my_api`). Only a Rust template uses it.
@@ -763,7 +846,7 @@ const written = (path: string, value: string): string =>
   path.endsWith(".json") ? JSON.stringify(value).slice(1, -1) : value;
 
 const render = (path: string, text: string, variables: TemplateVariables): string =>
-  text.replace(/\{\{(name|cli|api|crate|slug)\}\}/g, (_match, key: keyof TemplateVariables) =>
+  text.replace(/\{\{(name|cli|api|ui|crate|slug)\}\}/g, (_match, key: keyof TemplateVariables) =>
     written(path, variables[key]),
   );
 
@@ -1087,7 +1170,9 @@ export const readTemplate = async (
     ...templateOptionNames.flatMap((option) => {
       const choice = choices[option];
 
-      return choice === undefined ? [] : [`${option}/${choice}`];
+      return choice === undefined
+        ? []
+        : [choice, ...pairedWith(option, choice, choices)].map((layer) => `${option}/${layer}`);
     }),
   ];
   const folders = [

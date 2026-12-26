@@ -86,7 +86,7 @@ export const ProposalListPage = ({
         className="flex flex-wrap items-start gap-3"
         onSubmit={page.narrow}
       >
-        <Field className="w-48">
+        <Field className="w-[calc(50%-0.375rem)] sm:w-48">
           <FieldLabel htmlFor="proposal-list-page-filter-title">Title</FieldLabel>
           <Input
             id="proposal-list-page-filter-title"
@@ -94,7 +94,7 @@ export const ProposalListPage = ({
             onChange={(event) => page.narrowing.title.setValue(event.target.value)}
           />
         </Field>
-        <Field className="w-48">
+        <Field className="w-[calc(50%-0.375rem)] sm:w-48">
           <FieldLabel htmlFor="proposal-list-page-filter-status">Status</FieldLabel>
           <Select
             value={page.narrowing.status.value === "" ? "__any__" : page.narrowing.status.value}
@@ -114,24 +114,31 @@ export const ProposalListPage = ({
             </SelectContent>
           </Select>
         </Field>
-        <Button type="submit" variant="outline" className="mt-7">
-          Apply
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          className="mt-7"
-          disabled={page.showAll === undefined}
-          onClick={page.showAll}
-        >
-          Clear
-        </Button>
+        <div className="flex gap-2 sm:mt-[calc(1.203125rem+var(--spacing,0.25rem)*3)]">
+          <Button type="submit" variant="outline">
+            Apply
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={page.showAll === undefined}
+            onClick={page.showAll}
+          >
+            Clear
+          </Button>
+        </div>
       </form>
       {page.problem !== undefined ? (
         <Alert variant="destructive">
           <AlertDescription>
             <p>{page.problem}</p>
-            <Button type="button" variant="outline" size="sm" onClick={page.reload}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="mt-1 text-foreground"
+              onClick={page.reload}
+            >
               Load again
             </Button>
           </AlertDescription>
@@ -151,7 +158,13 @@ export const ProposalListPage = ({
                 ))}
               </ul>
             ) : null}
-            <Button type="button" variant="outline" size="sm" onClick={page.dismissImport}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="mt-1 text-foreground"
+              onClick={page.dismissImport}
+            >
               Dismiss
             </Button>
           </AlertDescription>
@@ -199,7 +212,10 @@ export const ProposalListPage = ({
         open={page.viewing.open}
         onOpenChange={(open) => (open ? undefined : page.closeDetails())}
       >
-        <DialogContent className="max-h-[85vh] overflow-y-auto" aria-describedby={undefined}>
+        <DialogContent
+          className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
+          aria-describedby={undefined}
+        >
           <DialogHeader>
             <DialogTitle>Proposal</DialogTitle>
           </DialogHeader>
@@ -216,7 +232,14 @@ export const ProposalListPage = ({
         </DialogContent>
       </Dialog>
       <Dialog open={page.editing.open} onOpenChange={(open) => (open ? undefined : page.close())}>
-        <DialogContent className="max-h-[85vh] overflow-y-auto" aria-describedby={undefined}>
+        <DialogContent
+          className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus();
+          }}
+          aria-describedby={undefined}
+        >
           <DialogHeader>
             <DialogTitle>
               {page.editing.record !== undefined ? "Edit proposal" : "New proposal"}

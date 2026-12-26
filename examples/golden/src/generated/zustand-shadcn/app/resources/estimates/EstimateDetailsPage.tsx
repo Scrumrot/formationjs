@@ -38,7 +38,13 @@ export const EstimateDetailsPage = ({ client, id, back, related }: EstimateDetai
         <Alert variant="destructive">
           <AlertDescription>
             <p>{page.problem}</p>
-            <Button type="button" variant="outline" size="sm" onClick={page.reload}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="mt-1 text-foreground"
+              onClick={page.reload}
+            >
               Load again
             </Button>
           </AlertDescription>

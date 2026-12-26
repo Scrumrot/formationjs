@@ -4,7 +4,7 @@ import { failed, ok, withoutByteOrderMark } from "@formationjs/core";
 import type { ProjectConfig } from "./config.js";
 import { parseConfig } from "./config.js";
 import type { Template, TemplateOption, TemplateOptions } from "./template.js";
-import { invalidTemplate, isConfigured, templateOptionNames } from "./template.js";
+import { invalidTemplate, isConfigured, sectionOf, templateOptionNames } from "./template.js";
 
 /**
  * A template's manifest: the file that makes a directory a template.
@@ -261,15 +261,17 @@ const defaultProblems = (
 ): readonly Diagnostic[] =>
   templateOptionNames.filter(isConfigured).flatMap((option) => {
     const first = options[option]?.[0];
-    const configured = config.server[option];
+    const section = sectionOf(option);
+    const held: Readonly<Partial<Record<TemplateOption, unknown>>> = config[section] ?? {};
+    const configured = held[option];
 
     return first === undefined || configured === first
       ? []
       : [
           invalidTemplate(
-            `The config's "${option}" is ${configured === undefined ? "not set" : `"${configured}"`} and the first choice of the ${option} option is "${first}". The config is the template with every option at its default, and an option's default is its first choice.`,
+            `The config's "${option}" is ${configured === undefined ? "not set" : `"${String(configured)}"`} and the first choice of the ${option} option is "${first}". The config is the template with every option at its default, and an option's default is its first choice.`,
             source,
-            ["config", "server", option],
+            ["config", section, option],
           ),
         ];
   });

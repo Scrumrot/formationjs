@@ -253,6 +253,8 @@ export type TableColumn = Readonly<{
   cell: Expr;
   /** Numbers line up by their last digit, so a kit sets these to the end of the cell. */
   numeric: boolean;
+  /** There for a column of paragraphs (`isProse`), which a kit may keep from being squeezed to a word a line. */
+  prose?: true;
   /** Given for a column the list can be put in order of. Absent, the heading is its words and nothing else. */
   sort?: TableColumnSort;
   /**

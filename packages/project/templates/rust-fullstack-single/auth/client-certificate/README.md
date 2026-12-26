@@ -219,7 +219,7 @@ somebody it knows, somebody it does not, and somebody it stops knowing.
   as it arrived, and everything under `/api` is the API's to answer, a path it has
   nothing at included.
 - **Sends a Content-Security-Policy with no `unsafe-inline` in it.** Scripts from this
-  origin only. MUI writes `<style>` elements as it draws, so styles are let in from this
+  origin only. {{ui}} writes `<style>` elements as it draws, so styles are let in from this
   origin or carrying a number made for that one answer, which `web/src/web/main.tsx`
   hands to what writes them. Requests go to this origin and to the origins `WEB_CONNECT`
   names. Beside it, on every answer the program makes, the API's too: no framing, no

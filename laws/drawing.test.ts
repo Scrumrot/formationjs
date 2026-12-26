@@ -235,8 +235,8 @@ const configOf = ({ api, state, kit }: Chosen): ProjectConfig => ({
     list: "page",
     app: placesOf(api).pages,
     ...(api === "axum" ? { out: placesOf(api).web } : {}),
-    // A theme is written for Material UI, and is one more file beside the pages.
-    ...(kit === "mui" ? { theme: { mode: "dark", primary: "#7a4a12" } } : {}),
+    // One more file beside the pages, written for each kit in its own way.
+    theme: { mode: "dark", primary: "#7a4a12" },
   },
   resources: [{ schema: "schemas/thread.json" }, { schema: "schemas/message.json" }],
 });

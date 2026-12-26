@@ -1,5 +1,5 @@
-import type { ThemeTokens } from "@formationjs/core";
-import { tsString } from "@formationjs/core";
+import type { Rgb, ThemeTokens } from "@formationjs/core";
+import { WHITE, seenOn, tsString } from "@formationjs/core";
 
 /**
  * A project's theme tokens as a Material UI theme: one module that exports
@@ -44,8 +44,6 @@ const printed = (option: Option): string =>
           .join(", ")} }`
       : String(option);
 
-type Rgb = readonly [number, number, number];
-
 /**
  * The lightest thing MUI's dark palette draws text on: a dialog, which is its
  * page (`#121212`) under the white it lays over a surface raised as far as
@@ -54,48 +52,6 @@ type Rgb = readonly [number, number, number];
  * the page at 4.5 to 1 is under 3 to 1 on a "Cancel" there.
  */
 const DARK_SURFACE: Rgb = [0x39, 0x39, 0x39];
-
-/** The least contrast text is read at (WCAG 2, level AA), as a ratio to one. */
-const READABLE = 4.5;
-
-/** A colour's three channels. Its text is a token's, held to `#rgb` or `#rrggbb` before this is asked. */
-const channelsOf = (hex: string): Rgb => {
-  const digits = hex.slice(1);
-  const six = digits.length === 3 ? [...digits].map((digit) => digit + digit).join("") : digits;
-  const at = (from: number): number => parseInt(six.slice(from, from + 2), 16);
-
-  return [at(0), at(2), at(4)];
-};
-
-/** How light a colour is, as WCAG measures it for contrast: 0 is black and 1 is white. */
-const luminance = ([red, green, blue]: Rgb): number => {
-  const linear = (channel: number): number => {
-    const share = channel / 255;
-
-    return share <= 0.04045 ? share / 12.92 : ((share + 0.055) / 1.055) ** 2.4;
-  };
-
-  return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue);
-};
-
-const contrast = (one: Rgb, other: Rgb): number => {
-  const [darker, lighter] = [luminance(one), luminance(other)].sort((a, b) => a - b) as [
-    number,
-    number,
-  ];
-
-  return (lighter + 0.05) / (darker + 0.05);
-};
-
-/** A colour with a share of white mixed in. */
-const whitened = (colour: Rgb, share: number): Rgb =>
-  colour.map((channel) => Math.round(channel + (255 - channel) * share)) as unknown as Rgb;
-
-const hexOf = (colour: Rgb): string =>
-  `#${colour.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
-
-/** White by twentieths: fine enough that the step taken is not seen as a jump past the colour asked for. */
-const SHARES: readonly number[] = Array.from({ length: 21 }, (_, step) => step / 20);
 
 /**
  * A colour as a dark page shows it: itself where text in it can be read
@@ -111,14 +67,7 @@ const SHARES: readonly number[] = Array.from({ length: 21 }, (_, step) => step /
  * Worked out here and written as a plain colour, and not left to a function
  * the app calls: what the app is drawn in is then in the file to be read.
  */
-const onDark = (hex: string): string => {
-  const asked = channelsOf(hex);
-  // White itself reads on any dark page, so one of the shares always does.
-  const share = SHARES.find((one) => contrast(whitened(asked, one), DARK_SURFACE) >= READABLE) ?? 1;
-
-  // As it was written where nothing was mixed in, short form and capitals and all.
-  return share === 0 ? hex : hexOf(whitened(asked, share));
-};
+const onDark = (hex: string): string => seenOn(hex, DARK_SURFACE, WHITE);
 
 /** The red MUI's dark palette calls an error (`error.main` there). */
 const STOCK_DARK_ERROR = "#f44336";

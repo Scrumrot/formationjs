@@ -73,7 +73,14 @@ const whole: Files = {
 const loadProblems = async (root: string): Promise<readonly string[]> =>
   (await loadTemplate(root, "./template")).diagnostics.map((diagnostic) => diagnostic.message);
 
-const variables = { name: "shop", cli: "*", api: "Express", crate: "shop", slug: "shop" };
+const variables = {
+  name: "shop",
+  cli: "*",
+  api: "Express",
+  ui: "MUI",
+  crate: "shop",
+  slug: "shop",
+};
 
 describe("a template's manifest", () => {
   it("reads as the template it describes", () => {
@@ -335,6 +342,66 @@ describe("a template in a directory", () => {
     inTemplate({ ...whole, "tests/mine.test.ts": "" }, async (root) => {
       expect(await loadProblems(root)).toEqual([]);
     }));
+
+  it("leaves a template a ui directory of its own the same way", () =>
+    inTemplate({ ...whole, "ui/logo.svg": "<svg />" }, async (root) => {
+      expect(await loadProblems(root)).toEqual([]);
+    }));
+
+  it("reads a layer for two choices after the layers of each, and only where both are made", () => {
+    const paired = {
+      ...manifest,
+      config: { ...manifest.config, server: { ...manifest.config.server, auth: "none" } },
+      options: { api: ["hono", "express"], auth: ["none", "oidc"] },
+    };
+
+    return inTemplate(
+      {
+        ...whole,
+        [TEMPLATE_FILE]: JSON.stringify(paired),
+        "api/express/build.ts": "express",
+        "auth/oidc/build.ts": "oidc",
+        "auth/oidc+express/build.ts": "both",
+      },
+      async (root) => {
+        const built = async (choices: Readonly<Record<string, string>>): Promise<unknown> => {
+          const read = await readTemplate(root, variables, choices);
+
+          return read.kind === "ok"
+            ? read.value.find((file) => file.path === "build.ts")?.content
+            : read.diagnostics;
+        };
+
+        expect(await loadProblems(root)).toEqual([]);
+        expect(await built({ api: "express", auth: "none" })).toBe("express");
+        expect(await built({ api: "hono", auth: "oidc" })).toBe("oidc");
+        expect(await built({ api: "express", auth: "oidc" })).toBe("both");
+      },
+    );
+  });
+
+  it("refuses a layer for two choices that names one nobody can make, or names them the wrong way round", () => {
+    const paired = {
+      ...manifest,
+      config: { ...manifest.config, server: { ...manifest.config.server, auth: "none" } },
+      options: { api: ["hono", "express"], auth: ["none", "oidc"] },
+    };
+
+    return inTemplate(
+      {
+        ...whole,
+        [TEMPLATE_FILE]: JSON.stringify(paired),
+        "auth/oidc+koa/build.ts": "",
+        "api/express+oidc/build.ts": "",
+      },
+      async (root) => {
+        const said = (await loadProblems(root)).join("\n");
+
+        expect(said).toContain("oidc+koa");
+        expect(said).toContain("express+oidc");
+      },
+    );
+  });
 
   it("does not need a directory for a choice that adds nothing to the base", () =>
     // `api/hono` is not there: Hono is the base as it stands.

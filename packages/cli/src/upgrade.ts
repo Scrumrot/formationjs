@@ -7,6 +7,7 @@ import type { Diagnostic, GeneratedFile, Outcome } from "@formationjs/core";
 import { failed, ok } from "@formationjs/core";
 import type { ProjectConfig, TemplateChoices, TemplateSource } from "@formationjs/project";
 import { chooseOptions, configFor, readTemplate, templateIds } from "@formationjs/project";
+import { uiSelection } from "@formationjs/registry";
 
 import { attempt, codeOf, messageOf } from "./cause.js";
 import { staysInside } from "./contain.js";
@@ -23,6 +24,8 @@ import {
   refusedCliRange,
   syncProject,
   templateFor,
+  kitOnRecord,
+  uiLabel,
   variablesFor,
 } from "./project.js";
 import type { RunResult } from "./run.js";
@@ -37,7 +40,7 @@ import {
   stepFor,
   withCliRange,
 } from "./upgrade-plan.js";
-import type { Manifest } from "./write.js";
+import type { Manifest, TemplateRecord } from "./write.js";
 import { fingerprintOf, keyKind, parseManifest } from "./write.js";
 
 /**
@@ -321,28 +324,38 @@ const refused = (message: string): Outcome<never> =>
 
 /**
  * The choices the project was created with, as far as each is still said. Two
- * are keys of the config. `tests` is none of its keys and is read from the
- * record (`recorded`), where nothing means the project has no such files:
- * said as `none`, and not left to a default another version may have moved.
+ * are read from the config, and two from the record (`recorded`).
+ *
+ * `tests` is no key of the config. Nothing on record means the project has no
+ * such files: said as `none`, and not left to a default another version may
+ * have moved.
+ *
+ * `ui` is a key of the config and is not read from it. There it says what the
+ * resources' components are drawn with, and somebody may change it on any day.
+ * The files round them stay the kit's they were written for: read from the
+ * config, a project made with one kit was given the other's a file at a time,
+ * and lost the packages an entry it had edited still imported. Nothing on
+ * record is the first kit the template offers.
  */
 const choicesIn = (
   source: TemplateSource,
   config: ProjectConfig,
-  recorded: string | undefined,
+  recorded: Pick<TemplateRecord, "tests" | "ui">,
 ): Outcome<TemplateChoices> => {
   const { api, auth } = config.server;
   const { tests } = source.template.options;
   const chosen = chooseOptions(source.template, {
     ...(source.template.options.api === undefined || api === undefined ? {} : { api }),
     ...(source.template.options.auth === undefined || auth === undefined ? {} : { auth }),
-    ...(tests === undefined || (recorded === undefined && !tests.includes(NO_KEY))
+    ...(recorded.ui === undefined ? {} : { ui: recorded.ui }),
+    ...(tests === undefined || (recorded.tests === undefined && !tests.includes(NO_KEY))
       ? {}
-      : { tests: recorded ?? NO_KEY }),
+      : { tests: recorded.tests ?? NO_KEY }),
   });
 
   return chosen.kind === "not-offered"
     ? refused(
-        `The ${source.name} template does not offer ${chosen.option} "${chosen.value}", which is what ${chosen.option === "tests" ? "this project was created with" : "formation.config.json says"}. It offers: ${chosen.offered.join(", ")}.`,
+        `The ${source.name} template does not offer ${chosen.option} "${chosen.value}", which is what ${chosen.option === "tests" || chosen.option === "ui" ? "this project was created with" : "formation.config.json says"}. It offers: ${chosen.offered.join(", ")}.`,
       )
     : ok(chosen.choices);
 };
@@ -437,13 +450,15 @@ const againWith = (
   keys: readonly (readonly [string, string])[],
   range: string | undefined,
 ): string => {
-  const { version, name } = manifest.template ?? {};
+  const { version, name, ui } = manifest.template ?? {};
   const flags = [
     ["template", template],
-    // `--tests none` is not said: it is what leaving the flag out means, and
-    // the version the command is typed at may have no such flag.
+    // `--tests none`, and the kit where the record says none, are not said: each
+    // is what leaving the flag out means, and the version the command is typed
+    // at may have no such flag.
     ...Object.entries(choices).filter(
-      ([option, choice]) => option !== "tests" || choice !== NO_KEY,
+      ([option, choice]) =>
+        !(option === "tests" && choice === NO_KEY) && !(option === "ui" && ui === undefined),
     ),
     ...keys,
     ...(name === undefined ? [] : [["name", name]]),
@@ -609,6 +624,24 @@ const themeLeft = (
     : [
         warning(
           `${importing.join(", ")} now ${importing.length === 1 ? "imports" : "import"} ./${THEME_MODULE}, the module formation writes from "theme" under "web" in formation.config.json, and this project's config has no such key: there is no such module, and the app does not compile until there is. Add "theme": ${JSON.stringify(template.web?.theme ?? {})} under "web" and run formation sync.`,
+        ),
+      ];
+};
+
+/**
+ * That the config names another kit than the one the template's files are
+ * written for, where it does. Nothing is wrong with that and nothing stops: the
+ * key was changed by hand, and the upgrade is where somebody would look for the
+ * rest of the app to follow it. Said on every run for as long as it is so.
+ */
+const kitApart = (config: ProjectConfig, { ui: frame }: TemplateChoices): readonly Diagnostic[] => {
+  const named = config.web === undefined ? undefined : uiSelection(config.web.ui).id;
+
+  return frame === undefined || named === undefined || named === frame
+    ? []
+    : [
+        info(
+          `formation.config.json names ${uiLabel(named)}, and this project was created with ${uiLabel(frame)}: the template's files stay ${uiLabel(frame)}'s, and what is written from the config (the resources' components, and the app's theme) is ${uiLabel(named)}'s.`,
         ),
       ];
 };
@@ -779,10 +812,11 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
 
   if (source.kind === "failed") return failedRun(identity, "usage", source.diagnostics);
 
-  const choices = choicesIn(source.value, config.value, manifest.template?.tests);
+  const choices = choicesIn(source.value, config.value, manifest.template ?? {});
 
   if (choices.kind === "failed") return failedRun(identity, "usage", choices.diagnostics);
 
+  const frame = choices.value.ui;
   const name = manifest.template?.name ?? (await nameIn(cwd));
   // With no range asked for, the template is written with the one the project
   // was, so that the line is the same on both sides of a merge and whatever
@@ -793,7 +827,11 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
     options.cli ?? range ?? `^${manifest.template?.version ?? options.version ?? "0.0.0"}`;
   const read = await readTemplate(
     source.value.root,
-    variablesFor(config.value, name, cli),
+    {
+      ...variablesFor(config.value, name, cli),
+      // As the create wrote it, whatever kit the config names by now.
+      ...(frame === undefined ? {} : { ui: uiLabel(frame) }),
+    },
     choices.value,
     source.value.below,
   );
@@ -942,6 +980,7 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
       ...(choices.value.tests === undefined || choices.value.tests === NO_KEY
         ? {}
         : { tests: choices.value.tests }),
+      ...kitOnRecord(source.value.template, choices.value),
       name,
       files: [...next.keys()],
       recorded,
@@ -963,6 +1002,7 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
     // Every time where git passes it over, and otherwise when it changed.
     ...basesTold(basesHeld && (basesIgnored || bases !== basesBefore), basesIgnored),
     ...themeLeft(steps, config.value, source.value.template.config),
+    ...kitApart(config.value, choices.value),
   ];
   const written = deliveredRun(identity, delivery, said);
 

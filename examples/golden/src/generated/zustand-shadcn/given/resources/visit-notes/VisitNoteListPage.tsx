@@ -86,7 +86,7 @@ export const VisitNoteListPage = ({
         className="flex flex-wrap items-start gap-3"
         onSubmit={page.narrow}
       >
-        <Field className="w-48">
+        <Field className="w-[calc(50%-0.375rem)] sm:w-48">
           <FieldLabel htmlFor="visit-note-list-page-filter-summary">Summary</FieldLabel>
           <Input
             id="visit-note-list-page-filter-summary"
@@ -94,7 +94,10 @@ export const VisitNoteListPage = ({
             onChange={(event) => page.narrowing.summary.setValue(event.target.value)}
           />
         </Field>
-        <Field className="w-48" data-invalid={page.narrowing.count.error !== undefined}>
+        <Field
+          className="w-[calc(50%-0.375rem)] sm:w-48"
+          data-invalid={page.narrowing.count.error !== undefined}
+        >
           <FieldLabel htmlFor="visit-note-list-page-filter-count">Count</FieldLabel>
           <Input
             id="visit-note-list-page-filter-count"
@@ -114,7 +117,7 @@ export const VisitNoteListPage = ({
             </FieldError>
           ) : null}
         </Field>
-        <Field className="w-48">
+        <Field className="w-[calc(50%-0.375rem)] sm:w-48">
           <FieldLabel htmlFor="visit-note-list-page-filter-paid">Paid</FieldLabel>
           <Select
             value={page.narrowing.paid.value === "" ? "__any__" : page.narrowing.paid.value}
@@ -132,8 +135,15 @@ export const VisitNoteListPage = ({
             </SelectContent>
           </Select>
         </Field>
-        <div role="group" aria-label="Count" className="flex flex-wrap items-start gap-2">
-          <Field className="w-40" data-invalid={page.narrowing["count.from"].error !== undefined}>
+        <div
+          role="group"
+          aria-label="Count"
+          className="flex w-full flex-wrap items-start gap-2 sm:w-auto"
+        >
+          <Field
+            className="w-[calc(50%-0.25rem)] sm:w-40"
+            data-invalid={page.narrowing["count.from"].error !== undefined}
+          >
             <FieldLabel htmlFor="visit-note-list-page-range-1-from">Count from</FieldLabel>
             <Input
               id="visit-note-list-page-range-1-from"
@@ -153,7 +163,10 @@ export const VisitNoteListPage = ({
               </FieldError>
             ) : null}
           </Field>
-          <Field className="w-40" data-invalid={page.narrowing["count.to"].error !== undefined}>
+          <Field
+            className="w-[calc(50%-0.25rem)] sm:w-40"
+            data-invalid={page.narrowing["count.to"].error !== undefined}
+          >
             <FieldLabel htmlFor="visit-note-list-page-range-1-to">Count to</FieldLabel>
             <Input
               id="visit-note-list-page-range-1-to"
@@ -174,8 +187,15 @@ export const VisitNoteListPage = ({
             ) : null}
           </Field>
         </div>
-        <div role="group" aria-label="Seen At" className="flex flex-wrap items-start gap-2">
-          <Field className="w-40" data-invalid={page.narrowing["seenAt.from"].error !== undefined}>
+        <div
+          role="group"
+          aria-label="Seen At"
+          className="flex w-full flex-wrap items-start gap-2 sm:w-auto"
+        >
+          <Field
+            className="w-[calc(50%-0.25rem)] sm:w-40"
+            data-invalid={page.narrowing["seenAt.from"].error !== undefined}
+          >
             <FieldLabel htmlFor="visit-note-list-page-range-2-from">Seen At from</FieldLabel>
             <Input
               id="visit-note-list-page-range-2-from"
@@ -197,7 +217,10 @@ export const VisitNoteListPage = ({
               </FieldError>
             ) : null}
           </Field>
-          <Field className="w-40" data-invalid={page.narrowing["seenAt.to"].error !== undefined}>
+          <Field
+            className="w-[calc(50%-0.25rem)] sm:w-40"
+            data-invalid={page.narrowing["seenAt.to"].error !== undefined}
+          >
             <FieldLabel htmlFor="visit-note-list-page-range-2-to">Seen At to</FieldLabel>
             <Input
               id="visit-note-list-page-range-2-to"
@@ -220,24 +243,31 @@ export const VisitNoteListPage = ({
             ) : null}
           </Field>
         </div>
-        <Button type="submit" variant="outline" className="mt-7">
-          Apply
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          className="mt-7"
-          disabled={page.showAll === undefined}
-          onClick={page.showAll}
-        >
-          Clear
-        </Button>
+        <div className="flex gap-2 sm:mt-[calc(1.203125rem+var(--spacing,0.25rem)*3)]">
+          <Button type="submit" variant="outline">
+            Apply
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={page.showAll === undefined}
+            onClick={page.showAll}
+          >
+            Clear
+          </Button>
+        </div>
       </form>
       {page.problem !== undefined ? (
         <Alert variant="destructive">
           <AlertDescription>
             <p>{page.problem}</p>
-            <Button type="button" variant="outline" size="sm" onClick={page.reload}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="mt-1 text-foreground"
+              onClick={page.reload}
+            >
               Load again
             </Button>
           </AlertDescription>
@@ -257,7 +287,13 @@ export const VisitNoteListPage = ({
                 ))}
               </ul>
             ) : null}
-            <Button type="button" variant="outline" size="sm" onClick={page.dismissImport}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="mt-1 text-foreground"
+              onClick={page.dismissImport}
+            >
               Dismiss
             </Button>
           </AlertDescription>
@@ -305,7 +341,10 @@ export const VisitNoteListPage = ({
         open={page.viewing.open}
         onOpenChange={(open) => (open ? undefined : page.closeDetails())}
       >
-        <DialogContent className="max-h-[85vh] overflow-y-auto" aria-describedby={undefined}>
+        <DialogContent
+          className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
+          aria-describedby={undefined}
+        >
           <DialogHeader>
             <DialogTitle>Visit note</DialogTitle>
           </DialogHeader>
@@ -322,7 +361,14 @@ export const VisitNoteListPage = ({
         </DialogContent>
       </Dialog>
       <Dialog open={page.editing.open} onOpenChange={(open) => (open ? undefined : page.close())}>
-        <DialogContent className="max-h-[85vh] overflow-y-auto" aria-describedby={undefined}>
+        <DialogContent
+          className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus();
+          }}
+          aria-describedby={undefined}
+        >
           <DialogHeader>
             <DialogTitle>
               {page.editing.record !== undefined ? "Edit visit note" : "New visit note"}

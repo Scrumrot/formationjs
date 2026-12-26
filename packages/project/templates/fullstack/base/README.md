@@ -210,6 +210,8 @@ What is drawn for a resource is in its folder, beside its routes: `<Name>ListPag
 `<Name>Details.tsx` (one record), `<Name>DetailsPage.tsx` with `use<Name>DetailsPage.ts`
 (the page for one record, at an address of its own) and `<Name>Form/`. `"web"` in `formation.config.json` says what they are written for:
 
+<!-- formation:block written-for -->
+
 ```json
 {
   "web": {
@@ -222,12 +224,16 @@ What is drawn for a resource is in its folder, beside its routes: `<Name>ListPag
 }
 ```
 
+<!-- formation:end -->
+
 `src/web/pages.tsx` is regenerated on every `npm run sync` and lists a page for each
 resource that can be listed, in the config's order. `src/web/App.tsx` is yours: it draws
 the bar and a navigation tab for each page, and shows the page the address names. A page
 you write yourself goes in `App.tsx`, beside the generated ones, not in `pages.tsx`. For such a
 page `src/web/resource-map.tsx`, generated with it, holds each resource's form, details and
 client by name.
+
+<!-- formation:block what-it-looks-like -->
 
 **What it looks like is in the config as well.** `"theme"` under `"web"` is a few
 tokens, each of which may be left out: `mode` (`light`, `dark` or `system`), `primary` and
@@ -236,6 +242,8 @@ tokens, each of which may be left out: `mode` (`light`, `dark` or `system`), `pr
 reader's machine has: none is fetched). `src/web/theme.ts` is written from them on every
 sync, and `main.tsx` hands it to the app. For what the tokens do not reach, make a theme
 of your own over that one in a file of yours, and hand `main.tsx` yours.
+
+<!-- formation:end -->
 
 `"layout"` on a resource says where its fields go: the sections of its form, how many
 columns each is drawn in, and which fields are the columns of its table.
@@ -1388,7 +1396,7 @@ npm run start:web                               # the app, on 8080, with the API
 ```
 
 `npm run build:api` and `npm run build:web` build one half. What the app is built from
-(React, MUI, Vite) is under `devDependencies`: it is all in `dist/web/` once built, and
+(React, {{ui}}, Vite) is under `devDependencies`: it is all in `dist/web/` once built, and
 none of it is installed where either process runs.
 
 ## Serving the app
@@ -1417,7 +1425,7 @@ It does four things.
   browser says a page of another site had it send is answered 403 here and not handed
   on: A write from another site, above.
 - **Sends a Content-Security-Policy with no `unsafe-inline` in it.** Scripts from this
-  origin only. MUI writes `<style>` elements as it draws, so styles are let in from this
+  origin only. {{ui}} writes `<style>` elements as it draws, so styles are let in from this
   origin or carrying a number made for that one answer, which `src/web/main.tsx` hands to
   what writes them. Requests go to this origin and to the origins the settings name.
   Beside it: no framing, no guessing at a file's type, no referrer, and

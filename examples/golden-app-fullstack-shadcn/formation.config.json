@@ -1,0 +1,33 @@
+{
+  "$schema": "./node_modules/@formationjs/cli/formation.config.schema.json",
+  "server": {
+    "api": "hono",
+    "db": "postgres",
+    "client": "fetch",
+    "auth": "none",
+    "out": "src/resources",
+    "app": "src/app.ts",
+    "migrations": "migrations",
+    "openapi": "/openapi.json"
+  },
+  "web": {
+    "state": "zustand",
+    "ui": "shadcn",
+    "list": "page",
+    "app": "src/web/pages.tsx",
+    "theme": {
+      "mode": "light"
+    }
+  },
+  "resources": [
+    {
+      "schema": "schemas/task.json"
+    },
+    {
+      "schema": "schemas/supplier.json"
+    },
+    {
+      "schema": "schemas/purchase.json"
+    }
+  ]
+}

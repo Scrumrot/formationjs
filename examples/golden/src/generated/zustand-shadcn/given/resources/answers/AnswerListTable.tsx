@@ -169,16 +169,20 @@ export const AnswerListTable = ({
       <TableBody>
         {rows.length === 0 ? (
           <TableRow>
-            <TableCell colSpan={7}>{emptyLabel}</TableCell>
+            <TableCell colSpan={7} className="py-6 text-muted-foreground">
+              {emptyLabel}
+            </TableCell>
           </TableRow>
         ) : null}
         {rows.map((row) => (
           <TableRow key={row.id}>
-            <TableCell>{row.id}</TableCell>
-            <TableCell>{row.threadId}</TableCell>
+            <TableCell className="whitespace-normal">{row.id}</TableCell>
+            <TableCell className="whitespace-normal">{row.threadId}</TableCell>
             <TableCell className="text-right">{row.questionId}</TableCell>
-            <TableCell>{row.internal === undefined ? "" : row.internal ? "Yes" : "No"}</TableCell>
-            <TableCell>{row.body}</TableCell>
+            <TableCell className="whitespace-normal">
+              {row.internal === undefined ? "" : row.internal ? "Yes" : "No"}
+            </TableCell>
+            <TableCell className="min-w-48 whitespace-normal">{row.body}</TableCell>
             <TableCell className="text-right">{row.confidence ?? ""}</TableCell>
             {onView !== undefined || onEdit !== undefined || onRemove !== undefined ? (
               <TableCell className="text-right">

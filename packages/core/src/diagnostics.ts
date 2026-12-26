@@ -135,6 +135,9 @@ export type DiagnosticCode =
   // A note, beside a form that was written: the fields its layout names in no
   // section, which are drawn after the sections and never dropped.
   | "project/layout-unplaced"
+  // Beside a theme that was written: a token of it that the project's UI
+  // library has no place for, so that it changes nothing.
+  | "project/theme-unused"
   // GraphQL: a project's resources as one schema, beside the routes. The
   // first two stop it: two things of one name, and a schema with nothing to
   // ask for. The rest are said beside a schema that was written, and are

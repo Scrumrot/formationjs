@@ -1,4 +1,5 @@
 import type { ByRecord, TableColumn, TableColumnSort, UiAdapter } from "./adapters.js";
+import { isProse } from "./bindings.js";
 import type { Cell } from "./cell.js";
 import { cellOf, dateFormatSetup, lastSegment, reasonFor } from "./cell.js";
 import type {
@@ -148,6 +149,8 @@ type Placed =
        * reached into a group, which is a part of a field and not one.
        */
       of?: string;
+      /** There where the field holds a paragraph and not a value. */
+      prose?: true;
       /** What the cell draws in place of its text: the record a field points at. */
       content?: ElementNode;
     }>
@@ -170,6 +173,7 @@ const placeIn = (
         header,
         cell,
         ...(of === undefined ? {} : { of }),
+        ...(field.shape.kind === "string" && isProse(field.shape) ? { prose: true } : {}),
         ...(pointed === undefined
           ? {}
           : { content: relatedContent(field, access, cell.cell, pointed) }),
@@ -384,6 +388,7 @@ export const assembleListTable = (input: ListTableInput, ui: UiAdapter): Assembl
     header: column.header,
     cell: column.cell.cell,
     numeric: column.cell.numeric,
+    ...(column.prose === undefined ? {} : { prose: column.prose }),
     ...(column.of !== undefined && sorts.includes(column.of) ? { sort: sortOf(column.of) } : {}),
     ...(column.content === undefined ? {} : { content: column.content }),
   }));

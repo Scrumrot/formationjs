@@ -311,9 +311,9 @@ For every resource with a page it opens the list, makes a record through the for
 resource's own example, changes it, removes it, and types one value the schema refuses,
 which has to be said beside its field. A record whose state has moves is moved along one,
 where the app has a page for one record. All of it three times: in light, in dark and at a
-phone's width. On each page it stops at,
-nothing may run off the screen sideways and text has to stand out from what it is on by at
-least 4.5 to 1 (`test/browser/look.ts` says what that cannot see). A resource you add is
+phone's width. The app has to have its styles, and on each page the run stops at nothing may
+run off the screen sideways and text has to stand out from what it is on by at least 4.5 to
+1 (`test/browser/look.ts` says what that cannot see). A resource you add is
 gone through too, where the app publishes an example to make its record from. One with
 none has its list opened and no more, and the run names it as a test left out. It signs nobody in, so it is for a project whose routes are open.
 

@@ -149,16 +149,20 @@ export const VisitNoteListTable = ({
       <TableBody>
         {rows.length === 0 ? (
           <TableRow>
-            <TableCell colSpan={6}>{emptyLabel}</TableCell>
+            <TableCell colSpan={6} className="py-6 text-muted-foreground">
+              {emptyLabel}
+            </TableCell>
           </TableRow>
         ) : null}
         {rows.map((row) => (
           <TableRow key={row.id}>
-            <TableCell>{row.id}</TableCell>
-            <TableCell>{row.summary ?? ""}</TableCell>
+            <TableCell className="whitespace-normal">{row.id}</TableCell>
+            <TableCell className="whitespace-normal">{row.summary ?? ""}</TableCell>
             <TableCell className="text-right">{row.count ?? ""}</TableCell>
-            <TableCell>{row.paid === undefined ? "" : row.paid ? "Yes" : "No"}</TableCell>
-            <TableCell>
+            <TableCell className="whitespace-normal">
+              {row.paid === undefined ? "" : row.paid ? "Yes" : "No"}
+            </TableCell>
+            <TableCell className="whitespace-normal">
               {row.seenAt === undefined
                 ? ""
                 : Number.isNaN(Date.parse(row.seenAt))

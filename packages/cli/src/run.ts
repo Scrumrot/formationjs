@@ -368,17 +368,18 @@ const painted = (line: string): string => {
  * a sentence that sent somebody to a formation.config.json would send them to
  * a file that is not there.
  *
- * Two things the project's sentences have to stay true of. "theme" is a
- * Material UI theme and is refused beside shadcn, so the sentence of a drawing
- * names both kits: naming the key alone sent a shadcn project to a config
- * error. And the theme module is no drawing, yet it follows from "theme" and
- * from nothing of a resource, so what a file follows from names that key too.
+ * Two things the project's sentences have to stay true of. "theme" reaches
+ * less of shadcn/ui than of Material UI, whose every colour it can lead to: a
+ * colour that is no token is in the app's own stylesheet there, so the
+ * sentence of a drawing names that too. And the theme module is no drawing,
+ * yet it follows from "theme" and from nothing of a resource, so what a file
+ * follows from names that key too.
  */
 const BELONGS: Readonly<Record<Belongs, (alone: boolean) => string>> = {
   drawn: (alone) =>
     alone
       ? "This file draws a screen. What it draws follows from the schema and the flags the command was given, and a part of your own goes in a component beside it."
-      : 'This file draws a screen. Order, sections and columns are "layout" on the resource in formation.config.json. Colours are "theme" under "web" with Material UI, and the app\'s own stylesheet with shadcn. A part of your own goes in a component beside it.',
+      : 'This file draws a screen. Order, sections and columns are "layout" on the resource in formation.config.json. Colours are "theme" under "web", and with shadcn the app\'s own stylesheet as well. A part of your own goes in a component beside it.',
   derived: (alone) =>
     alone
       ? "It follows from the schema and the flags the command was given. Change those, or put code of your own in a file beside it."

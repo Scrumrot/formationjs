@@ -97,6 +97,17 @@ export type TemplateRecord = Readonly<{
    * where there is none, which is every record made before there was a flag.
    */
   tests?: string;
+  /**
+   * The kit the template's files were written for (`--ui`), where it is not
+   * the first one the template offers. The config says a kit too, and it is
+   * another thing: what the resources' components are drawn with, which the
+   * project may change on any day. The files round them were written once, and
+   * an upgrade that took their kit from the config would carry another kit's
+   * into a project one at a time, among those it had edited. Absent where the
+   * first is what they were written for, which is every record made before
+   * there was a flag.
+   */
+  ui?: string;
   /** The name the template's files were written with, which the project's package may have changed since. */
   name: string;
   /**
@@ -132,8 +143,8 @@ const paths = (value: unknown): Readonly<Record<string, string>> | undefined =>
 const templateIn = (value: unknown): TemplateRecord | undefined => {
   if (typeof value !== "object" || value === null) return undefined;
 
-  const { id, version, cli, keys, tests, name, files } = value as Readonly<
-    Partial<Record<"id" | "version" | "cli" | "keys" | "tests" | "name" | "files", unknown>>
+  const { id, version, cli, keys, tests, ui, name, files } = value as Readonly<
+    Partial<Record<"id" | "version" | "cli" | "keys" | "tests" | "ui" | "name" | "files", unknown>>
   >;
   // Only the three names, and only as strings: anything else in there was not
   // written by formation, and is not passed on to a command line.
@@ -154,6 +165,7 @@ const templateIn = (value: unknown): TemplateRecord | undefined => {
               },
             }),
         ...(typeof tests === "string" ? { tests } : {}),
+        ...(typeof ui === "string" ? { ui } : {}),
         name,
         files: strings(files) ?? [],
       }

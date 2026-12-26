@@ -1,6 +1,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 
+import { channelsOf, contrast, mixed } from "@formationjs/core";
 import { describe, expect, it } from "vitest";
 
 import { BLOCKS, finished, withBlocks } from "./blocks.js";
@@ -24,6 +25,7 @@ import {
   builtIn,
   chooseOptions,
   configFor,
+  isLayer,
   partIds,
   parts,
   readTemplate as readFrom,
@@ -78,13 +80,13 @@ const PINNED = /^[\w.-]+\/[\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/;
 /** The files of one of this package's own templates, or a failed test saying why not. */
 const readTemplate = async (
   id: TemplateId,
-  variables: Omit<TemplateVariables, "crate" | "slug">,
+  variables: Omit<TemplateVariables, "crate" | "slug" | "ui">,
   choices: TemplateChoices = {},
 ) => {
   const source = builtIn(id);
   const read = await readFrom(
     source.root,
-    { crate: "x", slug: "x", ...variables },
+    { crate: "x", slug: "x", ui: "MUI", ...variables },
     choices,
     source.below,
   );
@@ -1151,7 +1153,7 @@ describe("a project's name as a cluster takes it", () => {
   it("is written wherever a template asks for it", async () => {
     const files = await readFrom(
       builtIn("service").root,
-      { name: "@acme/shop", cli: "*", api: "Hono", crate: "x", slug: slugOf("@acme/shop") },
+      { name: "@acme/shop", cli: "*", api: "Hono", ui: "", crate: "x", slug: slugOf("@acme/shop") },
       { api: "hono" },
     );
     const api =
@@ -1388,7 +1390,14 @@ describe("who may do what, in the config", () => {
 // and that each part keeps to what lets it be laid under more than one
 // template.
 describe("what this package's templates are put together from", () => {
-  const variables = { name: "depot", cli: "*", api: "Hono", crate: "depot", slug: "depot" };
+  const variables = {
+    name: "depot",
+    cli: "*",
+    api: "Hono",
+    ui: "MUI",
+    crate: "depot",
+    slug: "depot",
+  };
   const AUTH = ["none", "oidc", "client-certificate"] as const;
 
   const below = (id: TemplateId) => builtIn(id).below ?? [];
@@ -1516,7 +1525,7 @@ describe("what this package's templates are put together from", () => {
       expect(files.some((path) => path.startsWith("base/"))).toBe(true);
       // Laid out as a template is, and holding nothing else: a file beside
       // `base` and the options' directories is a file no project gets.
-      expect(files.filter((path) => !/^(base|api|auth)\//.test(path))).toEqual([]);
+      expect(files.filter((path) => !/^(base|api|auth|ui)\//.test(path))).toEqual([]);
     });
   });
 
@@ -1531,13 +1540,19 @@ describe("what this package's templates are put together from", () => {
           below(template).some((base) => base.root === part(id).root),
         );
         const offered = (layer: string): boolean => {
-          const [named, choice] = layer.split("/");
+          const [named, both] = layer.split("/");
+          // A layer for two choices at once is offered where both are.
+          const [choice, beside] = (both ?? "").split("+");
           const option = templateOptionNames.find((name) => name === named);
 
           return (
             option !== undefined &&
             over.some((template) =>
-              (templates[template].options[option] ?? []).includes(choice ?? ""),
+              isLayer(
+                templates[template].options,
+                option,
+                beside === undefined ? (choice ?? "") : `${choice ?? ""}+${beside}`,
+              ),
             )
           );
         };
@@ -1554,6 +1569,8 @@ describe("what this package's templates are put together from", () => {
       "auth/client-certificate",
       "auth/oidc",
       "base",
+      "ui/shadcn",
+      "ui/shadcn+client-certificate",
     ]);
   });
 
@@ -1854,11 +1871,26 @@ describe("what this package's templates are put together from", () => {
       "test/front.test.ts",
     ]);
     expect(await pathsOf("web-app")).toEqual([
+      "components.json",
       "dev/clients.ts",
       "dev/identity.ts",
       "dev/serve-identity.ts",
       "index.html",
       "scripts/dev.mjs",
+      "src/components/ui/alert.tsx",
+      "src/components/ui/button.tsx",
+      "src/components/ui/dialog.tsx",
+      "src/components/ui/field.tsx",
+      "src/components/ui/input.tsx",
+      "src/components/ui/label.tsx",
+      "src/components/ui/select.tsx",
+      "src/components/ui/separator.tsx",
+      "src/components/ui/switch.tsx",
+      "src/components/ui/table.tsx",
+      "src/components/ui/tabs.tsx",
+      "src/components/ui/textarea.tsx",
+      "src/lib/nonce.ts",
+      "src/lib/utils.ts",
       "src/web/App.tsx",
       "src/web/Crashed.tsx",
       "src/web/api.ts",
@@ -1867,8 +1899,10 @@ describe("what this package's templates are put together from", () => {
       "src/web/router.ts",
       "src/web/served.ts",
       "src/web/session.ts",
+      "src/web/styles.css",
       "src/web/waited.ts",
       "test/identity.test.ts",
+      "test/jsdom.setup.ts",
       "test/waited.test.tsx",
       "tsconfig.json",
       "vite.config.ts",
@@ -1882,6 +1916,139 @@ describe("what this package's templates are put together from", () => {
         .filter((file) => FRONT.test(file.content))
         .map((file) => `${file.layer}/${file.path}`),
     ).toEqual([]);
+  });
+
+  it("builds an app drawn with shadcn as the other is built, but for the kit's stylesheet and its alias", async () => {
+    // The kit's build and its tests' settings are whole files, as every
+    // file of a layer is, so each is a copy of the one it replaces and can
+    // fall behind it. The kit's lines are all that may differ.
+    const KITS = [
+      'import { fileURLToPath } from "node:url";',
+      'import tailwindcss from "@tailwindcss/vite";',
+      'resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },',
+      'setupFiles: ["test/jsdom.setup.ts"],',
+      '"paths": { "@/*": ["./src/*"] },',
+    ];
+    const files = await everyFile("web-app");
+    /** A file's lines of code: what a comment says of the kit is the kit's to say. */
+    const code = (layer: string, path: string): readonly string[] =>
+      (files.find((file) => file.layer === layer && file.path === path)?.content ?? "")
+        .replace("plugins: [react(), tailwindcss()]", "plugins: [react()]")
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => line !== "" && !line.startsWith("//") && !KITS.includes(line));
+
+    [
+      ["base", "ui/shadcn", "vite.config.ts"],
+      ["auth/client-certificate", "ui/shadcn+client-certificate", "vite.config.ts"],
+      ["base", "ui/shadcn", "vitest.config.ts"],
+      ["base", "ui/shadcn", "tsconfig.json"],
+    ].forEach(([theirs = "", kits = "", path = ""]) => {
+      expect(code(theirs, path).length).toBeGreaterThan(3);
+      expect(code(kits, path)).toEqual(code(theirs, path));
+    });
+
+    // What is taken out of both above has to be in each of the kit's, or a
+    // copy that lost it would pass: an app with no stylesheet, which looks
+    // like one to nothing but a person, or with no import resolved.
+    const builds = files.filter(
+      ({ layer, path }) => layer.startsWith("ui/shadcn") && path === "vite.config.ts",
+    );
+
+    expect(builds.map(({ layer }) => layer).sort()).toEqual([
+      "ui/shadcn",
+      "ui/shadcn+client-certificate",
+    ]);
+    builds.forEach(({ content }) =>
+      ["plugins: [react(), tailwindcss()],", ...KITS.slice(0, 3)].forEach((line) =>
+        expect(content.split("\n").map((held) => held.trim())).toContain(line),
+      ),
+    );
+  });
+
+  it("draws the ring that says where the keyboard is so that it is seen, on the page and on a card, in both modes", async () => {
+    const files = (await everyFile("web-app")).filter((file) => file.layer === "ui/shadcn");
+    const styles = files.find((file) => file.path === "src/web/styles.css")?.content ?? "";
+    const coloursOf = (block: string): Readonly<Record<string, string>> =>
+      Object.fromEntries(
+        [
+          ...(styles.split(`\n${block} {\n`)[1]?.split("\n}\n")[0] ?? "").matchAll(
+            /--([a-z-]+): (#[0-9a-f]{6});/g,
+          ),
+        ].map(([, name = "", value = ""]) => [name, value]),
+      );
+    /**
+     * Every colour a ring or an outline is given, and at what strength, read
+     * from the classes: a half of a colour that can be seen is one that cannot.
+     */
+    const rings = files
+      .filter((file) => /\.(tsx|css)$/.test(file.path))
+      .flatMap((file) =>
+        [
+          ...file.content.matchAll(
+            /(?<=[\s:"])(?:ring|outline)-(ring|destructive)(?:\/(\d+))?(?=[\s;"])/g,
+          ),
+        ].map(([, colour = "", strength]) => ({
+          at: file.path,
+          colour,
+          strength: Number(strength ?? 100) / 100,
+        })),
+      );
+
+    // The five a form is made of, the navigation, a dialog's close, and everything else.
+    expect(new Set(rings.filter(({ colour }) => colour === "ring").map(({ at }) => at))).toEqual(
+      new Set([
+        ...["button", "dialog", "input", "select", "switch", "tabs", "textarea"].map(
+          (name) => `src/components/ui/${name}.tsx`,
+        ),
+        "src/web/styles.css",
+      ]),
+    );
+    expect(
+      [":root", ".dark"].flatMap((mode) => {
+        const colours = coloursOf(mode);
+
+        return ["background", "card", "popover"].flatMap((name) =>
+          rings
+            .filter(({ colour, strength }) => {
+              const surface = channelsOf(colours[name] ?? "");
+
+              return (
+                contrast(mixed(surface, channelsOf(colours[colour] ?? ""), strength), surface) < 3
+              );
+            })
+            .map(({ at, colour }) => `${mode} ${name}: ${colour} in ${at}`),
+        );
+      }),
+    ).toEqual([]);
+  });
+
+  it("lists one kit's packages in a project and never both", async () => {
+    const packagesOf = async (id: TemplateId, ui: string): Promise<readonly string[]> =>
+      (await readTemplate(id, variables, { ui }))
+        .filter((file) => /(^|\/)package\.json$/.test(file.path))
+        .flatMap((file) => {
+          const { dependencies = {}, devDependencies = {} } = JSON.parse(file.content) as Readonly<
+            Partial<Record<"dependencies" | "devDependencies", Readonly<Record<string, string>>>>
+          >;
+
+          return Object.keys({ ...dependencies, ...devDependencies });
+        });
+    const having = templateIds.filter((id) => templates[id].options.ui !== undefined);
+    const MUI = /^@(mui|emotion)\//;
+    const KIT = /^(tailwind|@tailwindcss|radix-ui|clsx|lucide|class-variance)/;
+
+    expect(having).toEqual(["fullstack", "rust-fullstack", "rust-fullstack-single"]);
+    await Promise.all(
+      having.map(async (id) => {
+        const [mui, shadcn] = await Promise.all([packagesOf(id, "mui"), packagesOf(id, "shadcn")]);
+
+        expect(mui.filter((name) => MUI.test(name))).toHaveLength(4);
+        expect(mui.filter((name) => KIT.test(name))).toEqual([]);
+        expect(shadcn.filter((name) => MUI.test(name))).toEqual([]);
+        expect(shadcn.filter((name) => KIT.test(name))).toHaveLength(7);
+      }),
+    );
   });
 
   it("waits for a service that is away in one way, whichever way it asks who somebody is", async () => {
@@ -1950,6 +2117,11 @@ describe("what this package's templates are put together from", () => {
       "tests/playwright/test/browser/look.ts",
       "tests/playwright/test/browser/records.ts",
       "tests/playwright/test/browser/service.ts",
+      // What each kit adds to the app's packages, and what the README says of
+      // the one that is not the default. The kit's own files are the part's.
+      "ui/mui/package.json",
+      "ui/shadcn/README.md",
+      "ui/shadcn/package.json",
     ]);
 
     // And every file of every part is in the project as the part has it,
@@ -1974,7 +2146,7 @@ describe("what this package's templates are put together from", () => {
       }),
     );
 
-    expect(combinations).toHaveLength(18);
+    expect(combinations).toHaveLength(36);
     expect(replaced.flat()).toEqual([]);
   });
 
@@ -2014,6 +2186,11 @@ describe("what this package's templates are put together from", () => {
       "base/web/test/service.ts",
       "base/web/test/web.test.tsx",
       "formation.template.json",
+      // What each kit adds to the app's packages, and what the README says of
+      // the one that is not the default. The kit's own files are the part's.
+      "ui/mui/web/package.json",
+      "ui/shadcn/README.md",
+      "ui/shadcn/web/package.json",
     ]);
 
     const combinations = combinationsOf("rust-fullstack");
@@ -2046,7 +2223,9 @@ describe("what this package's templates are put together from", () => {
     // Every way of signing in the parts have a layer for, and in each the
     // parts are as the parts have them: nothing of this template's own is
     // laid over a file of theirs.
-    expect(combinations).toEqual(AUTH.map((auth) => ({ auth })));
+    expect(combinations).toEqual(
+      AUTH.flatMap((auth) => ["mui", "shadcn"].map((ui) => ({ auth, ui }))),
+    );
     expect(replaced.flat()).toEqual([]);
   });
 
@@ -3136,6 +3315,7 @@ describe("the whole-app template", () => {
     // And a browser's run besides, which is of the app. No other template has one.
     expect(templates.fullstack.options).toEqual({
       ...templates.service.options,
+      ui: ["mui", "shadcn"],
       tests: ["none", "playwright"],
     });
     expect(templateIds.filter((id) => templates[id].options.tests !== undefined)).toEqual([
@@ -3455,7 +3635,10 @@ describe("the whole-app template over the Rust service", () => {
     // Every way the Rust service asks who is calling, which is every way
     // the TypeScript whole app is created too. Each is listed because the
     // template has its own half of it: the cases below hold what that is.
-    expect(templates["rust-fullstack"].options).toEqual({ auth: [...WAYS] });
+    expect(templates["rust-fullstack"].options).toEqual({
+      auth: [...WAYS],
+      ui: templates.fullstack.options.ui,
+    });
     expect(templates["rust-fullstack"].options.auth).toEqual(
       templates["rust-service"].options.auth,
     );
@@ -4393,7 +4576,10 @@ describe("the whole-app template over the Rust service, as one container", () =>
     // Each way the Rust whole app is created, which is every way there is
     // of asking who is calling: a choice is listed when the app's half of it
     // is written for a service that serves the app.
-    expect(templates[ID].options).toEqual({ auth: ["none", "oidc", "client-certificate"] });
+    expect(templates[ID].options).toEqual({
+      auth: ["none", "oidc", "client-certificate"],
+      ui: ["mui", "shadcn"],
+    });
     // Generated for exactly as the Rust whole app is.
     expect(templates[ID].config).toEqual(templates["rust-fullstack"].config);
     expect(templates[ID].status).toBe("available");
@@ -4447,6 +4633,11 @@ describe("the whole-app template over the Rust service, as one container", () =>
       "base/web/test/service.ts",
       "base/web/test/web.test.tsx",
       "formation.template.json",
+      // What each kit adds to the app's packages, and what the README says of
+      // the one that is not the default. The kit's own files are the part's.
+      "ui/mui/web/package.json",
+      "ui/shadcn/README.md",
+      "ui/shadcn/web/package.json",
     ]);
   });
 

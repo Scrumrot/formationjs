@@ -289,7 +289,7 @@ const WEB: Readonly<Record<(typeof WEB_KEYS)[number], ConfigSchema>> = {
   ),
   theme: {
     description:
-      'What the app looks like, as a few tokens, each of which may be left out. Given, a module that makes the UI library\'s theme from them is written beside "app", as theme.ts. It needs "app", and "ui" to be mui.',
+      'What the app looks like, as a few tokens, each of which may be left out. Given, a module that puts them to use in the UI library is written beside "app", as theme.ts. It needs "app". With shadcn, "secondary" changes nothing.',
     type: "object",
     additionalProperties: false,
     properties: THEME,

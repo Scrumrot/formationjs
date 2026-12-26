@@ -446,9 +446,9 @@ describe("a page whose list can be narrowed to a range", () => {
       '<Stack component="form" role="search" aria-label="Narrow the list" direction="row" spacing={2} useFlexGap sx={{ alignItems: "flex-start", flexWrap: "wrap" }} onSubmit={page.narrow}>',
     );
     // And under shadcn, by the class that says so, on both.
-    expect(drawn.markup.split('className="flex flex-wrap items-start gap-2"')).toHaveLength(
-      1 + ranges.length,
-    );
+    expect(
+      drawn.markup.split('className="flex w-full flex-wrap items-start gap-2 sm:w-auto"'),
+    ).toHaveLength(1 + ranges.length);
     expect(drawn.markup).toContain(
       '<form role="search" aria-label="Narrow the list" className="flex flex-wrap items-start gap-3" onSubmit={page.narrow}>',
     );
@@ -535,7 +535,7 @@ describe("a page whose list can be narrowed to a range", () => {
     const { markup, page } = drawn;
 
     expect(markup).toContain(
-      '<div role="group" aria-label="Stay" className="flex flex-wrap items-start gap-2">',
+      '<div role="group" aria-label="Stay" className="flex w-full flex-wrap items-start gap-2 sm:w-auto">',
     );
     expect(markup).toContain(
       '<FieldLabel htmlFor="visit-list-page-range-1-from">Stay from</FieldLabel>',
@@ -870,6 +870,17 @@ describe("a page, in each UI kit", () => {
     expect(page.copyIn).toEqual({ components: ["alert", "button", "dialog"] });
   });
 
+  it("opens a form's dialog under shadcn with the focus on it and in no field, and lets it be no taller than the window", () => {
+    // Radix puts it in the first field, and a field that is left is one that
+    // says what is wrong with it: the form moved down under the first press
+    // on anything else, and the press was lost.
+    const { markup } = written(source(), shadcn);
+
+    expect(markup.split("onOpenAutoFocus=")).toHaveLength(2);
+    expect(markup).toMatch(/onOpenAutoFocus=\{\(event\) => \{ event\.preventDefault\(\);/);
+    expect(markup).toContain("max-h-[calc(100dvh-2rem)] overflow-y-auto");
+  });
+
   it("asks shadcn for no dialog where the page has none", () => {
     const { markup, page } = written(source({ list: calls.list }, false), shadcn);
 
@@ -930,7 +941,7 @@ describe("a page whose records point at others", () => {
       '<Link href={shown.link.href} onClick={shown.link.onClick} underline="hover">',
     );
     expect(written(linked, shadcn).record).toContain(
-      '<a href={shown.link.href} onClick={shown.link.onClick} className="underline-offset-4 hover:underline">',
+      '<a href={shown.link.href} onClick={shown.link.onClick} className="underline decoration-muted-foreground/50 underline-offset-4 hover:decoration-current">',
     );
   });
 
