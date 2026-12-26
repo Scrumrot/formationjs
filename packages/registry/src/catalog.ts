@@ -1,3 +1,5 @@
+import type { AuthId } from "./server.js";
+
 /**
  * The single source of truth for what stacks exist. Both CLI surfaces read it:
  * the wizard filters each question's options against it, the raw CLI validates
@@ -104,9 +106,19 @@ export type TestRunner = Readonly<{
   status: Status;
   /**
    * Component specs render and assert; browser specs navigate and assert. Not
-   * the same test emitted twice, which is why `--tests` takes a list.
+   * the same test emitted twice, which is why `generate --tests` takes a list.
+   *
+   * It also says where a runner can be asked for. A component spec goes beside
+   * one form (`generate`). A browser spec needs an app to start and an address
+   * to open, which one form has not, so it is a created project's (`create`).
    */
   style: "component" | "browser";
+  /**
+   * For a browser's run, the ways of asking who is calling it is written for.
+   * A run that signs nobody in, of an app that asks, is shown a sign-in page
+   * and nothing else. Absent for a component's, which meets no service.
+   */
+  auths?: readonly AuthId[];
 }>;
 
 export const frameworks: Readonly<Record<FrameworkId, Framework>> = {
@@ -285,7 +297,9 @@ export const schemaLibraries: Readonly<Record<SchemaLibraryId, SchemaLibrary>> =
 export const testRunners: Readonly<Record<TestRunnerId, TestRunner>> = {
   vitest: { label: "Vitest", status: "planned", style: "component" },
   jest: { label: "Jest", status: "planned", style: "component" },
-  playwright: { label: "Playwright", status: "planned", style: "browser" },
+  // Written for an app that asks nobody who they are. The two ways of asking
+  // take a sign-in in the browser first, which is not built.
+  playwright: { label: "Playwright", status: "available", style: "browser", auths: ["none"] },
 };
 
 // Typed key lists. `Object.keys` widens to `string[]`, and every consumer needs

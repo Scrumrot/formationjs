@@ -10,7 +10,7 @@ import { chooseOptions, configFor, readTemplate, templateIds } from "@formationj
 
 import { attempt, codeOf, messageOf } from "./cause.js";
 import { staysInside } from "./contain.js";
-import { configWith, keyFlags, withPackages } from "./create-keys.js";
+import { NO_KEY, configWith, keyFlags, withPackages } from "./create-keys.js";
 import type { DeliveredFile, TemplateOutcome } from "./deliver.js";
 import { deliver, forget } from "./deliver.js";
 import { formatFiles } from "./format.js";
@@ -319,16 +319,30 @@ const withRangeAsked = (step: Settled, asked: string, next: string | undefined):
 const refused = (message: string): Outcome<never> =>
   failed([{ severity: "error", code: "project/upgrade-refused", message }]);
 
-const choicesIn = (source: TemplateSource, config: ProjectConfig): Outcome<TemplateChoices> => {
+/**
+ * The choices the project was created with, as far as each is still said. Two
+ * are keys of the config. `tests` is none of its keys and is read from the
+ * record (`recorded`), where nothing means the project has no such files:
+ * said as `none`, and not left to a default another version may have moved.
+ */
+const choicesIn = (
+  source: TemplateSource,
+  config: ProjectConfig,
+  recorded: string | undefined,
+): Outcome<TemplateChoices> => {
   const { api, auth } = config.server;
+  const { tests } = source.template.options;
   const chosen = chooseOptions(source.template, {
     ...(source.template.options.api === undefined || api === undefined ? {} : { api }),
     ...(source.template.options.auth === undefined || auth === undefined ? {} : { auth }),
+    ...(tests === undefined || (recorded === undefined && !tests.includes(NO_KEY))
+      ? {}
+      : { tests: recorded ?? NO_KEY }),
   });
 
   return chosen.kind === "not-offered"
     ? refused(
-        `The ${source.name} template does not offer ${chosen.option} "${chosen.value}", which is what formation.config.json says. It offers: ${chosen.offered.join(", ")}.`,
+        `The ${source.name} template does not offer ${chosen.option} "${chosen.value}", which is what ${chosen.option === "tests" ? "this project was created with" : "formation.config.json says"}. It offers: ${chosen.offered.join(", ")}.`,
       )
     : ok(chosen.choices);
 };
@@ -426,7 +440,11 @@ const againWith = (
   const { version, name } = manifest.template ?? {};
   const flags = [
     ["template", template],
-    ...Object.entries(choices),
+    // `--tests none` is not said: it is what leaving the flag out means, and
+    // the version the command is typed at may have no such flag.
+    ...Object.entries(choices).filter(
+      ([option, choice]) => option !== "tests" || choice !== NO_KEY,
+    ),
     ...keys,
     ...(name === undefined ? [] : [["name", name]]),
     ...(range === undefined ? [] : [["cli", range]]),
@@ -761,7 +779,7 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
 
   if (source.kind === "failed") return failedRun(identity, "usage", source.diagnostics);
 
-  const choices = choicesIn(source.value, config.value);
+  const choices = choicesIn(source.value, config.value, manifest.template?.tests);
 
   if (choices.kind === "failed") return failedRun(identity, "usage", choices.diagnostics);
 
@@ -921,6 +939,9 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
       // once every file is this version's (`version` above moves on the
       // same condition): it says the files were written with none of the keys.
       ...(keys !== undefined ? { keys } : behind ? {} : { keys: {} }),
+      ...(choices.value.tests === undefined || choices.value.tests === NO_KEY
+        ? {}
+        : { tests: choices.value.tests }),
       name,
       files: [...next.keys()],
       recorded,

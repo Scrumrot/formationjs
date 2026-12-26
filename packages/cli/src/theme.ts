@@ -1,7 +1,8 @@
 import { posix } from "node:path";
 
-import type { Diagnostic, GeneratedFile, ThemeTokens } from "@formationjs/core";
+import type { Diagnostic, GeneratedFile, ThemeMode, ThemeTokens } from "@formationjs/core";
 import type { UiLibraryId } from "@formationjs/registry";
+import { uiLibraryIds, uiSelection } from "@formationjs/registry";
 import { emitMuiTheme } from "@formationjs/ui-mui";
 
 /**
@@ -119,4 +120,31 @@ export const themeFile = (
     case "vuetify":
       return undefined;
   }
+};
+
+/**
+ * The theme a project's config asks for, as it would be written were its mode
+ * this one: the module's path and its source. Nothing where the config has no
+ * theme, or names a library none is written for.
+ *
+ * For a run that has to see an app both ways (the browser's run a project is
+ * created with, `--tests playwright`), and exported for it. A mode is one
+ * token of a config, so an app created light is never drawn dark until
+ * somebody changes the token, which is the day a colour that cannot be read
+ * is found. Handed what the generator writes and not a dark palette of its
+ * own, the run measures the colours that day would bring.
+ *
+ * `web` is the config's section as it was parsed from the file, `ui` with the
+ * major it may be pinned to.
+ */
+export const themeAs = (
+  web: Readonly<{ ui: string; app?: string; theme?: ThemeTokens }>,
+  mode: ThemeMode,
+): GeneratedFile | undefined => {
+  const { id } = uiSelection(web.ui);
+  const library = uiLibraryIds.find((known) => known === id);
+
+  return web.theme === undefined || library === undefined
+    ? undefined
+    : themeFile({ ...web, theme: { ...web.theme, mode } }, library);
 };

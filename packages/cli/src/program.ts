@@ -99,7 +99,7 @@ export const buildProgram = (): Command => {
     // different tests, not one template emitted twice.
     .option(
       "--tests <runners>",
-      "comma-separated test runners: vitest, jest, playwright. None is built yet, so each is refused",
+      "comma-separated test runners for the form: vitest, jest. Neither is built yet, so each is refused. A browser's run is of a whole app: see create",
       list,
     )
     .option("--out <dir>", "directory the form's folder is created in", "./src/components/forms")
@@ -255,6 +255,10 @@ export const buildProgram = (): Command => {
       "how the service finds out who is calling, where the template leaves it open (none, oidc, client-certificate)",
     )
     .option(
+      "--tests <id>",
+      "a run of the whole app in a browser, for a template that has one (none, playwright): npm run test:e2e then opens every page, makes, changes and removes a record of each resource, in light, in dark and at a phone's width. For fullstack with --auth none. Left out, or none, the project has no such tests and downloads no browser",
+    )
+    .option(
       "--data <id>",
       'what the app\'s pages read and write through, for a template with a web app (none, tanstack-query): one cache for whoever is looking, written as "data" under "web" in the config, with its package listed in package.json. Left out, or none, each page keeps what it was answered',
     )
@@ -282,6 +286,7 @@ export const buildProgram = (): Command => {
       const name = optionalString(options["name"]);
       const api = optionalString(options["api"]);
       const auth = optionalString(options["auth"]);
+      const tests = optionalString(options["tests"]);
       const data = optionalString(options["data"]);
       const graphql = optionalString(options["graphql"]);
       const mcp = optionalString(options["mcp"]);
@@ -291,6 +296,7 @@ export const buildProgram = (): Command => {
           template: String(options["template"]),
           ...(api === undefined ? {} : { api }),
           ...(auth === undefined ? {} : { auth }),
+          ...(tests === undefined ? {} : { tests }),
           ...(data === undefined ? {} : { data }),
           ...(graphql === undefined ? {} : { graphql }),
           ...(mcp === undefined ? {} : { mcp }),

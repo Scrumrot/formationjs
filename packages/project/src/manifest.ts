@@ -4,7 +4,7 @@ import { failed, ok, withoutByteOrderMark } from "@formationjs/core";
 import type { ProjectConfig } from "./config.js";
 import { parseConfig } from "./config.js";
 import type { Template, TemplateOption, TemplateOptions } from "./template.js";
-import { invalidTemplate, templateOptionNames } from "./template.js";
+import { invalidTemplate, isConfigured, templateOptionNames } from "./template.js";
 
 /**
  * A template's manifest: the file that makes a directory a template.
@@ -259,7 +259,7 @@ const defaultProblems = (
   options: TemplateOptions,
   source: string,
 ): readonly Diagnostic[] =>
-  templateOptionNames.flatMap((option) => {
+  templateOptionNames.filter(isConfigured).flatMap((option) => {
     const first = options[option]?.[0];
     const configured = config.server[option];
 

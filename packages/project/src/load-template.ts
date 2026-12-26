@@ -61,6 +61,11 @@ const layerProblems = async (
 
         const offered = template.options[option];
 
+        // A folder of tests is an ordinary thing to keep beside a template,
+        // and templates had one before `tests` was an option. A template that
+        // offers no such option is left its folder.
+        if (offered === undefined && option === "tests") return [];
+
         if (offered === undefined) {
           return [
             invalidTemplate(

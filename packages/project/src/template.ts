@@ -57,14 +57,17 @@ export type TemplateId =
   "service" | "rust-service" | "fullstack" | "rust-fullstack" | "rust-fullstack-single";
 
 /**
- * The options a template leaves open, each named for the key of the config's
- * `server` it sets. The first choice listed is the default.
+ * The options a template leaves open. `api` and `auth` are each named for the
+ * key of the config's `server` it sets, and `tests` sets none (see
+ * `IN_CONFIG`). The first choice listed is the default.
  */
 export type TemplateOptions = Readonly<{
   /** What answers HTTP. */
   api?: readonly string[];
   /** How the service finds out who is calling. */
   auth?: readonly string[];
+  /** What runs the app in a browser. */
+  tests?: readonly string[];
 }>;
 
 export type TemplateOption = keyof TemplateOptions;
@@ -203,6 +206,8 @@ export const templates: Readonly<Record<TemplateId, Template>> = {
     options: {
       api: ["hono", "express", "fastify"],
       auth: ["none", "oidc", "client-certificate"],
+      // Off unless it is asked for: the browser it runs is a large download.
+      tests: ["none", "playwright"],
     },
   },
   // The same app in front of the Rust service, which is what the parts are
@@ -455,11 +460,32 @@ export const templateIds = Object.keys(templates) as readonly TemplateId[];
 
 // Exhaustive on purpose: a new option has to be listed here to be laid over
 // the base at all, and the order here is the order layers are applied in.
-const OPTION_ORDER: Readonly<Record<TemplateOption, number>> = { api: 0, auth: 1 };
+const OPTION_ORDER: Readonly<Record<TemplateOption, number>> = { api: 0, auth: 1, tests: 2 };
 
 export const templateOptionNames = (Object.keys(OPTION_ORDER) as readonly TemplateOption[])
   .slice()
   .sort((left, right) => OPTION_ORDER[left] - OPTION_ORDER[right]);
+
+/**
+ * Whether a choice is written into the project's config, under `server`.
+ *
+ * `tests` is not. A config says what is generated, and is read again by every
+ * sync. These are files a create writes once and the project then owns, so a
+ * key for them would be one that changing does nothing. Which choice was made
+ * is put on record with the template's name, for an upgrade to read
+ * (`TemplateRecord`, in the CLI).
+ */
+const IN_CONFIG: Readonly<Record<TemplateOption, boolean>> = {
+  api: true,
+  auth: true,
+  tests: false,
+};
+
+/** An option whose choice the config holds. */
+export type ConfiguredOption = Exclude<TemplateOption, "tests">;
+
+export const isConfigured = (option: TemplateOption): option is ConfiguredOption =>
+  IN_CONFIG[option];
 
 export type ChosenOptions =
   | Readonly<{ kind: "chosen"; choices: TemplateChoices }>
@@ -514,7 +540,19 @@ export const chooseOptions = (template: Template, requested: TemplateChoices): C
  * whoever takes the project over reads them and changes them.
  */
 export const configFor = (template: Template, choices: TemplateChoices): ProjectConfig =>
-  withStarterAccess({ ...template.config, server: { ...template.config.server, ...choices } });
+  withStarterAccess({
+    ...template.config,
+    server: {
+      ...template.config.server,
+      ...Object.fromEntries(
+        templateOptionNames.filter(isConfigured).flatMap((option) => {
+          const choice = choices[option];
+
+          return choice === undefined ? [] : [[option, choice]];
+        }),
+      ),
+    },
+  });
 
 export type TemplateVariables = Readonly<{
   /** The project's package name. */

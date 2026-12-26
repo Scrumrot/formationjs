@@ -34,6 +34,7 @@ export type {
   StackResolution,
   StackSelection,
   Syntax,
+  TestsResolution,
   UiChoice,
   UiResolution,
 } from "./resolve-stack.js";
@@ -42,6 +43,7 @@ export {
   compatibleUiLibraries,
   resolveData,
   resolveStack,
+  resolveTests,
   resolveUi,
   uiSelection,
 } from "./resolve-stack.js";

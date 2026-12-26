@@ -196,6 +196,23 @@ describe("what is read off the registry", () => {
     ]);
   });
 
+  it("offers a create the browser's runs a template has, and a form the runners of a component", () => {
+    // Two flags of one name, and neither offers what the other takes: a
+    // choice listed as available and then refused is a list that is wrong.
+    expect(
+      (option("create", "--tests").choices ?? []).map((choice) => [choice.id, choice.status]),
+    ).toEqual([
+      ["none", "available"],
+      ["playwright", "available"],
+    ]);
+    expect(
+      (option("generate", "--tests").choices ?? []).map((choice) => [choice.id, choice.status]),
+    ).toEqual([
+      ["vitest", "planned"],
+      ["jest", "planned"],
+    ]);
+  });
+
   it("leaves a free-form flag without choices", () => {
     expect(option("resource", "--key").choices).toBeUndefined();
     expect(option("generate", "--name").choices).toBeUndefined();

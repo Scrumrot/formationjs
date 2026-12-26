@@ -89,6 +89,14 @@ export type TemplateRecord = Readonly<{
    * so absent reads as neither.
    */
   keys?: TemplateKeys;
+  /**
+   * What runs the app in a browser, where the project was created with
+   * something that does (`--tests`). It is the one choice of a template's
+   * that no config holds, and an upgrade that did not find it here would take
+   * the project's browser tests for files the template had dropped. Absent
+   * where there is none, which is every record made before there was a flag.
+   */
+  tests?: string;
   /** The name the template's files were written with, which the project's package may have changed since. */
   name: string;
   /**
@@ -124,8 +132,8 @@ const paths = (value: unknown): Readonly<Record<string, string>> | undefined =>
 const templateIn = (value: unknown): TemplateRecord | undefined => {
   if (typeof value !== "object" || value === null) return undefined;
 
-  const { id, version, cli, keys, name, files } = value as Readonly<
-    Partial<Record<"id" | "version" | "cli" | "keys" | "name" | "files", unknown>>
+  const { id, version, cli, keys, tests, name, files } = value as Readonly<
+    Partial<Record<"id" | "version" | "cli" | "keys" | "tests" | "name" | "files", unknown>>
   >;
   // Only the three names, and only as strings: anything else in there was not
   // written by formation, and is not passed on to a command line.
@@ -145,6 +153,7 @@ const templateIn = (value: unknown): TemplateRecord | undefined => {
                 ...(held["mcp"] === undefined ? {} : { mcp: held["mcp"] }),
               },
             }),
+        ...(typeof tests === "string" ? { tests } : {}),
         name,
         files: strings(files) ?? [],
       }

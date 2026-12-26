@@ -7,6 +7,7 @@ import type { Diagnostic, GeneratedFile } from "@formationjs/core";
 import type { TemplateChoices, TemplateOptions, TemplateSource } from "@formationjs/project";
 import { CONFIG_FILE, configFor, templateOptionNames } from "@formationjs/project";
 
+import { testsRefusals } from "./create-keys.js";
 import { looseJson } from "./loose-json.js";
 import { draftProject, isTemplatePath, templateFor, variablesFor } from "./project.js";
 import type { CheckedChoices, RunResult } from "./run.js";
@@ -696,33 +697,39 @@ export const checkedProjects = async (
   const root = join(tmpdir(), `formation-check-template-${randomUUID()}`);
 
   return Promise.all(
-    combinations(source.template.options).map(async (choices): Promise<Checked> => {
-      const config = configFor(source.template, choices);
-      const drafted = await draftProject(
-        source,
-        config,
-        choices,
-        variablesFor(config, DRAFT_NAME, options.cli),
-        root,
-        ours,
-      );
+    // As `create` would: one it refuses is a project nobody can have.
+    combinations(source.template.options)
+      .filter(
+        ({ tests, auth }) =>
+          testsRefusals(source.name, source.template, tests, auth, ours).length === 0,
+      )
+      .map(async (choices): Promise<Checked> => {
+        const config = configFor(source.template, choices);
+        const drafted = await draftProject(
+          source,
+          config,
+          choices,
+          variablesFor(config, DRAFT_NAME, options.cli),
+          root,
+          ours,
+        );
 
-      return drafted.kind === "failed"
-        ? { choices, paths: [], diagnostics: drafted.diagnostics }
-        : {
-            choices,
-            // The config is the one file of a project that is in neither half.
-            paths: [
-              ...drafted.value.skeleton.map((file) => file.path),
-              ...drafted.value.project.files.map((file) => file.path),
-              CONFIG_FILE,
-            ],
-            diagnostics: distinct([
-              ...drafted.value.diagnostics,
-              ...draftProblems(drafted.value.skeleton, drafted.value.project.files),
-            ]),
-          };
-    }),
+        return drafted.kind === "failed"
+          ? { choices, paths: [], diagnostics: drafted.diagnostics }
+          : {
+              choices,
+              // The config is the one file of a project that is in neither half.
+              paths: [
+                ...drafted.value.skeleton.map((file) => file.path),
+                ...drafted.value.project.files.map((file) => file.path),
+                CONFIG_FILE,
+              ],
+              diagnostics: distinct([
+                ...drafted.value.diagnostics,
+                ...draftProblems(drafted.value.skeleton, drafted.value.project.files),
+              ]),
+            };
+      }),
   );
 };
 

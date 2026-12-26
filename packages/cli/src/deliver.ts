@@ -909,6 +909,7 @@ export const deliver = async (request: DeliverRequest, disk: Disk = fs): Promise
             ...(origin.version === undefined ? {} : { version: origin.version }),
             ...(origin.cli === undefined ? {} : { cli: origin.cli }),
             ...(origin.keys === undefined ? {} : { keys: origin.keys }),
+            ...(origin.tests === undefined ? {} : { tests: origin.tests }),
             name: origin.name,
             files: origin.files,
           },

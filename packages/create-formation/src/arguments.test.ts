@@ -79,6 +79,21 @@ describe("npm create formation", () => {
     ).toEqual(["--data", "--graphql"]);
   });
 
+  it("hands on --tests untouched, and looks for it among what npm kept", () => {
+    const argv = ["node", "create-formation", "my-app", "--tests", "playwright"];
+    const flags =
+      buildProgram()
+        .commands.find((command) => command.name() === createArguments(argv)[2])
+        ?.options.flatMap((option) => (option.long === undefined ? [] : [option.long])) ?? [];
+
+    expect(createArguments(argv).slice(2)).toEqual(["create", "my-app", "--tests", "playwright"]);
+    expect(
+      keptByNpm(flags, ["node", "create-formation", "my-app", "playwright"], {
+        npm_config_tests: "true",
+      }),
+    ).toEqual(["--tests"]);
+  });
+
   it("hands on --mcp untouched, and looks for it among what npm kept", () => {
     const argv = ["node", "create-formation", "my-api", "--mcp", "tools"];
     const flags =

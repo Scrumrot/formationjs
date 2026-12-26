@@ -151,6 +151,31 @@ describe("what a template is made of", () => {
       "run: git diff --exit-code -- examples/${{ matrix.app }}\n",
     );
   });
+
+  // The journey fetches a browser that is not there, but not what one needs of
+  // the system, so on a runner it would fail to start. And one installed for
+  // a project with no run in a browser is minutes of every pull request.
+  it("a browser is installed for the projects created with a run in one, and for no other", () => {
+    const script = readFileSync(new URL("./golden-app.mjs", import.meta.url), "utf8");
+    const asked = [
+      ...script.matchAll(
+        /directory: "examples\/([a-z-]+)",\s+name: "[^"]+",\s+options: \[[^\]]*"--tests", "playwright"/g,
+      ),
+    ].map(([, name]) => name);
+    const installs = Object.entries(blocks).flatMap(([job, block]) =>
+      [
+        ...block.matchAll(
+          /if: matrix\.app == '([a-z-]+)'\n +run: pnpm --filter @formationjs\/example-([a-z-]+) exec playwright install --with-deps chromium\n/g,
+        ),
+      ].map(([, when, where]) => [job, when, where]),
+    );
+
+    expect(asked).toEqual(["golden-app-fullstack"]);
+    expect(installs).toEqual(asked.map((name) => ["golden-apps", name, name]));
+    expect(Object.values(blocks).join("\n").split("playwright install")).toHaveLength(
+      asked.length + 1,
+    );
+  });
 });
 
 describe("what a change reaches", () => {

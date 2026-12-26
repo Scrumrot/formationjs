@@ -298,6 +298,9 @@ a 404.
 points it at the real API, listening on a port of its own with its records in memory. It
 goes through every page `pages.tsx` lists, so a resource you add is covered by it.
 
+<!-- formation:block browser-run -->
+<!-- formation:end -->
+
 ## Signing in
 
 This section is about a project created with `--auth oidc`, and at its end about one

@@ -241,6 +241,7 @@ formation create my-api --auth oidc        # with its routes closed to callers i
 formation create my-api --graphql graph    # answering reads at POST /graphql as well
 formation create my-api --mcp tools        # with tools for an agent at POST /mcp
 formation create my-api --template rust-service   # or in Rust, on axum
+formation create my-app --template fullstack --tests playwright   # with a browser's own run of its app
 cd my-api && npm install && npm run dev
 ```
 
@@ -288,6 +289,23 @@ What cannot be made is refused before anything is written (problem `usage`), and
 message says what to give instead: `--data` with a template that has no web app,
 `--graphql` or `--mcp` beside an API it is not built for, and an id that is not one of
 the ones listed. `--dry-run` reports the same refusal, or the same files.
+
+`--tests playwright` gives a `fullstack` project a browser's own run of its app (from
+0.8.0). `npm run test:e2e` then starts the service and the built app, on ports of their
+own and with records kept in memory, and goes through the app in Chromium. For every
+resource with a page it opens the list, makes a record through the form with the
+resource's own example, reads it, changes it and removes it, moves it along where its
+state has moves, and types one value the schema refuses. It does so in light, in dark and
+at a phone's width. On each page it stops at, nothing may run off the screen sideways,
+text has to stand out from what it is on by at least 4.5 to 1, and every control has to
+have a name. Text over a picture is one thing it cannot measure, and
+`test/browser/look.ts` in the project lists the rest. The tests name no resource, so one
+you add is gone through too, where it has an example to make a record from, and has its
+list opened where it has none. It lists one package, `@playwright/test`, and the browser is a
+download made once (`npx playwright install chromium`), which is why a project that does
+not ask has none of this. It signs nobody in, so it is refused with `--auth oidc` and
+`--auth client-certificate`, and with every other template.
+`examples/golden-app-fullstack` is made with it.
 
 ```bash
 formation add schemas/customer.json     # a new resource: generated, saved, mounted

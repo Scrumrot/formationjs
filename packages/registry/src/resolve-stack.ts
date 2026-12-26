@@ -23,6 +23,7 @@ import {
   uiLibraries,
   uiLibraryIds,
 } from "./catalog.js";
+import type { AuthId } from "./server.js";
 
 export type Syntax = "ts" | "js";
 
@@ -169,9 +170,19 @@ export const resolveStack = (selection: StackSelection): StackResolution => {
     schemaLibraryIds,
     (id) => schemaLibraries[id].status,
   );
-  const runners = selection.testRunners.map((runner) =>
-    pick("test runner", runner, testRunnerIds, (id) => testRunners[id].status),
-  );
+  const runners = selection.testRunners.map((runner): Lookup<TestRunnerId> => {
+    const picked = pick("test runner", runner, testRunnerIds, (id) => testRunners[id].status);
+
+    // A stack is what one form is made with, and a browser's run is of an app.
+    return picked.kind === "found" && testRunners[picked.id].style === "browser"
+      ? {
+          kind: "problem",
+          problem: incompatible(
+            `${testRunners[picked.id].label} runs a whole app in a browser, and one form is no app to start. It is asked for where a project is created: formation create --tests ${picked.id}.`,
+          ),
+        }
+      : picked;
+  });
 
   // "js" is a real option the flag accepts, but no printer emits it yet. Saying
   // so beats silently writing TypeScript for someone who asked for JavaScript.
@@ -299,6 +310,39 @@ export const resolveUi = (value: string, framework: FrameworkId): UiResolution =
           ),
         ],
       };
+};
+
+export type TestsResolution =
+  | Readonly<{ kind: "valid"; runner: TestRunnerId }>
+  | Readonly<{ kind: "invalid"; diagnostics: readonly Diagnostic[] }>;
+
+/**
+ * Whether a created project can be given a browser's run by this runner, when
+ * its callers are identified this way: the runner is one the registry has and
+ * something writes, it is a browser's and not a component's, and it is
+ * written for that way of asking who is calling.
+ *
+ * Which templates have the files is not asked here. That is a template's to
+ * offer, and the registry knows none of them.
+ */
+export const resolveTests = (value: string, auth: AuthId): TestsResolution => {
+  const picked = pick("test runner", value, testRunnerIds, (id) => testRunners[id].status);
+
+  if (picked.kind === "problem") return { kind: "invalid", diagnostics: [picked.problem] };
+
+  const runner = testRunners[picked.id];
+  const written = runner.auths ?? [];
+
+  return runner.style === "browser" && !written.includes(auth)
+    ? {
+        kind: "invalid",
+        diagnostics: [
+          incompatible(
+            `${runner.label}'s run of an app signs nobody in, and an app created with --auth ${auth} is behind a sign-in. It is written for --auth: ${written.join(", ")}.`,
+          ),
+        ],
+      }
+    : { kind: "valid", runner: picked.id };
 };
 
 export type DataResolution =

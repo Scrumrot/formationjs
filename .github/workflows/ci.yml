@@ -245,6 +245,15 @@ jobs:
       - name: Build
         run: pnpm build
 
+      # For the one project created with a browser's own run (`--tests
+      # playwright`), and for no other: it is a large download, and what it
+      # needs of the system with it. Not cached. The system's part has to be
+      # installed on every runner anyway, and the browser is the smaller part
+      # of the wait.
+      - name: Chromium
+        if: matrix.app == 'golden-app-fullstack'
+        run: pnpm --filter @formationjs/example-golden-app-fullstack exec playwright install --with-deps chromium
+
       - name: Golden apps
         if: matrix.app != 'showcase'
         run: pnpm golden:app ${{ matrix.app }}
