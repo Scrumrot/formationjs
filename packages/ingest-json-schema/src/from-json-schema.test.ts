@@ -2939,6 +2939,19 @@ describe("advisories", () => {
     expect(notes[0]?.message).toMatch(/1 required text field accepts an empty string.*: a\./);
   });
 
+  it("says nothing of a field that holds another record's key, which a blank never is", () => {
+    const blanks = (properties: object): readonly string[] =>
+      ingest(object(properties as Parameters<typeof object>[0], Object.keys(properties)))
+        .diagnostics.filter((entry) => entry.code === "schema/blank-allowed")
+        .map((entry) => entry.message);
+    const depot = { type: "string", "x-formation-references": "Depot" };
+
+    expect(blanks({ depot })).toEqual([]);
+    expect(blanks({ depot, note: { type: "string" } })).toEqual([
+      expect.stringMatching(/1 required text field accepts an empty string.*: note\./),
+    ]);
+  });
+
   it("masks a field named like a password even when the schema sets no format", () => {
     const form = ingest(object({ confirmPassword: { type: "string" }, note: { type: "string" } }));
 

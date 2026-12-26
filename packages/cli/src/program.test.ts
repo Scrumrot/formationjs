@@ -137,6 +137,12 @@ describe("a command line commander refuses, under --json", () => {
     expect(refused?.diagnostics[0]?.message).toBe("missing required argument 'template'");
     expect(helped).toMatchObject({ ok: false, command: "check-template", problem: "usage" });
     expect(helped?.diagnostics[0]?.message).toContain("Usage: formation check-template");
+    // Each kind of fault it reads for, the last of them unsaid for a while.
+    ["formatted", "file imported", "package imported", "does not export", "variable"].forEach(
+      (kind) => {
+        expect(helped?.diagnostics[0]?.message.replace(/\s+/g, " ")).toContain(kind);
+      },
+    );
   });
 
   it("names suggest, and under --dry-run prints what it would ask and asks nothing", async () => {

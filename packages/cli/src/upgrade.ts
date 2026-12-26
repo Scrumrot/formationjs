@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, posix, resolve } from "node:path";
+import { basename, dirname, join, posix, relative, resolve, sep } from "node:path";
 
 import type { Diagnostic, GeneratedFile, Outcome } from "@formationjs/core";
 import { failed, ok } from "@formationjs/core";
@@ -18,6 +18,7 @@ import { formatFiles } from "./format.js";
 import { exclusively } from "./lock.js";
 import type { ProjectRunOptions } from "./project.js";
 import {
+  calledAs,
   isTemplatePath,
   missingConfig,
   readConfig,
@@ -26,6 +27,7 @@ import {
   templateFor,
   kitOnRecord,
   uiLabel,
+  unparsedIn,
   variablesFor,
 } from "./project.js";
 import type { RunResult } from "./run.js";
@@ -64,8 +66,14 @@ import { fingerprintOf, keyKind, parseManifest } from "./write.js";
 
 export type UpgradeOptions = ProjectRunOptions &
   Readonly<{
-    /** The template to carry in, where the project's record does not say which made it. */
+    /**
+     * The template to carry in: where the project's record does not say which
+     * made it, and every time for one of somebody's own, whose directory is
+     * not recorded.
+     */
     template?: string;
+    /** That `template` is another than the one on record, on purpose: the project goes by it from now on. */
+    changeTemplate?: boolean;
     /**
      * A fresh project from the version this one was created with, as the
      * texts to merge from that its history does not hold. Each is only used
@@ -361,7 +369,7 @@ const choicesIn = (
 
   return chosen.kind === "not-offered"
     ? refused(
-        `The ${source.name} template does not offer ${chosen.option} "${chosen.value}", which is what ${chosen.option === "tests" || chosen.option === "ui" ? "this project was created with" : "formation.config.json says"}. It offers: ${chosen.offered.join(", ")}.`,
+        `The ${calledAs(source)} does not offer ${chosen.option} "${chosen.value}", which is what ${chosen.option === "tests" || chosen.option === "ui" ? "this project was created with" : "formation.config.json says"}. It offers: ${chosen.offered.join(", ")}.`,
       )
     : ok(chosen.choices);
 };
@@ -381,20 +389,81 @@ const nameIn = async (cwd: string): Promise<string> => {
   return typeof named === "string" ? named : basename(resolve(cwd));
 };
 
-const sourceFor = (
-  stated: string | undefined,
-  manifest: Manifest,
+/** Which template the project's record says it came from. */
+type Origin =
+  | Readonly<{ kind: "built-in"; id: string }>
+  /** One of somebody's own, by its label. A record made before 0.8.0 has none. */
+  | Readonly<{ kind: "own"; label?: string }>
+  /** No record: created before 0.4, or not from a template at all. */
+  | Readonly<{ kind: "unknown" }>;
+
+/** An id has been recorded for every template of formation's since there was a record, so none means somebody's own. */
+const originIn = (record: TemplateRecord | undefined): Origin =>
+  record === undefined
+    ? { kind: "unknown" }
+    : record.id !== undefined
+      ? { kind: "built-in", id: record.id }
+      : { kind: "own", ...(record.label === undefined ? {} : { label: record.label }) };
+
+/** The template on record, in words. */
+const originSaid = (origin: Exclude<Origin, Readonly<{ kind: "unknown" }>>): string =>
+  origin.kind === "built-in"
+    ? `formation's own ${origin.id} template`
+    : origin.label === undefined
+      ? "a template of your own (its label was not recorded before version 0.8)"
+      : `a template of your own, "${origin.label}"`;
+
+/** Whether a template is, by what the record holds, another than the one the project came from. */
+const isAnother = (origin: Origin, source: TemplateSource): boolean => {
+  const own = isTemplatePath(source.name);
+
+  switch (origin.kind) {
+    case "unknown":
+      return false;
+    case "built-in":
+      return own || origin.id !== source.name;
+    case "own":
+      return !own || (origin.label !== undefined && origin.label !== source.template.label);
+  }
+};
+
+const sourceFor = async (
+  { template: stated, changeTemplate = false }: UpgradeOptions,
+  origin: Origin,
   cwd: string,
 ): Promise<Outcome<TemplateSource>> => {
-  const named = stated ?? manifest.template?.id;
+  if (stated === undefined && changeTemplate) {
+    return refused(
+      "--change-template has the project go by another template from now on, and --template says which: give both.",
+    );
+  }
+  if (stated === undefined && origin.kind === "own") {
+    return refused(
+      `This project was created from ${originSaid(origin)}. Where that is differs from one machine to the next, so it is not recorded and is given each time: --template <its directory>.`,
+    );
+  }
 
-  return named === undefined
-    ? Promise.resolve(
-        refused(
-          `Nothing here says which template this project was created from: it is recorded since version 0.4. Say it once and it is recorded: --template ${templateIds.join(", ")}, or the directory of a template of your own. An app brought in with "formation adopt" came from none, and "formation sync" is all it needs.`,
-        ),
-      )
-    : templateFor(named, cwd);
+  const named = stated ?? (origin.kind === "built-in" ? origin.id : undefined);
+
+  if (named === undefined) {
+    return refused(
+      `Nothing here says which template this project was created from: it is recorded since version 0.4. Say which it was. One of formation's own is recorded then, and need not be said again: --template ${templateIds.join(", ")}. A template of your own is given by its directory, each time. An app brought in with "formation adopt" came from none, and "formation sync" is all it needs.`,
+    );
+  }
+
+  const source = await templateFor(named, cwd);
+
+  // Before anything is planned. A template that is not this project's reads as
+  // one that dropped every file and has as many new ones, and all of that was
+  // carried out: a mistyped path took a project's own files away.
+  return source.kind === "failed" ||
+    origin.kind === "unknown" ||
+    changeTemplate ||
+    !isAnother(origin, source.value)
+    ? source
+    : refused(
+        `This project was created from ${originSaid(origin)}, and --template names another: ${isTemplatePath(named) ? `"${source.value.template.label}" (${named})` : `formation's own ${named} template`}. Nothing was planned and nothing was written. Give the template it was created from. If the project is to go by this one from now on, or it is the same one under a new label, add --change-template: files only the old one had are then removed where nobody edited them, and the new one is put on record.`,
+      );
 };
 
 const info = (message: string): Diagnostic => ({
@@ -451,14 +520,20 @@ const inCheckout = (range: string): boolean => /^(workspace|file|link|portal):/.
  */
 const againWith = (
   manifest: Manifest,
-  template: string,
+  { origin, given, changed }: Readonly<{ origin: Origin; given: string; changed: boolean }>,
   choices: TemplateChoices,
   keys: readonly (readonly [string, string])[],
   range: string | undefined,
 ): string => {
   const { version, name, ui } = manifest.template ?? {};
+  // The template that wrote those texts, which is not the one given where the
+  // project is being moved to another.
+  const own = origin.kind === "own" || (origin.kind === "unknown" && isTemplatePath(given));
   const flags = [
-    ["template", template],
+    [
+      "template",
+      origin.kind === "built-in" ? origin.id : changed ? "<the directory of that one>" : given,
+    ],
     // `--tests none`, and the kit where the record says none, are not said: each
     // is what leaving the flag out means, and the version the command is typed
     // at may have no such flag.
@@ -484,7 +559,16 @@ const againWith = (
       ? " The range after --cli is the one package.json has now: if that was changed since, give the one it was created with."
       : "";
 
-  return `What formation first wrote is not in this project's git history, as when it was edited before its first commit. Make it again somewhere else ${by}, then formation upgrade --from ../as-created. A text is only used if it is exactly what was written here.${guessed}`;
+  // A template of one's own is not recorded, so the upgrade has to be told it
+  // again. And what formation's version says nothing of is the version of the
+  // template: made from the one there is now, every file it changed differs
+  // from what was written here, and those are the files this is about.
+  const then = `formation upgrade --from ../as-created${isTemplatePath(given) || changed ? ` --template ${quoted(given)}` : ""}${changed ? " --change-template" : ""}`;
+  const asItWas = own
+    ? ` For the create, ${changed ? "--template has to be the template this project was created from, as it" : "the template has to be as it"} was when it last wrote this project's files: check out that commit of it. The version of formation says nothing of that.`
+    : "";
+
+  return `What formation first wrote is not in this project's git history, as when it was edited before its first commit. Make it again somewhere else ${by}, then ${then}.${asItWas} A text is only used if it is exactly what was written here.${guessed}`;
 };
 
 /** A value of a `package.json`, short enough to be read in a list. */
@@ -664,6 +748,7 @@ const toldOf = (steps: readonly Settled[], again: string): readonly Diagnostic[]
   const held = merged.filter((step) => !gave(step) && step.kept.length === 0);
   const deleted = steps.flatMap((step) => (step.kind === "deleted" ? [step.key] : []));
   const released = steps.flatMap((step) => (step.kind === "release" ? [step.key] : []));
+  const schemas = steps.flatMap((step) => (step.kind === "schema" ? [step.key] : []));
 
   return [
     ...(changed.length === 0
@@ -712,6 +797,13 @@ const toldOf = (steps: readonly Settled[], again: string): readonly Diagnostic[]
       : [
           info(
             `No longer in the template, and edited here, so left in place, the project's own from now on:${below(released)}`,
+          ),
+        ]),
+    ...(schemas.length === 0
+      ? []
+      : [
+          info(
+            `No longer in the template, and kept: formation.config.json reads a resource from ${schemas.length === 1 ? "it" : "each"}, and that is the project's to say. To let a resource go as well, take its entry out of the config, run formation sync, and delete the file:${below(schemas)}`,
           ),
         ]),
   ];
@@ -774,6 +866,7 @@ const outcomeOf = (step: Settled): TemplateOutcome | undefined => {
     case "deleted":
     case "drop":
     case "release":
+    case "schema":
       return undefined;
   }
 };
@@ -807,6 +900,65 @@ const keysIn = (status: string, keys: readonly string[]): readonly string[] => {
   return keys.filter((key) => changed.some((path) => path === key || path.endsWith(`/${key}`)));
 };
 
+/** The files the config reads its resources from, each by its manifest key, with the config's own spelling. */
+const schemasIn = (config: ProjectConfig, cwd: string): ReadonlyMap<string, string> =>
+  new Map(
+    config.resources.map(({ schema }) => [
+      relative(cwd, resolve(cwd, schema)).split(sep).join("/"),
+      schema,
+    ]),
+  );
+
+/**
+ * What a sync would do with the schemas as this run is about to leave them,
+ * asked before it leaves them so.
+ *
+ * The run ends in a sync, and a schema the template changed is read by it. One
+ * that does not go with this project's config (it points at a resource the
+ * config does not have, or lost the field the config names as its key) failed
+ * there, with the template's files already written, after a dry run that had
+ * said all was well. So the new texts are read from a folder of their own
+ * first, and what comes back names the project's file and not that one.
+ */
+const askedWith = async (
+  schemas: Readonly<Record<string, Readonly<{ spelt: string; content: string }>>>,
+  force: boolean,
+  cwd: string,
+): Promise<RunResult> => {
+  const folder = await fs.mkdtemp(join(tmpdir(), "formation-upgrade-"));
+  const asked = await attempt(async () => {
+    const placed = await Promise.all(
+      Object.entries(schemas).map(async ([key, { spelt, content }], at) => {
+        // By number, with its own ending, which says how it is read.
+        const path = join(folder, `${at}${posix.extname(key)}`);
+
+        await fs.writeFile(path, content);
+
+        return { key, spelt, path };
+      }),
+    );
+    const run = await syncProject(
+      { force, dryRun: true },
+      cwd,
+      undefined,
+      new Map(placed.map(({ spelt, path }) => [spelt, path])),
+    );
+
+    return {
+      ...run,
+      diagnostics: run.diagnostics.map((diagnostic) => {
+        const from = placed.find(({ path }) => path === diagnostic.source);
+
+        return from === undefined ? diagnostic : { ...diagnostic, source: join(cwd, from.key) };
+      }),
+    };
+  });
+
+  await fs.rm(folder, { recursive: true, force: true });
+
+  return asked.kind === "returned" ? asked.value : Promise.reject(asked.cause as Error);
+};
+
 const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<RunResult> => {
   const named = basename(resolve(cwd));
   const identity = { command: "upgrade" as const, name: named };
@@ -820,7 +972,8 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
   if (unranged.length > 0) return failedRun(identity, "usage", unranged);
 
   const manifest = parseManifest(await textAt(join(cwd, MANIFEST)));
-  const source = await sourceFor(options.template, manifest, cwd);
+  const origin = originIn(manifest.template);
+  const source = await sourceFor(options, origin, cwd);
 
   if (source.kind === "failed") return failedRun(identity, "usage", source.diagnostics);
 
@@ -879,12 +1032,22 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
     cwd,
   );
 
-  if (formatted.kind !== "formatted") {
+  if (formatted.kind === "unformattable") {
+    // Every file here is the template's, so whose fault it is follows from
+    // whose template it is.
     return failedRun(
       identity,
-      formatted.kind === "unformattable" ? "bug" : "usage",
-      formatted.diagnostics,
+      isTemplatePath(source.value.name) ? "usage" : "bug",
+      await unparsedIn(
+        source.value,
+        choices.value,
+        new Set(template.map((file) => file.path)),
+        formatted.unparsed,
+      ),
     );
+  }
+  if (formatted.kind === "misconfigured") {
+    return failedRun(identity, "usage", formatted.diagnostics);
   }
 
   const next = new Map(formatted.files.map(({ file, content }) => [file.path, content] as const));
@@ -908,9 +1071,10 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
   );
   const basesBefore = await textAt(join(cwd, BASES));
   const kept = strings(parsed(basesBefore ?? "{}"));
+  const schemas = schemasIn(config.value, cwd);
   const settled = await Promise.all(
     files.flatMap((file) => {
-      const step = stepFor(file, manifest);
+      const step = stepFor(file, manifest, new Set(schemas.keys()));
 
       return step === undefined
         ? []
@@ -940,6 +1104,33 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
         `${atRisk.join(", ")} would be merged with what the template has now, and ${atRisk.length === 1 ? "has" : "have"} changes that are not committed. Commit them first, so that a merge can be read as a change and undone. Nothing was written.`,
       ),
     );
+  }
+
+  const changing = Object.fromEntries(
+    steps.flatMap((step) => {
+      const spelt = schemas.get(step.key);
+      const content =
+        step.kind === "take" ? step.next : step.kind === "merged" ? step.content : undefined;
+
+      return spelt === undefined || content === undefined
+        ? []
+        : [[step.key, { spelt, content }] as const];
+    }),
+  );
+  const planned =
+    Object.keys(changing).length === 0 ? asked : await askedWith(changing, options.force, cwd);
+
+  if (!planned.ok) {
+    return {
+      ...planned,
+      ...identity,
+      diagnostics: [
+        ...refusedDiagnostics(
+          `What the template now has in ${Object.keys(changing).join(", ")} does not go with this project, so nothing was written. An upgrade does not change formation.config.json, and a schema that changed may need a change there first. What follows is what a sync would say.`,
+        ),
+        ...planned.diagnostics,
+      ],
+    };
   }
 
   const { alongside, recorded } = carried(steps, kept);
@@ -980,10 +1171,11 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
       content: layout.get(file.path) ?? file.content,
     })),
     template: {
-      // A directory is somewhere on this machine, and is said each time.
-      ...(isTemplatePath(options.template ?? "")
-        ? {}
-        : { id: options.template ?? manifest.template?.id ?? source.value.name }),
+      // A directory is somewhere on this machine, and is said each time. What
+      // the template calls itself is the same on every one.
+      ...(isTemplatePath(source.value.name)
+        ? { label: source.value.template.label }
+        : { id: source.value.name }),
       ...(version === undefined ? {} : { version }),
       ...(recordedRange === undefined ? {} : { cli: recordedRange }),
       // Carried on, or the next upgrade would read the template without the
@@ -1005,7 +1197,7 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
       steps,
       againWith(
         manifest,
-        options.template ?? manifest.template?.id ?? source.value.name,
+        { origin, given: source.value.name, changed: isAnother(origin, source.value) },
         choices.value,
         keyFlags(keys, source.value.template.config),
         // Only where the template has the line: a project in Rust names no CLI,
@@ -1043,12 +1235,14 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
   if (!options.dryRun) {
     await forget(cwd, [
       ...dropped.filter((entry) => entry.ok).map(({ key }) => key),
-      ...steps.flatMap((step) => (step.kind === "release" ? [step.key] : [])),
+      ...steps.flatMap((step) =>
+        step.kind === "release" || step.kind === "schema" ? [step.key] : [],
+      ),
     ]);
   }
 
-  const synced = options.dryRun
-    ? asked
+  const { next: _next, ...synced } = options.dryRun
+    ? planned
     : await syncProject({ force: options.force, dryRun: false }, cwd, undefined);
   const became = new Map(
     steps.flatMap((step) => {
@@ -1063,35 +1257,37 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
     return outcome === undefined ? file : { ...file, upgraded: outcome };
   };
 
+  const reported: readonly DeliveredFile[] = [
+    ...written.files.map(marked),
+    // The ones the delivery was not handed as the template's.
+    ...steps.flatMap((step) =>
+      step.kind === "merged" && gave(step)
+        ? [
+            marked({
+              path: step.key,
+              content: layout.get(step.key) ?? step.content,
+              status: options.dryRun ? "planned" : "written",
+            }),
+          ]
+        : step.kind === "merged" ||
+            step.kind === "unmerged" ||
+            step.kind === "stranger" ||
+            step.kind === "keep"
+          ? [marked({ path: step.key, content: step.existing, status: "unchanged" })]
+          : [],
+    ),
+    ...dropped
+      .filter((entry) => entry.ok)
+      .map(({ key }) => ({ path: key, content: "", status: "removed" as const })),
+    ...synced.files,
+  ];
+
   return {
     ...synced,
     ...identity,
     name,
     stack: `${source.value.template.label} template`,
-    files: [
-      ...written.files.map(marked),
-      // The ones the delivery was not handed as the template's.
-      ...steps.flatMap((step) =>
-        step.kind === "merged" && gave(step)
-          ? [
-              marked({
-                path: step.key,
-                content: layout.get(step.key) ?? step.content,
-                status: options.dryRun ? "planned" : "written",
-              }),
-            ]
-          : step.kind === "merged" ||
-              step.kind === "unmerged" ||
-              step.kind === "stranger" ||
-              step.kind === "keep"
-            ? [marked({ path: step.key, content: step.existing, status: "unchanged" })]
-            : [],
-      ),
-      ...dropped
-        .filter((entry) => entry.ok)
-        .map(({ key }) => ({ path: key, content: "", status: "removed" as const })),
-      ...synced.files,
-    ],
+    files: reported,
     diagnostics: [
       ...written.diagnostics,
       ...dropped
@@ -1101,8 +1297,12 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
         ),
       ...synced.diagnostics,
     ],
-    // What this did is somebody's to read before it is anything else.
-    next: ["git diff", ...(next.has("package.json") ? ["npm install"] : [])],
+    // What this did is somebody's to read before it is anything else. Where it
+    // did nothing (a dry run, or all of it up to date) there is no diff to read
+    // and nothing to install.
+    ...(options.dryRun || reported.every(({ status }) => status === "unchanged")
+      ? {}
+      : { next: ["git diff", ...(next.has("package.json") ? ["npm install"] : [])] }),
   };
 };
 

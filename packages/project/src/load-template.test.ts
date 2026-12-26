@@ -7,7 +7,15 @@ import { describe, expect, it } from "vitest";
 import { loadTemplate } from "./load-template.js";
 import { TEMPLATE_FILE, parseTemplate, serializeTemplate } from "./manifest.js";
 import type { Template } from "./template.js";
-import { builtIn, partIds, parts, readTemplate, templateIds, templates } from "./template.js";
+import {
+  builtIn,
+  layerFileOf,
+  partIds,
+  parts,
+  readTemplate,
+  templateIds,
+  templates,
+} from "./template.js";
 
 // A template that is not this package's own: what makes a directory one, and
 // everything a directory can get wrong on the way. That a project created
@@ -226,6 +234,15 @@ describe("a template's manifest", () => {
     ]);
   });
 
+  it("says what to add where the config leaves an option out", () => {
+    const [[, message = ""] = []] = problems({
+      ...manifest,
+      options: { ...manifest.options, auth: ["none", "oidc"] },
+    });
+
+    expect(message).toMatch(/ Add "auth": "none" under "server" in "config"\.$/);
+  });
+
   it("has every option's first choice as the config's own", () => {
     expect(problems({ ...manifest, options: { api: ["express", "hono"] } })).toEqual([
       [
@@ -335,6 +352,25 @@ describe("a template in a directory", () => {
       );
     });
   });
+
+  it("refuses a folder that is no layer, with the name it was meant to have where there is a near one", () =>
+    inTemplate(
+      { ...whole, "apis/express/build.ts": "", "logs/pino/build.ts": "" },
+      async (root) => {
+        expect(await loadProblems(root)).toEqual([
+          '"apis" is a folder no project would get anything from: it is not "base", and not an option the manifest lists (api). Did you mean "api"? A folder that is no layer goes beside the template\'s own and not in it.',
+          '"logs" is a folder no project would get anything from: it is not "base", and not an option the manifest lists (api). The options there are: api, auth, ui, tests. A folder that is no layer goes beside the template\'s own and not in it.',
+        ]);
+      },
+    ));
+
+  it("leaves what tools keep beside a template: a folder that begins with a dot, and an install", () =>
+    inTemplate(
+      { ...whole, ".github/workflows/ci.yml": "", "node_modules/zod/index.js": "" },
+      async (root) => {
+        expect(await loadProblems(root)).toEqual([]);
+      },
+    ));
 
   it("leaves a template its own tests directory, where its manifest offers no tests option", () =>
     // A folder a template's author may well keep, and may have had since
@@ -454,6 +490,38 @@ describe("a template's files", () => {
       ]);
       // Only the layers a project gets are read: Hono's project has one link in it.
       expect((await readTemplate(root, variables, { api: "hono" })).diagnostics).toHaveLength(1);
+    }));
+
+  it("are never an install's or git's, which is said once for the folder", () =>
+    inTemplate(
+      {
+        ...whole,
+        "base/node_modules/zod/index.js": "",
+        "base/node_modules/zod/package.json": "{}",
+        "api/express/web/_git/HEAD": "",
+      },
+      async (root) => {
+        const read = await readTemplate(root, variables, { api: "express" });
+
+        expect(read.diagnostics.map(({ message }) => message.split(", and it is ")[0])).toEqual([
+          '"base/node_modules" would be written into every project the layer is part of',
+          '"api/express/web/_git" would be written into every project the layer is part of',
+        ]);
+        expect(
+          read.diagnostics.every(({ message }) => message.endsWith("Delete it from the layer.")),
+        ).toBe(true);
+      },
+    ));
+
+  it("are each found again from the path a project has them at, in the last layer that has one", () =>
+    inTemplate({ ...whole, "base/_gitignore": "" }, async (root) => {
+      const from = async (path: string, api: string): Promise<string | undefined> =>
+        (await layerFileOf({ root }, { api }, path))?.name;
+
+      expect(await from("README.md", "express")).toBe("api/express/README.md");
+      expect(await from("README.md", "hono")).toBe("base/README.md");
+      expect(await from(".gitignore", "express")).toBe("base/_gitignore");
+      expect(await from("src/app.ts", "express")).toBeUndefined();
     }));
 
   it("are described by a manifest read as strictly as any file somebody wrote", () =>

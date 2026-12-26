@@ -440,7 +440,7 @@ describe("the mcp key, held against a template of somebody's own", () => {
 
   it("says the tools need an app module to mount them", () => {
     const { app: _app, ...server } = own.server;
-    const asked = configAsked("./mine", { ...own, server }, { mcp: "tools" });
+    const asked = configAsked("./mine template", { ...own, server }, { mcp: "tools" });
 
     expect(asked.diagnostics.map((entry) => entry.message)).toEqual([
       '--mcp tools is answered by a route the project\'s app module mounts, and the config of the ./mine template names no such module ("app" under "server"). Leave --mcp out, or give the template\'s config an "app".',
@@ -448,12 +448,12 @@ describe("the mcp key, held against a template of somebody's own", () => {
   });
 
   it("takes a key the template's own config sets out again for none, and keeps it where nothing is asked", () => {
-    const asked = configAsked("./mine", set, { mcp: "none" });
+    const asked = configAsked("./mine template", set, { mcp: "none" });
 
     expect(asked.kind === "ok" ? asked.value : undefined).toEqual(own);
-    expect(configAsked("./mine", set, {})).toMatchObject({ kind: "ok", value: set });
+    expect(configAsked("./mine template", set, {})).toMatchObject({ kind: "ok", value: set });
     // A graph asked for beside it leaves it where it is.
-    expect(configAsked("./mine", set, { graphql: "graph" })).toMatchObject({
+    expect(configAsked("./mine template", set, { graphql: "graph" })).toMatchObject({
       kind: "ok",
       value: { server: { graphql: "graph", mcp: "tools" } },
     });

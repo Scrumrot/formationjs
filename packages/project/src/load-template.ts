@@ -96,6 +96,67 @@ const layerProblems = async (
     )
   ).flat();
 
+/** How many letters have to be put in, taken out or changed to make one word the other. */
+const lettersApart = (one: string, other: string): number =>
+  [...one]
+    .reduce<readonly number[]>(
+      (above, letter, row) =>
+        [...other].reduce<readonly number[]>(
+          (line, against, column) => [
+            ...line,
+            Math.min(
+              (above[column + 1] ?? 0) + 1,
+              (line[column] ?? 0) + 1,
+              (above[column] ?? 0) + (letter === against ? 0 : 1),
+            ),
+          ],
+          [row + 1],
+        ),
+      Array.from({ length: other.length + 1 }, (_, column) => column),
+    )
+    .at(-1) ?? 0;
+
+/** How far a folder's name may be from a known one and still be taken for it, misspelt. */
+const MISSPELT = 2;
+
+/**
+ * A folder at the top of the template that is no layer's, held to the names
+ * there are for the reason `api/expres` is: `auths` for `auth` left
+ * `--auth oidc` creating the base alone, with nothing said, and a project that
+ * knows none of its callers.
+ *
+ * Three kinds are left alone. `tests` and `ui` were ordinary folders to keep
+ * beside a template before they were options. One that begins with a dot is
+ * a tool's (`.git`, `.github`), and a template is often a repository of its
+ * own. And `node_modules` up here is where an author's packages belong, since
+ * no layer reads it.
+ */
+const folderProblems = async (
+  root: string,
+  template: Template,
+  source: string,
+): Promise<readonly Diagnostic[]> => {
+  const known: readonly string[] = [BASE, ...templateOptionNames];
+  const offered = templateOptionNames.filter((option) => template.options[option] !== undefined);
+
+  return (await directoriesIn(root))
+    .filter((name) => !known.includes(name) && !name.startsWith(".") && name !== "node_modules")
+    .map((name) => {
+      const [nearest] = known
+        .map((candidate) => ({
+          candidate,
+          apart: lettersApart(name.toLowerCase(), candidate),
+        }))
+        .filter(({ apart }) => apart <= MISSPELT)
+        .sort((one, other) => one.apart - other.apart);
+
+      return invalidTemplate(
+        `"${name}" is a folder no project would get anything from: it is not "${BASE}", and not an option the manifest lists (${offered.join(", ") || "it lists none"}). ${nearest === undefined ? `The options there are: ${templateOptionNames.join(", ")}.` : `Did you mean "${nearest.candidate}"?`} A folder that is no layer goes beside the template's own and not in it.`,
+        join(root, name),
+      );
+    });
+};
+
 /**
  * A project being created reads its starter schemas from the template's base,
  * so each has to be a file there, and a file of the template's own.
@@ -188,6 +249,7 @@ export const loadTemplate = async (
             source,
           ),
         ]),
+    ...(await folderProblems(directory, parsed.value, source)),
     ...(await layerProblems(directory, parsed.value, source)),
     ...(await schemaProblems(directory, parsed.value, source)),
   ];

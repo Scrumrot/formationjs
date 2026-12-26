@@ -1915,7 +1915,8 @@ refused by name. `formation check-template ./templates/api` checks one before an
 creates from it: every combination of its options is put together and generated from,
 and each project is read for a file imported and not there, a package imported and not
 listed, a name taken from a generated file that does not export it, and a variable
-formation does not have. It writes nothing and runs nothing of the template.
+formation does not have. From 0.8.0 it formats every file as `create` does too, and names
+one that does not parse. It writes nothing and runs nothing of the template.
 [TEMPLATES.md](./packages/project/TEMPLATES.md) is the guide to writing one, and ships in
 the `@formationjs/project` package so that it is wherever the CLI is.
 
@@ -1963,7 +1964,11 @@ that what it did can be read (`git diff`) and undone. Merging needs the text for
 first wrote. It is looked for in the project's own git history, and where it was never
 committed the run says how to make it again with the version that wrote it
 (`--from`). Nothing is fetched and nothing is run but git. A project created before 0.4 has
-no record of its template: say it once, `--template fullstack`.
+no record of its template: say it once, `--template fullstack`. One created from a template
+of your own is told where that is each time, `--template ../templates/api`, since only the
+template's label is on record (from 0.8.0). Also from 0.8.0, another template than the one on
+record is refused unless `--change-template` says it is meant, and a schema that
+`formation.config.json` lists is kept where the template no longer has it.
 
 The run says of each file what became of it (merged with the template's changes, already
 as the template has it, left as it was) and names every line of `package.json` it changed,

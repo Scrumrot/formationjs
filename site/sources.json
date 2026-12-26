@@ -31,8 +31,8 @@
     "packages/project/templates/fullstack/base/README.md#What is here": "d9725467a8661af8",
     "packages/project/templates/fullstack/base/README.md#Add a resource": "c532affd0f0613da",
     "packages/project/templates/fullstack/base/README.md#When a schema changes": "c74e5b204515d5d5",
-    "packages/project/TEMPLATES.md#What a template is": "462f12f28f1eb11f",
-    "packages/project/TEMPLATES.md#The manifest": "981a41ce6de94d11"
+    "packages/project/TEMPLATES.md#What a template is": "807656d59756b211",
+    "packages/project/TEMPLATES.md#The manifest": "196dc75013b75bbd"
   },
   "guides/resources-in-the-browser.md": {
     "README.md#The server side": "3afca02bede24b50",
@@ -44,16 +44,16 @@
   },
   "guides/schemas.md": {
     "skills/formation/reference/schema.md#Shape the schema, not the output": "ecf28817dabdcc94",
-    "skills/formation/reference/diagnostics.md#Diagnostics": "cef93e0dfe484a81",
+    "skills/formation/reference/diagnostics.md#Diagnostics": "e05ab3f5002aa580",
     "README.md#What a schema's text may hold": "f3764938d2e8a0d9"
   },
   "guides/signing-in.md": {
-    "README.md#Who may call it": "7e37c2f3e06a4ec0",
+    "README.md#Who may call it": "458fece2bde27fcf",
     "packages/project/templates/fullstack/base/README.md#Signing in": "788f7a2c4e5312dc",
     "packages/project/templates/fullstack/base/README.md#Who is calling": "f316387a7f6d0c41"
   },
   "guides/what-it-refuses.md": {
-    "README.md#Who may call it": "7e37c2f3e06a4ec0",
+    "README.md#Who may call it": "458fece2bde27fcf",
     "packages/project/templates/service/base/README.md#Who is calling": "b624ef8e16e05a92",
     "packages/project/templates/service/base/README.md#A write from another site": "d7a3a3ecae8ac824",
     "packages/project/templates/service/base/README.md#Who changed what": "7805b5d639e8adce",
@@ -78,7 +78,7 @@
   },
   "reference/stacks.md": {},
   "reference/templates.md": {
-    "packages/project/TEMPLATES.md#What a template is": "462f12f28f1eb11f"
+    "packages/project/TEMPLATES.md#What a template is": "807656d59756b211"
   },
   "see-it-work.mdx": {}
 }

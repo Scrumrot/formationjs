@@ -25,6 +25,7 @@ export { packageNameProblem } from "./package-name.js";
 export type {
   ChosenOptions,
   ConfiguredOption,
+  LayerFile,
   PartId,
   Status,
   Template,
@@ -43,6 +44,7 @@ export {
   configFor,
   isConfigured,
   isLayer,
+  layerFileOf,
   pairedWith,
   partIds,
   parts,

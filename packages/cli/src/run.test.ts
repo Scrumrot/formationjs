@@ -82,7 +82,7 @@ describe("how a delivery ends, as a run", () => {
       problem: "usage",
       diagnostics,
     });
-    expect(run({ kind: "unformattable", diagnostics }).problem).toBe("bug");
+    expect(run({ kind: "unformattable", diagnostics, unparsed: [] }).problem).toBe("bug");
   });
 
   it("carries what stands in the way of a refused run, beside the paths", () => {

@@ -150,17 +150,36 @@ const formatFile = async (
 
 export type Unformatted = Readonly<{ file: GeneratedFile; destination: string }>;
 
+/** A file that did not parse, by the path it was handed over under, and what its parser said. */
+export type Unparsed = Readonly<{ path: string; message: string }>;
+
 export type FormattedFiles =
   | Readonly<{
       kind: "formatted";
       files: readonly (Unformatted & Readonly<{ content: string }>)[];
     }>
-  /** A generated file did not parse. A bug in formation, never in the user's schema. */
-  | Readonly<{ kind: "unformattable"; diagnostics: readonly Diagnostic[] }>
+  /**
+   * A file did not parse. `diagnostics` say it of one formation generated,
+   * which is a bug in formation and never in the user's schema. A run that
+   * also hands over files somebody else wrote (a template's) says it of
+   * those itself, from `unparsed`: here nobody knows whose a file is.
+   */
+  | Readonly<{
+      kind: "unformattable";
+      diagnostics: readonly Diagnostic[];
+      unparsed: readonly Unparsed[];
+    }>
   /** The project's own Prettier configuration or plugins could not be used. */
   | Readonly<{ kind: "misconfigured"; diagnostics: readonly Diagnostic[] }>;
 
 const shown = (path: string): string => path.split("\\").join("/");
+
+/** What is said of a file formation generated that does not parse: a generator bug, never the user's schema. */
+export const generatedUnparsed = ({ path, message }: Unparsed): Diagnostic => ({
+  severity: "error",
+  code: "run/output-unparseable",
+  message: `Generated ${path} did not parse (this is a bug in formation): ${message}`,
+});
 
 /** Every file formatted, or the reason none of them can be written. */
 export const formatFiles = async (
@@ -239,20 +258,13 @@ export const formatFiles = async (
     };
   }
 
-  const unparseable: readonly Diagnostic[] = results.flatMap(({ entry, result }) =>
-    result.kind === "unparseable"
-      ? [
-          {
-            severity: "error" as const,
-            code: "run/output-unparseable" as const,
-            // Unparseable output is a generator bug, never the user's schema.
-            message: `Generated ${entry.file.path} did not parse (this is a bug in formation): ${result.message}`,
-          },
-        ]
-      : [],
+  const unparsed = results.flatMap(({ entry, result }) =>
+    result.kind === "unparseable" ? [{ path: entry.file.path, message: result.message }] : [],
   );
 
-  if (unparseable.length > 0) return { kind: "unformattable", diagnostics: unparseable };
+  if (unparsed.length > 0) {
+    return { kind: "unformattable", diagnostics: unparsed.map(generatedUnparsed), unparsed };
+  }
 
   return {
     kind: "formatted",

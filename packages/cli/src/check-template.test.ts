@@ -240,7 +240,7 @@ describe("a project read for what would not build: TypeScript", () => {
     ).toEqual([]);
   });
 
-  it("holds a file to the package.json nearest it and to every one above, and to none where the project has none", () => {
+  it("holds a file to the package.json nearest it and to every one above", () => {
     const routes = file(
       "packages/api/src/routes.ts",
       'import { Hono } from "hono";\nimport { z } from "zod";\nimport pg from "pg";\n',
@@ -255,7 +255,35 @@ describe("a project read for what would not build: TypeScript", () => {
         [routes],
       ).map((line) => /imports "([^"]+)"/.exec(line)?.[1]),
     ).toEqual(["pg"]);
-    expect(said([], [routes])).toEqual([]);
+  });
+
+  it("refuses a project with no package.json over what is generated, once and with what one has to list", () => {
+    const one = file("packages/api/a.ts", 'import { Hono } from "hono";\nimport "node:fs";\n');
+    const other = file("packages/api/b.ts", 'import { z } from "zod";\nimport "./a";\n');
+    // Beside it is no good: it is of another package.
+    const elsewhere = file("packages/web/package.json", '{ "dependencies": { "zod": "4" } }');
+
+    expect(said([elsewhere], [one, other])).toEqual([
+      'error: The project would hold no package.json beside what formation generates ("packages/api/a.ts") or above it, so nothing says what to install. It is the template\'s to have, in "base": add one that lists hono, zod, each with the version the template is written for.',
+    ]);
+    // With nothing to install there is nothing to say it in.
+    expect(said([], [file("a.ts", 'import "node:fs";\n')])).toEqual([]);
+    // Nor of files that are all the template's own, whatever they are.
+    expect(said([one], [])).toEqual([]);
+  });
+
+  it("says a package that several files import once, with one of them and the count of the rest", () => {
+    const importing = (path: string): GeneratedFile => file(path, 'import { z } from "zod";\n');
+
+    expect(
+      said(
+        [manifest({}), importing("own/one.ts"), importing("own/two.ts")],
+        [importing("src/a.ts"), importing("src/b.ts"), importing("src/c.ts")],
+      ),
+    ).toEqual([
+      'warning: the template\'s "own/one.ts" and 1 other file import "zod", and no package.json of the template lists that package. If the project reaches it by an alias, this is as it should be.',
+      'error: formation generates "src/a.ts" and 2 other files, which import "zod", and no package.json of the template lists that package. List it, with the version the template is written for, or the project is created and does not build.',
+    ]);
   });
 });
 
@@ -451,6 +479,20 @@ describe("a project read for what would not build: Rust", () => {
     ]);
   });
 
+  it("refuses one with no Cargo.toml, once and with the crates one has to list", () => {
+    expect(
+      said(
+        [],
+        [
+          file("src/app.rs", "use axum::Router;\nuse std::fmt;\n"),
+          file("src/tasks.rs", "use sqlx::PgPool;\nuse axum::Json;\n"),
+        ],
+      ),
+    ).toEqual([
+      'error: The project would hold no Cargo.toml beside what formation generates ("src/app.rs") or above it, so nothing says what to install. It is the template\'s to have, in "base": add one that lists axum, sqlx, each with the version the template is written for.',
+    ]);
+  });
+
   it("looks beside a file Cargo builds as a crate of its own, and under any other", () => {
     expect(
       said(
@@ -633,9 +675,11 @@ describe("formation check-template", () => {
         expect(unsound.ok).toBe(false);
         // Its author's to fix, and not a bug in formation.
         expect(unsound.problem).toBe("usage");
-        expect(errors.length).toBeGreaterThan(0);
-        // In the base, so in every project, and said without a list of them.
-        expect(errors.every((entry) => /imports "hono"/.test(entry.message))).toBe(true);
+        // One package, so one finding, however many files import it. In the
+        // base, so in every project, and said without a list of them.
+        expect(errors.map((entry) => /imports? "([^"]+)"/.exec(entry.message)?.[1])).toEqual([
+          "hono",
+        ]);
         expect(errors.some((entry) => entry.message.includes("Found with"))).toBe(false);
         expect(unsound.next).toBeUndefined();
       },
@@ -670,10 +714,10 @@ describe("formation check-template", () => {
 
         expect(checked.checked?.map((entry) => entry.choices)).toEqual([{}]);
         // It does look: what the template would have to list is said.
-        expect(messages.some((message) => message.includes('imports "zod"'))).toBe(true);
+        expect(messages.some((message) => /imports? "zod"/.test(message))).toBe(true);
         // And the modules that import the two are among what it read.
         expect(
-          messages.filter((message) => /imports "(@tanstack\/react-query|graphql)"/.test(message)),
+          messages.filter((message) => /imports? "(@tanstack\/react-query|graphql)"/.test(message)),
         ).toEqual([]);
         expect(
           messages.filter((message) =>
@@ -682,6 +726,104 @@ describe("formation check-template", () => {
         ).toEqual([]);
       },
     );
+  });
+
+  /** A template with nothing wrong with it but what a test puts in. */
+  const SOUND = {
+    "formation.template.json": MANIFEST,
+    "base/schemas/task.json": TASK,
+    "base/package.json": JSON.stringify({
+      name: "{{name}}",
+      dependencies: { hono: "^4.0.0", pg: "^8.0.0", zod: "^4.0.0" },
+    }),
+    "auth/oidc/src/auth.ts": "export const identify = undefined;\n",
+  };
+  const checking = (cwd: string) => executeCheckTemplate("./mine", { cli: "^0.0.0" }, cwd);
+
+  it("refuses what create cannot format, in the words create has for it, whichever layer it is in", () =>
+    withTemplate(
+      {
+        ...SOUND,
+        "base/tsconfig.json": "{ nope\n",
+        "auth/oidc/settings.yaml": "a: [\n",
+        // Any text is Markdown, so this one is no fault.
+        "base/README.md": "# {{name}} [ ( <\n",
+      },
+      async (cwd) => {
+        const checked = await checking(cwd);
+        const created = await executeCreate(
+          "out",
+          { template: "./mine", auth: "oidc", cli: "^0.0.0", force: false, dryRun: false },
+          cwd,
+        );
+        const [base, layer] = checked.diagnostics.map((entry) => entry.message);
+
+        expect(checked.ok).toBe(false);
+        expect(checked.checked?.map((entry) => entry.errors)).toEqual([1, 2]);
+        expect(checked.diagnostics).toHaveLength(2);
+        expect(base).toContain(
+          '"base/tsconfig.json" of the Mine template (./mine) does not parse.',
+        );
+        expect(layer).toContain(
+          '"auth/oidc/settings.yaml" of the Mine template (./mine) does not parse.',
+        );
+        expect(layer).toMatch(/\nFound with: --auth oidc\.$/);
+        // The same two, with nothing about where they were found.
+        expect(created.problem).toBe("usage");
+        expect(created.diagnostics.map((entry) => entry.message).sort()).toEqual(
+          [base, layer?.replace(/\nFound with:.*$/, "")].sort(),
+        );
+        expect(await readdir(cwd)).toEqual(["mine"]);
+      },
+    ));
+
+  it("says of a way of asking who is calling that no layer has a file for, and passes", () =>
+    withTemplate(SOUND, async (cwd) => {
+      const held = await checking(cwd);
+
+      await rm(join(cwd, "mine", "auth"), { recursive: true });
+
+      const without = await checking(cwd);
+
+      expect(held.diagnostics).toEqual([]);
+      expect(without.ok).toBe(true);
+      expect(without.diagnostics.map((entry) => [entry.severity, entry.message])).toEqual([
+        [
+          "info",
+          'No layer has a file for --auth oidc: a project created with it has the same template files as one created without. The layer would be "auth/oidc". If the base finds out who is calling by itself, this is as it should be.',
+        ],
+      ]);
+    }));
+
+  it("warns of a tsconfig under which generated imports need an ending the config does not ask for", () => {
+    const { config, ...rest } = JSON.parse(MANIFEST) as { config: { server: object } };
+    const asking = (compilerOptions: object, server: object = {}): Promise<readonly string[]> =>
+      withTemplate(
+        {
+          ...SOUND,
+          "formation.template.json": JSON.stringify({
+            ...rest,
+            config: { ...config, server: { ...config.server, ...server } },
+          }),
+          // Written as tsconfigs are.
+          "base/tsconfig.json": `// ours\n${JSON.stringify({ compilerOptions })}\n`,
+        },
+        async (cwd) => (await checking(cwd)).diagnostics.map((entry) => entry.message),
+      );
+
+    return Promise.all([
+      asking({ module: "NodeNext" }),
+      asking({ module: "ESNext", moduleResolution: "node16" }),
+      asking({ module: "NodeNext" }, { imports: "js" }),
+      asking({ module: "ESNext", moduleResolution: "bundler" }),
+      asking({ strict: true }),
+    ]).then(([nodenext, node16, ...quiet]) => {
+      expect(nodenext).toEqual([
+        'The template\'s "tsconfig.json" has "module": "NodeNext", under which a relative import has to end in .js, and the generated ones end in nothing: the project\'s type check would refuse each. Add "imports": "js" under "server" in the manifest\'s "config".',
+      ]);
+      expect(node16?.[0]).toContain('has "moduleResolution": "node16"');
+      expect(quiet).toEqual([[], [], []]);
+    });
   });
 
   it("says of a package.json that is not JSON which file it is, as create now does", () =>

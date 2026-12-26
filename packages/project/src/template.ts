@@ -810,17 +810,44 @@ type Found = Readonly<{
   path: string;
   /** A link and not a file of the template's own. */
   link: boolean;
+  /** What an install or git left there (`LEFT_THERE`), named and not looked into. */
+  left?: string;
 }>;
+
+/**
+ * What a template's author can have in a layer without having written it, and
+ * what it is. By the name it would have in a project, so that `_git` is told
+ * as well.
+ *
+ * Both are what working on the template leaves: an install run in `base` so
+ * that an editor knows the packages, a layer that is a checkout of its own.
+ * Every file of a layer goes into every project, so these did: a project
+ * began with somebody else's `node_modules`, and its first install went on
+ * top of it.
+ */
+const LEFT_THERE: Readonly<Record<string, string>> = {
+  node_modules:
+    "what an install left there. To have the packages at hand while you write, install them in a folder above the template's",
+  ".git": "a git repository's own record. Keep the repository in the template's folder or above it",
+};
 
 /** Everything under a directory that is not a directory. */
 const filesUnder = async (directory: string, prefix = ""): Promise<readonly Found[]> => {
   const entries = await readdir(directory, { withFileTypes: true });
   const nested = await Promise.all(
-    entries.map((entry) =>
-      entry.isDirectory()
+    entries.map((entry) => {
+      const name = published(entry.name);
+
+      // One finding for the folder, and its thousands of files are not read.
+      // A link by the name, or the `.git` file of a worktree, is no better.
+      if (Object.hasOwn(LEFT_THERE, name)) {
+        return Promise.resolve([{ path: `${prefix}${entry.name}`, link: false, left: name }]);
+      }
+
+      return entry.isDirectory()
         ? filesUnder(join(directory, entry.name), `${prefix}${entry.name}/`)
-        : Promise.resolve([{ path: `${prefix}${entry.name}`, link: entry.isSymbolicLink() }]),
-    ),
+        : Promise.resolve([{ path: `${prefix}${entry.name}`, link: entry.isSymbolicLink() }]);
+    }),
   );
 
   return nested.flat().sort((left, right) => (left.path < right.path ? -1 : 1));
@@ -972,9 +999,10 @@ type Layer = Readonly<{ files: readonly GeneratedFile[]; problems: readonly Diag
  * nothing: a choice that is the base as it stands has no file to put in one,
  * and an empty directory is not something a repository or a package keeps.
  *
- * Three things a layer may not hold, and each is reported with the file's
+ * Four things a layer may not hold, and each is reported with the file's
  * name rather than passed over.
  *
+ * - What an install or git left in it (`LEFT_THERE`).
  * - A link. It is followed by whoever reads it, so a template with a link to
  *   somewhere else on the machine would copy what is there into the project,
  *   and from there into a repository.
@@ -1011,6 +1039,15 @@ const readLayer = async (
   const read = await Promise.all(
     (await filesUnder(directory)).map(async (found) => {
       const source = join(directory, found.path);
+
+      if (found.left !== undefined) {
+        return {
+          problem: invalidTemplate(
+            `"${layer}/${found.path}" would be written into every project the layer is part of, and it is ${LEFT_THERE[found.left] ?? ""}. Delete it from the layer.`,
+            source,
+          ),
+        };
+      }
 
       if (found.link) {
         return {
@@ -1116,6 +1153,59 @@ export const laidOver = laidOverIn([]);
  */
 const FOLDER = /^[A-Za-z0-9][A-Za-z0-9._-]*(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)*$/;
 
+/** The layers one set of choices is put together from, in the order they are laid. */
+const layersFor = (choices: TemplateChoices): readonly string[] => [
+  BASE,
+  ...templateOptionNames.flatMap((option) => {
+    const choice = choices[option];
+
+    return choice === undefined
+      ? []
+      : [choice, ...pairedWith(option, choice, choices)].map((layer) => `${option}/${layer}`);
+  }),
+];
+
+/** A file of a project, where it is in the template it came from. */
+export type LayerFile = Readonly<{
+  /** As a message names it: `auth/oidc/_github/ci.yml`. */
+  name: string;
+  /** On the disk. */
+  source: string;
+}>;
+
+/**
+ * The file of the template that a file of a project came from: the one in the
+ * last layer that has it, which is the one the others were replaced by.
+ *
+ * Asked only once something is wrong with a file, so that whoever wrote the
+ * template is sent to the file they have and not to the path it would get.
+ * Nothing where no layer has it, which is a file formation wrote.
+ */
+export const layerFileOf = async (
+  { root, below = [] }: Pick<TemplateSource, "root" | "below">,
+  choices: TemplateChoices,
+  path: string,
+): Promise<LayerFile | undefined> => {
+  const held = await Promise.all(
+    [...below, { root }].flatMap((base: Pick<TemplateBase, "root" | "under">) =>
+      layersFor(choices).map(async (layer) => {
+        const directory = join(base.root, layer);
+        const files = (await isDirectory(directory)) ? await filesUnder(directory) : [];
+
+        return files.flatMap((found) => {
+          const written = published(found.path);
+
+          return (base.under === undefined ? written : `${base.under}/${written}`) === path
+            ? [{ name: `${layer}/${found.path}`, source: join(directory, found.path) }]
+            : [];
+        });
+      }),
+    ),
+  );
+
+  return held.flat().at(-1);
+};
+
 /**
  * The template's files for one set of choices, rendered, with paths relative to
  * the new project's root. `choices` is what `chooseOptions` settled on.
@@ -1185,16 +1275,7 @@ export const readTemplate = async (
     );
   }
 
-  const names = [
-    BASE,
-    ...templateOptionNames.flatMap((option) => {
-      const choice = choices[option];
-
-      return choice === undefined
-        ? []
-        : [choice, ...pairedWith(option, choice, choices)].map((layer) => `${option}/${layer}`);
-    }),
-  ];
+  const names = layersFor(choices);
   const folders = [
     ...new Set(below.flatMap((base) => (base.under === undefined ? [] : [base.under]))),
   ];

@@ -63,7 +63,13 @@ type Project = Readonly<{
   read: (path: string) => Promise<string | undefined>;
   commit: () => void;
   upgrade: (
-    options?: Readonly<{ dryRun?: boolean; from?: string; cli?: string; version?: string }>,
+    options?: Readonly<{
+      dryRun?: boolean;
+      from?: string;
+      cli?: string;
+      version?: string;
+      changeTemplate?: boolean;
+    }>,
   ) => Promise<RunResult>;
   root: string;
 }>;
@@ -952,6 +958,26 @@ describe("which template it is", () => {
       expect(untold).toMatchObject({ ok: false, problem: "usage" });
       expect(said(untold)).toContain("--template service");
       expect(told.files.filter(({ status }) => status !== "unchanged")).toEqual([]);
+
+      // Now that it is on record, another is refused, whoever's it is.
+      await put(join(folder, "mine"), {
+        "formation.template.json": manifested({}),
+        ...FIRST,
+      });
+
+      const others = await Promise.all(
+        ["fullstack", "../mine"].map((template) => executeUpgrade({ ...options, template }, app)),
+      );
+
+      expect(others.map(({ ok, problem }) => [ok, problem])).toEqual([
+        [false, "usage"],
+        [false, "usage"],
+      ]);
+      others.forEach((other) => {
+        expect(said(other)).toContain(
+          "This project was created from formation's own service template, and --template names another:",
+        );
+      });
       expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({
         template: { id: "service", name: "app" },
       });
@@ -959,4 +985,253 @@ describe("which template it is", () => {
       await rm(folder, { recursive: true, force: true });
     }
   });
+});
+
+/** The spec's template under another label, or with other resources than the one task. */
+const manifested = ({
+  label = "Mine",
+  resources = ["schemas/task.json"],
+}: Readonly<{ label?: string; resources?: readonly string[] }>): string => {
+  const { $schema: _, ...config } = templates.service.config;
+
+  return serializeTemplate({
+    ...templates.service,
+    label,
+    config: { ...config, resources: resources.map((schema) => ({ schema })) },
+    options: {},
+  });
+};
+
+const schemaOf = (title: string, more: object = {}): string =>
+  JSON.stringify({
+    title,
+    type: "object",
+    required: ["title", ...Object.keys(more)],
+    properties: { title: { type: "string", minLength: 1 }, ...more },
+  });
+
+const recordOf = async (project: Project): Promise<Readonly<Record<string, unknown>>> =>
+  (
+    JSON.parse((await project.read(".formation/manifest.json")) ?? "") as {
+      template: Readonly<Record<string, unknown>>;
+    }
+  ).template;
+
+const DRY = { force: false, dryRun: true };
+const WRITING = { force: false, dryRun: false };
+
+describe("a schema of the project's config", () => {
+  const first = {
+    ...FIRST,
+    "formation.template.json": manifested({
+      resources: ["schemas/task.json", "schemas/note.json", "schemas/tag.json"],
+    }),
+    "base/schemas/note.json": schemaOf("Note"),
+    "base/schemas/tag.json": schemaOf("Tag"),
+  };
+
+  it("stays where the template dropped it, edited or not, and the project goes on syncing", () =>
+    inProject(
+      async (project) => {
+        await project.write({
+          "schemas/tag.json": schemaOf("Tag", { shade: { type: "string", minLength: 1 } }),
+        });
+        await executeSync(WRITING, project.root);
+        project.commit();
+        // The template goes back to the one resource, and moves on besides.
+        await project.template(SECOND);
+
+        const [planned, done] = [await project.upgrade({ dryRun: true }), await project.upgrade()];
+
+        expect([planned.ok, done.ok], said(done)).toEqual([true, true]);
+        [planned, done].forEach((run) => {
+          expect(said(run)).toContain("No longer in the template, and kept: formation.config.json");
+          expect(said(run)).toMatch(/schemas\/note\.json/);
+          expect(said(run)).toMatch(/schemas\/tag\.json/);
+        });
+        expect(await project.read("schemas/note.json")).toContain('"Note"');
+        expect(await project.read("schemas/tag.json")).toContain("shade");
+        // A file that is no schema goes as it always did.
+        expect(await project.read("src/going.ts")).toBeUndefined();
+
+        const synced = await executeSync(DRY, project.root);
+
+        expect(synced.ok, said(synced)).toBe(true);
+        expect(synced.files.filter(({ status }) => status !== "unchanged")).toEqual([]);
+      },
+      { first },
+    ));
+
+  it("is carried in where the template changed it, and the resource with it", () =>
+    inProject(async (project) => {
+      await project.template({
+        ...SECOND,
+        "base/schemas/task.json": schemaOf("Task", { room: { type: "string", minLength: 1 } }),
+      });
+
+      const done = await project.upgrade();
+
+      expect(done.ok, said(done)).toBe(true);
+      expect(await project.read("src/resources/tasks/schema.ts")).toContain("room");
+    }));
+
+  it("stops the run, dry and real alike, where the changed one does not go with the config", () =>
+    inProject(async (project) => {
+      await project.template({
+        ...SECOND,
+        "base/schemas/task.json": schemaOf("Task", {
+          visit: { type: "string", "x-formation-references": "Visit" },
+        }),
+      });
+
+      const before = await project.read("src/auth.ts");
+      const runs = [await project.upgrade({ dryRun: true }), await project.upgrade()];
+
+      runs.forEach((run) => {
+        // As the sync it would have ended in says it: a schema is what is wrong.
+        expect(run).toMatchObject({ ok: false, problem: "input" });
+        expect(run.diagnostics[0]?.message).toContain(
+          "What the template now has in schemas/task.json does not go with this project, so nothing was written.",
+        );
+        expect(said(run)).toContain('"visit" points at a Visit');
+      });
+      expect(await project.read("src/auth.ts")).toBe(before);
+      expect(await project.read("src/arrived.ts")).toBeUndefined();
+      expect(await project.read("schemas/task.json")).not.toContain("visit");
+    }));
+
+  it("is named as the project's file where it cannot be read, and not as the copy it was asked with", () =>
+    inProject(async (project) => {
+      await project.template({ ...SECOND, "base/schemas/task.json": '{ "type": "string" }' });
+
+      const { ok, diagnostics } = await project.upgrade({ dryRun: true });
+      const sources = diagnostics.flatMap(({ source }) => (source === undefined ? [] : [source]));
+
+      expect(ok).toBe(false);
+      expect(sources.length).toBeGreaterThan(0);
+      expect(new Set(sources)).toEqual(new Set([join(project.root, "schemas/task.json")]));
+    }));
+});
+
+describe("a project created from a template of somebody's own", () => {
+  const upgrading = (project: Project, options: object = {}): Promise<RunResult> =>
+    executeUpgrade({ ...WRITING, ...options }, project.root);
+
+  it("has its label on record and no path, and is told that where no template is given", () =>
+    inProject(async (project) => {
+      expect(await recordOf(project)).toMatchObject({ label: "Mine" });
+      expect(await recordOf(project)).not.toHaveProperty("id");
+      expect(JSON.stringify(await recordOf(project))).not.toContain("mine");
+
+      const untold = await upgrading(project);
+
+      expect(untold).toMatchObject({ ok: false, problem: "usage" });
+      expect(said(untold)).toBe(
+        'This project was created from a template of your own, "Mine". Where that is differs from one machine to the next, so it is not recorded and is given each time: --template <its directory>.',
+      );
+    }));
+
+  it("refuses one of formation's own, and one with another label, before anything is planned", () =>
+    inProject(async (project) => {
+      await project.template({
+        ...SECOND,
+        "formation.template.json": manifested({ label: "Other" }),
+      });
+
+      const runs = await Promise.all(
+        ["service", "../mine"].map((template) => upgrading(project, { template, dryRun: true })),
+      );
+
+      expect(runs.map((run) => [run.ok, run.problem, run.files])).toEqual([
+        [false, "usage", []],
+        [false, "usage", []],
+      ]);
+      expect(runs.map((run) => said(run).split(". ")[0])).toEqual([
+        'This project was created from a template of your own, "Mine", and --template names another: formation\'s own service template',
+        'This project was created from a template of your own, "Mine", and --template names another: "Other" (../mine)',
+      ]);
+      runs.forEach((run) => {
+        expect(said(run)).toContain("--change-template");
+      });
+    }));
+
+  it("goes by another where --change-template says it is meant, and has that one on record", () =>
+    inProject(async (project) => {
+      await project.template({
+        ...SECOND,
+        "formation.template.json": manifested({ label: "Other" }),
+      });
+
+      const alone = await upgrading(project, { changeTemplate: true });
+      const moved = await project.upgrade({ changeTemplate: true });
+
+      expect(alone).toMatchObject({ ok: false, problem: "usage" });
+      expect(said(alone)).toContain("give both");
+      expect(moved.ok, said(moved)).toBe(true);
+      expect(await project.read("src/auth.ts")).toContain("tolerance = 5");
+      expect(await recordOf(project)).toMatchObject({ label: "Other" });
+
+      project.commit();
+
+      // From here it is the project's, and needs saying no more.
+      expect((await project.upgrade()).ok).toBe(true);
+    }));
+
+  it("has the label written by its first upgrade where it was created before there was one, and is told nothing of it", () =>
+    inProject(async (project) => {
+      const held = JSON.parse((await project.read(".formation/manifest.json")) ?? "") as {
+        template: Readonly<Record<string, unknown>>;
+      };
+      const { label: _, ...template } = held.template;
+
+      await project.write({ ".formation/manifest.json": JSON.stringify({ ...held, template }) });
+      project.commit();
+      expect(await recordOf(project)).not.toHaveProperty("label");
+
+      const other = await upgrading(project, { template: "service" });
+      const done = await project.upgrade();
+
+      expect(other).toMatchObject({ ok: false, problem: "usage" });
+      expect(done.ok, said(done)).toBe(true);
+      expect(done.diagnostics).toEqual([]);
+      expect(await recordOf(project)).toMatchObject({ label: "Mine" });
+    }));
+
+  it("is told the whole of what makes the first texts again: the template both times, as it was", () =>
+    inProject(async (project) => {
+      // Edited before its first commit, so that git never had what was written.
+      await project.write({ "src/clash.ts": lines("one = 3") });
+      await rm(join(project.root, ".git"), { recursive: true, force: true });
+      await project.template(SECOND);
+
+      const run = await project.upgrade({ dryRun: true });
+
+      expect(said(run)).toContain("--template ../mine");
+      expect(said(run)).toContain(
+        "then formation upgrade --from ../as-created --template ../mine.",
+      );
+      expect(said(run)).toContain(
+        "For the create, the template has to be as it was when it last wrote this project's files: check out that commit of it.",
+      );
+    }));
+});
+
+describe("what a run says to do next", () => {
+  it("is nothing where nothing was done: a dry run, and one that found all of it up to date", () =>
+    inProject(async (project) => {
+      await project.template(SECOND);
+
+      const planned = await project.upgrade({ dryRun: true });
+      const done = await project.upgrade();
+
+      project.commit();
+
+      const again = await project.upgrade();
+
+      expect([planned.ok, done.ok, again.ok]).toEqual([true, true, true]);
+      expect(planned.files.some(({ status }) => status === "planned")).toBe(true);
+      expect(planned.next).toBeUndefined();
+      expect(done.next).toEqual(["git diff", "npm install"]);
+      expect(again.next).toBeUndefined();
+    }));
 });

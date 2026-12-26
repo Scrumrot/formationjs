@@ -60,6 +60,15 @@ export type TemplateRecord = Readonly<{
   /** One of formation's own, by id. Absent for a template of somebody's own, whose directory only they know. */
   id?: string;
   /**
+   * What a template of somebody's own calls itself (`label` in its
+   * manifest), where it is one. It is what tells the template a project came
+   * from from another that is handed to an upgrade. Its directory is not
+   * recorded: it differs by machine, and a path that is right on one is
+   * another template, or none, on the next. Absent for one of formation's
+   * own, and in a record made before 0.8.0.
+   */
+  label?: string;
+  /**
    * The version of formation that wrote the template's files last, exactly.
    * It is what makes them again, for an upgrade that has to merge (`--from`).
    */
@@ -143,8 +152,13 @@ const paths = (value: unknown): Readonly<Record<string, string>> | undefined =>
 const templateIn = (value: unknown): TemplateRecord | undefined => {
   if (typeof value !== "object" || value === null) return undefined;
 
-  const { id, version, cli, keys, tests, ui, name, files } = value as Readonly<
-    Partial<Record<"id" | "version" | "cli" | "keys" | "tests" | "ui" | "name" | "files", unknown>>
+  const { id, label, version, cli, keys, tests, ui, name, files } = value as Readonly<
+    Partial<
+      Record<
+        "id" | "label" | "version" | "cli" | "keys" | "tests" | "ui" | "name" | "files",
+        unknown
+      >
+    >
   >;
   // Only the three names, and only as strings: anything else in there was not
   // written by formation, and is not passed on to a command line.
@@ -153,6 +167,7 @@ const templateIn = (value: unknown): TemplateRecord | undefined => {
   return typeof name === "string"
     ? {
         ...(typeof id === "string" ? { id } : {}),
+        ...(typeof label === "string" ? { label } : {}),
         ...(typeof version === "string" ? { version } : {}),
         ...(typeof cli === "string" ? { cli } : {}),
         ...(held === undefined

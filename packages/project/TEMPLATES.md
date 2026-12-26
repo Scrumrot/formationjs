@@ -122,7 +122,14 @@ Three things are not plain replacement:
   the rest of the file is the base's. [A README a choice adds to](#a-readme-a-choice-adds-to)
   says how.
 
-A choice that adds nothing to the base needs no directory.
+A choice that adds nothing to the base needs no directory. For `auth` that is rarely meant,
+since nothing then finds out who is calling, so the check says it (from 0.8.0).
+
+**Every file is formatted as a project is created**, with the settings formation writes its
+own code in, whatever your template's style is. A file whose text is laid out another way
+comes out laid out this way, and one that does not parse stops the create, with its name and
+its layer. So a `.json`, `.yaml`, `.ts` or `.css` file has to be sound once its variables are
+written in. A file of a kind the formatter does not know is written as it stands.
 
 A path segment that begins with an underscore is written with a dot: `_gitignore` becomes
 `.gitignore`, `_github/workflows/ci.yml` becomes `.github/workflows/ci.yml`. npm leaves a
@@ -324,6 +331,23 @@ what lets it be checked, copied and handed on as one thing. To use a part, copy 
 | `options`   | What the template leaves open. Four options exist today: `api`, the framework that answers HTTP, `auth`, how the service finds out who is calling (`none`, `oidc`, `client-certificate`), `ui` (from 0.8.0), what draws the app (`mui`, `shadcn`), and `tests` (from 0.8.0), what runs the app in a browser (`none`, `playwright`). An option's choices are listed default first, and for `api`, `auth` and `ui` the first has to be what the config names for it. A project created with an `auth` other than `none` has `{ "read": "signed-in", "write": "signed-in" }` written into the config for each starter resource, since a project that identifies its callers has to say who may do what. The choices for `ui` and `tests` that are not the first are put on the project's record, which is where `formation upgrade` reads them. |
 | `$schema`   | Optional, and means nothing to formation: where an editor finds a schema for the file.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
+**An option of your own cannot be offered today, and neither can a choice of your own for
+`api`, `auth` or `ui`.** `formation create` has a flag for each of the four options, and
+those three are keys of the config that decide what is generated. So their choices are
+`hono`, `express`, `fastify` and `axum` for `api`; `none`, `oidc` and
+`client-certificate` for `auth`; and `mui` and `shadcn` for `ui`. Another option is refused
+with the manifest, and another choice of these by the check and by a create that makes it.
+`tests` is no key of the config, so there a choice may have a name of your own, with its layer
+(`tests/cypress/`). For the rest, what to do depends on what the choice is about:
+
+- **Who is calling, found out some way of your own** (a session, a header your gateway
+  writes): take the choice whose shape is nearest, `oidc` or `client-certificate`, and hold
+  your own `src/auth.ts` in its layer. The generated code asks `identify` and never how it
+  knows. The project's config and the flag still say the choice's name, so say in the
+  template's README what it does here.
+- **Anything else** (a log shipper, a second registry): write two templates, or put it in the
+  base behind a setting that is read when the project runs.
+
 The stack the config names decides what is generated. `"api": "axum"` makes the project a
 Rust crate, with the rules a crate has (resources under `src`, a name Cargo accepts).
 
@@ -342,15 +366,35 @@ provide for it.
 imports that stack's libraries, and the project's `package.json` or `Cargo.toml` is the
 template's file:
 
-| The manifest's config has                 | What is generated imports                                                              |
-| ----------------------------------------- | -------------------------------------------------------------------------------------- |
-| `"api": "hono"`                           | `hono`, `zod`                                                                          |
-| `"api": "express"`                        | `express`, `zod`                                                                       |
-| `"api": "fastify"`                        | `fastify`, `zod`                                                                       |
-| `"api": "axum"`                           | the crates `axum`, `serde`, `serde_json`, `sqlx`, `time`, `regress`                    |
-| `"api": "axum"`, with `"logs": "tracing"` | the crate `tracing` as well                                                            |
-| `web`, with `mui` and `zustand`           | `react`, `@mui/material`, `zustand`, `zod`                                             |
-| `web`, with `shadcn` and `zustand`        | `react`, `zustand`, `zod`, and the kit's components by its alias (`@/components/ui/…`) |
+| The manifest's config has                 | What is generated imports                                                              | And its types, to compile       |
+| ----------------------------------------- | -------------------------------------------------------------------------------------- | ------------------------------- |
+| `"api": "hono"`                           | `hono`, `zod`                                                                          | `@types/node`                   |
+| `"api": "express"`                        | `express`, `zod`                                                                       | `@types/node`, `@types/express` |
+| `"api": "fastify"`                        | `fastify`, `zod`                                                                       | `@types/node`                   |
+| `"api": "axum"`                           | the crates `axum`, `serde`, `serde_json`, `sqlx`, `time`, `regress`                    |                                 |
+| `"api": "axum"`, with `"logs": "tracing"` | the crate `tracing` as well                                                            |                                 |
+| `web`, with `mui` and `zustand`           | `react`, `@mui/material`, `zustand`, `zod`                                             | `@types/react`                  |
+| `web`, with `shadcn` and `zustand`        | `react`, `zustand`, `zod`, and the kit's components by its alias (`@/components/ui/…`) | `@types/react`                  |
+
+The last column goes in `devDependencies`. Those packages carry no types of their own, or in
+Node's case are no package. The check does not ask for them: no file imports one by name, so
+nothing in the text says one is missing, and the project's own type check is where it shows.
+
+**It asks something of the `tsconfig.json` too**, which is the template's file as well:
+
+- `"strict": true`. The generated code is written for it, and does not compile without.
+- `"target": "ES2022"` or later, or a `lib` that has `ES2022` in it.
+- `node` among `types`, where `types` is set. With a `web` section, `DOM` among `lib`, where
+  `lib` is set, and `"jsx": "react-jsx"`.
+- Not `noPropertyAccessFromIndexSignature`, which refuses what the generated code does. The
+  other strict settings formation's own templates have on may be on in yours
+  (`noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noUnusedLocals`,
+  `noUnusedParameters`, `noImplicitOverride`, `verbatimModuleSyntax`, `isolatedModules`).
+- An answer to how a relative import ends. Generated files import each other with no ending
+  (`./schema`), which is what `"moduleResolution": "bundler"` takes. Under `"module":
+"NodeNext"` (and `node16`, `node18`, `node20`) TypeScript refuses that, and the manifest's
+  config needs `"imports": "js"` under `"server"`, which has every one written as
+  `./schema.js`. The check warns where the first is there and the second is not (from 0.8.0).
 
 `"logs"` is a Rust template's to set, under `"server"`. A route that answers 500 says
 why on standard error unless the config says `"logs": "tracing"`, which makes it an
@@ -550,7 +594,8 @@ front does not. So it is kept where a request arrives: `src/cross-site.ts`
 `src/cross_site.rs` (`refuses`, and `from_here_only` as a layer), which the service
 template's `listen` modules and the `web-front` part call. A template that listens some
 other way, or serves its app with something else, calls one of them before anything
-answers, for every method but `GET`, `HEAD` and `OPTIONS`. The two writings are held to
+answers. [The rule about a write from another site](#the-rule-about-a-write-from-another-site)
+is below, exactly. The two writings are held to
 one table of cases (`test/cross-site.test.ts`, `tests/cross_site.rs`), and a test of
 `@formationjs/project` holds the copies to each other. A project's own tests send such a
 write over a socket and count the records, so a listener that left the rule out fails
@@ -601,6 +646,67 @@ know the module your manifest gets is to look at one:
 formation create ./try --template ./templates/api
 ```
 
+### The rule about a write from another site
+
+Copy the file, and do not write the rule again: `templates/service/base/src/cross-site.ts`
+in TypeScript, `templates/rust-service/base/src/cross_site.rs` in Rust. This is what it
+does, for a template that has to keep it some other way (a gateway, a server of another
+kind).
+
+A request by `GET`, `HEAD` or `OPTIONS` goes on, whatever it says. For one by any other
+method, the first of these that fits decides:
+
+| The request has                   | It goes on where                                                                                                                            | And is refused                                                                               |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `Sec-Fetch-Site`                  | it is there once, and is `same-origin` or `none`, spelled exactly so                                                                        | for anything else: `cross-site`, `same-site`, a word nobody knows, or the header twice       |
+| no `Sec-Fetch-Site`, and `Origin` | `Origin` and `Host` are each there once, and the origin is `http://` or `https://` and then the value of `Host`, the case of A to Z ignored | for any other origin, for `null`, for either header twice, and for no `Host` or an empty one |
+| neither                           | always: no browser sent it                                                                                                                  |                                                                                              |
+
+Three things that are easy to get wrong:
+
+- **`Origin` is not read where `Sec-Fetch-Site` is there.** The first header is the browser's
+  own word on the question.
+- **With only an `Origin`, the host is compared and the scheme is not.** What listens behind a
+  load balancer is asked over plain HTTP and cannot tell how the browser reached it. The host
+  includes the port, where the address has one. So what stands in front has to hand on `Host` as
+  the browser wrote it: one that writes its own has every write of such a browser refused.
+- **The header lines are read as they arrived**, so that one sent twice is seen. A framework's
+  `headers.get` has already joined or dropped a repeat.
+
+What is refused is answered `403`, `cache-control: no-store`, with this JSON, and nothing
+behind the rule is asked: no route, no reading of who is calling, no body.
+
+```json
+{
+  "error": "cross_site",
+  "message": "A browser sent this request for a page of another site, and it would change something here. A write is taken from this app's own pages, and from a program that is no browser."
+}
+```
+
+In TypeScript the file exports:
+
+```ts
+// Whether the request is to be refused. `raw` is Node's `request.rawHeaders`.
+export const fromElsewhere: (method: string, raw: readonly string[]) => boolean;
+// A listener with the rule ahead of it: `createServer(fromHereOnly(answer))`.
+export const fromHereOnly: (answering: RequestListener) => RequestListener;
+// The rule put ahead of whatever a server already answers with. Called once the
+// framework's listener is on the server, and before any other is put there.
+export const refusingElsewhere: (server: EventEmitter) => void;
+```
+
+In Rust:
+
+```rust
+// Whether the request is to be refused, and what it is answered.
+pub fn refuses(method: &Method, headers: &HeaderMap) -> bool
+pub fn refused() -> Response
+// The two as a layer: app.layer(axum::middleware::from_fn(cross_site::from_here_only))
+pub async fn from_here_only(request: Request, next: Next) -> Response
+```
+
+### A layer beside every other
+
 **A layer is the base with one choice made, and has to be whole with every other.** A
 project created with `--api express --auth oidc` is the base, then `api/express`, then
 `auth/oidc`. A file one layer replaces and another imports is a fault of the pair, which
@@ -627,6 +733,15 @@ message names the file or the key.
   whatever the schemas generate (the resources, the app module, the migrations).
 - **A layer the manifest does not list**, such as `api/expres/`. It is almost always a
   misspelling, and without the check `--api express` would create the base alone.
+- **A folder beside `base` that is no option the manifest lists**, such as `auths/` (from
+  0.8.0). No project would get anything from it. Notes and tools for the template's authors go
+  outside its directory, or in a folder whose name begins with a dot. Four are left alone: `api`,
+  `auth`, `ui` and `tests` name an option you may not offer yet, except that a layer in `api`
+  or `auth` is then refused by the rule above. So is a `node_modules` beside `base`.
+- **What an install or git leaves in a layer**: a `node_modules` or a `.git` inside `base` or
+  a choice's directory (from 0.8.0). All of it would go into every project.
+- **A file that does not parse**, since every file is formatted ([above](#what-a-template-is)).
+  From 0.8.0 the message names the file and its layer.
 - **A Markdown file whose blocks do not fit**: a block for a place the file under it
   does not mark, blocks with no file under them, or marks that cannot be read
   ([A README a choice adds to](#a-readme-a-choice-adds-to)). Each would otherwise be
@@ -671,6 +786,19 @@ what `create` cannot know is wrong:
   does not list. A file is held to the manifest nearest it and to every one above.
 - **A name taken from a generated file that the file does not export** (TypeScript).
 - **A `{{variable}}` formation does not have**, which would be written out as it stands.
+
+From 0.8.0 it also formats every file as `create` does, so one that does not parse is found
+in whichever layer it is, and three more things are said:
+
+- **No `package.json` at all** beside what is generated or above it (or no `Cargo.toml`), with
+  the packages one has to list. An error.
+- **An `auth` choice that no layer has a file for.** For your information: a base that finds
+  out who is calling by itself is right not to have one.
+- **A tsconfig that has relative imports end in `.js`** where the config does not write them so.
+  A warning, since only that one file is read and not what it `extends`.
+
+A package that several files import and none lists is one finding, with one of the files and
+the number of the others.
 
 A finding names the file, and the choices it was found with where those are not all of
 them. In a file formation generates it is an **error**: what is generated imports only
@@ -721,6 +849,59 @@ alone:
 5. Keep the template under version control, with the version of formation it was checked
    against. A later formation may generate an app module with other exports, and step 3
    is how that is found out.
+
+## Bringing projects up to a changed template
+
+A project is not tied to its template once it is created. A change to the template reaches it
+when somebody runs `formation upgrade` in it, with its work committed:
+
+```bash
+formation upgrade --template ../api-template --dry-run    # what would change
+formation upgrade --template ../api-template
+```
+
+`--template` is given each time. Where your template is differs from one machine to the next,
+so what a project's record (`.formation/manifest.json`) holds is the template's `label` and not
+its path (from 0.8.0). That is how a run tells your template from another:
+
+- One with another label, or one of formation's own, is refused before anything is planned, and
+  the message names both. A project created before 0.8.0 has no label on record. Its first
+  upgrade writes it, and until then only a template of formation's own is refused.
+- `--change-template`, beside `--template`, says that the other one is meant (from 0.8.0). The
+  project goes by it from then on. Files only the old template had are removed where nobody
+  edited them, so read a `--dry-run` first. **Changing your template's label is this too**: every
+  project needs the flag once.
+
+What is the template's and what is the project's:
+
+- **A file nobody edited** is replaced, and removed where the template no longer has it. A new
+  file is added. One the project deleted stays deleted.
+- **A file edited on both sides** is merged, a `package.json` by name and any other by line. Where
+  one line changed on both sides the project's file is left as it was, with the template's text
+  in `.formation/upgrade/`.
+- **`formation.config.json` is the project's from the day it is created.** A change to the
+  `config` in your manifest reaches new projects only. One that existing projects need is theirs
+  to make by hand, so say so where you announce the change.
+- **A schema the project's config lists is never removed** (from 0.8.0). A starter schema you
+  drop from the template stays in every project that has the resource, and the run says so. A
+  starter schema you change is carried in like any file, as long as nobody edited it, and the
+  project's resource is generated from it. Where the changed one does not go with the project's
+  config (it points at a resource the project does not have), the run is refused with nothing
+  written, and so is the dry run.
+
+Merging needs the text that was first written into the project, which is looked for in its git
+history. Where an edit was made before the first commit it is not there, and the run says how to
+make it again: create a project of the same name and options somewhere else, and hand it over.
+
+```bash
+formation create ../as-created --template ../api-template-as-it-was --name my-api
+formation upgrade --from ../as-created --template ../api-template
+```
+
+For that create the template has to be **as it was when it last wrote the project's files**: check
+out that commit of it in a folder of its own. The project's record says which version of
+formation wrote it, and nothing of which version of your template. So tag the template when you
+hand it out.
 
 ## Sharing one
 

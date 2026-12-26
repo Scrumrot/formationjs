@@ -58,7 +58,8 @@ const withWebApp = (): readonly string[] =>
 
 /**
  * What stops `--data` in this project, in the words of a command line, or
- * nothing.
+ * nothing. `template`, here and below, is what a sentence calls the template,
+ * the word "template" included (`calledAs`).
  *
  * The registry is asked which libraries there are and which of them is
  * written, and answers in its own words. `none` is not one of its ids, since
@@ -76,7 +77,7 @@ const dataRefusals = (
     return [
       refusal(
         "stack/incompatible",
-        `--data is what a web app's pages read and write through, and the ${template} template has no web app. Leave --data out, or create from a template that has one: ${withWebApp().join(", ")}.`,
+        `--data is what a web app's pages read and write through, and the ${template} has no web app. Leave --data out, or create from a template that has one: ${withWebApp().join(", ")}.`,
       ),
     ];
   }
@@ -100,7 +101,7 @@ const dataRefusals = (
   return dataProblems({ ...web, data }, LIST_PAGE).map((problem) =>
     refusal(
       "stack/incompatible",
-      `--data ${data} does not go with the ${template} template as its config stands. ${problem.message}`,
+      `--data ${data} does not go with the ${template} as its config stands. ${problem.message}`,
     ),
   );
 };
@@ -131,7 +132,7 @@ const graphRefusals = (
     ? [
         refusal(
           "stack/incompatible",
-          `--graphql ${graphql} is answered by a route the project's app module mounts, and the config of the ${template} template names no such module ("app" under "server"). Leave --graphql out, or give the template's config an "app".`,
+          `--graphql ${graphql} is answered by a route the project's app module mounts, and the config of the ${template} names no such module ("app" under "server"). Leave --graphql out, or give the template's config an "app".`,
         ),
       ]
     : [];
@@ -162,7 +163,7 @@ const toolRefusals = (
     ? [
         refusal(
           "stack/incompatible",
-          `--mcp ${mcp} is answered by a route the project's app module mounts, and the config of the ${template} template names no such module ("app" under "server"). Leave --mcp out, or give the template's config an "app".`,
+          `--mcp ${mcp} is answered by a route the project's app module mounts, and the config of the ${template} names no such module ("app" under "server"). Leave --mcp out, or give the template's config an "app".`,
         ),
       ]
     : [];
@@ -193,7 +194,7 @@ export const uiRefusals = (
   return [
     refusal(
       "stack/incompatible",
-      `--ui is what draws a project's app, and the ${name} template ${
+      `--ui is what draws a project's app, and the ${name} ${
         template.config.web === undefined
           ? "has no web app"
           : `is written for ${template.config.web.ui} alone`
@@ -232,7 +233,7 @@ export const testsRefusals = (
     return [
       refusal(
         "stack/incompatible",
-        `--tests is what runs a project's app in a browser, and the ${name} template has no such run. Leave --tests out, or create from a template that has one: ${having.join(", ")}.`,
+        `--tests is what runs a project's app in a browser, and the ${name} has no such run. Leave --tests out, or create from a template that has one: ${having.join(", ")}.`,
       ),
     ];
   }
