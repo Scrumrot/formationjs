@@ -328,7 +328,9 @@ the service refuses. After a sign-out the app shows nothing and asks for nothing
 tab. Somebody without the role for a move has no button for it and is refused it. With
 `--auth client-certificate` it stands in for the proxy and writes the headers one writes.
 No certificate is shown or checked in that run. Every `examples/golden-app-fullstack*` is
-made with it.
+made with it. Two of them are not on Hono: `examples/golden-app-fullstack-express` has
+Express behind the app and signs somebody in, and `examples/golden-app-fullstack-fastify`
+has Fastify and goes by a certificate.
 
 ```bash
 formation add schemas/customer.json     # a new resource: generated, saved, mounted
@@ -1718,6 +1720,17 @@ project's rules name, listens on the developer's machine only and sends a browse
 only there, so trying the app as each kind of user needs no Keycloak installed. Set
 `OIDC_ISSUER` and it is not started, and both halves use the real one. With `--auth none`,
 which is the default, nobody signs in and none of this is in the project.
+
+`fullstack` takes every `--api` the service does, and nothing of the app differs between
+them. [`examples/golden-app-fullstack`](./examples/golden-app-fullstack) and the ones
+beside it are its committed output on Hono.
+[`examples/golden-app-fullstack-express`](./examples/golden-app-fullstack-express) is it on
+Express with `--auth oidc`, and
+[`examples/golden-app-fullstack-fastify`](./examples/golden-app-fullstack-fastify) is it on
+Fastify with `--auth client-certificate`. CI recreates each, typechecks, tests and builds
+it, and goes through its pages in Chromium. It also creates each of those two APIs with
+`--auth none`, and typechecks, tests and builds that. The clean-room journeys above are on
+Hono alone.
 
 A language is a template of its own and not a layer of another: nothing of a Node
 project (its manifest, its compiler settings, its entry point) is a file a Rust crate

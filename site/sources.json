@@ -48,12 +48,12 @@
     "README.md#What a schema's text may hold": "f3764938d2e8a0d9"
   },
   "guides/signing-in.md": {
-    "README.md#Who may call it": "55374bb1bf4b5483",
+    "README.md#Who may call it": "7e37c2f3e06a4ec0",
     "packages/project/templates/fullstack/base/README.md#Signing in": "788f7a2c4e5312dc",
     "packages/project/templates/fullstack/base/README.md#Who is calling": "f316387a7f6d0c41"
   },
   "guides/what-it-refuses.md": {
-    "README.md#Who may call it": "55374bb1bf4b5483",
+    "README.md#Who may call it": "7e37c2f3e06a4ec0",
     "packages/project/templates/service/base/README.md#Who is calling": "b624ef8e16e05a92",
     "packages/project/templates/service/base/README.md#A write from another site": "d7a3a3ecae8ac824",
     "packages/project/templates/service/base/README.md#Who changed what": "7805b5d639e8adce",

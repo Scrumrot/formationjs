@@ -176,6 +176,8 @@ describe("what a template is made of", () => {
       "golden-app-fullstack-oidc",
       "golden-app-fullstack-client-certificate",
       "golden-app-fullstack-shadcn-oidc",
+      "golden-app-fullstack-express",
+      "golden-app-fullstack-fastify",
     ]);
     expect(installs).toEqual(asked.map((name) => ["golden-apps", name, name]));
     expect(Object.values(blocks).join("\n").split("playwright install")).toHaveLength(

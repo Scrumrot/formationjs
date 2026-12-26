@@ -12,7 +12,7 @@ formation create my-api --auth oidc        # with routes that ask who is calling
 formation create my-api --graphql graph    # answering reads at POST /graphql as well (from 0.8.0)
 formation create my-api --mcp tools        # with its own MCP endpoint at POST /mcp, a tool to list, read and create for each resource (from 0.8.0)
 formation create my-api --template rust-service   # the same API as a Rust crate, on axum
-formation create my-app --template fullstack      # the service, and a React app in front of it (Vite, MUI)
+formation create my-app --template fullstack      # the service, and a React app in front of it (Vite, MUI; any --api)
 formation create my-app --template fullstack --data tanstack-query   # that app, its pages reading through one cache (from 0.8.0)
 formation create my-app --template fullstack --ui shadcn             # that app, drawn with shadcn/ui and Tailwind (from 0.8.0)
 formation create my-app --template fullstack --tests playwright      # that app, with a browser's own run of it (from 0.8.0)

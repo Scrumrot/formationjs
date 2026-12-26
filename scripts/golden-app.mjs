@@ -159,9 +159,10 @@ const apps = [
     // (see `addMoving`). Here for its pages: the page for one expense draws
     // a button for each move its status allows, the form is given the status
     // and asks for none, and the module of pages tells the page who may make
-    // which, by the viewer's roles and by whose the expense is. No other
-    // committed app is generated with those, and this one is typechecked
-    // against the browser's types and built. Under the cache, because that is
+    // which, by the viewer's roles and by whose the expense is. One other
+    // committed app is generated with those (the whole app on Express, below,
+    // which has no cache), and both are typechecked against the browser's
+    // types and built. Under the cache, because that is
     // the page whose state is the longer text. The faults in holding a move
     // are made once, in the service above: the handlers are the same text
     // here. None is made in the buttons, since nothing in this project's own
@@ -217,6 +218,40 @@ const apps = [
     ],
     browser: true,
   },
+  {
+    // The whole app with Express behind it. Every whole app above is on Hono, and
+    // the services on Express are asked by tests alone: here what asks is the
+    // app's own pages, through what serves them, and a browser.
+    //
+    // With a sign-in, since a token crosses both halves, and with the expense
+    // (see `addMoving`), for the reason the app on Hono has it: it gives the
+    // browser's run somebody who may do all but approve. Without the cache of
+    // that one, so this is also the one app whose expense has pages that keep
+    // what they were answered by themselves.
+    //
+    // And the same API asking nobody is held in this one's journey, without an
+    // example for it: see `besideNobody`.
+    directory: "examples/golden-app-fullstack-express",
+    name: "@formationjs/example-golden-app-fullstack-express",
+    options: [
+      ...["--template", "fullstack", "--api", "express", "--auth", "oidc"],
+      ...["--tests", "playwright"],
+    ],
+    browser: true,
+    moves: true,
+  },
+  {
+    // And with Fastify behind it, where a proxy says whose certificate a
+    // request came with. The two frameworks have one way of asking each: a
+    // third pair would be the same files of each side again.
+    directory: "examples/golden-app-fullstack-fastify",
+    name: "@formationjs/example-golden-app-fullstack-fastify",
+    options: [
+      ...["--template", "fullstack", "--api", "fastify", "--auth", "client-certificate"],
+      ...["--tests", "playwright"],
+    ],
+    browser: true,
+  },
 ];
 
 /** The app that identifies its callers: where a fault in doing so is made. */
@@ -228,6 +263,8 @@ const IDENTIFIES = [
   "examples/golden-app-fullstack-oidc",
   "examples/golden-app-fullstack-client-certificate",
   "examples/golden-app-fullstack-shadcn-oidc",
+  "examples/golden-app-fullstack-express",
+  "examples/golden-app-fullstack-fastify",
 ];
 
 const inherit = { cwd: root, stdio: "inherit" };
@@ -2340,17 +2377,17 @@ const holdsItsStyles = (project) => {
 };
 
 /**
- * The kit beside a certificate: a project created, typechecked, tested and
- * built, and removed.
+ * A project beside an example: created, typechecked, tested and built, and
+ * removed. For a pair of choices that is a line or two apart from two examples
+ * there are, so that it is held without another to install and read.
  *
- * That choice has a build of its own (a layer for the pair), which no example
- * is made with. It is a line or two apart from two that are, so it is held here
- * and not by a third example to install and read. Made inside this one, where
- * every package it lists is found, for the reasons given at `inCopyOf`.
+ * Made inside the example, where every package it lists is found, for the
+ * reasons given at `inCopyOf`. `held` is asked of it before anything is run
+ * (that it is the project that was meant), and `built` once it is built.
  */
-const besideCertificate = (directory) => {
+const beside = (directory, { name, options, held, built = () => {}, said }) => {
   const source = join(root, directory);
-  const project = join(source, ".formation", "certified");
+  const project = join(source, ".formation", name);
   const run = (args) => execFileSync(process.execPath, args, { cwd: project, stdio: "inherit" });
   const tool = (...path) => join(source, "node_modules", ...path);
 
@@ -2360,25 +2397,69 @@ const besideCertificate = (directory) => {
     execFileSync(
       process.execPath,
       [
-        ...[cli, "create", project, "--name", "certified", "--cli", "workspace:*"],
-        ...["--template", "fullstack", "--ui", "shadcn", "--auth", "client-certificate"],
+        ...[cli, "create", project, "--name", name, "--cli", "workspace:*"],
+        ...["--template", "fullstack", ...options],
       ],
       inherit,
     );
-    // It has to be the pair's build that is run, and not the kit's alone.
-    if (!readFileSync(join(project, "vite.config.ts"), "utf8").includes("CLIENT_CERT_SUBJECT")) {
-      throw new Error(`${directory}: the kit beside a certificate has the build of a kit alone.`);
-    }
+    held(project);
 
     run([tool("typescript", "bin", "tsc"), "--noEmit"]);
     run([tool("vitest", "vitest.mjs"), "run"]);
-    run([tool("vite", "bin", "vite.js"), "build"]);
-    holdsItsStyles(project);
-    console.log(`${directory}, the kit beside a certificate: compiles, passes and builds`);
+    // Its own script, which is both halves. npm finds the programs it names
+    // where the example has them: it looks in every folder above.
+    execSync("npm run build", { cwd: project, stdio: "inherit" });
+    built(project);
+    console.log(`${directory}, ${said}: compiles, passes and builds`);
   } finally {
     rmSync(project, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 };
+
+/**
+ * The kit beside a certificate. That choice has a build of its own (a layer
+ * for the pair), which no example is made with.
+ */
+const besideCertificate = (directory) =>
+  beside(directory, {
+    name: "certified",
+    options: ["--ui", "shadcn", "--auth", "client-certificate"],
+    held: (project) => {
+      // It has to be the pair's build that is run, and not the kit's alone.
+      if (!readFileSync(join(project, "vite.config.ts"), "utf8").includes("CLIENT_CERT_SUBJECT")) {
+        throw new Error(`${directory}: the kit beside a certificate has the build of a kit alone.`);
+      }
+    },
+    built: holdsItsStyles,
+    said: "the kit beside a certificate",
+  });
+
+/**
+ * A framework's whole app that asks nobody who they are and has no browser's
+ * run, which is what `--api` alone creates. The example is the same API with
+ * both, so what is left out of it is what this holds.
+ */
+const besideNobody = (directory, api) =>
+  beside(directory, {
+    name: "asks-nobody",
+    options: ["--api", api, "--auth", "none"],
+    held: (project) => {
+      const { dependencies, devDependencies } = JSON.parse(
+        readFileSync(join(project, "package.json"), "utf8"),
+      );
+      const { server } = JSON.parse(readFileSync(join(project, "formation.config.json"), "utf8"));
+      const listed = ["hono", "express", "fastify", "@playwright/test"].filter(
+        (name) => name in dependencies || name in devDependencies,
+      );
+
+      if (server.api !== api || server.auth !== "none" || listed.join() !== api) {
+        throw new Error(
+          `${directory}: the project beside it was to be on ${api}, asking nobody. Its config says ${JSON.stringify(server.api)} and ${JSON.stringify(server.auth)}, and it lists ${listed.join(", ")}.`,
+        );
+      }
+    },
+    said: `${api} asking nobody`,
+  });
 
 /**
  * A project's `test:e2e`, run in a copy. The browser is not fetched here: the
@@ -2405,23 +2486,28 @@ const ELSEWHERE = {
   CLIENT_CERT_VERIFIED_VALUE: "never",
 };
 
+/** The tests of a run that signs somebody in, in an app that has the expense. */
+const SIGNED_AND_MOVED = [
+  "is refused by the service, whatever the app shows",
+  "keeps the move of expenses to approved from somebody without the role for it",
+  "keeps the move of expenses to rejected from somebody without the role for it",
+];
+
 /**
  * What the run of each of those has to have asked, by the names of its tests.
  * A test there is left out where a project has nothing it could ask about,
  * and these projects have: left out here, it would be holding nothing.
  */
 const HAS_TO_ASK = {
-  "examples/golden-app-fullstack-oidc": [
-    "is refused by the service, whatever the app shows",
-    "keeps the move of expenses to approved from somebody without the role for it",
-    "keeps the move of expenses to rejected from somebody without the role for it",
-  ],
+  "examples/golden-app-fullstack-oidc": SIGNED_AND_MOVED,
+  "examples/golden-app-fullstack-express": SIGNED_AND_MOVED,
   "examples/golden-app-fullstack-shadcn-oidc": [
     "is refused by the service, whatever the app shows",
   ],
   "examples/golden-app-fullstack-client-certificate": [
     "is refused by the service, wherever it asks",
   ],
+  "examples/golden-app-fullstack-fastify": ["is refused by the service, wherever it asks"],
 };
 
 /** The browser's run of an app as it was created, in all three looks. */
@@ -2627,6 +2713,66 @@ const crossSiteFaults = [
   ...arrivingFaults(ARRIVES["examples/golden-app"]).map((fault) =>
     fault.file === ROUTES ? { ...fault, caught: [...fault.caught, NOTICES.certifiedType] } : fault,
   ),
+];
+
+// ---- The whole app, on Express and on Fastify ---------------------------------------
+//
+// The services on Express and on Fastify have their faults planted above, and
+// `test/app.test.ts` is what notices those. These are the ones that a whole app
+// adds: each is in how the framework hands a request to the project, and what
+// notices is a test that asks through the app's own pages or through what
+// serves them, which no service has. One is in a list that is followed, which is
+// asked over a connection here and in process on Hono.
+
+const ON_EXPRESS = "examples/golden-app-fullstack-express";
+const ON_FASTIFY = "examples/golden-app-fullstack-fastify";
+
+const onExpressFaults = [
+  {
+    // Express's reader takes only the types it is told to, and told of none it
+    // takes `application/octet-stream`. A file of records is then a body
+    // nobody read, which is an empty file.
+    name: "a file of records left unread, for what it calls itself",
+    file: ROUTES,
+    from: "raw({ type: () => true, limit: MAX_CSV_BYTES })",
+    to: "raw({ limit: MAX_CSV_BYTES })",
+    caught: [
+      "takes in a file of records through the page's own Import, and shows them in the list",
+    ],
+  },
+  {
+    // How a stream is most often handed to Express. `pipe` leaves off where the
+    // reader hangs up and tells the stream nothing, so the list goes on being
+    // looked at for nobody and the caller's place is never given back. Asked in
+    // process, as the app on Hono is, there is no connection to hang up.
+    name: "a followed list that is not told its reader hung up",
+    messaging: true,
+    file: MESSAGES_ROUTES,
+    from: "    pipeline(\n      Readable.fromWeb(answer.events as Parameters<typeof Readable.fromWeb>[0], {\n        highWaterMark: 0,\n      }),\n      response,\n      () => undefined,\n    );\n",
+    to: "    void pipeline;\n    Readable.fromWeb(answer.events as Parameters<typeof Readable.fromWeb>[0], {\n      highWaterMark: 0,\n    }).pipe(response);\n",
+    caught: ["holds six of a caller's, and gives up the place of one that hangs up"],
+  },
+];
+
+const onFastifyFaults = [
+  {
+    // `request.headers` is what a handler on Fastify is given first, and it is
+    // the lines after Node has joined them: a caller's line and the proxy's
+    // are then one, and somebody is let in under a name neither of them wrote.
+    name: "whose certificate it was read from the headers as they are joined",
+    file: APP,
+    from: "sentOnce(request.raw.rawHeaders, name)",
+    to: "sentOnce(Object.entries(request.headers).flat().map(String), name)",
+    caught: ["is nobody when a caller's own line arrived beside the proxy's, whichever is first"],
+  },
+  // The rule in front of the service, and the one in its routes, each noticed
+  // with a certificate's lines on the write.
+  ...crossSiteFaults
+    .filter(({ file }) => file === "src/front.ts")
+    .map((fault) => ({ ...fault, caught: [NOTICES.certified] })),
+  ...arrivingFaults(ARRIVES["examples/golden-app-fastify"])
+    .filter(({ file }) => file === ROUTES)
+    .map((fault) => ({ ...fault, caught: [NOTICES.certifiedType] })),
 ];
 
 // ---- A query, in the project as it is served --------------------------------------
@@ -3612,11 +3758,13 @@ BY_FRAMEWORK.filter(chosen).forEach((directory) =>
 (chosen(KIT) ? kitFaults : []).forEach((fault, position) =>
   checkBrowserFault(KIT, fault, position),
 );
-// And in the three that find out who is looking: see the note over `signedFaults`.
+// And in the ones that find out who is looking: see the note over `signedFaults`.
 [
   [CACHED, signedFaults],
   [KIT_SIGNED, kitSignedFaults],
   [CERTIFIED, certifiedFaults],
+  [ON_EXPRESS, signedFaults],
+  [ON_FASTIFY, certifiedFaults],
 ]
   .filter(([directory]) => chosen(directory))
   .forEach(([directory, planted]) =>
@@ -3628,3 +3776,22 @@ BY_FRAMEWORK.filter(chosen).forEach((directory) =>
   checkFault(KIT_SIGNED, fault, 700 + position),
 );
 if (chosen(KIT_SIGNED)) besideCertificate(KIT_SIGNED);
+// And in the whole apps on Express and on Fastify: see the notes over
+// `onExpressFaults`. Numbered from eight hundred. Then each API asking nobody.
+[
+  [ON_EXPRESS, "express", onExpressFaults],
+  [ON_FASTIFY, "fastify", onFastifyFaults],
+]
+  .filter(([directory]) => chosen(directory))
+  .forEach(([directory, api, planted]) => {
+    planted.forEach((fault, position) =>
+      checkFault(directory, fault, 800 + position, (copy) => {
+        if (fault.messaging !== true) return;
+
+        addMessaging(copy, (...args) =>
+          execFileSync(process.execPath, [cli, ...args], { cwd: copy, stdio: "inherit" }),
+        );
+      }),
+    );
+    besideNobody(directory, api);
+  });

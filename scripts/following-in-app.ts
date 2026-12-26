@@ -61,6 +61,30 @@ const following = (
 /** When everything that needs no waiting has happened. */
 const settled = () => new Promise((resolve) => setImmediate(resolve));
 
+type Ask = (path: string, init?: RequestInit) => Promise<Response>;
+
+/**
+ * A way to ask the project's app, whichever web framework it is on. Hono answers in
+ * process (`app.request`), with nothing between the app and what is read here. Express
+ * and Fastify have no such way that gives back an answer as it is being written, so they
+ * are asked over HTTP, where the project's own `listen` puts them.
+ */
+const asking = async (app: ReturnType<typeof createApp>): Promise<Ask> => {
+  // Looked up and not named: under Express it is there and is no function.
+  const answering: unknown = Reflect.get(app, "request");
+
+  if (typeof answering === "function") {
+    return async (path, init) => Reflect.apply(answering, app, [path, init]) as Promise<Response>;
+  }
+
+  const listening = await listen(app, LOCAL);
+
+  // Runs after the streams opened since have been let go of: the last said is first.
+  onTestFinished(() => listening.close());
+
+  return (path, init) => fetch(`http://127.0.0.1:${listening.port}${path}`, init);
+};
+
 const started = (
   given: Readonly<{ audit?: Audit; messages?: () => readonly Message[]; now?: () => number }> = {},
 ) => {
@@ -112,8 +136,10 @@ const started = (
     given.audit ?? (() => undefined),
     given_,
   );
+  const reached = asking(app);
+  const ask: Ask = async (path, init) => (await reached)(path, init);
   const open = async (query = "") => {
-    const answer = await app.request(`/messages${query}`, {
+    const answer = await ask(`/messages${query}`, {
       headers: { accept: "text/event-stream" },
     });
     const reader = answer.body?.getReader();
@@ -137,7 +163,7 @@ const started = (
   };
 
   return {
-    app,
+    ask,
     memory,
     asked,
     caller,
@@ -210,7 +236,7 @@ describe("a list that is followed", () => {
   /** Two people with a thread each, and what one of them says in theirs, over the routes. */
   const conversing = async () => {
     const app = started();
-    const { memory, caller } = app;
+    const { ask, memory, caller } = app;
     const saying = async (subject: string) => {
       const created = await memory.threads.create(subject, {
         subject: "A thread",
@@ -224,7 +250,7 @@ describe("a list that is followed", () => {
 
         caller.now = { ...READER, subject };
 
-        const answer = await app.app.request("/messages", {
+        const answer = await ask("/messages", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ threadId: created.record.id, body }),
@@ -245,7 +271,7 @@ describe("a list that is followed", () => {
   it.skipIf(!TOOLED)(
     "sends a message an agent's tool stored at its next turn, and not before",
     async () => {
-      const { app, memory, open, turn, wake, asked } = started();
+      const { ask, memory, open, turn, wake, asked } = started();
       const thread = await memory.threads.create("a reader", {
         subject: "A thread",
         members: ["a reader"],
@@ -259,7 +285,7 @@ describe("a list that is followed", () => {
       await stream.next();
 
       const next = stream.next().then((text) => heard.push(text));
-      const answer = await app.request("/mcp", {
+      const answer = await ask("/mcp", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -512,7 +538,8 @@ describe("a list that is followed", () => {
 
     expect((await open()).status).toBe(429);
     await streams[0]?.hangUp();
-    expect((await open()).status).toBe(200);
+    // Over a connection the server hears of it a moment after it is done here.
+    await vi.waitFor(async () => expect((await open()).status).toBe(200));
   });
 
   it("is closed when its life is over", async () => {
@@ -592,8 +619,8 @@ describe("a list that is followed", () => {
   });
 
   it("is not opened by a HEAD", async () => {
-    const { app, asked } = started();
-    const answer = await app.request("/messages", {
+    const { ask, asked } = started();
+    const answer = await ask("/messages", {
       method: "HEAD",
       headers: { accept: "text/event-stream" },
     });

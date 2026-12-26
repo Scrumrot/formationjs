@@ -1,0 +1,33 @@
+{
+  "title": "Expense",
+  "type": "object",
+  "required": ["title", "status", "claimants"],
+  "properties": {
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "amount": {
+      "type": "number",
+      "minimum": 0
+    },
+    "status": {
+      "type": "string",
+      "enum": ["draft", "submitted", "approved", "rejected"],
+      "default": "draft",
+      "x-formation-moves": {
+        "draft": ["submitted"],
+        "submitted": ["approved", "rejected"],
+        "rejected": ["draft"]
+      }
+    },
+    "claimants": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 20
+    }
+  }
+}
