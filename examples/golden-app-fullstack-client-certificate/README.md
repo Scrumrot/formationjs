@@ -298,6 +298,40 @@ a 404.
 points it at the real API, listening on a port of its own with its records in memory. It
 goes through every page `pages.tsx` lists, so a resource you add is covered by it.
 
+**In a browser.** `npm run test:e2e` starts the service and the built app on ports of
+their own (`test/browser/addresses.ts`), with records kept in memory, and goes through
+the app in Chromium as a person would. The browser is a download made once:
+
+```bash
+npx playwright install chromium
+npm run test:e2e
+```
+
+For every resource with a page it opens the list, makes a record through the form with the
+resource's own example, changes it, removes it, and types one value the schema refuses,
+which has to be said beside its field. A record whose state has moves is moved along one,
+where the app has a page for one record. All of it three times: in light, in dark and at a
+phone's width. The app has to have its styles, and on each page the run stops at nothing may
+run off the screen sideways and text has to stand out from what it is on by at least 4.5 to
+1 (`test/browser/look.ts` says what that cannot see). A resource you add is
+gone through too, where the app publishes an example to make its record from. One with
+none has its list opened and no more, and the run names it as a test left out.
+
+There is no certificate in the run, and nothing in it checks one. It starts something that
+stands where the proxy would (`test/browser/proxy.ts`), listening on this machine alone. It
+writes the headers a proxy writes, for somebody made up who holds every role your rules
+name, and takes out any the browser sent under those names. On a second port it writes
+none, as for a browser that showed no certificate. There no page address shows a page or a
+record, and the service answers a read with 401 (`test/browser/certificate.spec.ts`). Whether your proxy checks a certificate, and takes out
+what a browser sends under those names, is for a test against the proxy itself.
+
+The run goes by what `test/browser/callers.ts` says and by no `CLIENT_CERT_` setting of your
+terminal or of an env file.
+
+It is a script of its own and not part of `npm test`, and `.github/workflows/ci.yml` does
+not run it. To have it there, add `npx playwright install --with-deps chromium` and
+`npm run test:e2e` after the tests.
+
 ## Signing in
 
 This section is about a project created with `--auth oidc`, and at its end about one
@@ -308,7 +342,7 @@ Somebody signs in at an identity provider (Keycloak, Entra ID, Okta: anything th
 OpenID Connect), not here. The app sends the browser to the provider, which does whatever
 signing in takes there (a password, a second factor, a certificate on a card), and the
 browser comes back with a token. `src/web/session.ts` is the app's half of that and
-`src/auth.ts` is the service's, which checks the token on every request. Three things are
+`src/auth.ts` is the service's, which checks the token on every request. Four things are
 decided in `session.ts`:
 
 - The app is a public client using the authorization code flow with PKCE. It holds no
@@ -319,6 +353,11 @@ decided in `session.ts`:
   still holds.
 - Who the viewer is, and the roles they hold, is asked of the service (`/whoami`) and not
   read out of the token. The buttons the app offers follow what the service says.
+- Signing out signs out the app's other tabs in the same browser. A tab that is loaded is
+  told, and draws nothing more. One that is at the provider, or on its way there or back,
+  reads when the sign-out was (a time in `localStorage`, and nothing of who) and does not
+  finish a sign-in begun before it. The service is told nothing: a token is good there
+  until it runs out, whoever holds it.
 
 When a token runs out, the next request any page makes is answered 401, and the app goes
 back to asking the viewer to sign in, saying that the sign-in ran out. The service checks

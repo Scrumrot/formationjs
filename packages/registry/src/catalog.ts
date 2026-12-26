@@ -115,8 +115,8 @@ export type TestRunner = Readonly<{
   style: "component" | "browser";
   /**
    * For a browser's run, the ways of asking who is calling it is written for.
-   * A run that signs nobody in, of an app that asks, is shown a sign-in page
-   * and nothing else. Absent for a component's, which meets no service.
+   * A run that does not know how to be somebody is shown an app that asks who
+   * it is, and nothing else. Absent for a component's, which meets no service.
    */
   auths?: readonly AuthId[];
 }>;
@@ -297,9 +297,15 @@ export const schemaLibraries: Readonly<Record<SchemaLibraryId, SchemaLibrary>> =
 export const testRunners: Readonly<Record<TestRunnerId, TestRunner>> = {
   vitest: { label: "Vitest", status: "planned", style: "component" },
   jest: { label: "Jest", status: "planned", style: "component" },
-  // Written for an app that asks nobody who they are. The two ways of asking
-  // take a sign-in in the browser first, which is not built.
-  playwright: { label: "Playwright", status: "available", style: "browser", auths: ["none"] },
+  // Each way of asking is a run of its own: one that signs somebody in at a
+  // provider, one behind something that says whose certificate it was, and one
+  // that is asked nothing. A new way is not in this list until it has its own.
+  playwright: {
+    label: "Playwright",
+    status: "available",
+    style: "browser",
+    auths: ["none", "oidc", "client-certificate"],
+  },
 };
 
 // Typed key lists. `Object.keys` widens to `string[]`, and every consumer needs

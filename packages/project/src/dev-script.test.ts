@@ -212,6 +212,44 @@ describe("npm run dev, as the web app's part writes it", () => {
     expect(await run({ OIDC_ISSUER: "https://login.example.com" })).not.toContain("provider");
   }, 120_000);
 
+  it("gives whoever is developing every role a rule names, who may make a move among them", async () => {
+    const { folder, file } = await project("client-certificate");
+    const { CLIENT_CERT_ROLES: _roles, DEV_CLIENT_SUBJECT: _subject, ...shell } = process.env;
+
+    await writeFile(
+      join(folder, "formation.config.json"),
+      JSON.stringify({
+        resources: [
+          { access: { read: "signed-in", write: ["editor"] }, moves: { approved: ["approver"] } },
+          { schema: "schemas/open.json" },
+        ],
+      }),
+    );
+    // In place of the service: what it would have been told, written down.
+    await writeFile(
+      join(folder, "builds.mjs"),
+      'import { writeFileSync } from "node:fs";\nwriteFileSync("told.json", process.env.CLIENT_CERT_ROLES);\n',
+    );
+
+    const script = spawn(process.execPath, [join("scripts", "dev.mjs")], {
+      cwd: folder,
+      env: { ...shell, STARTED: file },
+      stdio: "ignore",
+    });
+
+    await new Promise((ended) => {
+      script.once("exit", ended);
+    });
+
+    expect(
+      Object.values(
+        JSON.parse(await readFile(join(folder, "told.json"), "utf8")) as Readonly<
+          Record<string, readonly string[]>
+        >,
+      ),
+    ).toEqual([["editor", "approver"]]);
+  }, 60_000);
+
   it("stops a script the same way in every layer", async () => {
     // From the comment that says what stopping is to the line that does it:
     // one text, in three files that replace each other whole.

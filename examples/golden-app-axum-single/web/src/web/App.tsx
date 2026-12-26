@@ -251,12 +251,31 @@ export const Frame = ({ session, url = API_URL, unanswered }: FrameProps) => {
     <Box sx={{ minHeight: "100vh", bgcolor: "background.default" }}>
       <AppBar position="static">
         <Container>
-          <Toolbar disableGutters>
-            <Typography variant="h6" component="div" sx={{ flexGrow: 1 }}>
+          {/* On a phone who is signed in has a line of their own, under the rest. */}
+          <Toolbar
+            disableGutters
+            sx={{ columnGap: 2, flexWrap: { xs: "wrap", sm: "nowrap" }, py: { xs: 1, sm: 0 } }}
+          >
+            <Typography
+              variant="h6"
+              component="div"
+              sx={{ flex: { xs: "1 1 0", sm: "1 1 auto" }, minWidth: 0, overflowWrap: "anywhere" }}
+            >
               {TITLE}
             </Typography>
             {session.kind === "ready" && session.name !== undefined ? (
-              <Typography variant="body2" sx={{ mr: 2 }}>
+              // Whole, on as many lines as it takes. A certificate's subject is
+              // long, and the end of it is what tells one person from another.
+              // Left on one line it has made the page twice as wide as a phone.
+              <Typography
+                variant="body2"
+                sx={{
+                  minWidth: 0,
+                  overflowWrap: "anywhere",
+                  order: { xs: 1, sm: 0 },
+                  width: { xs: "100%", sm: "auto" },
+                }}
+              >
                 {session.name}
               </Typography>
             ) : null}

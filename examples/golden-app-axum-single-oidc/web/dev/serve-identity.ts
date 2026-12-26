@@ -10,13 +10,21 @@ import { identityProvider } from "./identity";
 // what it is and, above all, what it is not.
 
 type Config = Readonly<{
-  resources?: readonly Readonly<{ access?: Readonly<Record<string, unknown>> }>[];
+  resources?: readonly Readonly<{
+    access?: Readonly<Record<string, unknown>>;
+    moves?: Readonly<Record<string, unknown>>;
+  }>[];
 }>;
 
-/** Every role a rule in formation.config.json names, each once: what the page offers to sign in with. */
+/**
+ * Every role a rule in formation.config.json names, each once: what the page
+ * offers to sign in with. A rule is under "access", or under "moves" where
+ * making one takes a role: left out, nobody would be offered the one role
+ * that approves something.
+ */
 const rolesNamed = (config: Config): readonly string[] =>
   (config.resources ?? [])
-    .flatMap((resource) => Object.values(resource.access ?? {}))
+    .flatMap(({ access, moves }) => [...Object.values(access ?? {}), ...Object.values(moves ?? {})])
     .flatMap((rule) =>
       Array.isArray(rule) ? rule.filter((role): role is string => typeof role === "string") : [],
     )

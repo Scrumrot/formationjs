@@ -5,8 +5,9 @@ import { themeAs } from "@formationjs/cli";
 import type { Plugin } from "vite";
 import { build, mergeConfig, normalizePath } from "vite";
 
-import app from "../../vite.config";
 import { APP, HOST, SERVICE } from "./addresses";
+import { TOLD_APP } from "./callers";
+import { tell } from "./settings";
 
 // The app as it is deployed, for a browser's run: built by the project's own
 // `vite.config.ts`, and served by its own `src/web-server.ts` with the policy
@@ -44,7 +45,16 @@ const followsTheBrowser = (path: string, content: string): Plugin => {
 // Where the pages ask, said before the build reads it. A terminal or an env
 // file that names a service somewhere else would have the browser make and
 // remove its records there, and what a process is told comes before a file.
-Object.assign(process.env, { VITE_API_URL: "/api" });
+// Where somebody signs in is said the same way, and again to what serves the
+// app, whose word the page takes over what it was built with.
+//
+// And whatever this terminal has set, the pages may ask this origin and where
+// somebody signs in, and the service is sent no header but the project's own.
+tell({ ...TOLD_APP, VITE_API_URL: "/api" }, ["WEB_CONNECT", "API_FORWARD_HEADERS"]);
+
+// Loaded after that and not with the rest above: it is the project's own file
+// and may read a setting as it is loaded.
+const { default: app } = await import("../../vite.config");
 
 await build(
   mergeConfig(app, {
@@ -57,8 +67,6 @@ await build(
 );
 
 Object.assign(process.env, { PORT: String(APP.port), HOST, API_URL: SERVICE.url });
-// Whatever this terminal has set, the pages may ask this origin alone.
-Reflect.deleteProperty(process.env, "WEB_CONNECT");
 // It serves `dist/web` of wherever it is started.
 process.chdir(BUILT);
 

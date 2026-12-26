@@ -1149,7 +1149,7 @@ and what a schema itself rules has none of its own:
   can make it.
 - **Tests with a form or a resource written outside a project**, which today is written
   with none.
-- **A browser's own run of the app. Built, for `fullstack` with open routes** (0.8.0).
+- **A browser's own run of the app. Built, for `fullstack`** (0.8.0).
   What it writes, what holds it and what is left is further down, with the other things a
   schema can drive.
 
@@ -1894,7 +1894,7 @@ tools` (`scripts/mcp-in-app.ts`, and nine faults planted for it in
   a record of a resource is created, changed or removed, with a body typed from the schema.
   A followed list is the same signal for a page that is open. This is for a system that is
   not.
-- **A browser's own run of the app. Built, for `fullstack` with open routes** (0.8.0; the
+- **A browser's own run of the app. Built, for `fullstack`** (0.8.0; the
   owner said yes to Playwright on 2026-12-24). `formation create --template fullstack
 --tests playwright` adds a layer of the template: `playwright.config.ts`,
   `test/browser/` and a `test:e2e` script. For every resource with a page it opens the
@@ -1907,16 +1907,34 @@ tools` (`scripts/mcp-in-app.ts`, and nine faults planted for it in
   one difference: its theme is written with the mode `system`, so that both of its palettes
   are seen. A project that does not ask for it gets nothing, since the browser is a large
   download.
+  - _An app that signs somebody in_ (`--auth oidc`) has the development provider started
+    too, on a port of its own, and every test signs in at the app's button and the
+    provider's page. No signed-in state is saved: the app keeps its token in memory alone,
+    so all there is to save is the provider's cookie, and that would be a sign-in on the
+    disk. Beside the resources it holds that nothing is shown before a sign-in or after a
+    sign-out, in any tab, one that was at the provider meanwhile among them. It holds that
+    the service answers 401 to nobody, and that somebody with every role but the one a move
+    takes has no button for it and is answered 403.
+  - _An app that goes by a certificate_ (`--auth client-certificate`) has something started
+    that stands where the proxy would and writes its headers, as `npm run dev` does, and a
+    second address where it writes none. No certificate is shown and none is checked. Node
+    can end TLS and ask for a certificate. What a project has not got is an authority to
+    issue one, which takes a package or a program of the system's.
   - _Held by_ the journey of `examples/golden-app-fullstack`, which is created with it and
     runs it in CI, and by five faults planted there (`browserFaults` in
     `scripts/golden-app.mjs`): each passes every other test of the project and fails this
     one. That gives this repository, for that app, the look a person has had to remember to
-    take.
-  - _Not built:_ an app that asks who is calling (`--auth oidc`, `--auth
-client-certificate`) needs a sign-in in the browser first, and is refused, so
-    `golden-app-fullstack-oidc` and `golden-app-fullstack-client-certificate` do not ask
-    for it. The two Rust whole-app templates have no such layer, and neither do their
-    examples. Contrast is not measured for text over a picture or a gradient of two
+    take. The apps that ask who is calling run it in their journeys as well, with faults of
+    their own that are about being signed in (`signedFaults`, `kitSignedFaults`,
+    `certifiedFaults`): a sign-out that leaves somebody at the provider, a button for a move
+    their roles do not allow, a name nobody can read in dark, and a certificate's subject
+    that makes the page wider than a phone.
+  - _Not built:_ a sign-in that runs out, in the browser. The provider gives every token of
+    a run one life, and a short one would end the other tests' sign-ins too. The project's
+    `test/sign-in.test.tsx` holds it, in a document with no screen. Somebody without a role
+    where the callers go by a certificate: the roles could be written for a second subject,
+    and that run has one. The two Rust whole-app templates have no such layer, and neither do
+    their examples. Contrast is not measured for text over a picture or a gradient of two
     colours, for what a style draws before or after an element, or for a state nobody put
     the page in (a pointer over a button).
 - **A whole app drawn with shadcn/ui. Built** (0.8.0; the owner said yes to its seven
@@ -1947,9 +1965,9 @@ client-certificate`) needs a sign-in in the browser first, and is refused, so
     the kit the project was created with.
   - _Checked and not compared:_ `check-template` drafts and counts every combination of the
     template's choices. The test that a draft lists what a real create writes makes
-    sixteen of the twenty-four that `fullstack` has. The other eight are shadcn beside
-    Express and beside Fastify (each with its three ways of asking who is calling, and with a
-    browser's run), and are drafted and counted and not compared with a create.
+    eighteen of the thirty-six that `fullstack` has. The other eighteen are shadcn, or a
+    browser's run, or both, beside Express and beside Fastify (each with its three ways of
+    asking who is calling), and are drafted and counted and not compared with a create.
   - _Not built:_ an example of a Rust project drawn with it. The template's tests hold what
     is laid down, and one of each was made once by hand, typechecked and built, without its
     tests against the Rust service. An animation when a dialog or a list opens: the kit's

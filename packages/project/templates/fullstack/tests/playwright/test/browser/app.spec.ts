@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 
 import type { Page } from "@playwright/test";
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
 
 // The app module as a whole, beside the names below: `moves` is there only
 // where a schema says which words a record's state may go between.
@@ -12,6 +12,7 @@ import type { Body } from "./form";
 import { LEFT_OUT, fillForm, namesOf, schemaOf, typedIn } from "./form";
 import { isBare, lightness, looksRight } from "./look";
 import { emptied, ready } from "./records";
+import { opens, test } from "./session";
 
 // Every resource that has a page, gone through as somebody at a browser would:
 // open the list, make a record, read it, move it along, change it, remove it,
@@ -96,7 +97,8 @@ const answerTo = async (
 };
 
 /**
- * Opens a page and waits until it has what it asked the service for. The
+ * Opens a page, as whoever this run goes through the app as (`session.ts`),
+ * and waits until it has what it asked the service for. The
  * heading is drawn while that is on its way and when it failed alike, so by
  * itself it says nothing: a page that could not reach the service would be
  * measured as an empty list.
@@ -111,11 +113,13 @@ const opened = async (page: Page, path: string): Promise<void> => {
       ? page.waitForResponse(
           (one) =>
             one.request().method() === "GET" &&
-            new URL(one.url()).pathname.endsWith(`/${resource}`),
+            // Under `/api`, where the pages ask. The page itself is at the
+            // resource's own name, and is answered before it has asked.
+            new URL(one.url()).pathname === `/api/${resource}`,
           { timeout: 10_000 },
         )
       : undefined,
-    page.goto(path),
+    opens(page, path),
   ]);
 
   expect(answer?.status() ?? 200, `${path}: what its list was answered with`).toBe(200);
@@ -126,7 +130,7 @@ const opened = async (page: Page, path: string): Promise<void> => {
   await expect(main.getByRole("alert"), `${path}: something went wrong opening it`).toHaveCount(0);
 };
 
-test.beforeEach(({ request }) => emptied(request));
+test.beforeEach(({ service }) => emptied(service));
 
 test("draws the page light or dark, as the browser asks", async ({ page, colorScheme }) => {
   const { web } = JSON.parse(
@@ -136,7 +140,7 @@ test("draws the page light or dark, as the browser asks", async ({ page, colorSc
   // Then the app's theme is somebody's own, and so is what it follows.
   test.skip(web?.theme === undefined, "formation.config.json states no theme");
 
-  await page.goto("/");
+  await opens(page, "/");
 
   // Without this, a run whose app stayed light would measure light twice and
   // say that dark can be read.
@@ -146,15 +150,22 @@ test("draws the page light or dark, as the browser asks", async ({ page, colorSc
 });
 
 test("has its styles", async ({ page }) => {
-  await page.goto("/");
+  await opens(page, "/");
   await expect(page.getByRole("main")).toContainText(/\S/);
   // The app is on the page by now, and what styles it came before it or with it.
   expect(await isBare(page), "the page is drawn as a browser draws one with no styles").toBe(false);
 });
 
 test("says so at an address that is no page", async ({ page }) => {
-  await page.goto("/no-such-page-as-this");
-  await expect(page.getByRole("main")).toContainText(/\S/);
+  test.skip(pages.length === 0, "the app has no page at all, and says that instead");
+
+  await opens(page, "/no-such-page-as-this");
+
+  const main = page.getByRole("main");
+
+  await expect(main).toContainText("There is no page at /no-such-page-as-this.");
+  // And nothing of a page that there is: no title of one, and no list.
+  await expect(main.getByRole("heading").or(main.getByRole("table"))).toHaveCount(0);
   await looksRight(page, "an address that is no page");
 });
 
@@ -184,13 +195,13 @@ paged.forEach(({ page: { path, title, record }, example, stated }) => {
     // when it has been removed.
     const once = key in (example.bodies.create as Body) && !operations.includes("delete");
 
-    test("makes a record, reads it, changes it and removes it", async ({ page, request }, info) => {
+    test("makes a record, reads it, changes it and removes it", async ({ page, service }, info) => {
       test.skip(
         once && info.project.name !== info.config.projects[0]?.name,
         "its example can be made once, and no record of it can be removed",
       );
 
-      const bodies = await ready(request, example);
+      const bodies = await ready(service, example);
       const main = page.getByRole("main");
       const dialog = page.getByRole("dialog");
 
@@ -339,8 +350,8 @@ paged.forEach(({ page: { path, title, record }, example, stated }) => {
       }
     });
 
-    test("refuses a value the schema does, beside its field", async ({ page, request }) => {
-      const bodies = await ready(request, example);
+    test("refuses a value the schema does, beside its field", async ({ page, service }) => {
+      const bodies = await ready(service, example);
       const dialog = page.getByRole("dialog");
 
       await opened(page, path);

@@ -132,11 +132,92 @@ const backAt = (address: string): void => {
   window.history.replaceState(null, "", `${back.pathname}${back.search}`);
 };
 
+/** Where the app keeps, for all its tabs, when somebody last signed out. */
+const SIGNED_OUT_AT = "signed-out-at";
+
+/** What the app says to somebody who signed out in another tab of it. */
+const ELSEWHERE = "You signed out in another tab.";
+
+/** The browser, at the provider and back with an answer, and the app not loaded there yet. */
+const cameBack = async (): Promise<void> => {
+  const first = await loaded();
+
+  fireEvent.click(await screen.findByRole("button", { name: "Sign in" }));
+  await waitFor(() => expect(first.left()).toHaveLength(1));
+  backAt(await signedInAt(first.left()[0] ?? ""));
+};
+
+/**
+ * What the app asks of anybody from here on, by address. Where one matches
+ * `held` it is kept from being sent until `letGo`, so that a test can have
+ * something happen while the app waits and does not have to race it.
+ */
+const asking = (
+  held?: RegExp,
+): Readonly<{ asked: (what: RegExp) => readonly string[]; letGo: () => void }> => {
+  const real = globalThis.fetch;
+  const sent = vi.fn<(address: string) => void>();
+  const free = new AbortController();
+
+  vi.stubGlobal("fetch", async (...request: Parameters<typeof fetch>) => {
+    const [to] = request;
+    const address = to instanceof Request ? to.url : String(to);
+
+    sent(address);
+
+    if (held?.test(address) === true && !free.signal.aborted) {
+      await new Promise((go) => free.signal.addEventListener("abort", go, { once: true }));
+    }
+
+    return real(...request);
+  });
+  onTestFinished(() => {
+    free.abort();
+    vi.stubGlobal("fetch", real);
+  });
+
+  return {
+    asked: (what) => sent.mock.calls.map(([address]) => address).filter((to) => what.test(to)),
+    letGo: () => free.abort(),
+  };
+};
+
+/** A sign-out in another tab, for a tab that is loaded and can be told. */
+const toldOfSignOut = (): void => {
+  const other = new BroadcastChannel("sign-outs");
+
+  onTestFinished(() => other.close());
+  other.postMessage("signed-out");
+};
+
+/**
+ * The session as one more component would have it, once the app has found out
+ * where it stands, with every state it was given on the way. A component is
+ * given nothing before that, so what is here is what came of a sign-in, and
+ * nothing in a test has to guess how long one takes to come to nothing.
+ */
+const alsoDrawn = async () => {
+  const { useSession } = await import("../src/web/session");
+  const given = vi.fn<(session: ReturnType<typeof useSession>) => void>();
+  const { result } = renderHook(() => {
+    const session = useSession();
+
+    given(session);
+
+    return session;
+  });
+
+  await waitFor(() => expect(result.current.kind).not.toBe("starting"));
+
+  return { now: () => result.current, given: () => given.mock.calls.map(([session]) => session) };
+};
+
 afterEach(() => {
   cleanup();
   vi.doUnmock("../src/web/router");
   vi.unstubAllEnvs();
   window.sessionStorage.clear();
+  window.localStorage.clear();
   window.history.replaceState(null, "", "/");
 });
 
@@ -233,12 +314,267 @@ describe.runIf(authentication !== undefined)("signing in", () => {
     backAt(await signedInAt(first.left()[0] ?? ""));
 
     const signedIn = await loaded();
+    // Another tab of the app, as far as this one can tell.
+    const other = new BroadcastChannel("sign-outs");
+    const heard = new Promise<unknown>((told) => {
+      other.addEventListener("message", ({ data }) => told(data));
+    });
+
+    onTestFinished(() => other.close());
 
     fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
 
     await waitFor(() => expect(signedIn.left()).toHaveLength(1));
     expect(signedIn.left()[0]).toContain(`${stage.issuer}/logout?`);
     expect(await screen.findByRole("button", { name: "Sign in" })).toBeDefined();
+    // That somebody signed out, and nothing of who.
+    expect(await heard).toBe("signed-out");
+  });
+
+  it("does not finish signing in where another tab signed out meanwhile", async () => {
+    await staged();
+    await cameBack();
+
+    const service = asking(/./);
+
+    await loaded();
+    toldOfSignOut();
+    expect(await screen.findByText(ELSEWHERE)).toBeDefined();
+    service.letGo();
+
+    const { now } = await alsoDrawn();
+
+    expect(now()).toMatchObject({ kind: "signed-out", said: ELSEWHERE });
+    expect(screen.queryByText(SOMEBODY)).toBeNull();
+    expect(screen.getByText(ELSEWHERE)).toBeDefined();
+    expect(window.sessionStorage.getItem("signed-in")).toBeNull();
+  });
+
+  it("does not leave to sign in again by itself where another tab signed out while it asked where to go", async () => {
+    await staged();
+    // Loaded again by somebody who was signed in.
+    window.sessionStorage.setItem("signed-in", "yes");
+
+    const provider = asking(/openid-configuration/);
+    const again = await loaded();
+
+    await waitFor(() => expect(provider.asked(/openid-configuration/)).toHaveLength(1));
+    window.localStorage.setItem(SIGNED_OUT_AT, String(Date.now()));
+    provider.letGo();
+
+    // One of the two comes, and it has to be the second.
+    await waitFor(() =>
+      expect(again.left().length > 0 || screen.queryByText(ELSEWHERE) !== null).toBe(true),
+    );
+    expect(again.left(), "where the browser was sent").toEqual([]);
+    expect(screen.getByText(ELSEWHERE)).toBeDefined();
+  });
+
+  it("does not spend the code it came back with where somebody signed out since it left", async () => {
+    await staged();
+    await cameBack();
+
+    const { began } = JSON.parse(window.sessionStorage.getItem("sign-in") ?? "{}") as Readonly<{
+      began?: number;
+    }>;
+
+    expect(began).toBeTypeOf("number");
+    // At the very moment it left, which is the least there can be.
+    window.localStorage.setItem(SIGNED_OUT_AT, String(began));
+
+    const provider = asking();
+
+    await loaded();
+
+    const { now, given } = await alsoDrawn();
+
+    expect(provider.asked(/\/token$/), "asked for a token").toEqual([]);
+    expect(now()).toMatchObject({ kind: "signed-out", said: ELSEWHERE });
+    expect(given().filter((session) => "fetch" in session)).toEqual([]);
+    expect(screen.getByText(ELSEWHERE)).toBeDefined();
+  });
+
+  it.each([
+    ["the provider is asked for a token", /\/token$/],
+    ["the service is asked who that is", /\/whoami$/],
+  ])("does not finish signing in where somebody signs out while %s", async (_while, held) => {
+    await staged();
+    await cameBack();
+
+    // Not told: this tab only finds the moment that was kept.
+    const kept = vi.spyOn(Storage.prototype, "setItem");
+
+    onTestFinished(() => kept.mockRestore());
+
+    const waiting = asking(held);
+
+    await loaded();
+    await waitFor(() => expect(waiting.asked(held)).toHaveLength(1));
+    window.localStorage.setItem(SIGNED_OUT_AT, String(Date.now()));
+    waiting.letGo();
+
+    const { now, given } = await alsoDrawn();
+
+    expect(now()).toMatchObject({ kind: "signed-out", said: ELSEWHERE });
+    expect(given().filter((session) => "fetch" in session)).toEqual([]);
+    expect(screen.queryByText(SOMEBODY)).toBeNull();
+    // Nor was it written down, for a moment, that somebody is signed in here.
+    expect(kept.mock.calls.filter(([name]) => name === "signed-in")).toEqual([]);
+  });
+
+  it("gives a component that is drawn after a sign-out nothing to ask the service with", async () => {
+    await staged();
+    await cameBack();
+    await loaded();
+    await screen.findByText(SOMEBODY);
+    // Nothing is kept here of when it was, so it is having been told that counts.
+    toldOfSignOut();
+    await screen.findByText(ELSEWHERE);
+
+    const { now, given } = await alsoDrawn();
+
+    expect(now()).toMatchObject({ kind: "signed-out", said: ELSEWHERE });
+    expect(given().filter((session) => "fetch" in session)).toEqual([]);
+  });
+
+  it("gives a component that is drawn after the sign-in ran out nothing to ask the service with", async () => {
+    await staged();
+    await cameBack();
+    await loaded();
+    await screen.findByText(SOMEBODY);
+
+    const first = await alsoDrawn();
+    const session = first.now();
+
+    expect(session.kind).toBe("ready");
+
+    // The service, no longer taking the token.
+    const real = globalThis.fetch;
+
+    vi.stubGlobal("fetch", () => Promise.resolve(new Response("{}", { status: 401 })));
+    onTestFinished(() => {
+      vi.stubGlobal("fetch", real);
+    });
+    if (session.kind === "ready") await session.fetch("http://127.0.0.1/anything");
+
+    const ranOut = { kind: "signed-out", said: "Your sign-in has run out." };
+
+    await waitFor(() => expect(first.now()).toMatchObject(ranOut));
+
+    const { now, given } = await alsoDrawn();
+
+    expect(now()).toMatchObject(ranOut);
+    expect(given().filter((one) => "fetch" in one)).toEqual([]);
+  });
+
+  it("is signed out when the browser puts it back as it was, after a sign-out it was not told of", async () => {
+    await staged();
+    await cameBack();
+    await loaded();
+    await screen.findByText(SOMEBODY);
+
+    window.localStorage.setItem(SIGNED_OUT_AT, String(Date.now()));
+    window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+
+    expect(await screen.findByText(ELSEWHERE)).toBeDefined();
+    expect(screen.queryByText(SOMEBODY)).toBeNull();
+    expect(window.sessionStorage.getItem("signed-in")).toBeNull();
+  });
+
+  it("keeps of a sign-out when it was, and nothing of who", async () => {
+    await staged();
+    await cameBack();
+    await loaded();
+
+    const before = Date.now();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+
+    const kept = Object.entries({ ...window.localStorage });
+
+    expect(kept).toEqual([[SIGNED_OUT_AT, expect.stringMatching(/^\d+$/)]]);
+    expect(Number(kept[0]?.[1])).toBeGreaterThanOrEqual(before);
+    expect(Number(kept[0]?.[1])).toBeLessThanOrEqual(Date.now());
+  });
+
+  it("signs out where the browser will keep nothing for it", async () => {
+    await staged();
+    await cameBack();
+    await loaded();
+    await screen.findByText(SOMEBODY);
+
+    // Full, or turned off.
+    const kept = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("No room", "QuotaExceededError");
+    });
+
+    onTestFinished(() => kept.mockRestore());
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+
+    expect(await screen.findByRole("button", { name: "Sign in" })).toBeDefined();
+    expect(screen.queryByText(SOMEBODY)).toBeNull();
+  });
+
+  it.each([
+    ["is no moment at all", () => "somebody"],
+    ["was before this sign-in began", (began: number) => String(began - 1)],
+  ])("signs somebody in over a kept sign-out that %s", async (_what, keptOf) => {
+    await staged();
+    await cameBack();
+
+    const { began } = JSON.parse(window.sessionStorage.getItem("sign-in") ?? "{}") as Readonly<{
+      began?: number;
+    }>;
+
+    window.localStorage.setItem(SIGNED_OUT_AT, keptOf(began ?? Number.NaN));
+    await loaded();
+
+    expect(await screen.findByText(SOMEBODY)).toBeDefined();
+  });
+
+  it("signs somebody in who presses Sign in, over a kept sign-out dated later than now", async () => {
+    await staged();
+    // Kept while the clock was an hour ahead, which has been put right since.
+    window.localStorage.setItem(SIGNED_OUT_AT, String(Date.now() + 3_600_000));
+
+    const first = await loaded();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Sign in" }));
+    await waitFor(() => expect(first.left()).toHaveLength(1));
+    expect(screen.queryByText(ELSEWHERE)).toBeNull();
+    expect(window.localStorage.getItem(SIGNED_OUT_AT)).toBeNull();
+
+    backAt(await signedInAt(first.left()[0] ?? ""));
+    await loaded();
+
+    expect(await screen.findByText(SOMEBODY)).toBeDefined();
+  });
+
+  it("is signed out by another tab that signs out, and stays so when it is loaded again", async () => {
+    await staged();
+
+    const first = await loaded();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Sign in" }));
+    await waitFor(() => expect(first.left()).toHaveLength(1));
+    backAt(await signedInAt(first.left()[0] ?? ""));
+    await loaded();
+    await screen.findByText(SOMEBODY);
+
+    const other = new BroadcastChannel("sign-outs");
+
+    onTestFinished(() => other.close());
+    other.postMessage("signed-out");
+
+    expect(await screen.findByText("You signed out in another tab.")).toBeDefined();
+    expect(screen.queryByText(SOMEBODY)).toBeNull();
+    expect(screen.queryAllByRole("tab")).toEqual([]);
+
+    // Not off to the provider by itself, as somebody who was signed in is.
+    const again = await loaded();
+
+    expect(await screen.findByRole("button", { name: "Sign in" })).toBeDefined();
+    expect(again.left()).toEqual([]);
   });
 
   it("says that the service could not be asked, and not that the sign-in was refused, where something else answers for it", async () => {

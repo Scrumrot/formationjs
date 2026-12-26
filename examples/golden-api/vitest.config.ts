@@ -7,6 +7,8 @@ import { defineConfig } from "vitest/config";
 export const config = defineConfig({
   test: {
     environment: "node",
+    // A test that ran and asked nothing fails: see the root `vitest.config.ts`.
+    expect: { requireAssertions: true },
     include: ["src/**/*.test.ts"],
     // Starting Postgres (PGlite, in-process) takes a few seconds on a cold CI runner.
     testTimeout: 30_000,

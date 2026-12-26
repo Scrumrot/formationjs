@@ -320,7 +320,8 @@ export type TestsResolution =
  * Whether a created project can be given a browser's run by this runner, when
  * its callers are identified this way: the runner is one the registry has and
  * something writes, it is a browser's and not a component's, and it is
- * written for that way of asking who is calling.
+ * written for that way of asking who is calling. Playwright's is written for
+ * each there is today, so the last refuses nothing until there is another.
  *
  * Which templates have the files is not asked here. That is a template's to
  * offer, and the registry knows none of them.
@@ -338,7 +339,7 @@ export const resolveTests = (value: string, auth: AuthId): TestsResolution => {
         kind: "invalid",
         diagnostics: [
           incompatible(
-            `${runner.label}'s run of an app signs nobody in, and an app created with --auth ${auth} is behind a sign-in. It is written for --auth: ${written.join(", ")}.`,
+            `${runner.label}'s run of an app is not written for one created with --auth ${auth}. It is written for --auth: ${written.join(", ")}.`,
           ),
         ],
       }

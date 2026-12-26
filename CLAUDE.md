@@ -134,6 +134,11 @@ in every brief.
 - A change to what a UI emitter or an app template draws is looked at in a browser
   before it is pushed: light, dark, a phone's width, and the contrast of text measured.
   The tests run in jsdom and have passed faults that one look found
+- A new test is seen to fail before it counts: plant the fault it is for, watch
+  it go red for that reason, and take the fault out. It asks what was stored or
+  sent and not only what is on the screen, and where it goes over a list it
+  first asks that the list is not empty. One that ran and asked nothing fails
+  (`requireAssertions`, in `vitest.config.ts`)
 
 ### Where Things Are
 
@@ -164,7 +169,8 @@ in every brief.
 - An agent is for a large piece that stands by itself. A small fix is cheaper
   made directly than briefed
 - An agent given a brief leaves its work uncommitted, and reports what it ran
-  with the last lines, what it did not run, and what it left on the machine
+  with the last lines, what it did not run, and what it left on the machine.
+  For each test it added it names the fault the test was seen to fail on
 - Never `git stash`: worktrees share one stash. A test that times out while other
   suites run is load, so run its file alone before believing it
 - A review is for what the internet, a sign-in or a deployment touches, and

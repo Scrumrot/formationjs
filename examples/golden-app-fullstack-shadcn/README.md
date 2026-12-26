@@ -340,7 +340,7 @@ phone's width. The app has to have its styles, and on each page the run stops at
 run off the screen sideways and text has to stand out from what it is on by at least 4.5 to
 1 (`test/browser/look.ts` says what that cannot see). A resource you add is
 gone through too, where the app publishes an example to make its record from. One with
-none has its list opened and no more, and the run names it as a test left out. It signs nobody in, so it is for a project whose routes are open.
+none has its list opened and no more, and the run names it as a test left out.
 
 It is a script of its own and not part of `npm test`, and `.github/workflows/ci.yml` does
 not run it. To have it there, add `npx playwright install --with-deps chromium` and
@@ -356,7 +356,7 @@ Somebody signs in at an identity provider (Keycloak, Entra ID, Okta: anything th
 OpenID Connect), not here. The app sends the browser to the provider, which does whatever
 signing in takes there (a password, a second factor, a certificate on a card), and the
 browser comes back with a token. `src/web/session.ts` is the app's half of that and
-`src/auth.ts` is the service's, which checks the token on every request. Three things are
+`src/auth.ts` is the service's, which checks the token on every request. Four things are
 decided in `session.ts`:
 
 - The app is a public client using the authorization code flow with PKCE. It holds no
@@ -367,6 +367,11 @@ decided in `session.ts`:
   still holds.
 - Who the viewer is, and the roles they hold, is asked of the service (`/whoami`) and not
   read out of the token. The buttons the app offers follow what the service says.
+- Signing out signs out the app's other tabs in the same browser. A tab that is loaded is
+  told, and draws nothing more. One that is at the provider, or on its way there or back,
+  reads when the sign-out was (a time in `localStorage`, and nothing of who) and does not
+  finish a sign-in begun before it. The service is told nothing: a token is good there
+  until it runs out, whoever holds it.
 
 When a token runs out, the next request any page makes is answered 401, and the app goes
 back to asking the viewer to sign in, saying that the sign-in ran out. The service checks

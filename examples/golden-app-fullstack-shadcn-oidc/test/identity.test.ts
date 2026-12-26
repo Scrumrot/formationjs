@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from "node:fs";
 import { Server } from "node:net";
 import { networkInterfaces } from "node:os";
 
@@ -172,6 +173,53 @@ describe("where the development provider is", () => {
     expect((await fetch(`${issuer}/jwks`)).status).toBe(200);
   }, 20_000);
 
+  it("goes by the number and not the name where it is told to, for its tokens as for its address", async () => {
+    const listening = vi.spyOn(Server.prototype, "listen");
+    const { issuer, jwks, close } = await identityProvider({
+      host: "127.0.0.1",
+      port: 0,
+      audience: "this-api",
+      roles: [],
+      lifetime: 600,
+    });
+
+    onTestFinished(close);
+
+    expect(listening.mock.calls.map(([port, host]) => [port, host])).toEqual([[0, "127.0.0.1"]]);
+    expect(issuer).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    expect(jwks).toBe(`${issuer}/jwks`);
+    expect(await (await fetch(`${issuer}/.well-known/openid-configuration`)).json()).toMatchObject({
+      issuer,
+    });
+  });
+
+  it.each(["0.0.0.0", "::", "", "example.com"])(
+    "is not started at %j, whatever a type says",
+    async (host) => {
+      const listening = vi.spyOn(Server.prototype, "listen");
+
+      onTestFinished(() => listening.mockRestore());
+
+      const started = identityProvider({
+        host: host as "localhost",
+        port: 0,
+        audience: "this-api",
+        roles: [],
+        lifetime: 600,
+      });
+
+      // Where it did start, it is stopped before this says so.
+      onTestFinished(() =>
+        started.then(
+          ({ close }) => close(),
+          () => undefined,
+        ),
+      );
+      await expect(started).rejects.toThrow("localhost or 127.0.0.1 and nowhere else");
+      expect(listening).not.toHaveBeenCalled();
+    },
+  );
+
   it("is not started where OIDC_ISSUER names another provider", async () => {
     const listening = vi.spyOn(Server.prototype, "listen");
 
@@ -181,6 +229,45 @@ describe("where the development provider is", () => {
       "OIDC_ISSUER names an identity provider",
     );
     expect(listening).not.toHaveBeenCalled();
+  });
+});
+
+describe("the roles the development provider offers", () => {
+  it("are all that a rule of formation.config.json names, who may make a move among them", async () => {
+    // Beside this package's own manifest, or one folder up: see `serve-identity.ts`.
+    const at = ["formation.config.json", "../formation.config.json"].find((path) =>
+      existsSync(path),
+    );
+    const { resources } = JSON.parse(readFileSync(at ?? "", "utf8")) as Readonly<{
+      resources: readonly Readonly<
+        Record<"access" | "moves", Record<string, unknown> | undefined>
+      >[];
+    }>;
+    const named = resources
+      .flatMap(({ access, moves }) => [access, moves])
+      .flatMap((rules) => Object.values(rules ?? {}))
+      .flatMap((rule) => (Array.isArray(rule) ? rule.map(String) : []));
+    const listening = vi.spyOn(Server.prototype, "listen");
+    const saying = vi.spyOn(console, "log").mockImplementation(() => undefined);
+
+    vi.stubEnv("OIDC_ISSUER", "");
+    vi.stubEnv("IDENTITY_PORT", "0");
+    vi.resetModules();
+    await import("../dev/serve-identity");
+    onTestFinished(() => {
+      listening.mock.contexts.forEach((server) => (server as Server).close());
+    });
+
+    const issuer = /http:\/\/\S+/.exec(String(saying.mock.calls[0]?.[0]))?.[0] ?? "";
+    const page = await fetch(
+      `${issuer}/authorize?client_id=web&response_type=code&code_challenge=x&code_challenge_method=S256&redirect_uri=${encodeURIComponent("http://localhost/")}`,
+    );
+    const offered = [...(await page.text()).matchAll(/name="role" value="([^"]*)"/g)].map(
+      ([, role]) => role,
+    );
+
+    expect(page.status).toBe(200);
+    expect(offered.sort()).toEqual([...new Set(named)].sort());
   });
 });
 

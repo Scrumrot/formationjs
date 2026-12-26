@@ -47,6 +47,13 @@ import type { DevClient } from "./clients";
 export type IdentitySettings = Readonly<{
   /** The port to listen on. 0 for any that is free. */
   port: number;
+  /**
+   * What it listens at and calls itself by. `localhost` where it is not said.
+   * The number is for whatever has to know which of this machine's two
+   * loopback addresses it is on. Both are this machine alone. Any other is
+   * refused when it is started, since what runs this checks no types.
+   */
+  host?: "localhost" | "127.0.0.1";
   /** Who its access tokens are meant for (`aud`): what the service is told as `OIDC_AUDIENCE`. */
   audience: string;
   /** The roles its page offers. Any others can be typed in. */
@@ -72,6 +79,9 @@ type Answer = Readonly<{
   headers?: Readonly<Record<string, string>>;
   body?: string;
 }>;
+
+/** The names it may listen at: this machine's own, and no address anybody else can reach. */
+const HOSTS: readonly string[] = ["localhost", "127.0.0.1"];
 
 /** How long a code is good for, in seconds: the time it takes a browser to come back with it. */
 const CODE_LIFETIME = 60;
@@ -631,8 +641,19 @@ const send = (response: ServerResponse, answered: Answer): void => {
  * whatever a firewall says. By that name and not by number, like the web app's
  * own development server: the browser, the service and this then all mean the
  * same address by it, whichever of the two numbers the name stands for here.
+ * `settings.host` has it be the number 127.0.0.1 and no other instead.
  */
 export const identityProvider = (settings: IdentitySettings): Promise<IdentityProvider> => {
+  const { host = "localhost" } = settings;
+
+  if (!HOSTS.includes(host)) {
+    return Promise.reject(
+      new Error(
+        `The development provider believes whoever is at its page, so it listens at ${HOSTS.join(" or ")} and nowhere else. It was told ${JSON.stringify(host)}.`,
+      ),
+    );
+  }
+
   const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const kid = randomBytes(8).toString("hex");
 
@@ -644,7 +665,7 @@ export const identityProvider = (settings: IdentitySettings): Promise<IdentityPr
       answer(
         {
           settings,
-          issuer: `http://localhost:${port}`,
+          issuer: `http://${host}:${port}`,
           key: privateKey,
           published: publicKey,
           kid,
@@ -657,10 +678,10 @@ export const identityProvider = (settings: IdentitySettings): Promise<IdentityPr
     });
 
     server.once("error", reject);
-    server.listen(settings.port, "localhost", () => {
+    server.listen(settings.port, host, () => {
       const address = server.address();
       const port = typeof address === "object" && address !== null ? address.port : settings.port;
-      const issuer = `http://localhost:${port}`;
+      const issuer = `http://${host}:${port}`;
 
       resolve({
         issuer,

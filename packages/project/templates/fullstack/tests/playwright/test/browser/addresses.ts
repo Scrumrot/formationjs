@@ -6,7 +6,7 @@
 /** This machine alone. */
 export const HOST = "127.0.0.1";
 
-const at = (port: number) => ({ port, url: `http://${HOST}:${port}` }) as const;
+export const at = (port: number) => ({ port, url: `http://${HOST}:${port}` }) as const;
 
 export const SERVICE = at(3110);
 

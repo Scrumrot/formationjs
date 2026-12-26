@@ -111,12 +111,12 @@ const apps = [
     // the sharpest of them: the app as created signs nobody in, and has to
     // say so on the page and not draw pages that cannot load.
     //
-    // And it is the one app with a browser's own run (`--tests playwright`):
-    // the committed look at what the pages come to on a screen, light, dark
-    // and at a phone's width, which until it had one a person had to remember
-    // to take. Here, because the run signs nobody in and this is the full-stack
-    // app that asks nobody who they are. What it notices that no other test
-    // of the project does is held by `browserFaults`.
+    // And it has a browser's own run (`--tests playwright`), as every
+    // full-stack app here does: the committed look at what the pages come to
+    // on a screen, light, dark and at a phone's width, which until there was
+    // one a person had to remember to take. This is the run that signs nobody
+    // in, of the app that asks nobody who they are. What it notices that no
+    // other test of the project does is held by `browserFaults`.
     directory: "examples/golden-app-fullstack",
     name: "@formationjs/example-golden-app-fullstack",
     options: ["--template", "fullstack", "--tests", "playwright"],
@@ -167,10 +167,20 @@ const apps = [
     // here. None is made in the buttons, since nothing in this project's own
     // tests presses one: `test/web.test.tsx` draws the first page that has a
     // record, which is the task's. What a button does is held in
-    // `examples/golden` (`moves.test.tsx`), against the service itself.
+    // `examples/golden` (`moves.test.tsx`), against the service itself, and
+    // which of them are drawn for whom is held here, in a browser.
+    //
+    // The browser's run (`--tests playwright`) signs somebody in here, at the
+    // provider this project is developed against, and the expense is what gives
+    // it a second person to sign in: one who may do all but approve. What of
+    // that only a browser notices is held by `signedFaults`.
     directory: "examples/golden-app-fullstack-oidc",
     name: "@formationjs/example-golden-app-fullstack-oidc",
-    options: ["--template", "fullstack", "--auth", "oidc", "--data", "tanstack-query"],
+    options: [
+      ...["--template", "fullstack", "--auth", "oidc", "--data", "tanstack-query"],
+      ...["--tests", "playwright"],
+    ],
+    browser: true,
     moves: true,
   },
   {
@@ -181,23 +191,31 @@ const apps = [
     // `src/web/session.ts`. The handlers and the rules are the ones above.
     // What is checked here and nowhere else is a built server that has to
     // believe a proxy's headers and nothing less than all of them, and an
-    // app drawn behind something standing where the proxy would.
+    // app drawn behind something standing where the proxy would. The browser's
+    // run has one of those too, which writes the headers and checks no
+    // certificate. See `certifiedFaults`.
     directory: "examples/golden-app-fullstack-client-certificate",
     name: "@formationjs/example-golden-app-fullstack-client-certificate",
-    options: ["--template", "fullstack", "--auth", "client-certificate"],
+    options: ["--template", "fullstack", "--auth", "client-certificate", "--tests", "playwright"],
+    browser: true,
   },
   {
     // The other kit's frame beside a sign-in. The frame is what draws who is
     // signed in, the button that signs them in and the one that signs them
     // out, and the app drawn with that kit above signs nobody in, so nothing
     // there presses either. The project's own tests here do, through an
-    // identity provider. No `--tests`: the browser's run signs nobody in.
+    // identity provider, and so does the browser's run, where this frame is
+    // seen with its styles. See `frameFaults` and `kitSignedFaults`.
     //
     // And the kit beside a certificate is held in this one's journey, without
     // a third example for it: see `besideCertificate`.
     directory: "examples/golden-app-fullstack-shadcn-oidc",
     name: "@formationjs/example-golden-app-fullstack-shadcn-oidc",
-    options: ["--template", "fullstack", "--ui", "shadcn", "--auth", "oidc"],
+    options: [
+      ...["--template", "fullstack", "--ui", "shadcn", "--auth", "oidc"],
+      ...["--tests", "playwright"],
+    ],
+    browser: true,
   },
 ];
 
@@ -2222,6 +2240,84 @@ const frameFaults = [
   },
 ];
 
+// And the ones that are about being signed in. The project's own tests take
+// somebody through the provider too, in a document with no screen, where
+// leaving for another page is a call that is noted and not made. So what they
+// cannot see is how it looks, whether anybody comes back, and a button
+// nothing in them presses.
+
+/** The app's half of a sign-out, as far as the provider is told where to send the browser. */
+const LEFT_THERE = {
+  name: "a sign-out that leaves whoever signed out at the provider",
+  file: "src/web/session.ts",
+  from: '          at.searchParams.set("post_logout_redirect_uri", redirectUri());\n',
+  to: "",
+  look: "light",
+  // The wait that is for the app's own address, as it says that it gave up.
+  // The step it is in has other things in it that can fail.
+  said: 'waiting for navigation to "http://127.0.0.1:8110/"',
+};
+
+const signedFaults = [
+  LEFT_THERE,
+  {
+    // The service refuses it all the same, so nobody approves anything they
+    // may not. They are offered it, and told no.
+    name: "a button for a move the viewer's roles do not allow",
+    file: "src/web/pages.tsx",
+    from: '{ to: "approved", grant: ["approver"] }',
+    to: '{ to: "approved", grant: "signed-in" }',
+    look: "light",
+    // As it is said of a count that is wrong. The words are also a line of the
+    // test, where a failure beside them would print them, and there no
+    // `Error:` is in front.
+    said: "Error: a button for each move they may make, and no other",
+  },
+  {
+    // Black on the bar's blue is read. In dark the bar is near black.
+    name: "who is signed in, in a colour that can be read in light only",
+    file: FRAME,
+    from: "                  order: { xs: 1, sm: 0 },\n",
+    to: '                  order: { xs: 1, sm: 0 },\n                  color: "#000",\n',
+    look: "dark",
+    said: '<p> \\"a test\\" is',
+  },
+];
+
+const kitSignedFaults = [
+  LEFT_THERE,
+  {
+    // A grey named outright, and not the kit's, which has one for each theme.
+    name: "who is signed in, in a colour that can be read in light only",
+    file: FRAME,
+    from: "text-sm wrap-anywhere text-muted-foreground",
+    to: "text-sm wrap-anywhere text-neutral-600",
+    look: "dark",
+    said: '<span> \\"a test\\" is',
+  },
+];
+
+const certifiedFaults = [
+  {
+    // What the frame did until this run was first made of it: a certificate's
+    // subject has hardly a place to break a line at.
+    name: "a certificate's subject on one line, which makes the page wider than a phone",
+    file: FRAME,
+    from: '                  overflowWrap: "anywhere",\n                  order',
+    to: "                  order",
+    look: "phone",
+    said: "pixels wide on a screen of 375",
+  },
+  {
+    name: "whose certificate it was, in a colour that can be read in light only",
+    file: FRAME,
+    from: "                  order: { xs: 1, sm: 0 },\n",
+    to: '                  order: { xs: 1, sm: 0 },\n                  color: "#000",\n',
+    look: "dark",
+    said: '<p> \\"CN=DOE.JANE',
+  },
+];
+
 /**
  * That an app drawn with shadcn/ui was built with its stylesheet: a class the
  * frame uses, and a variable of the kit's. A build that lost Tailwind's plugin
@@ -2293,6 +2389,71 @@ const inBrowser = ({ copy, tool }, ...args) =>
     cwd: copy,
     encoding: "utf8",
   });
+
+/**
+ * What a terminal may have set of who is calling, for a real provider or a
+ * real proxy: each is a setting that keeps everybody out where the service or
+ * the app reads it. The run of an app that asks who is calling takes all such
+ * out of what it starts, and is made here with them set, so that one it leaves
+ * in is found on CI, where nobody has any.
+ */
+const ELSEWHERE = {
+  OIDC_AUTHORIZED_PARTIES: "nobody",
+  OIDC_ROLES_CLAIM: "nowhere",
+  VITE_OIDC_ISSUER: "http://127.0.0.1:1/elsewhere",
+  CLIENT_CERT_VERIFIED_HEADER: "x-none",
+  CLIENT_CERT_VERIFIED_VALUE: "never",
+};
+
+/**
+ * What the run of each of those has to have asked, by the names of its tests.
+ * A test there is left out where a project has nothing it could ask about,
+ * and these projects have: left out here, it would be holding nothing.
+ */
+const HAS_TO_ASK = {
+  "examples/golden-app-fullstack-oidc": [
+    "is refused by the service, whatever the app shows",
+    "keeps the move of expenses to approved from somebody without the role for it",
+    "keeps the move of expenses to rejected from somebody without the role for it",
+  ],
+  "examples/golden-app-fullstack-shadcn-oidc": [
+    "is refused by the service, whatever the app shows",
+  ],
+  "examples/golden-app-fullstack-client-certificate": [
+    "is refused by the service, wherever it asks",
+  ],
+};
+
+/** The browser's run of an app as it was created, in all three looks. */
+const checkInBrowser = (directory, name) => {
+  const asks = HAS_TO_ASK[directory];
+  const looked = spawnSync(`pnpm --filter ${name} run test:e2e`, {
+    cwd: root,
+    shell: true,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+    env: { ...process.env, ...(asks === undefined ? {} : ELSEWHERE) },
+  });
+
+  console.log(looked.stdout);
+  console.error(looked.stderr);
+  if (looked.status !== 0) throw new Error(`${directory}: the browser's run fails.`);
+
+  // One line for each test in each look. A test left out has a dash before it.
+  const ran = looked.stdout
+    .replace(/\u001b\[[0-9;]*m/g, "")
+    .split(/\r?\n/)
+    .filter((line) => /\[(?:light|dark|phone)\]/.test(line) && !/^\s*-/.test(line));
+  const missed = (asks ?? []).filter(
+    (title) => ran.filter((line) => line.includes(title)).length !== 3,
+  );
+
+  if (missed.length > 0) {
+    throw new Error(
+      `${directory}: the browser's run passes, and did not ask in all three looks: ${missed.map((title) => JSON.stringify(title)).join(", ")}.`,
+    );
+  }
+};
 
 /** Makes one fault in a copy, and checks that the browser's run fails for it and nothing else of the project does. */
 const checkBrowserFault = (directory, fault, position) =>
@@ -3095,7 +3256,7 @@ apps
         ...inherit,
         env: { ...process.env, PLAYWRIGHT_SKIP_BROWSER_GC: "1" },
       });
-      execSync(`pnpm --filter ${name} run test:e2e`, inherit);
+      checkInBrowser(directory, name);
     }
 
     variants
@@ -3451,6 +3612,16 @@ BY_FRAMEWORK.filter(chosen).forEach((directory) =>
 (chosen(KIT) ? kitFaults : []).forEach((fault, position) =>
   checkBrowserFault(KIT, fault, position),
 );
+// And in the three that find out who is looking: see the note over `signedFaults`.
+[
+  [CACHED, signedFaults],
+  [KIT_SIGNED, kitSignedFaults],
+  [CERTIFIED, certifiedFaults],
+]
+  .filter(([directory]) => chosen(directory))
+  .forEach(([directory, planted]) =>
+    planted.forEach((fault, position) => checkBrowserFault(directory, fault, position)),
+  );
 // And in its frame where somebody signs in: see the note over `frameFaults`.
 // Numbered from seven hundred. Then the kit beside the other way of asking.
 (chosen(KIT_SIGNED) ? frameFaults : []).forEach((fault, position) =>

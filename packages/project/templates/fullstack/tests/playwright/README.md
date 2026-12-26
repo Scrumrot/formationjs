@@ -19,7 +19,11 @@ phone's width. The app has to have its styles, and on each page the run stops at
 run off the screen sideways and text has to stand out from what it is on by at least 4.5 to
 1 (`test/browser/look.ts` says what that cannot see). A resource you add is
 gone through too, where the app publishes an example to make its record from. One with
-none has its list opened and no more, and the run names it as a test left out. It signs nobody in, so it is for a project whose routes are open.
+none has its list opened and no more, and the run names it as a test left out.
+
+<!-- formation:end -->
+
+<!-- formation:block browser-run-in-ci -->
 
 It is a script of its own and not part of `npm test`, and `.github/workflows/ci.yml` does
 not run it. To have it there, add `npx playwright install --with-deps chromium` and

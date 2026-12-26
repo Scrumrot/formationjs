@@ -94,20 +94,29 @@ describe("create --tests", () => {
       expect(errors(created)).toEqual([]);
     }));
 
-  it("refuses it beside a sign-in, which the run does not do", () =>
+  it("takes it however the project asks who is calling, with the run for that way", () =>
     inDirectory(async (directory) => {
-      const refused = await Promise.all(
+      const created = await Promise.all(
         ["oidc", "client-certificate"].map((auth) =>
           executeCreate("shop", { ...ASKED, auth, dryRun: true }, directory),
         ),
       );
 
-      expect(refused.map((result) => errors(result)[0]?.message)).toEqual(
-        ["oidc", "client-certificate"].map(
-          (auth) =>
-            `Playwright's run of an app signs nobody in, and an app created with --auth ${auth} is behind a sign-in. It is written for --auth: none.`,
+      expect(created.map((result) => errors(result))).toEqual([[], []]);
+      expect(
+        created.map((result) =>
+          paths(result).filter((path) =>
+            [
+              "test/browser/signing-in.spec.ts",
+              "test/browser/certificate.spec.ts",
+              "test/browser/app.spec.ts",
+            ].includes(path),
+          ),
         ),
-      );
+      ).toEqual([
+        expect.arrayContaining(["test/browser/app.spec.ts", "test/browser/signing-in.spec.ts"]),
+        expect.arrayContaining(["test/browser/app.spec.ts", "test/browser/certificate.spec.ts"]),
+      ]);
     }));
 
   it("says what the template offers, asked for a runner it has no files for", () =>

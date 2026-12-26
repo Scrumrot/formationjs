@@ -20,7 +20,8 @@
     "build:api": "esbuild src/server.ts src/migrate.ts src/web-server.ts --bundle --platform=node --format=esm --packages=external --outdir=dist",
     "build:web": "vite build",
     "start:web": "node dist/web-server.js",
-    "dev:identity": "tsx dev/serve-identity.ts"
+    "dev:identity": "tsx dev/serve-identity.ts",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.3.16",
@@ -36,6 +37,7 @@
     "@emotion/styled": "^11.14.1",
     "@formationjs/cli": "workspace:*",
     "@mui/material": "^9.6.0",
+    "@playwright/test": "^1.66.1",
     "@tanstack/react-query": "^5.108.9",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",

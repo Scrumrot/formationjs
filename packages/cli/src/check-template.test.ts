@@ -500,9 +500,8 @@ describe("a variable formation does not have", () => {
 });
 
 describe("formation check-template", () => {
-  // Each of formation's own, in every combination a create makes (it refuses a
-  // browser's run beside a sign-in), with nothing to say: the
-  // check's own control. A finding here is a fault in a template that ships,
+  // Each of formation's own, in every combination a create makes, with
+  // nothing to say: the check's own control. A finding here is a fault in a template that ships,
   // or the check taking sound code for a fault, and either has to be known.
   it.each(templateIds)("passes the %s template whatever is chosen, in silence", async (id) => {
     const result = await executeCheckTemplate(id, { cli: "^0.0.0" });
@@ -510,9 +509,7 @@ describe("formation check-template", () => {
     expect(result.diagnostics).toEqual([]);
     expect(result.ok).toBe(true);
     expect(result.checked?.map((entry) => entry.choices)).toEqual(
-      combinations(templates[id].options).filter(
-        ({ tests, auth }) => tests !== "playwright" || auth === "none",
-      ),
+      combinations(templates[id].options),
     );
     expect(result.checked?.every((entry) => entry.files > 1)).toBe(true);
     expect(result.files).toEqual([]);
@@ -531,9 +528,14 @@ describe("formation check-template", () => {
       const all = await checkedProjects(builtIn("fullstack"), { cli: "^0.0.0" }, true);
       const reported = (await executeCheckTemplate("fullstack", { cli: "^0.0.0" })).checked ?? [];
       // What draws the app and what answers HTTP have no layer between them,
-      // so the second kit is created on one framework and not on each. A
-      // create is two seconds, and there are 24 ways to ask for one.
-      const read = all.filter(({ choices }) => choices.ui === "mui" || choices.api === "hono");
+      // and neither have what answers HTTP and what runs the app in a
+      // browser. So the second kit and that run are created on one framework
+      // and not on each. A create is two seconds and more with every other
+      // beside it, and there are 36 ways to ask for one.
+      const read = all.filter(
+        ({ choices }) =>
+          choices.api === "hono" || (choices.ui === "mui" && choices.tests === "none"),
+      );
       const created = await Promise.all(
         read.map((entry, at) =>
           executeCreate(
@@ -546,10 +548,11 @@ describe("formation check-template", () => {
 
       expect(read.length).toBeGreaterThan(1);
       expect(created.map((result) => result.ok)).toEqual(read.map(() => true));
-      // None of a browser's run beside a sign-in, which a create refuses.
+      // A browser's run beside each way of asking who is calling: each has a
+      // layer of its own for it.
       expect(
         read.flatMap(({ choices }) => (choices.tests === "playwright" ? [choices.auth] : [])),
-      ).toEqual(["none", "none", "none", "none"]);
+      ).toEqual(["none", "oidc", "client-certificate"].flatMap((auth) => [auth, auth]));
       // Every path the check read, against every path a create would write:
       // the same list, for each way the options combine. A count would be
       // the same for a file taken from the wrong part.
