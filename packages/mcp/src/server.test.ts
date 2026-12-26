@@ -625,7 +625,7 @@ describe("a whole project", () => {
       );
       expect(refused.failed).toBe(true);
       expect(refused.value.diagnostics?.[0]?.message).toContain(
-        "a template that has one: fullstack.",
+        "a template that has one: fullstack, rust-fullstack, rust-fullstack-single.",
       );
     } finally {
       await rm(cwd, { recursive: true, force: true });

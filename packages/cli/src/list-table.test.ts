@@ -129,6 +129,29 @@ describe("a table of records", () => {
     );
   });
 
+  it("holds a row's buttons, and their heading, at the end of what can be seen, on a surface nothing shows through", () => {
+    const held =
+      /<TableCell align="right" sx=\{\{ whiteSpace: \{ xs: "normal", sm: "nowrap" \}, position: "sticky", right: "-1px", bgcolor: "background\.default" \}\}>\s*(Actions|\{onView)/g;
+    const { content } = written([field("room", text)]);
+
+    expect([...content.matchAll(held)].map(([, what]) => what)).toEqual(["Actions", "{onView"]);
+    // And no other column, which would lie over the ones beside it.
+    expect(content.split("sticky")).toHaveLength(3);
+
+    const kit = written([field("room", text)], shadcn).content;
+
+    expect(kit).toContain(
+      '<TableHead className="sticky -right-px bg-background text-right">Actions</TableHead>',
+    );
+    // The kit tints a row under the pointer, and a surface covers the tint,
+    // so the cell lays the same one over its own.
+    expect(kit).toContain('<TableRow key={row.id} className="group/row">');
+    expect(kit).toMatch(
+      /<TableCell className="sticky -right-px bg-background text-right before:absolute before:inset-0 before:-z-10 before:transition-colors group-hover\/row:before:bg-muted\/50"><div className="flex flex-wrap justify-end gap-2 sm:flex-nowrap">/,
+    );
+    expect(kit.split("sticky")).toHaveLength(3);
+  });
+
   it("shows nothing for a value that is not there, and never the word undefined", () => {
     const { content } = written([
       field("room", text, { optional: true }),

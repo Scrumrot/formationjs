@@ -220,8 +220,8 @@ again about what you have settled.
 
 ## Changing it
 
-formation is a command, not a dependency of this crate or of the app's package. With Node
-installed, at the project's root:
+formation is a command, and not a dependency of this crate. The app's package has it to
+develop with, for its run in a browser. With Node installed, at the project's root:
 
 ```bash
 npx @formationjs/cli add schemas/customer.json    # a new resource, from a schema
@@ -360,6 +360,39 @@ The service a test starts is ended when the test is, and when the process runnin
 tests ends first. A run that is killed outright (`kill -9`) runs nothing more, and
 outside Windows the program is then left running: end `golden-app-axum-fullstack` by hand. Windows ends
 it with the process that started it.
+
+**In a browser.** `npm run test:e2e`, in `web/`, starts the service `cargo build` left and
+the built app in front of it, on ports of their own (`web/test/browser/addresses.ts`), with
+records kept in memory, and goes through the app in Chromium as a person would. Build the
+service first: the run compiles nothing, and one that finds no program says so and fails.
+The browser is a download made once:
+
+```bash
+cargo build
+cd web
+npx playwright install chromium
+npm run test:e2e
+```
+
+For every resource with a page it opens the list, makes a record through the form with the
+resource's own example, changes it, removes it, and types one value the schema refuses,
+which has to be said beside its field. All of it three times: in light, in dark and at a
+phone's width. The app has to have its styles, and on each page the run stops at nothing may
+run off the screen sideways and text has to stand out from what it is on by at least 4.5 to
+1 (`web/test/browser/look.ts` says what that cannot see). In a list, the buttons of a
+row have to be in sight without scrolling sideways. A resource you add is
+gone through too, where the app publishes an example to make its record from. One with
+none has its list opened and no more, and the run names it as a test left out.
+
+The service publishes its examples and its rules in Rust, which the run cannot import. So
+it asks formation, which reads them out of `formation.config.json` and the schemas, and a
+project created with this run has `@formationjs/cli` among the packages its app is
+developed with. Nothing of it is in what is deployed.
+
+It is a script of its own and not part of `npm test`, and `.github/workflows/ci.yml` does
+not run it. To have it there, add `npx playwright install --with-deps chromium` and
+`npm run test:e2e` after the tests of its `web` job, which has built the service by then,
+both run in `web/`.
 
 ## The database
 

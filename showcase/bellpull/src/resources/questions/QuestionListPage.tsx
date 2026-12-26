@@ -81,7 +81,7 @@ export const QuestionListPage = ({ client, pageSize = 25, onView }: QuestionList
           direction="row"
           spacing={1}
           useFlexGap
-          sx={{ alignItems: "flex-start", flexWrap: "wrap" }}
+          sx={{ alignItems: "flex-start", flexWrap: "wrap", rowGap: 2 }}
         >
           <TextField
             size="small"

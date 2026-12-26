@@ -276,7 +276,13 @@ export const templates: Readonly<Record<TemplateId, Template>> = {
     // And what draws the app, as in `fullstack`: the kit's layer is the
     // part's, placed under `web` with the rest of it, and no Rust knows
     // which was chosen.
-    options: { auth: ["none", "oidc", "client-certificate"], ui: ["mui", "shadcn"] },
+    options: {
+      auth: ["none", "oidc", "client-certificate"],
+      ui: ["mui", "shadcn"],
+      // As in `fullstack`. The run is the `web-app` part's, and what is here is
+      // how it starts the program cargo built and finds out what that serves.
+      tests: ["none", "playwright"],
+    },
   },
   // The same crate and the same app again, deployed as one container and not
   // two: the Rust program serves the built app itself (its `src/web.rs`),
@@ -322,7 +328,13 @@ export const templates: Readonly<Record<TemplateId, Template>> = {
     // certificate tells the app nothing, since a page cannot read the
     // certificate its connection was made with and asks the service instead:
     // its half is the tests, and where a caller asks who they are.
-    options: { auth: ["none", "oidc", "client-certificate"], ui: ["mui", "shadcn"] },
+    options: {
+      auth: ["none", "oidc", "client-certificate"],
+      ui: ["mui", "shadcn"],
+      // As in `fullstack`. The run is the `web-app` part's, and what is here is
+      // how it starts the program cargo built and finds out what that serves.
+      tests: ["none", "playwright"],
+    },
   },
 };
 
@@ -345,8 +357,10 @@ export const templates: Readonly<Record<TemplateId, Template>> = {
  *
  * The app and the Node program that serves it once it is built are two
  * parts and not one, so that a project whose service serves the built app
- * itself takes the first without the second. Nothing in either imports the
- * other. What joins them is the page: what serves it writes a `<meta>` for
+ * itself takes the first without the second. Nothing in the one imports the
+ * other, but for the browser's run: it goes through the app, so it is the
+ * app's part that holds it, and `web-front` adds the file that starts its
+ * program for one. What joins them is the page: what serves it writes a `<meta>` for
  * each thing the app is told, which the app reads by name
  * (`src/web/served.ts`). Whatever else serves the app owes it the same.
  *
@@ -379,6 +393,12 @@ export const templates: Readonly<Record<TemplateId, Template>> = {
  * the service is a test of one project, and stays in that project's template
  * with the service it starts.
  *
+ * The browser's run (`tests/playwright`) is a part's for the same reason the
+ * app is: it asks a page and an address, and neither says what language the
+ * service is written in. What does is two files each template has of its own
+ * and the run imports by name: what starts the service, and `published.ts`,
+ * which is where the run hears which resources there are.
+ *
  * And nothing in a part names a version of anything to install: no
  * `package.json`, no `Cargo.toml`, no lock file. Those are checked for
  * advisories under `templates/` and nowhere else.
@@ -388,7 +408,7 @@ export type PartId = "web-app" | "web-front" | "web-door";
 /** What each part holds, for whoever reads this list. */
 export const parts: Readonly<Record<PartId, string>> = {
   "web-app":
-    "The React app and how it is built and worked on: its page, its frame around the generated pages, its session for each way of signing in, its development server, and with oidc an identity provider to develop against.",
+    "The React app and how it is built and worked on: its page, its frame around the generated pages, its session for each way of signing in, its development server, with oidc an identity provider to develop against, and the run that goes through it in a browser.",
   "web-front":
     "The Node program that serves the built app once it is deployed and hands /api to the service, the settings it tells the app in the page it serves, and the tests of both.",
   "web-door":

@@ -158,7 +158,15 @@ export const DecisionListTable = ({
               <TableCell sx={{ whiteSpace: "nowrap" }}>Reason</TableCell>
             )}
             {onView !== undefined || onEdit !== undefined || onRemove !== undefined ? (
-              <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
+              <TableCell
+                align="right"
+                sx={{
+                  whiteSpace: { xs: "normal", sm: "nowrap" },
+                  position: "sticky",
+                  right: "-1px",
+                  bgcolor: "background.default",
+                }}
+              >
                 Actions
               </TableCell>
             ) : null}
@@ -183,7 +191,15 @@ export const DecisionListTable = ({
               <TableCell>{row.allowed ? "Yes" : "No"}</TableCell>
               <TableCell>{row.reason ?? ""}</TableCell>
               {onView !== undefined || onEdit !== undefined || onRemove !== undefined ? (
-                <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
+                <TableCell
+                  align="right"
+                  sx={{
+                    whiteSpace: { xs: "normal", sm: "nowrap" },
+                    position: "sticky",
+                    right: "-1px",
+                    bgcolor: "background.default",
+                  }}
+                >
                   {onView !== undefined ? (
                     <Button
                       size="small"

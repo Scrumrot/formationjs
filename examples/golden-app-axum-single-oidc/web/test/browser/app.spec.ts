@@ -1,0 +1,426 @@
+import type { Page } from "@playwright/test";
+import { expect } from "@playwright/test";
+
+import { pages } from "../../src/web/pages";
+import type { Body } from "./form";
+import { LEFT_OUT, fillForm, namesOf, schemaOf, typedIn } from "./form";
+import { buttonsInSight, isBare, lightness, looksRight } from "./look";
+import { configured } from "./project";
+// All that is published, beside the names below: `moves` is there only
+// where a schema says which words a record's state may go between.
+import * as published from "./published";
+import { examples, linked, listable } from "./published";
+import { emptied, ready } from "./records";
+import { opens, test } from "./session";
+
+// Every resource that has a page, gone through as somebody at a browser would:
+// open the list, make a record, read it, move it along, change it, remove it,
+// and be told what is wrong with a value that is not allowed. Nothing here
+// names a resource. The pages, what a record is made of and which values are
+// refused are all what the app publishes of itself, so a resource you add is
+// gone through too. What yours *means* is a test to write beside these.
+//
+// Each test runs in light, in dark and at a phone's width (`projects`, in
+// `playwright.config.ts`), and every page it stops at is measured
+// (`look.ts`).
+
+type Stated = Readonly<{
+  resource: string;
+  field: string;
+  start: string;
+  follows: readonly Readonly<{ from: string; to: readonly string[] }>[];
+}>;
+
+const stating: readonly Stated[] =
+  (published as Readonly<{ moves?: readonly Stated[] }>).moves ?? [];
+
+/** Each page, with the example of what it lists, where that can be made at all. */
+const paged = pages.map((page) => {
+  const example = [...examples, ...linked].find(({ resource }) => `/${resource}` === page.path);
+
+  return {
+    page,
+    example: example?.operations.includes("create") === true ? example : undefined,
+    stated: stating.find(({ resource }) => `/${resource}` === page.path),
+  };
+});
+
+/** What a form is given and a person does not type: the state a record starts in, which only a move changes, and on an existing record its key. */
+const typed = (body: Body, without: readonly (string | undefined)[]): Body =>
+  Object.fromEntries(Object.entries(body).filter(([field]) => !without.includes(field)));
+
+/** A moment is typed to the minute and on this machine's clock, so the one that comes back is not the example's letter for letter. */
+const MOMENT = /^\d{4}-\d{2}-\d{2}T/;
+
+/**
+ * What an answer has to hold of a body that was typed in: all of it, but a
+ * moment as any value at all, and nothing for a field the example leaves
+ * empty. Without this a control that takes a value and sends none is a record
+ * made, and a test that passes: only text was ever read back off the page.
+ */
+const kept = (value: unknown): unknown =>
+  typeof value === "string" && MOMENT.test(value)
+    ? expect.anything()
+    : Array.isArray(value)
+      ? value.map(kept)
+      : typeof value === "object" && value !== null
+        ? Object.fromEntries(
+            Object.entries(value)
+              .filter(([, held]) => held !== null && held !== undefined)
+              .map(([part, held]) => [part, kept(held)]),
+          )
+        : value;
+
+/** Text as a pattern that finds that text. */
+const escaped = (text: string): string => text.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
+
+/** What the service answers a write with, once `act` has made the page send one. */
+const answerTo = async (
+  page: Page,
+  resource: string,
+  methods: readonly string[],
+  act: () => Promise<void>,
+): Promise<Readonly<{ status: number; body: Body }>> => {
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      (answer) =>
+        methods.includes(answer.request().method()) &&
+        new RegExp(`/${resource}(/[^/]+)?$`).test(new URL(answer.url()).pathname),
+      // Said as this, and not as a test that ran out of time.
+      { timeout: 10_000 },
+    ),
+    act(),
+  ]);
+
+  return { status: response.status(), body: (await response.json()) as Body };
+};
+
+/**
+ * Opens a page, as whoever this run goes through the app as (`session.ts`),
+ * and waits until it has what it asked the service for. The
+ * heading is drawn while that is on its way and when it failed alike, so by
+ * itself it says nothing: a page that could not reach the service would be
+ * measured as an empty list.
+ */
+const opened = async (page: Page, path: string): Promise<void> => {
+  const resource = path.slice(1);
+  const main = page.getByRole("main");
+  const [answer] = await Promise.all([
+    // Asked for by name, and not waited for as a quiet moment on the wire: a
+    // page that keeps asking has none.
+    (listable as readonly string[]).includes(resource)
+      ? page.waitForResponse(
+          (one) =>
+            one.request().method() === "GET" &&
+            // Under `/api`, where the pages ask. The page itself is at the
+            // resource's own name, and is answered before it has asked.
+            new URL(one.url()).pathname === `/api/${resource}`,
+          { timeout: 10_000 },
+        )
+      : undefined,
+    opens(page, path),
+  ]);
+
+  expect(answer?.status() ?? 200, `${path}: what its list was answered with`).toBe(200);
+  await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
+  // What the generated pages say while they wait. Yours may say something
+  // else, and then this line waits for nothing.
+  await expect(main.getByText(/^Loading\b/)).toHaveCount(0);
+  await expect(main.getByRole("alert"), `${path}: something went wrong opening it`).toHaveCount(0);
+};
+
+test.beforeEach(({ service }) => emptied(service));
+
+test("draws the page light or dark, as the browser asks", async ({ page, colorScheme }) => {
+  const { web } = configured<Readonly<{ web?: Readonly<{ theme?: unknown }> }>>();
+
+  // Then the app's theme is somebody's own, and so is what it follows.
+  test.skip(web?.theme === undefined, "formation.config.json states no theme");
+
+  await opens(page, "/");
+
+  // Without this, a run whose app stayed light would measure light twice and
+  // say that dark can be read.
+  await (colorScheme === "dark"
+    ? expect.poll(() => lightness(page)).toBeLessThan(80)
+    : expect.poll(() => lightness(page)).toBeGreaterThan(200));
+});
+
+test("has its styles", async ({ page }) => {
+  await opens(page, "/");
+  await expect(page.getByRole("main")).toContainText(/\S/);
+  // The app is on the page by now, and what styles it came before it or with it.
+  expect(await isBare(page), "the page is drawn as a browser draws one with no styles").toBe(false);
+});
+
+test("says so at an address that is no page", async ({ page }) => {
+  test.skip(pages.length === 0, "the app has no page at all, and says that instead");
+
+  await opens(page, "/no-such-page-as-this");
+
+  const main = page.getByRole("main");
+
+  await expect(main).toContainText("There is no page at /no-such-page-as-this.");
+  // And nothing of a page that there is: no title of one, and no list.
+  await expect(main.getByRole("heading").or(main.getByRole("table"))).toHaveCount(0);
+  await looksRight(page, "an address that is no page");
+});
+
+paged.forEach(({ page: { path, title, record }, example, stated }) => {
+  test.describe(title, () => {
+    test("opens its list", async ({ page }) => {
+      await opened(page, path);
+      await looksRight(page, `${path}, empty`);
+    });
+
+    if (example === undefined) {
+      test.skip("makes, changes and removes a record: the service publishes no example to make one from", () => {});
+      return;
+    }
+
+    const { resource, key, operations } = example;
+    // A record that is picked is the first there is to pick, which is the one
+    // made for it only where no two fields pick from the same list. And what
+    // a form draws no control for is left as the form has it.
+    const unheld = [
+      ...(linked.find((one) => one.resource === resource)?.needs ?? []).map(({ field }) => field),
+      ...LEFT_OUT.flatMap((left) =>
+        left.startsWith(`${resource}.`) ? [left.slice(resource.length + 1)] : [],
+      ),
+    ];
+    // A record whose key is in its example can be made once, and again only
+    // when it has been removed.
+    const once = key in (example.bodies.create as Body) && !operations.includes("delete");
+
+    test("makes a record, reads it, changes it and removes it", async ({ page, service }, info) => {
+      test.skip(
+        once && info.project.name !== info.config.projects[0]?.name,
+        "its example can be made once, and no record of it can be removed",
+      );
+
+      const bodies = await ready(service, example);
+      const main = page.getByRole("main");
+      const dialog = page.getByRole("dialog");
+
+      await opened(page, path);
+
+      const { id, words } = await test.step("makes one", async () => {
+        await main.getByRole("button", { name: /^new\b/i }).click();
+        await expect(dialog).toBeVisible();
+        await looksRight(page, `${path}, its form`);
+
+        const asked = typed(bodies.create, [stated?.field]);
+        const words = await fillForm(page, dialog, resource, asked);
+        await looksRight(page, `${path}, its form filled in`);
+
+        const answer = await answerTo(page, resource, ["POST"], () =>
+          dialog.getByRole("button", { name: /^create$/i }).click(),
+        );
+
+        expect(answer, "what the service made of what was typed").toMatchObject({
+          status: 201,
+          body: kept(typed(asked, unheld)),
+        });
+
+        return { id: String(answer.body[key]), words };
+      });
+
+      /** The buttons of the record's row are called for it: "Edit 42". */
+      const button = (verb: string) =>
+        main.getByRole("button", { name: `${verb} ${id}`, exact: true });
+
+      /**
+       * The record's row, by the buttons that are called for it. Its key need
+       * not be a column.
+       */
+      const row = main
+        .getByRole("row")
+        .filter({ has: page.getByRole("button", { name: new RegExp(` ${escaped(id)}$`) }) });
+
+      /** Opens the record from its row, and holds what is shown to what was typed. */
+      const reads = async (typedWords: readonly string[]): Promise<void> => {
+        await button("View").click();
+
+        // On a page of its own, or over the list where the app has none.
+        const shown = record === undefined ? dialog : main;
+
+        if (record !== undefined) {
+          await expect(page).toHaveURL(new RegExp(`${path}/[^/]+$`));
+        }
+
+        // Something of the record, whatever it is made of. One with no text
+        // in it has no word to look for, and the page says "Loading" and
+        // "not there any more" under the same address.
+        await expect(shown.getByRole("definition").first()).toBeVisible();
+        await Promise.all(
+          typedWords.map((word) =>
+            expect(shown.getByText(word, { exact: true }).first()).toBeVisible(),
+          ),
+        );
+        await looksRight(page, `${path}, one record`);
+      };
+
+      const back = async (): Promise<void> =>
+        record === undefined
+          ? dialog.getByRole("button", { name: /^close$/i }).click()
+          : main.getByRole("link", { name: title, exact: true }).click();
+
+      await test.step("shows it in the list, without being loaded again", async () => {
+        await expect(row).toBeVisible();
+        await looksRight(page, `${path}, with a record`);
+        await buttonsInSight(row, `${path}, with a record`);
+      });
+
+      if (operations.includes("read") || record === undefined) {
+        await test.step("reads it", async () => {
+          await reads(words);
+
+          const to = stated?.follows.find(({ from }) => from === stated.start)?.to[0];
+
+          if (record !== undefined && stated !== undefined && to !== undefined) {
+            await test.step(`moves it to ${to}`, async () => {
+              const group = main.getByRole("group", { name: "Move to" });
+              const said = schemaOf(bodies.create).properties?.[stated.field];
+              const terms = await main.getByRole("term").allTextContents();
+              const names = namesOf(stated.field, said).map((name) =>
+                name.toLowerCase().replace(/\W/g, ""),
+              );
+              const place = terms.findIndex((term) =>
+                names.includes(term.toLowerCase().replace(/\W/g, "")),
+              );
+
+              // The last of them is what "the one at -1" would be.
+              expect(
+                place,
+                `the record's page says its ${names.map((name) => `"${name}"`).join(" or ")}`,
+              ).toBeGreaterThanOrEqual(0);
+
+              const word = main.getByRole("definition").nth(place);
+              const before = await word.innerText();
+
+              // The first the schema lists, which is the first there is a
+              // button for. What it is called may be the schema's to say.
+              const answer = await answerTo(page, resource, ["PUT", "PATCH"], () =>
+                group.getByRole("button").first().click(),
+              );
+
+              expect(answer).toMatchObject({ status: 200, body: { [stated.field]: to } });
+              await expect(main.getByRole("status")).toContainText(/\S/);
+              await expect(word).not.toHaveText(before);
+              await looksRight(page, `${path}, one record moved`);
+            });
+          }
+
+          await back();
+        });
+      }
+
+      if (operations.includes("update")) {
+        await test.step("changes it", async () => {
+          await button("Edit").click();
+          await expect(dialog).toBeVisible();
+
+          const asked = typed(bodies.replace, [stated?.field, key]);
+          const changed = await fillForm(page, dialog, resource, asked);
+          const answer = await answerTo(page, resource, ["PUT", "PATCH"], () =>
+            dialog.getByRole("button", { name: /^save$/i }).click(),
+          );
+
+          expect(answer, "what the service made of the change").toMatchObject({
+            status: 200,
+            body: kept(typed(asked, unheld)),
+          });
+          await expect(dialog).toBeHidden();
+          await reads(changed);
+          await back();
+        });
+      }
+
+      if (operations.includes("delete")) {
+        await test.step("removes it", async () => {
+          await button("Remove").click();
+          await expect(dialog).toBeVisible();
+          await looksRight(page, `${path}, asked about a removal`);
+          await dialog.getByRole("button", { name: /^remove$/i }).click();
+          await expect(dialog).toBeHidden();
+          await expect(row).toHaveCount(0);
+        });
+      }
+    });
+
+    test("refuses a value the schema does, beside its field", async ({ page, service }) => {
+      const bodies = await ready(service, example);
+      const dialog = page.getByRole("dialog");
+
+      await opened(page, path);
+      await page
+        .getByRole("main")
+        .getByRole("button", { name: /^new\b/i })
+        .click();
+      await expect(dialog).toBeVisible();
+      await fillForm(page, dialog, resource, typed(bodies.create, [stated?.field]));
+
+      // The first a person could type. The rest (a word that is none of a
+      // list's, a date that is none) have a control that does not let them.
+      const mistakes = example.refused.filter(
+        ({ value }) => value === undefined || ["string", "number"].includes(typeof value),
+      );
+      const found = await mistakes.reduce<
+        Promise<Readonly<{ typed: string; that: string; field: string }> | undefined>
+      >(async (before, { field, that, value }) => {
+        const held = await before;
+        const example = bodies.create[field];
+
+        // A text where a number goes, or a number where a text does, is what
+        // a request can get wrong and a box to type in cannot. Nor can a box
+        // for text leave its field out: emptied it holds "", which a schema
+        // refuses only where it says so, and that is a case of its own.
+        return held !== undefined ||
+          field === stated?.field ||
+          (value === undefined && typeof example === "string") ||
+          (value !== undefined && typeof value !== typeof example) ||
+          (await typedIn(dialog, field, bodies.create)) === undefined
+          ? held
+          : { field, that, typed: value === undefined ? "" : String(value) };
+      }, Promise.resolve(undefined));
+
+      test.skip(found === undefined, "no field of it can be typed wrong");
+      if (found === undefined) return;
+
+      const control = await typedIn(dialog, found.field, bodies.create);
+      if (control === undefined) return;
+
+      /** What is read out with the control: its hint, and then what is wrong with it. */
+      const described = (): Promise<string> =>
+        control.evaluate((element) =>
+          (element.getAttribute("aria-describedby") ?? "")
+            .split(/\s+/)
+            .map((id) => document.getElementById(id)?.textContent ?? "")
+            .join(" ")
+            .trim(),
+        );
+
+      await expect(control).not.toHaveAttribute("aria-invalid", "true");
+      const hint = await described();
+
+      await control.fill(found.typed);
+      await dialog.getByRole("button", { name: /^create$/i }).click();
+
+      await expect(control, `"${found.field}", ${found.that}`).toHaveAttribute(
+        "aria-invalid",
+        "true",
+      );
+      // What is wrong with it is tied to the field, so it is read out with
+      // it. And it is not the hint the field had all along, which is drawn in
+      // the same place.
+      await expect(control).toHaveAccessibleDescription(/\S/);
+      await expect.poll(described).not.toBe(hint);
+      await expect(dialog).toBeVisible();
+      await looksRight(page, `${path}, a value refused`);
+
+      // Put right, it is said no longer: what was said was about that value.
+      await control.fill(String(bodies.create[found.field] ?? ""));
+      await expect(control).not.toHaveAttribute("aria-invalid", "true");
+    });
+  });
+});

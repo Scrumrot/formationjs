@@ -16,13 +16,16 @@
     "start:web": "node dist/web-server.js",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "sbom": "npm sbom --sbom-format cyclonedx"
+    "sbom": "npm sbom --sbom-format cyclonedx",
+    "test:e2e": "playwright test"
   },
   "devDependencies": {
     "@emotion/cache": "^11.14.0",
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.1",
+    "@formationjs/cli": "workspace:*",
     "@mui/material": "^9.6.0",
+    "@playwright/test": "^1.66.1",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
     "@types/node": "^22.20.7",
@@ -33,6 +36,7 @@
     "jsdom": "^28.1.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "tsx": "^4.23.15",
     "typescript": "^5.9.3",
     "vite": "^7.3.8",
     "vitest": "^5.1.2",
