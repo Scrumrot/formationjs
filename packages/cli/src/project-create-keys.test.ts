@@ -759,7 +759,7 @@ describe("the keys, held against a template of somebody's own", () => {
   it("says what the template's config lacks for a cache, before anything is made", () => {
     const { app: _app, ...web } = own.web ?? { ui: "mui" };
     const asked = configAsked(
-      "./mine",
+      "./mine template",
       { ...own, web: { ...web, list: "table" } },
       { data: CACHE },
     );
@@ -776,7 +776,7 @@ describe("the keys, held against a template of somebody's own", () => {
 
   it("says a graph needs an app module to mount it", () => {
     const { app: _app, ...server } = own.server;
-    const asked = configAsked("./mine", { ...own, server }, { graphql: "graph" });
+    const asked = configAsked("./mine template", { ...own, server }, { graphql: "graph" });
 
     expect(asked.diagnostics.map((entry) => entry.message)).toEqual([
       '--graphql graph is answered by a route the project\'s app module mounts, and the config of the ./mine template names no such module ("app" under "server"). Leave --graphql out, or give the template\'s config an "app".',
@@ -789,11 +789,11 @@ describe("the keys, held against a template of somebody's own", () => {
       server: { ...own.server, graphql: "graph" },
       web: { ...(own.web ?? { ui: "mui" }), data: CACHE },
     };
-    const asked = configAsked("./mine", set, { data: "none", graphql: "none" });
+    const asked = configAsked("./mine template", set, { data: "none", graphql: "none" });
 
     expect(asked.kind === "ok" ? asked.value : undefined).toEqual(own);
     // And left as the template has it where nothing is asked.
-    expect(configAsked("./mine", set, {})).toMatchObject({ kind: "ok", value: set });
+    expect(configAsked("./mine template", set, {})).toMatchObject({ kind: "ok", value: set });
     expect(keyFlags(keysOf(set), set)).toEqual([
       ["data", CACHE],
       ["graphql", "graph"],

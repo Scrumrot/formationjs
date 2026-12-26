@@ -8,6 +8,7 @@ import type { Disk } from "./commit.js";
 import { commit } from "./commit.js";
 import { leadsInto, staysInside } from "./contain.js";
 import { unified } from "./diff.js";
+import type { Unparsed } from "./format.js";
 import { formatFiles } from "./format.js";
 import type { Survey } from "./reach.js";
 import {
@@ -193,8 +194,12 @@ export type Delivery =
        */
       displaced: readonly string[];
     }>
-  /** A generated file did not parse. A bug in formation, never in the user's schema. */
-  | Readonly<{ kind: "unformattable"; diagnostics: readonly Diagnostic[] }>
+  /** A file did not parse. See `FormattedFiles` for whose fault that is. Nothing was written. */
+  | Readonly<{
+      kind: "unformattable";
+      diagnostics: readonly Diagnostic[];
+      unparsed: readonly Unparsed[];
+    }>
   /** The project's own Prettier configuration or plugins could not be used. Nothing was written. */
   | Readonly<{ kind: "misconfigured"; diagnostics: readonly Diagnostic[] }>
   /**
@@ -906,6 +911,7 @@ export const deliver = async (request: DeliverRequest, disk: Disk = fs): Promise
           files: { ...plan.manifest.files, ...origin.recorded },
           template: {
             ...(origin.id === undefined ? {} : { id: origin.id }),
+            ...(origin.label === undefined ? {} : { label: origin.label }),
             ...(origin.version === undefined ? {} : { version: origin.version }),
             ...(origin.cli === undefined ? {} : { cli: origin.cli }),
             ...(origin.keys === undefined ? {} : { keys: origin.keys }),

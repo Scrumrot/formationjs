@@ -44,6 +44,7 @@ import {
   builtIn,
   chooseOptions,
   configFor,
+  layerFileOf,
   loadTemplate,
   packageNameProblem,
   parseConfig,
@@ -163,6 +164,8 @@ import { LOCK_FILE, exclusively } from "./lock.js";
 import type { Copied, Known as KnownEntry } from "./like.js";
 import { copiedRefused, copiedSaid, copyFrom, entryLike, lacking } from "./like.js";
 import type { ViewTarget } from "./pipeline.js";
+import type { Unparsed } from "./format.js";
+import { generatedUnparsed } from "./format.js";
 import { settleMoves, statedMoves } from "./moves.js";
 import { grantsOf, settleRecords, statedRecords } from "./records.js";
 import type { ImportEnding } from "./relative-imports.js";
@@ -3062,18 +3065,36 @@ const recordOf = (
   },
 });
 
-/** What `sync` does once it holds the lock, for a run that already does (`upgrade`). */
+/**
+ * What `sync` does once it holds the lock, for a run that already does (`upgrade`).
+ *
+ * `instead` is for asking what a sync would do once some schemas have changed,
+ * before they have: for a schema as the config spells it, the file to read in
+ * its place. Only documents, which are read by themselves. A Zod module
+ * imports others from where it is.
+ */
 export const syncProject = async (
   options: ProjectRunOptions,
   cwd: string,
   within: string | undefined,
+  instead: ReadonlyMap<string, string> = new Map(),
 ): Promise<RunResult> => {
   const config = await readConfig(cwd);
 
   if (config === undefined) return missingConfig("sync");
   if (config.kind === "failed") return failedRun({ command: "sync" }, "usage", config.diagnostics);
 
-  const project = await generateProject(config.value, cwd, cwd, within);
+  const read =
+    instead.size === 0
+      ? config.value
+      : {
+          ...config.value,
+          resources: config.value.resources.map((entry) => ({
+            ...entry,
+            schema: instead.get(entry.schema) ?? entry.schema,
+          })),
+        };
+  const project = await generateProject(read, cwd, cwd, within);
 
   if (project.kind === "failed") {
     return failedRun(
@@ -3829,6 +3850,48 @@ export const templateFor = async (named: string, cwd: string): Promise<Outcome<T
 };
 
 /**
+ * What a sentence calls a template, after "the": one of formation's own by its
+ * id, and one of somebody's own by the name its manifest gives it, with the
+ * directory it was read from behind that. A path by itself said where it is
+ * and not which it is, and the label is required for this.
+ */
+export const calledAs = (source: TemplateSource): string => {
+  const { label: given } = source.template;
+
+  return isTemplatePath(source.name)
+    ? `${/\btemplate$/i.test(given) ? given : `${given} template`} (${source.name})`
+    : `${source.name} template`;
+};
+
+/**
+ * What is said of a project's files that did not parse, each by whoever wrote
+ * it. `own` is the paths that came from the template. One of those is named as
+ * the file its author has, in its layer, and is the template's to mend. It
+ * was once called generated, and a bug in formation, to somebody whose
+ * `tsconfig.json` had a comma missing.
+ */
+export const unparsedIn = (
+  source: TemplateSource,
+  choices: TemplateChoices,
+  own: ReadonlySet<string>,
+  unparsed: readonly Unparsed[],
+): Promise<readonly Diagnostic[]> =>
+  Promise.all(
+    unparsed.map(async (entry): Promise<Diagnostic> => {
+      const held = own.has(entry.path) ? await layerFileOf(source, choices, entry.path) : undefined;
+
+      return held === undefined
+        ? generatedUnparsed(entry)
+        : {
+            severity: "error",
+            code: "project/template-invalid",
+            message: `"${held.name}" of the ${calledAs(source)} does not parse. Every file is formatted as a project is created, and one that does not parse cannot be. The parser said: ${entry.message}`,
+            source: held.source,
+          };
+    }),
+  );
+
+/**
  * The template's files that formation writes itself in every project: the
  * config, its own records, and whatever the template's schemas generate. A
  * template that ships one of those has two authors for one file, and whichever
@@ -3847,7 +3910,7 @@ const claimedTwice = (
     .map((file) => ({
       severity: "error" as const,
       code: "project/template-invalid" as const,
-      message: `The ${source.name} template holds "${file.path}", which formation writes itself in a project created from it${file.path === CONFIG_FILE ? " (from the template's manifest)" : file.path.startsWith(state) ? " (its own record of what it generated)" : " (from the template's schemas)"}. Take the file out of the template.`,
+      message: `The ${calledAs(source)} holds "${file.path}", which formation writes itself in a project created from it${file.path === CONFIG_FILE ? " (from the template's manifest)" : file.path.startsWith(state) ? " (its own record of what it generated)" : " (from the template's schemas)"}. Take the file out of the template.`,
       source: source.root,
     }));
 };
@@ -3964,7 +4027,7 @@ export const draftProject = async (
             {
               severity: "error",
               code: "project/template-invalid",
-              message: `Nothing can be generated from the ${source.name} template as it stands. What follows is said of the config in its manifest and the schemas in its base.`,
+              message: `Nothing can be generated from the ${calledAs(source)} as it stands. What follows is said of the config in its manifest and the schemas in its base.`,
               source: source.root,
             },
             ...project.diagnostics,
@@ -4024,8 +4087,8 @@ export const executeCreate = async (
   // of ours, and for any other its author's, who is told what to fix.
   const ours = !isTemplatePath(options.template);
   const untested = [
-    ...uiRefusals(source.name, template, options.ui),
-    ...testsRefusals(source.name, template, options.tests, options.auth, ours),
+    ...uiRefusals(calledAs(source), template, options.ui),
+    ...testsRefusals(calledAs(source), template, options.tests, options.auth, ours),
   ];
 
   // Asked first, so that a template with no such option is answered with the
@@ -4053,8 +4116,8 @@ export const executeCreate = async (
         code: "stack/unknown-option",
         message:
           chosen.offered.length === 0
-            ? `The ${source.name} template does not leave --${chosen.option} open.`
-            : `The ${source.name} template does not offer --${chosen.option} "${chosen.value}". It offers: ${chosen.offered.join(", ")}.`,
+            ? `The ${calledAs(source)} does not leave --${chosen.option} open.`
+            : `The ${calledAs(source)} does not offer --${chosen.option} "${chosen.value}". It offers: ${chosen.offered.join(", ")}.`,
       },
     ]);
   }
@@ -4072,7 +4135,7 @@ export const executeCreate = async (
 
   // And the three keys that are not a template's to offer, held to the registry
   // and to what the template is, before the lock for the same reason.
-  const asked = configAsked(source.name, configFor(template, chosen.choices), {
+  const asked = configAsked(calledAs(source), configFor(template, chosen.choices), {
     ...(options.data === undefined ? {} : { data: options.data }),
     ...(options.graphql === undefined ? {} : { graphql: options.graphql }),
     ...(options.mcp === undefined ? {} : { mcp: options.mcp }),
@@ -4170,9 +4233,10 @@ export const executeCreate = async (
       force: options.force,
       dryRun: options.dryRun,
       ...(within === undefined ? {} : { within }),
-      // And which template it was, so that `upgrade` need not be told.
+      // And which template it was, so that `upgrade` need not be told, or
+      // for one of somebody's own, can tell it from another.
       template: {
-        ...(ours ? { id: options.template } : {}),
+        ...(ours ? { id: options.template } : { label: template.label }),
         ...(options.version === undefined ? {} : { version: options.version }),
         ...(range === undefined ? {} : { cli: range }),
         // Which of the three keys the skeleton's files were written with, so
@@ -4195,6 +4259,21 @@ export const executeCreate = async (
       // which file each `app` was. Nothing is removed by a create.
       project: recordOf(config, root, project.value.files),
     });
+
+    if (delivery.kind === "unformattable") {
+      const own = new Set(skeleton.map((file) => file.path));
+
+      return failedRun(
+        { command: "create", name },
+        // A file of formation's own that does not parse is formation's fault,
+        // whatever else is wrong beside it.
+        ours || delivery.unparsed.some(({ path }) => !own.has(path)) ? "bug" : "usage",
+        [
+          ...project.diagnostics,
+          ...(await unparsedIn(source, chosen.choices, own, delivery.unparsed)),
+        ],
+      );
+    }
 
     return {
       ...deliveredRun(

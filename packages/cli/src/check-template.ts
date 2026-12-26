@@ -4,12 +4,33 @@ import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 
 import type { Diagnostic, GeneratedFile } from "@formationjs/core";
-import type { TemplateChoices, TemplateOptions, TemplateSource } from "@formationjs/project";
-import { CONFIG_FILE, configFor, templateOptionNames } from "@formationjs/project";
+import type {
+  ProjectConfig,
+  TemplateChoices,
+  TemplateOptions,
+  TemplateSource,
+} from "@formationjs/project";
+import {
+  CONFIG_FILE,
+  NO_AUTH,
+  configFor,
+  readTemplate,
+  templateOptionNames,
+} from "@formationjs/project";
 
 import { testsRefusals } from "./create-keys.js";
+import type { Unparsed } from "./format.js";
+import { formatFiles } from "./format.js";
 import { looseJson } from "./loose-json.js";
-import { draftProject, isTemplatePath, templateFor, variablesFor } from "./project.js";
+import type { Draft } from "./project.js";
+import {
+  calledAs,
+  draftProject,
+  isTemplatePath,
+  templateFor,
+  unparsedIn,
+  variablesFor,
+} from "./project.js";
 import type { CheckedChoices, RunResult } from "./run.js";
 import { failedRun } from "./run.js";
 
@@ -37,6 +58,10 @@ import { failedRun } from "./run.js";
  *   entry point is written against, and what it exports follows the config;
  * - a package imported and not listed as a dependency;
  * - a `{{variable}}` formation does not know, written out as it stands.
+ *
+ * It also formats every file as `create` does, which is where one that does
+ * not parse is found out: `create` stopped at a `tsconfig.json` with a comma
+ * missing, in a template this had just called sound.
  *
  * Nothing is run, installed or written. The imports are found by reading the
  * text, which is a narrower thing than compiling it and is said to be: what
@@ -392,46 +417,145 @@ const outsidePackages = (specifier: string, aliases: readonly string[]): boolean
 const isListed = (listed: ReadonlySet<string>, name: string): boolean =>
   listed.has(name) || listed.has(`@types/${name.replace(/^@/, "").replace("/", "__")}`);
 
-const scriptProblems = (drafted: Drafted): readonly Diagnostic[] => {
+/**
+ * A package that no manifest beside a file or above it lists, with every
+ * file of one author's that imports it.
+ *
+ * One value for the package and not one for each file. A template whose base
+ * lost its `package.json` had eighteen errors that all said `zod`, six more
+ * with each starter schema, and the one thing to do was in none of them more
+ * than in another.
+ */
+export type Missing = Readonly<{
+  by: Authored["by"];
+  /** What it is listed in: npm's manifest, or Cargo's. */
+  among: "package.json" | "Cargo.toml";
+  name: string;
+  files: readonly string[];
+}>;
+
+/** What makes two findings of a missing package the same finding. */
+const packageKey = ({ by, among, name }: Missing): string => JSON.stringify([by, among, name]);
+
+/** Findings of one package put together, the files of each in the order they were found. */
+const together = (missing: readonly Missing[]): readonly Missing[] => [
+  ...missing
+    .reduce<ReadonlyMap<string, Missing>>((sofar, entry) => {
+      const key = packageKey(entry);
+      const files = [...(sofar.get(key)?.files ?? []), ...entry.files];
+
+      return new Map([...sofar, [key, { ...entry, files: [...new Set(files)] }]]);
+    }, new Map())
+    .values(),
+];
+
+/** A missing package as it is said: one of the files that import it, and how many others do. */
+const missingSaid = ({ by, among, name, files }: Missing): Diagnostic => {
+  const [first = "", ...others] = files;
+  const more =
+    others.length === 0
+      ? ""
+      : ` and ${others.length} other ${others.length === 1 ? "file" : "files"}`;
+  const several = others.length > 0;
+  const rust = among === "Cargo.toml";
+  const uses = rust ? (several ? "use" : "uses") : several ? "import" : "imports";
+
+  return {
+    severity: by === "formation" ? "error" : "warning",
+    code: "project/template-invalid",
+    message:
+      by === "formation"
+        ? `formation generates "${first}"${more}, which ${rust ? `${uses} the crate "${name}", and the template's Cargo.toml does not list it` : `${uses} "${name}", and no package.json of the template lists that package`}. List it, with the version the template is written for, or the ${rust ? "crate" : "project"} is created and does not build.`
+        : `the template's "${first}"${more} ${uses} "${name}", ${rust ? "which the template's Cargo.toml does not list as a crate. If it is a module in scope, this is as it should be." : "and no package.json of the template lists that package. If the project reaches it by an alias, this is as it should be."}`,
+    source: first,
+  };
+};
+
+type Found = Readonly<{ diagnostics: readonly Diagnostic[]; missing: readonly Missing[] }>;
+
+const scriptProblems = (drafted: Drafted): Found => {
   const aliases = aliasesOf(drafted);
-
-  return drafted.files
+  const read = drafted.files
     .filter((entry) => SCRIPT.test(entry.file.path))
-    .flatMap((entry) => {
-      const listed = listedFor(drafted, entry.file.path);
+    .map((entry) => ({ entry, specifiers: specifiersOf(entry.file.content) }));
+  const absent = read.flatMap(({ entry, specifiers }) =>
+    specifiers
+      .filter(
+        (specifier) =>
+          specifier.startsWith(".") && resolved(drafted, entry.file.path, specifier) === undefined,
+      )
+      .map((specifier) =>
+        found(
+          entry,
+          entry.by === "formation"
+            ? `${whose(entry)}, which imports "${specifier}", and the project would hold no such file. It is one the template owes what is generated: add it, or the project is created and does not build.`
+            : `${whose(entry)} imports "${specifier}", and the project would hold no such file. If a build step writes it, this is as it should be.`,
+        ),
+      ),
+  );
+  const imported = read.map(({ entry, specifiers }) => ({
+    entry,
+    listed: listedFor(drafted, entry.file.path),
+    names: [
+      ...new Set(
+        specifiers
+          .filter((specifier) => !specifier.startsWith(".") && !outsidePackages(specifier, aliases))
+          .map(packageOf),
+      ),
+    ],
+  }));
 
-      return specifiersOf(entry.file.content).flatMap((specifier) => {
-        if (specifier.startsWith(".")) {
-          return resolved(drafted, entry.file.path, specifier) !== undefined
-            ? []
-            : [
-                found(
-                  entry,
-                  entry.by === "formation"
-                    ? `${whose(entry)}, which imports "${specifier}", and the project would hold no such file. It is one the template owes what is generated: add it, or the project is created and does not build.`
-                    : `${whose(entry)} imports "${specifier}", and the project would hold no such file. If a build step writes it, this is as it should be.`,
-                ),
-              ];
-        }
+  return {
+    diagnostics: [
+      ...absent,
+      ...unlistable(
+        "package.json",
+        imported.flatMap(({ entry, listed, names }) =>
+          entry.by === "formation" && listed === undefined && names.length > 0
+            ? [{ path: entry.file.path, names }]
+            : [],
+        ),
+      ),
+    ],
+    // With no manifest at all there is no list for a package to be missing
+    // from, and what is wrong is that, said once above.
+    missing: imported.flatMap(({ entry, listed, names }) =>
+      listed === undefined
+        ? []
+        : names
+            .filter((name) => !isListed(listed, name))
+            .map((name) => ({
+              by: entry.by,
+              among: "package.json" as const,
+              name,
+              files: [entry.file.path],
+            })),
+    ),
+  };
+};
 
-        // A project with no package.json is not one whose packages can be
-        // counted, whatever it is.
-        if (listed === undefined || outsidePackages(specifier, aliases)) return [];
+/**
+ * Generated files with no manifest beside them or above: the file every
+ * project of the language has to have, and the one the template owes it. It
+ * is what somebody's first template is missing, and it was called sound,
+ * since with no list there is no package that is not on it.
+ */
+const unlistable = (
+  among: Missing["among"],
+  files: readonly Readonly<{ path: string; names: readonly string[] }>[],
+): readonly Diagnostic[] => {
+  const [first] = files;
 
-        const name = packageOf(specifier);
-
-        return isListed(listed, name)
-          ? []
-          : [
-              found(
-                entry,
-                entry.by === "formation"
-                  ? `${whose(entry)}, which imports "${name}", and no package.json of the template lists that package. List it, with the version the template is written for, or the project is created and does not build.`
-                  : `${whose(entry)} imports "${name}", and no package.json of the template lists that package. If the project reaches it by an alias, this is as it should be.`,
-              ),
-            ];
-      });
-    });
+  return first === undefined
+    ? []
+    : [
+        {
+          severity: "error",
+          code: "project/template-invalid",
+          message: `The project would hold no ${among} beside what formation generates ("${first.path}") or above it, so nothing says what to install. It is the template's to have, in "base": add one that lists ${[...new Set(files.flatMap(({ names }) => names))].sort().join(", ")}, each with the version the template is written for.`,
+          source: first.path,
+        },
+      ];
 };
 
 // ---- Rust -------------------------------------------------------------------------
@@ -502,10 +626,10 @@ const cratesOf = (manifest: string): ReadonlySet<string> => {
 /** The roots a `use` may begin with that are no crate's name. */
 const NOT_CRATES = ["crate", "self", "super", "std", "core", "alloc", "proc_macro", "test"];
 
-const rustProblems = (drafted: Drafted): readonly Diagnostic[] =>
-  drafted.files
+const rustProblems = (drafted: Drafted): Found => {
+  const read = drafted.files
     .filter((entry) => entry.file.path.endsWith(".rs"))
-    .flatMap((entry) => {
+    .map((entry) => {
       const code = uncommented(entry.file.content);
       const declared = [
         ...code.matchAll(
@@ -533,10 +657,7 @@ const rustProblems = (drafted: Drafted): readonly Diagnostic[] =>
         );
       const manifest = manifestsFor(drafted, entry.file.path, "Cargo.toml")[0];
 
-      // No manifest, no list to hold a `use` to.
-      if (manifest === undefined) return missing;
-
-      const listed = cratesOf(manifest.content);
+      const listed = manifest === undefined ? undefined : cratesOf(manifest.content);
       const local = new Set(declared.map((module) => module.name));
       const unlisted = [
         ...new Set(
@@ -546,19 +667,37 @@ const rustProblems = (drafted: Drafted): readonly Diagnostic[] =>
             ),
           ].flatMap((match) => (match[1] === undefined ? [] : [match[1]])),
         ),
-      ]
-        .filter((root) => !NOT_CRATES.includes(root) && !local.has(root) && !listed.has(root))
-        .map((root) =>
-          found(
-            entry,
-            entry.by === "formation"
-              ? `${whose(entry)}, which uses the crate "${root}", and the template's Cargo.toml does not list it. List it, with the version the template is written for, or the crate is created and does not build.`
-              : `${whose(entry)} uses "${root}", which the template's Cargo.toml does not list as a crate. If it is a module in scope, this is as it should be.`,
-          ),
-        );
+      ].filter(
+        (root) => !NOT_CRATES.includes(root) && !local.has(root) && listed?.has(root) !== true,
+      );
 
-      return [...missing, ...unlisted];
+      return { entry, missing, unlisted, manifest };
     });
+
+  return {
+    diagnostics: [
+      ...read.flatMap(({ missing }) => missing),
+      ...unlistable(
+        "Cargo.toml",
+        read.flatMap(({ entry, manifest, unlisted }) =>
+          entry.by === "formation" && manifest === undefined && unlisted.length > 0
+            ? [{ path: entry.file.path, names: unlisted }]
+            : [],
+        ),
+      ),
+    ],
+    missing: read.flatMap(({ entry, manifest, unlisted }) =>
+      manifest === undefined
+        ? []
+        : unlisted.map((name) => ({
+            by: entry.by,
+            among: "Cargo.toml" as const,
+            name,
+            files: [entry.file.path],
+          })),
+    ),
+  };
+};
 
 // ---- Variables --------------------------------------------------------------------
 
@@ -603,6 +742,30 @@ const distinct = (diagnostics: readonly Diagnostic[]): readonly Diagnostic[] => 
   ...new Map(diagnostics.map((diagnostic) => [keyOf(diagnostic), diagnostic])).values(),
 ];
 
+/** What one project is found to have wrong, a missing package kept apart: see `Missing`. */
+const problemsIn = (
+  skeleton: readonly GeneratedFile[],
+  generated: readonly GeneratedFile[],
+): Found => {
+  const files: readonly Authored[] = [
+    ...skeleton.map((file) => ({ file, by: "template" as const })),
+    ...generated.map((file) => ({ file, by: "formation" as const })),
+  ];
+  const drafted: Drafted = { files, paths: new Set(files.map((entry) => entry.file.path)) };
+
+  const [scripts, rust] = [scriptProblems(drafted), rustProblems(drafted)];
+
+  return {
+    diagnostics: distinct([
+      ...scripts.diagnostics,
+      ...takenProblems(drafted),
+      ...rust.diagnostics,
+      ...variableProblems(drafted),
+    ]),
+    missing: together([...scripts.missing, ...rust.missing]),
+  };
+};
+
 /**
  * What is wrong with the project one set of choices would make, beyond what
  * creating it already refuses. Exported for its tests, which hand it files.
@@ -611,18 +774,162 @@ export const draftProblems = (
   skeleton: readonly GeneratedFile[],
   generated: readonly GeneratedFile[],
 ): readonly Diagnostic[] => {
-  const files: readonly Authored[] = [
-    ...skeleton.map((file) => ({ file, by: "template" as const })),
-    ...generated.map((file) => ({ file, by: "formation" as const })),
-  ];
-  const drafted: Drafted = { files, paths: new Set(files.map((entry) => entry.file.path)) };
+  const { diagnostics, missing } = problemsIn(skeleton, generated);
 
-  return distinct([
-    ...scriptProblems(drafted),
-    ...takenProblems(drafted),
-    ...rustProblems(drafted),
-    ...variableProblems(drafted),
-  ]);
+  return [...diagnostics, ...missing.map(missingSaid)];
+};
+
+// ---- The compiler's settings -------------------------------------------------------
+
+/** The settings under which a relative import has to say how its file ends. */
+const NODE_RESOLVES = /^node(?:16|18|20|next)$/i;
+
+/**
+ * A tsconfig over the generated code that has TypeScript resolve imports as
+ * Node does, and a config that does not have them written for it. Every
+ * relative import of every generated file is then an error to the compiler,
+ * and the key that ends it is one that whoever writes a tsconfig has no
+ * reason to know of.
+ *
+ * A warning, since what is read is the one file: a tsconfig it `extends` may
+ * say otherwise, and nothing says the project checks its types with this one.
+ */
+const resolutionProblems = (
+  skeleton: readonly GeneratedFile[],
+  generated: readonly GeneratedFile[],
+  config: ProjectConfig,
+): readonly Diagnostic[] => {
+  const script = generated.find((file) => SCRIPT.test(file.path));
+  const tsconfig =
+    script === undefined
+      ? undefined
+      : directoriesAbove(script.path)
+          .flatMap((directory) =>
+            skeleton.filter((file) => file.path === `${directory}tsconfig.json`),
+          )
+          .at(0);
+  const settings = at(looseJson(tsconfig?.content ?? "{}"), "compilerOptions");
+  // Left out, the resolution is the one `module` brings.
+  const [key, value] =
+    at(settings, "moduleResolution") === undefined
+      ? ["module", at(settings, "module")]
+      : ["moduleResolution", at(settings, "moduleResolution")];
+
+  return tsconfig === undefined ||
+    typeof value !== "string" ||
+    !NODE_RESOLVES.test(value) ||
+    config.server.imports !== undefined
+    ? []
+    : [
+        {
+          severity: "warning",
+          code: "project/template-invalid",
+          message: `The template's "${tsconfig.path}" has "${key}": "${value}", under which a relative import has to end in .js, and the generated ones end in nothing: the project's type check would refuse each. Add "imports": "js" under "server" in the manifest's "config".`,
+          source: tsconfig.path,
+        },
+      ];
+};
+
+// ---- Formatting --------------------------------------------------------------------
+
+type Whole = Readonly<{ choices: TemplateChoices; draft: Draft }>;
+
+/**
+ * The files of each project that do not parse, by the set of choices the
+ * project is made with: found by the formatter `create` hands every file to.
+ *
+ * Most files are the same text in every project, and formatting is most of
+ * what a check costs, so each text is formatted once for each path it goes
+ * to. A Rust file is held together with the manifests of its project, which
+ * say the edition it is read as.
+ *
+ * Markdown is left out: any text at all is Markdown, so none fails to parse,
+ * and a README that is one text per set of choices was three quarters of what
+ * checking the full-stack template took.
+ *
+ * Rust is formatted apart from the rest. Where a machine has no `rustfmt`,
+ * `create` stops, and says so. That is no fault of the template, and what
+ * else does not parse is still wanted: so here it is said and not refused.
+ */
+const unparsedAmong = async (
+  wholes: readonly Whole[],
+  root: string,
+): Promise<
+  Readonly<{ unparsed: ReadonlyMap<Whole, readonly Unparsed[]>; unread: readonly Diagnostic[] }>
+> => {
+  const cargoOf = (files: readonly GeneratedFile[]): readonly GeneratedFile[] =>
+    files.filter((file) => posix.basename(file.path) === "Cargo.toml");
+  const listed = wholes.map((whole) => {
+    const files = [...whole.draft.skeleton, ...whole.draft.project.files];
+    const crates = cargoOf(files);
+    const edition = JSON.stringify(crates.map(({ content }) => content));
+
+    return {
+      whole,
+      crates,
+      files: files
+        .filter((file) => !file.path.endsWith(".md"))
+        .map((file) => ({
+          file,
+          rust: file.path.endsWith(".rs"),
+          key: JSON.stringify([
+            file.path,
+            file.content,
+            ...(file.path.endsWith(".rs") ? [edition] : []),
+          ]),
+        })),
+    };
+  });
+  // The first project with a text is the one it is formatted for.
+  const first = new Map(
+    [...listed].reverse().flatMap(({ whole, files }) => files.map(({ key }) => [key, whole])),
+  );
+  const asked = await Promise.all(
+    listed.flatMap(({ whole, crates, files }) =>
+      [false, true].map(async (rust) => {
+        const own = files.filter((entry) => entry.rust === rust && first.get(entry.key) === whole);
+        const formatted = await formatFiles(
+          [...own.map(({ file }) => file), ...(rust && own.length > 0 ? crates : [])].map(
+            (file) => ({ file, destination: join(root, file.path) }),
+          ),
+          root,
+        );
+        const failures = formatted.kind === "unformattable" ? formatted.unparsed : [];
+
+        return {
+          unread: formatted.kind === "misconfigured" ? formatted.diagnostics : [],
+          failed: failures.flatMap((failure) =>
+            own
+              .filter(({ file }) => file.path === failure.path)
+              .map(({ key }) => [key, failure] as const),
+          ),
+        };
+      }),
+    ),
+  );
+  const failed = new Map(asked.flatMap((entry) => entry.failed));
+
+  return {
+    unparsed: new Map(
+      listed.map(({ whole, files }) => [
+        whole,
+        files.flatMap(({ key }) => {
+          const failure = failed.get(key);
+
+          return failure === undefined ? [] : [failure];
+        }),
+      ]),
+    ),
+    unread: distinct(
+      asked.flatMap((entry) =>
+        entry.unread.map((diagnostic): Diagnostic => ({
+          ...diagnostic,
+          severity: "warning",
+          message: `Some files were not read for whether they parse. ${diagnostic.message}`,
+        })),
+      ),
+    ),
+  };
 };
 
 // ---- The command ------------------------------------------------------------------
@@ -637,6 +944,10 @@ export type Checked = Readonly<{
    */
   paths: readonly string[];
   diagnostics: readonly Diagnostic[];
+  /** The packages the project imports and does not list: findings too, said by `gathered`. */
+  missing: readonly Missing[];
+  /** Whether `auth`'s layer adds or changes a file. Left out where the choice is none, or none was made. */
+  identifies?: boolean;
 }>;
 
 const count = (diagnostics: readonly Diagnostic[], severity: Diagnostic["severity"]): number =>
@@ -645,30 +956,80 @@ const count = (diagnostics: readonly Diagnostic[], severity: Diagnostic["severit
 /** How many combinations are named before the rest are counted. */
 const NAMED = 4;
 
+/** A finding, with the choices it was found under where those are not all there are. */
+const foundWith = (
+  finding: Diagnostic,
+  under: readonly Checked[],
+  checked: readonly Checked[],
+): Diagnostic => {
+  const flags = under.map((entry) => flagsOf(entry.choices));
+  const named = [
+    ...flags.slice(0, NAMED),
+    ...(flags.length > NAMED ? [`${flags.length - NAMED} more`] : []),
+  ];
+
+  // A parser's message ends in the lines it quotes: what is said after them
+  // begins a line of its own.
+  const after = finding.message.includes("\n") ? "\n" : " ";
+
+  return under.length === checked.length
+    ? finding
+    : { ...finding, message: `${finding.message}${after}Found with: ${named.join("; ")}.` };
+};
+
 /**
  * Every finding once, with the choices it was found under where those are not
  * all of them. A fault in the base is in every project and is said once and
  * plainly. One in a layer, or between two, is said with what to pass to
  * `create` to see it.
  */
-const gathered = (checked: readonly Checked[]): readonly Diagnostic[] =>
-  distinct(checked.flatMap((entry) => entry.diagnostics)).map((finding) => {
-    // Counted in projects, not in findings: a project that says a thing twice
-    // is still one project it was found in.
-    const under = checked
-      .filter((entry) =>
+const gathered = (checked: readonly Checked[]): readonly Diagnostic[] => [
+  ...distinct(checked.flatMap((entry) => entry.diagnostics)).map((finding) =>
+    foundWith(
+      finding,
+      // Counted in projects, not in findings: a project that says a thing twice
+      // is still one project it was found in.
+      checked.filter((entry) =>
         entry.diagnostics.some((diagnostic) => keyOf(diagnostic) === keyOf(finding)),
-      )
-      .map((entry) => flagsOf(entry.choices));
-    const named = [
-      ...under.slice(0, NAMED),
-      ...(under.length > NAMED ? [`${under.length - NAMED} more`] : []),
-    ];
+      ),
+      checked,
+    ),
+  ),
+  // A package is one finding whichever files import it in each project: with
+  // two frameworks the files differ, and so did the count of them.
+  ...together(checked.flatMap((entry) => entry.missing)).map((missing) =>
+    foundWith(
+      missingSaid(missing),
+      checked.filter((entry) =>
+        entry.missing.some((candidate) => packageKey(candidate) === packageKey(missing)),
+      ),
+      checked,
+    ),
+  ),
+];
 
-    return under.length === checked.length
-      ? finding
-      : { ...finding, message: `${finding.message} Found with: ${named.join("; ")}.` };
-  });
+/**
+ * A way of finding out who is calling that no layer has a file for. It is
+ * allowed, since a choice may be the base as it stands. Of `auth` that is
+ * hardly ever meant: the routes ask who is calling and the base's entry point,
+ * written for nobody, answers that nobody is, so every request is refused.
+ * Said for the choice and not for each project made with it.
+ */
+const unidentified = (source: TemplateSource, checked: readonly Checked[]): readonly Diagnostic[] =>
+  (source.template.options.auth ?? [])
+    .filter((choice) => {
+      const made = checked.filter(
+        (entry) => entry.choices.auth === choice && entry.identifies !== undefined,
+      );
+
+      return made.length > 0 && made.every((entry) => entry.identifies === false);
+    })
+    .map((choice): Diagnostic => ({
+      severity: "info",
+      code: "project/template-invalid",
+      message: `No layer has a file for --auth ${choice}: a project created with it has the same template files as one created without. The layer would be "auth/${choice}". If the base finds out who is calling by itself, this is as it should be.`,
+      source: source.root,
+    }));
 
 /** The name a project is drafted under: one every template's rules for a name take. */
 const DRAFT_NAME = "checked-project";
@@ -691,19 +1052,53 @@ export const checkedProjects = async (
   options: CheckTemplateOptions,
   ours: boolean,
 ): Promise<readonly Checked[]> => {
+  const settled = await everyProject(source, options, ours);
+
+  return settled.checked;
+};
+
+/** Whether the layers for the `auth` chosen give the project a file it would not have, or another text of one. */
+const authAdds = async (
+  source: TemplateSource,
+  config: ProjectConfig,
+  choices: TemplateChoices,
+  cli: string,
+): Promise<boolean | undefined> => {
+  const { auth, ...rest } = choices;
+
+  if (auth === undefined || auth === NO_AUTH) return undefined;
+
+  const variables = variablesFor(config, DRAFT_NAME, cli);
+  const [read, without] = await Promise.all([
+    readTemplate(source.root, variables, choices, source.below),
+    readTemplate(source.root, variables, rest, source.below),
+  ]);
+
+  // One that cannot be read is said to be that, and nothing is known of it here.
+  return read.kind === "failed" || without.kind === "failed"
+    ? undefined
+    : JSON.stringify(read.value) !== JSON.stringify(without.value);
+};
+
+/** Every combination's project, and what the machine could not read of them. */
+const everyProject = async (
+  source: TemplateSource,
+  options: CheckTemplateOptions,
+  ours: boolean,
+): Promise<Readonly<{ checked: readonly Checked[]; unread: readonly Diagnostic[] }>> => {
   // Where the project would go: nowhere. A draft reads its starter schemas
   // from the template, and nothing is written, so this only has to be a
   // directory that is not there, as an empty one being created into is not.
   const root = join(tmpdir(), `formation-check-template-${randomUUID()}`);
 
-  return Promise.all(
+  const drafts = await Promise.all(
     // As `create` would: one it refuses is a project nobody can have.
     combinations(source.template.options)
       .filter(
         ({ tests, auth }) =>
-          testsRefusals(source.name, source.template, tests, auth, ours).length === 0,
+          testsRefusals(calledAs(source), source.template, tests, auth, ours).length === 0,
       )
-      .map(async (choices): Promise<Checked> => {
+      .map(async (choices) => {
         const config = configFor(source.template, choices);
         const drafted = await draftProject(
           source,
@@ -714,23 +1109,52 @@ export const checkedProjects = async (
           ours,
         );
 
-        return drafted.kind === "failed"
-          ? { choices, paths: [], diagnostics: drafted.diagnostics }
-          : {
-              choices,
-              // The config is the one file of a project that is in neither half.
-              paths: [
-                ...drafted.value.skeleton.map((file) => file.path),
-                ...drafted.value.project.files.map((file) => file.path),
-                CONFIG_FILE,
-              ],
-              diagnostics: distinct([
-                ...drafted.value.diagnostics,
-                ...draftProblems(drafted.value.skeleton, drafted.value.project.files),
-              ]),
-            };
+        return { choices, config, drafted };
       }),
   );
+  const wholes = drafts.flatMap(({ choices, drafted }): readonly Whole[] =>
+    drafted.kind === "failed" ? [] : [{ choices, draft: drafted.value }],
+  );
+  const { unparsed, unread } = await unparsedAmong(wholes, root);
+
+  return {
+    unread,
+    checked: await Promise.all(
+      drafts.map(async ({ choices, config, drafted }): Promise<Checked> => {
+        if (drafted.kind === "failed") {
+          return { choices, paths: [], diagnostics: drafted.diagnostics, missing: [] };
+        }
+
+        const { skeleton, project, diagnostics } = drafted.value;
+        const whole = wholes.find((entry) => entry.choices === choices);
+        const { diagnostics: problems, missing } = problemsIn(skeleton, project.files);
+        const identifies = await authAdds(source, config, choices, options.cli);
+
+        return {
+          choices,
+          // The config is the one file of a project that is in neither half.
+          paths: [
+            ...skeleton.map((file) => file.path),
+            ...project.files.map((file) => file.path),
+            CONFIG_FILE,
+          ],
+          diagnostics: distinct([
+            ...diagnostics,
+            ...(await unparsedIn(
+              source,
+              choices,
+              new Set(skeleton.map((file) => file.path)),
+              (whole === undefined ? undefined : unparsed.get(whole)) ?? [],
+            )),
+            ...problems,
+            ...resolutionProblems(skeleton, project.files, config),
+          ]),
+          missing,
+          ...(identifies === undefined ? {} : { identifies }),
+        };
+      }),
+    ),
+  };
 };
 
 export const executeCheckTemplate = async (
@@ -746,14 +1170,14 @@ export const executeCheckTemplate = async (
 
   const source = located.value;
   const ours = !isTemplatePath(named);
-  const checked = await checkedProjects(source, options, ours);
-  const diagnostics = gathered(checked);
+  const { checked, unread } = await everyProject(source, options, ours);
+  const diagnostics = [...gathered(checked), ...unidentified(source, checked), ...unread];
   const sound = count(diagnostics, "error") === 0;
   const summary: readonly CheckedChoices[] = checked.map((entry) => ({
     choices: entry.choices,
     files: entry.paths.length,
-    errors: count(entry.diagnostics, "error"),
-    warnings: count(entry.diagnostics, "warning"),
+    errors: count([...entry.missing.map(missingSaid), ...entry.diagnostics], "error"),
+    warnings: count([...entry.missing.map(missingSaid), ...entry.diagnostics], "warning"),
   }));
 
   return {

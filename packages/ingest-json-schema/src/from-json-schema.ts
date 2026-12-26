@@ -2977,6 +2977,12 @@ const baseName = (raw: string | undefined): string => {
  * schema says, so the form honors it — but it is rarely what the author meant,
  * and it is invisible until a blank form submits. One note for the whole form,
  * rather than one per field, keeps it readable on a 40-field schema.
+ *
+ * Not said of a field that holds another record's key
+ * (`x-formation-references`). A blank is no record's key: the routes refuse
+ * one in a record's own, since a key is the last part of its address, and a
+ * write that names a record there is none of is refused at the field. So the
+ * advice was empty for it, and headed every run of a project with such a field.
  */
 const blankAllowed = (
   fields: readonly FieldNode[],
@@ -2986,6 +2992,7 @@ const blankAllowed = (
     .filter(
       (field) =>
         field.shape.kind === "string" &&
+        field.references === undefined &&
         !field.optional &&
         !field.nullable &&
         field.shape.format === undefined &&

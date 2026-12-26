@@ -120,7 +120,7 @@ describe("a template of somebody's own", () => {
       expect(paths(absolute)).toContain("NOTICE.md");
     }));
 
-  it("is named in messages as it was asked for", () =>
+  it("is named in messages by its label, with the directory it was asked for by behind it", () =>
     inDirectory(async (directory) => {
       await copied(directory, "service");
 
@@ -131,7 +131,7 @@ describe("a template of somebody's own", () => {
       );
 
       expect(errors(refused).map((diagnostic) => diagnostic.message)).toEqual([
-        'The ./templates/service template does not offer --api "koa". It offers: hono, express, fastify.',
+        'The Service template (./templates/service) does not offer --api "koa". It offers: hono, express, fastify.',
       ]);
     }));
 
@@ -230,10 +230,43 @@ describe("a template of somebody's own", () => {
 
       expect(refused.problem).toBe("usage");
       expect(errors(refused).map((diagnostic) => diagnostic.message)).toEqual([
-        'The ./templates/service template holds ".formation/manifest.json", which formation writes itself in a project created from it (its own record of what it generated). Take the file out of the template.',
-        'The ./templates/service template holds "formation.config.json", which formation writes itself in a project created from it (from the template\'s manifest). Take the file out of the template.',
-        'The ./templates/service template holds "src/app.ts", which formation writes itself in a project created from it (from the template\'s schemas). Take the file out of the template.',
+        'The Service template (./templates/service) holds ".formation/manifest.json", which formation writes itself in a project created from it (its own record of what it generated). Take the file out of the template.',
+        'The Service template (./templates/service) holds "formation.config.json", which formation writes itself in a project created from it (from the template\'s manifest). Take the file out of the template.',
+        'The Service template (./templates/service) holds "src/app.ts", which formation writes itself in a project created from it (from the template\'s schemas). Take the file out of the template.',
       ]);
+      expect(await exists(join(directory, "shop"))).toBe(false);
+    }));
+
+  // One whose text stops halfway, in the base and then in a layer: told as
+  // the file its author has, in the folder they have it in, and as theirs.
+  it("is told which of its files does not parse, and in which layer, and nothing is written", () =>
+    inDirectory(async (directory) => {
+      const template = await copied(directory, "service");
+      const asked = { ...create, template: "./templates/service", auth: "oidc" };
+
+      await writeFile(join(template, "base", "tsconfig.json"), "{ nope\n");
+      await writeFile(join(template, "auth", "oidc", "_ci.yml"), "a: [\n");
+
+      const refused = await executeCreate("shop", asked, directory);
+
+      expect(refused.problem).toBe("usage");
+      expect(
+        errors(refused).map(({ message, source }) => [message.split(" does not")[0], source]),
+      ).toEqual([
+        [
+          '"auth/oidc/_ci.yml" of the Service template (./templates/service)',
+          join(template, "auth", "oidc", "_ci.yml"),
+        ],
+        [
+          '"base/tsconfig.json" of the Service template (./templates/service)',
+          join(template, "base", "tsconfig.json"),
+        ],
+      ]);
+      expect(
+        errors(refused)
+          .map(({ message }) => message)
+          .join(),
+      ).not.toContain("bug in formation");
       expect(await exists(join(directory, "shop"))).toBe(false);
     }));
 
@@ -293,7 +326,7 @@ describe("a template of somebody's own", () => {
       expect(refused.problem).toBe("usage");
       expect(codes(refused)).toEqual(["project/template-invalid", "project/config-invalid"]);
       expect(errors(refused)[0]?.message).toBe(
-        "Nothing can be generated from the ./mine template as it stands. What follows is said of the config in its manifest and the schemas in its base.",
+        "Nothing can be generated from the Mine template (./mine) as it stands. What follows is said of the config in its manifest and the schemas in its base.",
       );
       expect(errors(refused)[1]?.message).toContain("koa");
     }));

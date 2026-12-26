@@ -323,7 +323,7 @@ export const buildProgram = (): Command => {
       "the directory of a template (./my-template), or the id of one of formation's own",
     )
     .description(
-      "check a template before anybody creates from it: every combination of its options is put together and generated from, and each project is read for a file imported and not there, a package imported and not listed, and a variable formation does not have. Writes nothing",
+      "check a template before anybody creates from it: every combination of its options is put together, generated from and formatted as create does it, and each project is read for a file imported and not there, a package imported and not listed, a name taken from a generated file that does not export it, and a variable formation does not have. Writes nothing",
     )
     .option("--cli <range>", "the version range of @formationjs/cli a project would depend on")
     .option("--json", JSON_HELP, false)
@@ -430,7 +430,12 @@ export const buildProgram = (): Command => {
     )
     .option(
       "--template <id>",
-      "the template the project was created from, where its record does not say: one created before version 0.4, or from the directory of a template of your own",
+      "the template the project was created from, where its record does not say: one created before version 0.4, and, each time, a template of your own, by its directory",
+    )
+    .option(
+      "--change-template",
+      "with --template: the project goes by that template from now on, where it was created from another. Without this, another template than the one on record is refused",
+      false,
     )
     .option(
       "--from <directory>",
@@ -457,6 +462,7 @@ export const buildProgram = (): Command => {
       process.exitCode = await render(
         await executeUpgrade({
           ...(template === undefined ? {} : { template }),
+          changeTemplate: options["changeTemplate"] === true,
           ...(from === undefined ? {} : { from }),
           ...(version === undefined ? {} : { version }),
           // Not this version's range where none was given: what the project

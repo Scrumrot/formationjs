@@ -50,6 +50,18 @@ describe("what is done with a file of the template", () => {
   });
 });
 
+describe("a schema the project's config names", () => {
+  const schemas = new Set([KEY]);
+
+  it("is never dropped, edited or not, and is taken and merged as any other file is", () => {
+    expect(stepFor({ key: KEY, existing: "as it was\n" }, manifest, schemas)?.kind).toBe("schema");
+    expect(stepFor({ key: KEY, existing: "mine\n" }, manifest, schemas)?.kind).toBe("schema");
+    expect(
+      stepFor({ key: KEY, next: "new\n", existing: "as it was\n" }, manifest, schemas)?.kind,
+    ).toBe("take");
+  });
+});
+
 describe("JSON merged as a value", () => {
   it("takes a version that moved beside a dependency the project added, which as text are one conflict", () => {
     expect(

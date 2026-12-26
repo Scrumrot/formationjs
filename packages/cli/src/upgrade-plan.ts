@@ -44,20 +44,36 @@ export type Step =
   /** The template no longer has it, and nobody edited it. */
   | Readonly<{ kind: "drop"; key: string }>
   /** The template no longer has it, and somebody edited it: it stays, as the project's own. */
-  | Readonly<{ kind: "release"; key: string }>;
+  | Readonly<{ kind: "release"; key: string }>
+  /**
+   * The template no longer has it, and the project's config reads a resource
+   * from it: it stays, edited or not, as the project's own.
+   */
+  | Readonly<{ kind: "schema"; key: string }>;
 
+/**
+ * `schemas` is the files the project's config names as its resources' schemas.
+ * A starter schema is the project's once it is created: its config says what
+ * is made of it, and no upgrade changes that file. One the template dropped was
+ * removed all the same, and the resource went on being listed: the project
+ * no longer synced, and one with a database had a table with nothing left
+ * that said what it was.
+ */
 export const stepFor = (
   { key, next, existing }: TemplateFile,
   manifest: Manifest,
+  schemas: ReadonlySet<string> = new Set(),
 ): Step | undefined => {
   const recorded = manifest.files[key];
 
   if (next === undefined) {
     return existing === undefined
       ? undefined
-      : isUntouched(key, existing, manifest)
-        ? { kind: "drop", key }
-        : { kind: "release", key };
+      : schemas.has(key)
+        ? { kind: "schema", key }
+        : isUntouched(key, existing, manifest)
+          ? { kind: "drop", key }
+          : { kind: "release", key };
   }
   if (existing === undefined) {
     return recorded === undefined ? { kind: "take", key, next } : { kind: "deleted", key };

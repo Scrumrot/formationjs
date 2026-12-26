@@ -269,7 +269,7 @@ const defaultProblems = (
       ? []
       : [
           invalidTemplate(
-            `The config's "${option}" is ${configured === undefined ? "not set" : `"${String(configured)}"`} and the first choice of the ${option} option is "${first}". The config is the template with every option at its default, and an option's default is its first choice.`,
+            `The config's "${option}" is ${configured === undefined ? "not set" : `"${String(configured)}"`} and the first choice of the ${option} option is "${first}". The config is the template with every option at its default, and an option's default is its first choice.${configured === undefined ? ` Add "${option}": "${first}" under "${section}" in "config".` : ""}`,
             source,
             ["config", section, option],
           ),
