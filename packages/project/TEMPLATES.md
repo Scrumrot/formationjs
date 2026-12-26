@@ -425,7 +425,7 @@ directory in a template whose manifest lists no such option is left alone.
 
 What runs the app in a browser is neither kind (from 0.8.0). It is files that a create
 writes once and the project then owns, so it is an option of the template, `tests`, with
-a layer: `tests/playwright/` in `fullstack`, which adds a `playwright.config.ts`, the
+a layer: `tests/playwright/`, which adds a `playwright.config.ts`, the
 tests in `test/browser/`, one line each to the `scripts` and `devDependencies` of
 `package.json`, and a block to the README. `formation create` takes it as `--tests`. It
 is the one option that is no key of the config, since a `sync` writes none of those
@@ -434,9 +434,17 @@ files. The choice is put on record with the template's name, in
 your own offers it by listing `"tests": ["none", "playwright"]` under `options` and
 holding a layer of that name. List `none` first, so that a project is given a browser to
 download only when it asks. Where your template leaves `auth` open, a run has to be able
-to be somebody: `fullstack` has `tests/playwright+oidc/`, which starts the development
+to be somebody: ours have `tests/playwright+oidc/`, which starts the development
 provider and signs in at it, and `tests/playwright+client-certificate/`, which stands in
-for the proxy. A `tests` directory in a template whose manifest lists no
+for the proxy.
+
+Of formation's own templates the three with an app offer it. The run is in the `web-app`
+part (`parts/web-app/tests/`), and each template adds two files the run imports by name:
+what starts the service, and `test/browser/published.ts`, which says what there is to go
+through. In `fullstack` that is the generated app module. A service in another language has
+none a test can import, so there it asks `publishedOf` of `@formationjs/cli`.
+
+A `tests` directory in a template whose manifest lists no
 such option is left alone, and goes into no project.
 
 That is what formation's own templates come to today, and it follows the adapters, which

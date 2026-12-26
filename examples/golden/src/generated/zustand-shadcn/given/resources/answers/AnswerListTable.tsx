@@ -162,7 +162,7 @@ export const AnswerListTable = ({
             <TableHead className="text-right">Confidence</TableHead>
           )}
           {onView !== undefined || onEdit !== undefined || onRemove !== undefined ? (
-            <TableHead className="text-right">Actions</TableHead>
+            <TableHead className="sticky -right-px bg-background text-right">Actions</TableHead>
           ) : null}
         </TableRow>
       </TableHeader>
@@ -175,7 +175,7 @@ export const AnswerListTable = ({
           </TableRow>
         ) : null}
         {rows.map((row) => (
-          <TableRow key={row.id}>
+          <TableRow key={row.id} className="group/row">
             <TableCell className="whitespace-normal">{row.id}</TableCell>
             <TableCell className="whitespace-normal">{row.threadId}</TableCell>
             <TableCell className="text-right">{row.questionId}</TableCell>
@@ -185,8 +185,8 @@ export const AnswerListTable = ({
             <TableCell className="min-w-48 whitespace-normal">{row.body}</TableCell>
             <TableCell className="text-right">{row.confidence ?? ""}</TableCell>
             {onView !== undefined || onEdit !== undefined || onRemove !== undefined ? (
-              <TableCell className="text-right">
-                <div className="flex justify-end gap-2">
+              <TableCell className="sticky -right-px bg-background text-right before:absolute before:inset-0 before:-z-10 before:transition-colors group-hover/row:before:bg-muted/50">
+                <div className="flex flex-wrap justify-end gap-2 sm:flex-nowrap">
                   {onView !== undefined ? (
                     <Button
                       type="button"

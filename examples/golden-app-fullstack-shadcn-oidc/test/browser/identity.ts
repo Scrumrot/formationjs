@@ -16,7 +16,7 @@ import { tell } from "./settings";
 tell({});
 
 const { identityProvider } = await import("../../dev/identity");
-const { roles } = await import("../../src/app");
+const { roles } = await import("./published");
 const { issuer } = await identityProvider({
   host: HOST,
   port: IDENTITY.port,

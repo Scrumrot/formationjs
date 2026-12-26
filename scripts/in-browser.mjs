@@ -1,0 +1,246 @@
+// What a project's own run in a browser is asked, by the journeys of the
+// examples that have one: `scripts/golden-app.mjs` for the TypeScript ones and
+// `scripts/golden-app-rust-browser.mjs` for the Rust ones.
+//
+// The app is one app whatever its service is written in (the `web-app` part),
+// and so is the run that goes through it. So the faults a person would see are
+// written once, here, and are planted in both. Each names a file from the
+// folder of the app's package, which is the project's root in the one and
+// `web/` in the other.
+import { execFileSync, spawnSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+
+export const FRAME = "src/web/App.tsx";
+const PAGE = "src/resources/tasks/useTaskListPage.ts";
+
+/**
+ * Makes one fault in a copy of a golden app, and checks that it still compiles.
+ *
+ * The text a fault replaces has to be there, exactly once. A fault that no
+ * longer applies (the generator writes that statement differently now) would
+ * otherwise leave the copy as it was, and "the tests pass" would be reported
+ * as the tests missing it. It is an error of this script, said as one.
+ */
+export const makeFault = (directory, fault, { copy, tool }) => {
+  const path = join(copy, fault.file);
+  const before = readFileSync(path, "utf8");
+
+  if (before.split(fault.from).length !== 2) {
+    throw new Error(
+      `${directory}: cannot make the fault "${fault.name}". ${fault.file} does not hold ${JSON.stringify(fault.from)} exactly once. The generator's output has changed: change the fault to match it.`,
+    );
+  }
+
+  // A function as the replacement, so that "$1" stays the two characters it is.
+  writeFileSync(
+    path,
+    before.replace(fault.from, () => fault.to),
+  );
+  execFileSync(process.execPath, [tool("typescript", "bin", "tsc"), "--noEmit"], {
+    cwd: copy,
+    stdio: "inherit",
+  });
+};
+
+/**
+ * A project's `test:e2e`, run in a copy. The browser is not fetched here: the
+ * journey has seen to it once.
+ */
+export const inBrowser = ({ copy, tool, env = process.env }, ...args) =>
+  spawnSync(process.execPath, [tool("@playwright", "test", "cli.js"), "test", ...args], {
+    cwd: copy,
+    encoding: "utf8",
+    env,
+  });
+
+/**
+ * What a terminal may have set of who is calling, for a real provider or a
+ * real proxy: each is a setting that keeps everybody out where the service or
+ * the app reads it. The run of an app that asks who is calling takes all such
+ * out of what it starts, and is made here with them set, so that one it leaves
+ * in is found on CI, where nobody has any.
+ */
+export const ELSEWHERE = {
+  OIDC_AUTHORIZED_PARTIES: "nobody",
+  OIDC_ROLES_CLAIM: "nowhere",
+  VITE_OIDC_ISSUER: "http://127.0.0.1:1/elsewhere",
+  CLIENT_CERT_VERIFIED_HEADER: "x-none",
+  CLIENT_CERT_VERIFIED_VALUE: "never",
+};
+
+/**
+ * The browser's run of an app as it was created, in all three looks. `asks` is
+ * the names of tests that have to be among what ran.
+ */
+export const checkInBrowser = (directory, name, asks = [], env = process.env) => {
+  const looked = spawnSync(`pnpm --filter ${name} run test:e2e`, {
+    cwd: root,
+    shell: true,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+    env,
+  });
+
+  console.log(looked.stdout);
+  console.error(looked.stderr);
+  if (looked.status !== 0) throw new Error(`${directory}: the browser's run fails.`);
+
+  // One line for each test in each look. A test left out has a dash before it.
+  const ran = looked.stdout
+    .replace(/\u001b\[[0-9;]*m/g, "")
+    .split(/\r?\n/)
+    .filter((line) => /\[(?:light|dark|phone)\]/.test(line) && !/^\s*-/.test(line));
+  const missed = asks.filter((title) => ran.filter((line) => line.includes(title)).length !== 3);
+
+  if (missed.length > 0) {
+    throw new Error(
+      `${directory}: the browser's run passes, and did not ask in all three looks: ${missed.map((title) => JSON.stringify(title)).join(", ")}.`,
+    );
+  }
+};
+
+/** Makes one fault in a copy, and checks that the browser's run fails for it and nothing else of the project does. */
+export const checkBrowserFault = (directory, fault, project) => {
+  const { copy, tool, env = process.env } = project;
+
+  (fault.prepare ?? (() => {}))(copy);
+  makeFault(directory, fault, project);
+
+  const tested = spawnSync(process.execPath, [tool("vitest", "vitest.mjs"), "run"], {
+    cwd: copy,
+    encoding: "utf8",
+    env,
+  });
+
+  if (tested.status !== 0) {
+    console.error(tested.stdout, tested.stderr);
+    throw new Error(
+      `${directory}, with ${fault.name}: its other tests notice, so it is not a fault that only the browser's run does. Make another here.`,
+    );
+  }
+
+  const looked = inBrowser(project, `--project=${fault.look}`, "--max-failures=1");
+
+  if (looked.status === 0) {
+    console.error(looked.stdout);
+    throw new Error(
+      `${directory}, with ${fault.name}: the browser's run still passes. It did not notice.`,
+    );
+  }
+
+  if (!`${looked.stdout}`.includes(fault.said)) {
+    console.error(looked.stdout, looked.stderr);
+    throw new Error(
+      `${directory}, with ${fault.name}: the browser's run fails, and not for ${JSON.stringify(fault.said)}.`,
+    );
+  }
+
+  console.log(
+    `${directory}, with ${fault.name}: its other tests pass, and the browser's run fails, as it should`,
+  );
+};
+
+/** What is wrong with a page anybody can see, whoever is or is not signed in. */
+export const lookFaults = [
+  {
+    // Stored, and the form shut on it, while the list stays the list from
+    // before. The project's other tests make their records through the API
+    // or from a file, and none through the form.
+    name: "a record made through the form, and nowhere in the list until it is loaded again",
+    file: PAGE,
+    from: "        asked: { ...held.asked },\n        loading: true,\n        problem: undefined,\n      }));\n\n      return undefined;\n",
+    to: "        problem: undefined,\n      }));\n\n      return undefined;\n",
+    look: "light",
+    said: "shows it in the list, without being loaded again",
+  },
+  {
+    // A colour that reads well on white. In dark it is near black on black,
+    // and an app that starts light has nobody looking at it dark.
+    name: "names of fields in a colour that can be read in light only",
+    file: "src/resources/tasks/TaskDetails.tsx",
+    from: '"& dt": { color: "text.secondary" },',
+    to: '"& dt": { color: "#5f6368" },',
+    look: "dark",
+    said: "text under 4.5 to 1",
+  },
+  {
+    // The box a wide table scrolls in, not scrolling: the whole page is then
+    // as wide as the table, and slides about under a thumb.
+    name: "a table that makes the page wider than a phone",
+    file: "src/resources/tasks/TaskListTable.tsx",
+    from: "    <TableContainer>\n",
+    to: '    <TableContainer sx={{ overflowX: "visible" }}>\n',
+    look: "phone",
+    // Words of the failure itself. Its label is also a line of the file, and
+    // a failure on the line beside it is printed with that line under it.
+    said: "pixels wide on a screen of 375",
+  },
+  {
+    // As it was drawn until it was looked at on a phone: the last column,
+    // which is the row's buttons, past the edge of a table that scrolls.
+    name: "the buttons of a row past the edge of a phone",
+    file: "src/resources/tasks/TaskListTable.tsx",
+    // The row's cell, by how far in it is written. The heading's is as it was.
+    from: '                    position: "sticky",\n',
+    to: "",
+    look: "phone",
+    said: ", of 16 to 359 in sight",
+  },
+  {
+    // A picture where the word was, which says nothing to a screen reader.
+    name: "a button with no name",
+    file: "src/resources/tasks/TaskListPage.tsx",
+    from: "            Export\n",
+    to: '            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" />\n',
+    look: "light",
+    said: "controls with no name",
+  },
+];
+
+/** The app's half of a sign-out, as far as the provider is told where to send the browser. */
+export const LEFT_THERE = {
+  name: "a sign-out that leaves whoever signed out at the provider",
+  file: "src/web/session.ts",
+  from: '          at.searchParams.set("post_logout_redirect_uri", redirectUri());\n',
+  to: "",
+  look: "light",
+  // The wait that is for the app's own address, as it says that it gave up.
+  // The step it is in has other things in it that can fail.
+  said: 'waiting for navigation to "http://127.0.0.1:8110/"',
+};
+
+/** Who is signed in, on the bar over every page. */
+export const WHO_IN_DARK = {
+  // Black on the bar's blue is read. In dark the bar is near black.
+  name: "who is signed in, in a colour that can be read in light only",
+  file: FRAME,
+  from: "                  order: { xs: 1, sm: 0 },\n",
+  to: '                  order: { xs: 1, sm: 0 },\n                  color: "#000",\n',
+  look: "dark",
+  said: '<p> \\"a test\\" is',
+};
+
+export const certifiedFaults = [
+  {
+    // What the frame did until this run was first made of it: a certificate's
+    // subject has hardly a place to break a line at.
+    name: "a certificate's subject on one line, which makes the page wider than a phone",
+    file: FRAME,
+    from: '                  overflowWrap: "anywhere",\n                  order',
+    to: "                  order",
+    look: "phone",
+    said: "pixels wide on a screen of 375",
+  },
+  {
+    name: "whose certificate it was, in a colour that can be read in light only",
+    file: FRAME,
+    from: "                  order: { xs: 1, sm: 0 },\n",
+    to: '                  order: { xs: 1, sm: 0 },\n                  color: "#000",\n',
+    look: "dark",
+    said: '<p> \\"CN=DOE.JANE',
+  },
+];

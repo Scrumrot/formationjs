@@ -1,6 +1,6 @@
 import { defineConfig } from "@playwright/test";
 
-import { APP } from "./test/browser/addresses";
+import { APP, SERVICE } from "./test/browser/addresses";
 import { PAGES, STARTED } from "./test/browser/callers";
 
 // The app in a browser, as somebody uses it: `npm run test:e2e`.
@@ -36,13 +36,18 @@ export default defineConfig({
     { name: "phone", use: { colorScheme: "light", viewport: { width: 375, height: 812 } } },
   ],
   webServer: [
-    {
-      name: "service",
-      command: "node --import tsx test/browser/service.ts",
-      // The line it prints once it can be asked. No path of the service is
-      // sure to answer: a project need not serve a list or a description.
-      wait: { stdout: /Listening on/ },
-    },
+    // Nothing of its own where the service is what serves the app too.
+    ...(SERVICE.port === APP.port
+      ? []
+      : [
+          {
+            name: "service",
+            command: "node --import tsx test/browser/service.ts",
+            // The line it prints once it can be asked. No path of the service is
+            // sure to answer: a project need not serve a list or a description.
+            wait: { stdout: /Listening on/ },
+          },
+        ]),
     // Whatever stands in for what says who is calling, where somebody does.
     ...STARTED,
     {

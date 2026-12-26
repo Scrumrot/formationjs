@@ -158,7 +158,15 @@ export const EstimateListTable = ({
               <TableCell sx={{ whiteSpace: "nowrap" }}>Note</TableCell>
             )}
             {onView !== undefined || onEdit !== undefined || onRemove !== undefined ? (
-              <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
+              <TableCell
+                align="right"
+                sx={{
+                  whiteSpace: { xs: "normal", sm: "nowrap" },
+                  position: "sticky",
+                  right: "-1px",
+                  bgcolor: "background.default",
+                }}
+              >
                 Actions
               </TableCell>
             ) : null}
@@ -183,7 +191,15 @@ export const EstimateListTable = ({
               <TableCell align="right">{row.days}</TableCell>
               <TableCell>{row.note ?? ""}</TableCell>
               {onView !== undefined || onEdit !== undefined || onRemove !== undefined ? (
-                <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
+                <TableCell
+                  align="right"
+                  sx={{
+                    whiteSpace: { xs: "normal", sm: "nowrap" },
+                    position: "sticky",
+                    right: "-1px",
+                    bgcolor: "background.default",
+                  }}
+                >
                   {onView !== undefined ? (
                     <Button size="small" aria-label={`View ${row.id}`} onClick={() => onView(row)}>
                       View

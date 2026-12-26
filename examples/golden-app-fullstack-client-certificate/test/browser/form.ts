@@ -1,6 +1,9 @@
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import type { Locator, Page } from "@playwright/test";
+
+import { PROJECT, configured } from "./project";
 
 // Filling a resource's form as a person does: by what each control is called.
 // The values are the resource's own example, so this knows how to use a kind
@@ -35,14 +38,10 @@ export const inTurn = <Item>(
  * One written in Zod is not read: its fields are looked for by their names.
  */
 const schemas: readonly Said[] = (
-  (
-    JSON.parse(
-      readFileSync(new URL("../../formation.config.json", import.meta.url), "utf8"),
-    ) as Readonly<{ resources?: readonly Readonly<{ schema?: string }>[] }>
-  ).resources ?? []
+  configured<Readonly<{ resources?: readonly Readonly<{ schema?: string }>[] }>>().resources ?? []
 ).flatMap(({ schema }) =>
   schema !== undefined && schema.endsWith(".json")
-    ? [JSON.parse(readFileSync(new URL(`../../${schema}`, import.meta.url), "utf8")) as Said]
+    ? [JSON.parse(readFileSync(join(PROJECT, schema), "utf8")) as Said]
     : [],
 );
 

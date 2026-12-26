@@ -221,8 +221,13 @@ const RULES = [
   },
   {
     why: "what goes through the Rust examples",
-    under: /^scripts\/golden-app-rust\.mjs$/,
+    under: /^scripts\/golden-app-rust(-browser)?\.mjs$/,
     jobs: [RUST_EXAMPLES],
+  },
+  {
+    why: "what is asked of an app in a browser, in the examples of either language",
+    under: /^scripts\/in-browser\.mjs$/,
+    jobs: [TS_EXAMPLES, RUST_EXAMPLES],
   },
   {
     why: "a script no job here runs, or one that `check` or another workflow does",

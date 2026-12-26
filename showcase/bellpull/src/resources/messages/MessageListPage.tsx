@@ -67,7 +67,7 @@ export const MessageListPage = ({ client, pageSize = 25, onView }: MessageListPa
           direction="row"
           spacing={1}
           useFlexGap
-          sx={{ alignItems: "flex-start", flexWrap: "wrap" }}
+          sx={{ alignItems: "flex-start", flexWrap: "wrap", rowGap: 2 }}
         >
           <TextField
             size="small"

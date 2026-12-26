@@ -260,7 +260,7 @@ export const buildProgram = (): Command => {
     )
     .option(
       "--tests <id>",
-      "a run of the whole app in a browser, for a template that has one (none, playwright): npm run test:e2e then opens every page, makes, changes and removes a record of each resource, in light, in dark and at a phone's width. For fullstack, whichever way it asks who is calling: with --auth oidc the run signs somebody in at the development provider, and with client-certificate it stands in for the proxy. Left out, or none, the project has no such tests and downloads no browser",
+      "a run of the whole app in a browser, for a template that has one (none, playwright): npm run test:e2e then opens every page, makes, changes and removes a record of each resource, in light, in dark and at a phone's width. For the templates with an app, fullstack and the two over a Rust service (there after a cargo build, in web/), whichever way it asks who is calling: with --auth oidc the run signs somebody in at the development provider, and with client-certificate it stands in for the proxy. Left out, or none, the project has no such tests and downloads no browser",
     )
     .option(
       "--data <id>",

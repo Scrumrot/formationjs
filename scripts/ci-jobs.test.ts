@@ -180,9 +180,41 @@ describe("what a template is made of", () => {
       "golden-app-fullstack-fastify",
     ]);
     expect(installs).toEqual(asked.map((name) => ["golden-apps", name, name]));
-    expect(Object.values(blocks).join("\n").split("playwright install")).toHaveLength(
-      asked.length + 1,
+
+    // The Rust ones are gone through by one job, which installs it once.
+    const inRust = /playwright install --with-deps chromium\n[^]*run: pnpm golden:app:rust\n/.exec(
+      blocks.rust ?? "",
     );
+
+    expect(inRust).not.toBeNull();
+    expect(Object.values(blocks).join("\n").split("playwright install")).toHaveLength(
+      asked.length + 2,
+    );
+  });
+
+  // One script creates the Rust examples and another goes through those with
+  // a run, by name. One created with a run and gone through by nobody would
+  // be a run nobody makes, with every job green.
+  it("every Rust example created with a run in a browser is gone through in one", () => {
+    const text = (name: string): string =>
+      readFileSync(new URL(`./${name}.mjs`, import.meta.url), "utf8");
+    const created = [
+      ...text("golden-app-rust").matchAll(
+        /name: "(golden-app-axum-[a-z-]+)",\s+as: "[^"]*",\s+browser: true/g,
+      ),
+    ].map(([, name]) => name);
+    const gone = [
+      ...text("golden-app-rust-browser").matchAll(/name: "(golden-app-axum-[a-z-]+)"/g),
+    ].map(([, name]) => name);
+
+    expect(created.length).toBeGreaterThan(2);
+    expect(gone).toEqual(created);
+    // And each of the three ways of asking who is calling, and both templates.
+    expect(created).toEqual([
+      "golden-app-axum-fullstack",
+      "golden-app-axum-single-oidc",
+      "golden-app-axum-single-client-certificate",
+    ]);
   });
 });
 
@@ -307,6 +339,8 @@ describe("what a change reaches", () => {
     expect(jobsFor(["examples/golden-app-axum-oidc/src/main.rs"])).toEqual(["rust"]);
     expect(jobsFor(["examples/golden-rust/spec/recording.test.ts"])).toEqual(["rust"]);
     expect(jobsFor(["scripts/golden-app-rust.mjs"])).toEqual(["rust"]);
+    expect(jobsFor(["scripts/golden-app-rust-browser.mjs"])).toEqual(["rust"]);
+    expect([...jobsFor(["scripts/in-browser.mjs"])].sort()).toEqual(["golden-apps", "rust"]);
   });
 
   // The stories of a followed list are a law's, and the Rust golden project's

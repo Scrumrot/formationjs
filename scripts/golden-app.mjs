@@ -26,6 +26,19 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  ELSEWHERE,
+  FRAME,
+  LEFT_THERE,
+  WHO_IN_DARK,
+  certifiedFaults,
+  checkBrowserFault,
+  checkInBrowser,
+  inBrowser,
+  lookFaults,
+  makeFault,
+} from "./in-browser.mjs";
+
 const root = fileURLToPath(new URL("../", import.meta.url));
 const cli = fileURLToPath(new URL("../packages/cli/dist/bin.js", import.meta.url));
 const prettier = fileURLToPath(
@@ -2030,35 +2043,6 @@ const inCopyOf = (directory, name, body) => {
   }
 };
 
-/**
- * Makes one fault in a copy of a golden app, and checks that it still compiles.
- *
- * The text a fault replaces has to be there, exactly once. A fault that no
- * longer applies (the generator writes that statement differently now) would
- * otherwise leave the copy as it was, and "the tests pass" would be reported
- * as the tests missing it. It is an error of this script, said as one.
- */
-const makeFault = (directory, fault, { copy, tool }) => {
-  const path = join(copy, fault.file);
-  const before = readFileSync(path, "utf8");
-
-  if (before.split(fault.from).length !== 2) {
-    throw new Error(
-      `${directory}: cannot make the fault "${fault.name}". ${fault.file} does not hold ${JSON.stringify(fault.from)} exactly once. The generator's output has changed: change the fault to match it.`,
-    );
-  }
-
-  // A function as the replacement, so that "$1" stays the two characters it is.
-  writeFileSync(
-    path,
-    before.replace(fault.from, () => fault.to),
-  );
-  execFileSync(process.execPath, [tool("typescript", "bin", "tsc"), "--noEmit"], {
-    cwd: copy,
-    stdio: "inherit",
-  });
-};
-
 /** Makes one fault in a copy of a golden app and checks that its tests fail. */
 const checkFault = (directory, fault, position, prepare = () => {}) =>
   inCopyOf(directory, `fault-${position + 1}`, ({ copy, tool }) => {
@@ -2134,48 +2118,7 @@ const addOpenMoving = (copy) => {
 };
 
 const browserFaults = [
-  {
-    // Stored, and the form shut on it, while the list stays the list from
-    // before. The project's other tests make their records through the API
-    // or from a file, and none through the form.
-    name: "a record made through the form, and nowhere in the list until it is loaded again",
-    file: PAGE,
-    from: "        asked: { ...held.asked },\n        loading: true,\n        problem: undefined,\n      }));\n\n      return undefined;\n",
-    to: "        problem: undefined,\n      }));\n\n      return undefined;\n",
-    look: "light",
-    said: "shows it in the list, without being loaded again",
-  },
-  {
-    // A colour that reads well on white. In dark it is near black on black,
-    // and an app that starts light has nobody looking at it dark.
-    name: "names of fields in a colour that can be read in light only",
-    file: "src/resources/tasks/TaskDetails.tsx",
-    from: '"& dt": { color: "text.secondary" },',
-    to: '"& dt": { color: "#5f6368" },',
-    look: "dark",
-    said: "text under 4.5 to 1",
-  },
-  {
-    // The box a wide table scrolls in, not scrolling: the whole page is then
-    // as wide as the table, and slides about under a thumb.
-    name: "a table that makes the page wider than a phone",
-    file: "src/resources/tasks/TaskListTable.tsx",
-    from: "    <TableContainer>\n",
-    to: '    <TableContainer sx={{ overflowX: "visible" }}>\n',
-    look: "phone",
-    // Words of the failure itself. Its label is also a line of the file, and
-    // a failure on the line beside it is printed with that line under it.
-    said: "pixels wide on a screen of 375",
-  },
-  {
-    // A picture where the word was, which says nothing to a screen reader.
-    name: "a button with no name",
-    file: "src/resources/tasks/TaskListPage.tsx",
-    from: "            Export\n",
-    to: '            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" />\n',
-    look: "light",
-    said: "controls with no name",
-  },
+  ...lookFaults,
   {
     // Moved, and said to be, over a page that still shows the word before.
     name: "a record moved, and its page still showing the word it held",
@@ -2204,6 +2147,15 @@ const browserFaults = [
 const KIT = "examples/golden-app-fullstack-shadcn";
 
 const kitFaults = [
+  {
+    // The same fault as the other kit's in `lookFaults`, as this one has it.
+    name: "the buttons of a row past the edge of a phone",
+    file: "src/resources/tasks/TaskListTable.tsx",
+    from: '<TableCell className="sticky -right-px ',
+    to: '<TableCell className="',
+    look: "phone",
+    said: ", of 16 to 359 in sight",
+  },
   {
     // What is left is black on white, which is read, with a name to every
     // control: the page of an app that has lost its look and nothing else.
@@ -2246,7 +2198,6 @@ const kitFaults = [
 // of these is a line of it that a copy could have lost, and the project still
 // compiles without.
 const KIT_SIGNED = "examples/golden-app-fullstack-shadcn-oidc";
-const FRAME = "src/web/App.tsx";
 
 const frameFaults = [
   {
@@ -2283,18 +2234,6 @@ const frameFaults = [
 // cannot see is how it looks, whether anybody comes back, and a button
 // nothing in them presses.
 
-/** The app's half of a sign-out, as far as the provider is told where to send the browser. */
-const LEFT_THERE = {
-  name: "a sign-out that leaves whoever signed out at the provider",
-  file: "src/web/session.ts",
-  from: '          at.searchParams.set("post_logout_redirect_uri", redirectUri());\n',
-  to: "",
-  look: "light",
-  // The wait that is for the app's own address, as it says that it gave up.
-  // The step it is in has other things in it that can fail.
-  said: 'waiting for navigation to "http://127.0.0.1:8110/"',
-};
-
 const signedFaults = [
   LEFT_THERE,
   {
@@ -2310,15 +2249,7 @@ const signedFaults = [
     // `Error:` is in front.
     said: "Error: a button for each move they may make, and no other",
   },
-  {
-    // Black on the bar's blue is read. In dark the bar is near black.
-    name: "who is signed in, in a colour that can be read in light only",
-    file: FRAME,
-    from: "                  order: { xs: 1, sm: 0 },\n",
-    to: '                  order: { xs: 1, sm: 0 },\n                  color: "#000",\n',
-    look: "dark",
-    said: '<p> \\"a test\\" is',
-  },
+  WHO_IN_DARK,
 ];
 
 const kitSignedFaults = [
@@ -2331,27 +2262,6 @@ const kitSignedFaults = [
     to: "text-sm wrap-anywhere text-neutral-600",
     look: "dark",
     said: '<span> \\"a test\\" is',
-  },
-];
-
-const certifiedFaults = [
-  {
-    // What the frame did until this run was first made of it: a certificate's
-    // subject has hardly a place to break a line at.
-    name: "a certificate's subject on one line, which makes the page wider than a phone",
-    file: FRAME,
-    from: '                  overflowWrap: "anywhere",\n                  order',
-    to: "                  order",
-    look: "phone",
-    said: "pixels wide on a screen of 375",
-  },
-  {
-    name: "whose certificate it was, in a colour that can be read in light only",
-    file: FRAME,
-    from: "                  order: { xs: 1, sm: 0 },\n",
-    to: '                  order: { xs: 1, sm: 0 },\n                  color: "#000",\n',
-    look: "dark",
-    said: '<p> \\"CN=DOE.JANE',
   },
 ];
 
@@ -2461,31 +2371,6 @@ const besideNobody = (directory, api) =>
     said: `${api} asking nobody`,
   });
 
-/**
- * A project's `test:e2e`, run in a copy. The browser is not fetched here: the
- * journey has seen to it once.
- */
-const inBrowser = ({ copy, tool }, ...args) =>
-  spawnSync(process.execPath, [tool("@playwright", "test", "cli.js"), "test", ...args], {
-    cwd: copy,
-    encoding: "utf8",
-  });
-
-/**
- * What a terminal may have set of who is calling, for a real provider or a
- * real proxy: each is a setting that keeps everybody out where the service or
- * the app reads it. The run of an app that asks who is calling takes all such
- * out of what it starts, and is made here with them set, so that one it leaves
- * in is found on CI, where nobody has any.
- */
-const ELSEWHERE = {
-  OIDC_AUTHORIZED_PARTIES: "nobody",
-  OIDC_ROLES_CLAIM: "nowhere",
-  VITE_OIDC_ISSUER: "http://127.0.0.1:1/elsewhere",
-  CLIENT_CERT_VERIFIED_HEADER: "x-none",
-  CLIENT_CERT_VERIFIED_VALUE: "never",
-};
-
 /** The tests of a run that signs somebody in, in an app that has the expense. */
 const SIGNED_AND_MOVED = [
   "is refused by the service, whatever the app shows",
@@ -2510,77 +2395,11 @@ const HAS_TO_ASK = {
   "examples/golden-app-fullstack-fastify": ["is refused by the service, wherever it asks"],
 };
 
-/** The browser's run of an app as it was created, in all three looks. */
-const checkInBrowser = (directory, name) => {
-  const asks = HAS_TO_ASK[directory];
-  const looked = spawnSync(`pnpm --filter ${name} run test:e2e`, {
-    cwd: root,
-    shell: true,
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-    env: { ...process.env, ...(asks === undefined ? {} : ELSEWHERE) },
-  });
-
-  console.log(looked.stdout);
-  console.error(looked.stderr);
-  if (looked.status !== 0) throw new Error(`${directory}: the browser's run fails.`);
-
-  // One line for each test in each look. A test left out has a dash before it.
-  const ran = looked.stdout
-    .replace(/\u001b\[[0-9;]*m/g, "")
-    .split(/\r?\n/)
-    .filter((line) => /\[(?:light|dark|phone)\]/.test(line) && !/^\s*-/.test(line));
-  const missed = (asks ?? []).filter(
-    (title) => ran.filter((line) => line.includes(title)).length !== 3,
+/** Makes one fault in a copy of an app, for its browser's run to notice. */
+const plantedForBrowser = (directory, fault, position) =>
+  inCopyOf(directory, `browser-fault-${position + 1}`, (project) =>
+    checkBrowserFault(directory, fault, project),
   );
-
-  if (missed.length > 0) {
-    throw new Error(
-      `${directory}: the browser's run passes, and did not ask in all three looks: ${missed.map((title) => JSON.stringify(title)).join(", ")}.`,
-    );
-  }
-};
-
-/** Makes one fault in a copy, and checks that the browser's run fails for it and nothing else of the project does. */
-const checkBrowserFault = (directory, fault, position) =>
-  inCopyOf(directory, `browser-fault-${position + 1}`, (project) => {
-    const { copy, tool } = project;
-
-    (fault.prepare ?? (() => {}))(copy);
-    makeFault(directory, fault, project);
-
-    const tested = spawnSync(process.execPath, [tool("vitest", "vitest.mjs"), "run"], {
-      cwd: copy,
-      encoding: "utf8",
-    });
-
-    if (tested.status !== 0) {
-      console.error(tested.stdout, tested.stderr);
-      throw new Error(
-        `${directory}, with ${fault.name}: its other tests notice, so it is not a fault that only the browser's run does. Make another here.`,
-      );
-    }
-
-    const looked = inBrowser(project, `--project=${fault.look}`, "--max-failures=1");
-
-    if (looked.status === 0) {
-      console.error(looked.stdout);
-      throw new Error(
-        `${directory}, with ${fault.name}: the browser's run still passes. It did not notice.`,
-      );
-    }
-
-    if (!`${looked.stdout}`.includes(fault.said)) {
-      console.error(looked.stdout, looked.stderr);
-      throw new Error(
-        `${directory}, with ${fault.name}: the browser's run fails, and not for ${JSON.stringify(fault.said)}.`,
-      );
-    }
-
-    console.log(
-      `${directory}, with ${fault.name}: its other tests pass, and the browser's run fails, as it should`,
-    );
-  });
 
 // ---- A write from another site ---------------------------------------------------
 //
@@ -3402,7 +3221,12 @@ apps
         ...inherit,
         env: { ...process.env, PLAYWRIGHT_SKIP_BROWSER_GC: "1" },
       });
-      checkInBrowser(directory, name);
+      const asks = HAS_TO_ASK[directory];
+
+      checkInBrowser(directory, name, asks, {
+        ...process.env,
+        ...(asks === undefined ? {} : ELSEWHERE),
+      });
     }
 
     variants
@@ -3752,11 +3576,11 @@ BY_FRAMEWORK.filter(chosen).forEach((directory) =>
 // And there, the ones that only its browser's run notices: see the note over
 // `browserFaults`.
 (chosen(FULL_STACK) ? browserFaults : []).forEach((fault, position) =>
-  checkBrowserFault(FULL_STACK, fault, position),
+  plantedForBrowser(FULL_STACK, fault, position),
 );
 // And in the same app drawn with the other kit: see the note over `kitFaults`.
 (chosen(KIT) ? kitFaults : []).forEach((fault, position) =>
-  checkBrowserFault(KIT, fault, position),
+  plantedForBrowser(KIT, fault, position),
 );
 // And in the ones that find out who is looking: see the note over `signedFaults`.
 [
@@ -3768,7 +3592,7 @@ BY_FRAMEWORK.filter(chosen).forEach((directory) =>
 ]
   .filter(([directory]) => chosen(directory))
   .forEach(([directory, planted]) =>
-    planted.forEach((fault, position) => checkBrowserFault(directory, fault, position)),
+    planted.forEach((fault, position) => plantedForBrowser(directory, fault, position)),
   );
 // And in its frame where somebody signs in: see the note over `frameFaults`.
 // Numbered from seven hundred. Then the kit beside the other way of asking.

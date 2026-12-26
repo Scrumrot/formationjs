@@ -110,7 +110,15 @@ export const TopicListTable = ({
               <TableCell sx={{ whiteSpace: "nowrap" }}>Title</TableCell>
             )}
             {onView !== undefined || onEdit !== undefined || onRemove !== undefined ? (
-              <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
+              <TableCell
+                align="right"
+                sx={{
+                  whiteSpace: { xs: "normal", sm: "nowrap" },
+                  position: "sticky",
+                  right: "-1px",
+                  bgcolor: "background.default",
+                }}
+              >
                 Actions
               </TableCell>
             ) : null}
@@ -128,7 +136,15 @@ export const TopicListTable = ({
               <TableCell>{row.owner}</TableCell>
               <TableCell>{row.title}</TableCell>
               {onView !== undefined || onEdit !== undefined || onRemove !== undefined ? (
-                <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
+                <TableCell
+                  align="right"
+                  sx={{
+                    whiteSpace: { xs: "normal", sm: "nowrap" },
+                    position: "sticky",
+                    right: "-1px",
+                    bgcolor: "background.default",
+                  }}
+                >
                   {onView !== undefined ? (
                     <Button
                       size="small"

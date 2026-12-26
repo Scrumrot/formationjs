@@ -32,6 +32,7 @@
   },
   "options": {
     "auth": ["none", "oidc", "client-certificate"],
-    "ui": ["mui", "shadcn"]
+    "ui": ["mui", "shadcn"],
+    "tests": ["none", "playwright"]
   }
 }

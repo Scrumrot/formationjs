@@ -1,0 +1,10 @@
+{
+  "scripts": {
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@formationjs/cli": "{{cli}}",
+    "@playwright/test": "^1.66.1",
+    "tsx": "^4.23.15"
+  }
+}

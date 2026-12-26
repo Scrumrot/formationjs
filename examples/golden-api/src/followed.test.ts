@@ -72,6 +72,8 @@ type Time = Readonly<{
   end: () => void;
   /** Settles when a wait is given up, which is how a connection ends. */
   over: Promise<void>;
+  /** What the app is waiting for by now, and what it has been let, for a case that says where it stopped. */
+  held: () => string;
   following: Following;
 }>;
 
@@ -101,6 +103,8 @@ const time = (now?: () => number): Time => {
     },
     end: () => [...waiting].filter((one) => !isTurn(one) && !isLook(one)).forEach(({ go }) => go()),
     over,
+    held: () =>
+      `It waits for [${[...waiting].map(({ milliseconds }) => Math.round(milliseconds)).join(", ")}] milliseconds, and was let ${looks.allowed} looks and ${turns.allowed} turns it has not taken.`,
     following: {
       ...(now === undefined ? {} : { now }),
       wait: (milliseconds, signal) =>
@@ -279,10 +283,36 @@ const placesIn = (text: string | undefined): readonly string[] =>
 
 const NOTHING = ":\n\n";
 
+/**
+ * What is coming, or a failure that says where the case stopped, where nothing
+ * came in ten seconds. For a case that has timed out in CI and on no machine
+ * where anybody could watch: a timeout names the case, and not which of its
+ * steps the app never answered or what it was waiting for instead.
+ */
+const inTime = async <Coming>(coming: Promise<Coming>, where: () => string): Promise<Coming> => {
+  const came = new AbortController();
+
+  try {
+    return await Promise.race([
+      coming,
+      new Promise<never>((_, refuse) => {
+        const timer = setTimeout(
+          () => refuse(new Error(`Nothing came in ten seconds. ${where()}`)),
+          10_000,
+        );
+
+        came.signal.addEventListener("abort", () => clearTimeout(timer));
+      }),
+    ]);
+  } finally {
+    came.abort();
+  }
+};
+
 describe.each(FRAMEWORKS)("a list that is followed, $name", ({ name, memory, serve }) => {
   /** An app with a thread of Ada's and one of Eve's, and a way to ask it things. */
   const started = async (given: Partial<Given & { repositories: Repositories }> = {}) => {
-    const { turn, wake, end, over, following } = time();
+    const { turn, wake, end, over, held, following } = time();
     const { known, identify } = people();
     const repositories = given.repositories ?? memory();
     const asked = vi.fn(repositories.messages.follow);
@@ -302,7 +332,7 @@ describe.each(FRAMEWORKS)("a list that is followed, $name", ({ name, memory, ser
     const say = (caller: string, body: string, list: Listed = "/messages") =>
       post(ask, caller, list, { threadId: caller === "ada" ? hers : eves, body });
 
-    return { ask, known, asked, sought, repositories, turn, wake, end, over, say, hers };
+    return { ask, known, asked, sought, repositories, turn, wake, end, over, held, say, hers };
   };
 
   it("is sent as the same bytes: what there is, that it is current, and what is new", async () => {
@@ -424,32 +454,42 @@ describe.each(FRAMEWORKS)("a list that is followed, $name", ({ name, memory, ser
   });
 
   it("sends a record this process stored before the next turn, where its list asked for that", async () => {
-    const { ask, say, turn, wake, hers } = await started();
-    const stream = await followed(ask, "ada", "", "/alerts");
+    const { ask, say, turn, wake, held, sought, hers } = await started();
+    // Timed out twice on Express in CI (2026-12-26), each time alone among the
+    // cases around it, and not once in eighty runs under load here. So each step
+    // says where it stopped: what the app waits for, and how often it has looked.
+    const at = (step: string) => () =>
+      `${step}. ${held()} The alerts were asked for ${sought.mock.calls.length} times.`;
+    const stream = await inTime(followed(ask, "ada", "", "/alerts"), at("Opening the stream"));
 
-    await stream.next();
+    await inTime(stream.next(), at("What there is to begin with"));
 
     const next = stream.next();
 
-    await say("ada", "Now", "/alerts");
+    await inTime(say("ada", "Now", "/alerts"), at("Storing a record"));
     wake();
-    expect(bodiesIn(await next)).toEqual(["Now"]);
+    expect(bodiesIn(await inTime(next, at("The record, after a look was let")))).toEqual(["Now"]);
 
     // A file of them is stored as one, and told of as one.
     const both = stream.next();
-    const taken = await ask("/alerts", {
-      method: "POST",
-      headers: { "content-type": "text/csv", ...as("ada") },
-      body: `threadId,body\r\n${hers},Two\r\n${hers},Three\r\n`,
-    });
+    const taken = await inTime(
+      ask("/alerts", {
+        method: "POST",
+        headers: { "content-type": "text/csv", ...as("ada") },
+        body: `threadId,body\r\n${hers},Two\r\n${hers},Three\r\n`,
+      }),
+      at("Storing a file of records"),
+    );
 
     expect(taken.status).toBe(201);
     wake();
-    expect([...bodiesIn(await both)].sort()).toEqual(["Three", "Two"]);
+    expect(
+      [...bodiesIn(await inTime(both, at("The file's records, after a look was let")))].sort(),
+    ).toEqual(["Three", "Two"]);
     // And the turn it was waiting for is still to come, with nothing left for it.
     turn();
-    expect(await stream.next()).toBe(NOTHING);
-    await stream.hangUp();
+    expect(await inTime(stream.next(), at("The turn, with nothing in it"))).toBe(NOTHING);
+    await inTime(stream.hangUp(), at("Hanging up"));
   });
 
   it("stops telling a caller who has left the thread", async () => {

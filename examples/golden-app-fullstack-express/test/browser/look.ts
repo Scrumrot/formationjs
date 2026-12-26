@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect } from "@playwright/test";
 
 // How a page looks, as far as that can be measured: nothing runs off the
@@ -316,6 +316,53 @@ export const looksRight = async (page: Page, where: string): Promise<void> => {
     .soft(
       nameless.filter((one) => one.nameless > 0),
       `${where}: controls with no name, which a screen reader can only call "button"`,
+    )
+    .toEqual([]);
+};
+
+/**
+ * Holds every button of a list's row to being where it can be pressed: all of
+ * it in sight, with the box the table scrolls in as it is when the list is
+ * opened. A wide table scrolls sideways on a phone and nothing says so, so a
+ * button past the edge is one nobody knows of. `looksRight` lets it by, since
+ * a box that scrolls is how a wide table is put there.
+ */
+export const buttonsInSight = async (row: Locator, where: string): Promise<void> => {
+  const buttons = await row.getByRole("button").evaluateAll((found) =>
+    found.map((button) => {
+      const ancestry = (element: Element): readonly Element[] =>
+        element.parentElement === null
+          ? []
+          : [element.parentElement, ...ancestry(element.parentElement)];
+      const boxes = ancestry(button).filter(
+        (box) =>
+          box !== document.documentElement &&
+          box !== document.body &&
+          getComputedStyle(box).overflowX !== "visible",
+      );
+
+      // As it is when the list is opened, whatever was pressed since.
+      boxes.forEach((box) => box.scrollTo({ left: 0, behavior: "instant" }));
+
+      const { left, right } = button.getBoundingClientRect();
+      const edges = boxes.map((box) => box.getBoundingClientRect());
+      const from = Math.max(0, ...edges.map((edge) => edge.left));
+      const to = Math.min(document.documentElement.clientWidth, ...edges.map((edge) => edge.right));
+
+      return {
+        name: button.getAttribute("aria-label") ?? button.textContent ?? "",
+        // Half a pixel is a width that did not come out whole.
+        past: left < from - 0.5 || right > to + 0.5,
+        at: `from ${Math.round(left)} to ${Math.round(right)}, of ${Math.round(from)} to ${Math.round(to)} in sight`,
+      };
+    }),
+  );
+
+  expect(buttons.length, `${where}: buttons in a row`).toBeGreaterThan(0);
+  expect
+    .soft(
+      buttons.filter(({ past }) => past).map(({ name, at }) => `"${name}" is ${at}`),
+      `${where}: buttons of a row that are past the edge of what is in sight`,
     )
     .toEqual([]);
 };

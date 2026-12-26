@@ -10,10 +10,11 @@ import { themeAs } from "./theme.js";
 import { executeUpgrade } from "./upgrade.js";
 
 // `formation create --tests playwright`: a browser's own run of a created app.
-// Which templates take it and what each other is told, that a project without
+// Which templates take it and what every other is told, that a project without
 // it is what it was, and that an upgrade knows a project has it. That the run
 // itself passes, and notices what it is for, is the full-stack golden app's
-// (`scripts/golden-app.mjs`, `browserFaults`).
+// (`scripts/golden-app.mjs`, `browserFaults`), and for a Rust one
+// `scripts/golden-app-rust-browser.mjs`'s.
 //
 // One of the files `project.ts` is tested in: see `project.test-kit.ts`.
 
@@ -66,22 +67,43 @@ describe("create --tests", () => {
 
   it("refuses it of every template that has no such run, and says which have", () =>
     inDirectory(async (directory) => {
-      const others = templateIds.filter((id) => id !== "fullstack");
+      const others = templateIds.filter((id) => templates[id].options.tests === undefined);
       const refused = await Promise.all(
         others.map((template) =>
           executeCreate("shop", { ...ASKED, template, dryRun: true }, directory),
         ),
       );
 
-      expect(others.length).toBeGreaterThan(0);
+      expect(others).toEqual(["service", "rust-service"]);
       expect(
         refused.map((result) => errors(result).map(({ code, message }) => `${code}: ${message}`)),
       ).toEqual(
         others.map((id) => [
-          `stack/incompatible: --tests is what runs a project's app in a browser, and the ${id} template has no such run. Leave --tests out, or create from a template that has one: fullstack.`,
+          `stack/incompatible: --tests is what runs a project's app in a browser, and the ${id} template has no such run. Leave --tests out, or create from a template that has one: fullstack, rust-fullstack, rust-fullstack-single.`,
         ]),
       );
     }));
+
+  it.each(["rust-fullstack", "rust-fullstack-single"])(
+    "writes it into the app's own package of a crate, for %s, and a sync leaves it alone",
+    (template) =>
+      inDirectory(async (directory) => {
+        const created = await executeCreate("shop", { ...ASKED, template }, directory);
+        const root = join(directory, "shop");
+        const inRun = paths(created).filter((path) => path.includes("test/browser/"));
+
+        expect(errors(created)).toEqual([]);
+        expect(inRun.length).toBeGreaterThan(10);
+        expect(inRun.filter((path) => !path.startsWith("web/test/browser/"))).toEqual([]);
+        expect(paths(created)).toContain("web/playwright.config.ts");
+        expect(await recordIn(root)).toMatchObject({ tests: "playwright", cli: ASKED.cli });
+
+        const synced = await executeSync(run, root);
+
+        expect(errors(synced)).toEqual([]);
+        expect(statuses(synced)).toEqual(["unchanged"]);
+      }),
+  );
 
   it("takes none for any template, as what leaving it out means", () =>
     inDirectory(async (directory) => {

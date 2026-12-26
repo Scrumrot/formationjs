@@ -368,7 +368,7 @@ describe("a page whose list can be narrowed to a range", () => {
 
   it("draws the two ends as one group, named for the field", () => {
     expect(ranged.markup).toContain(
-      '<Stack role="group" aria-label="Stay" direction="row" spacing={1} useFlexGap sx={{ alignItems: "flex-start", flexWrap: "wrap" }}>',
+      '<Stack role="group" aria-label="Stay" direction="row" spacing={1} useFlexGap sx={{ alignItems: "flex-start", flexWrap: "wrap", rowGap: 2 }}>',
     );
     expect(ranged.markup.split('role="group"')).toHaveLength(1 + ranges.length);
     expect(
@@ -437,10 +437,14 @@ describe("a page whose list can be narrowed to a range", () => {
   });
 
   it("lets a pair wrap, and the row of them: two ends side by side are wider than a narrow phone", () => {
-    // The pair: its second end goes under its first where both do not fit.
+    // The pair: its second end goes under its first where both do not fit,
+    // and there as far from it as the row's own boxes are from each other
+    // (its `spacing`, below). Closer, the second's label is against the first.
     expect(
-      ranged.markup.split('useFlexGap sx={{ alignItems: "flex-start", flexWrap: "wrap" }}'),
-    ).toHaveLength(1 + ranges.length + 1);
+      ranged.markup.split(
+        'useFlexGap sx={{ alignItems: "flex-start", flexWrap: "wrap", rowGap: 2 }}',
+      ),
+    ).toHaveLength(1 + ranges.length);
     // The row they are in, with the fields and the buttons: as it was.
     expect(ranged.markup).toContain(
       '<Stack component="form" role="search" aria-label="Narrow the list" direction="row" spacing={2} useFlexGap sx={{ alignItems: "flex-start", flexWrap: "wrap" }} onSubmit={page.narrow}>',

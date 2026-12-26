@@ -1,12 +1,12 @@
 import type { Page } from "@playwright/test";
 import { expect } from "@playwright/test";
 
-import { callerPath, examples, grants, linked, listable } from "../../src/app";
 import { pages } from "../../src/web/pages";
 import { APP, SERVICE } from "./addresses";
 import { asking } from "./asking";
 import { PAGES, SUBJECT, UNCERTIFIED, WRITTEN } from "./callers";
 import { looksRight } from "./look";
+import { callerPath, examples, grants, linked, listable } from "./published";
 import { emptied, made } from "./records";
 import { opens, test } from "./session";
 

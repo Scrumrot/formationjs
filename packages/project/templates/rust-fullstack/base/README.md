@@ -235,8 +235,12 @@ again about what you have settled.
 
 ## Changing it
 
+<!-- formation:block a-command -->
+
 formation is a command, not a dependency of this crate or of the app's package. With Node
 installed, at the project's root:
+
+<!-- formation:end -->
 
 ```bash
 npx @formationjs/cli add schemas/customer.json    # a new resource, from a schema
@@ -394,6 +398,13 @@ The service a test starts is ended when the test is, and when the process runnin
 tests ends first. A run that is killed outright (`kill -9`) runs nothing more, and
 outside Windows the program is then left running: end `{{name}}` by hand. Windows ends
 it with the process that started it.
+
+<!-- formation:block browser-run -->
+<!-- formation:end -->
+<!-- formation:block browser-run-callers -->
+<!-- formation:end -->
+<!-- formation:block browser-run-in-ci -->
+<!-- formation:end -->
 
 <!-- formation:block signing-in -->
 <!-- formation:end -->

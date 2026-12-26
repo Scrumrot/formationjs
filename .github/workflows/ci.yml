@@ -344,6 +344,11 @@ jobs:
     # 136 and 105 without, run one after another on one day, where the
     # first was 112), which is less than the same project differs by between
     # two runs. The estimate is where it was, and so is the limit.
+    #
+    # Three of the projects then have their app gone through in a browser
+    # (scripts/golden-app-rust-browser.mjs): a run in three looks each, and
+    # eight faults, each with the app's tests and one look of the run. The
+    # one crate that is compiled for it again has a resource added.
     timeout-minutes: 50
     # A Postgres server, for the same reason the job above has one: the Rust
     # service is asked everything twice, once keeping its records in memory
@@ -396,6 +401,11 @@ jobs:
         env:
           GOLDEN_DATABASE_URL: postgres://postgres:golden@localhost:5432/postgres
 
+      # Three of the projects below are created with a browser's own run. One
+      # install is all three's: they list the one version.
+      - name: Chromium, for the Rust apps that are gone through in one
+        run: pnpm --filter golden-app-axum-fullstack-web exec playwright install --with-deps chromium
+
       # The Rust service template, as a project: created by the CLI as built,
       # linted and tested, then run as a program, in memory and on the
       # Postgres server above, across a restart, a pending migration and a
@@ -414,7 +424,8 @@ jobs:
       # page the program serves names the provider it was started with, and
       # under /api a token for calling the service is somebody. And going by
       # a certificate: under /api the proxy's one line of each header is
-      # somebody, and two of one are nobody.
+      # somebody, and two of one are nobody. Last, three of those that have an
+      # app are gone through in a browser, against the program built from each.
       - name: Rust golden app
         run: pnpm golden:app:rust
         env:

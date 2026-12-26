@@ -1,10 +1,10 @@
 import type { Locator, Page } from "@playwright/test";
 import { test as base, expect } from "@playwright/test";
 
-import { callerPath, roles } from "../../src/app";
 import type { Service } from "./asking";
 import { NAMED, asking } from "./asking";
 import { PAGES } from "./callers";
+import { callerPath, roles } from "./published";
 
 // Who goes through the app: somebody who signs in, by pressing the app's own
 // button and answering the provider's own page. No test puts a token anywhere

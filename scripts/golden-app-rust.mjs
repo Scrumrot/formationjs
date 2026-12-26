@@ -85,6 +85,9 @@
 //   each header the proxy writes is somebody, none is nobody, and two of one
 //   are nobody.
 //
+// Three of these are created with a browser's own run (`--tests playwright`),
+// and `scripts/golden-app-rust-browser.mjs` makes that, after this.
+//
 // The Postgres half needs a server, named by GOLDEN_DATABASE_URL. CI names
 // one. Without it those steps say they were skipped, and on CI that is a
 // failure: a run that asked nothing of the database must not read as one that
@@ -2222,6 +2225,7 @@ const FRONTED = [
     auth: "none",
     name: "golden-app-axum-fullstack",
     as: "with an app in front",
+    browser: true,
   },
   {
     template: "rust-fullstack",
@@ -2241,16 +2245,18 @@ const FRONTED = [
     auth: "oidc",
     name: "golden-app-axum-single-oidc",
     as: "serving its own app, checking tokens",
+    browser: true,
   },
   {
     template: IN_ONE,
     auth: "client-certificate",
     name: "golden-app-axum-single-client-certificate",
     as: "serving its own app, going by a certificate",
+    browser: true,
   },
 ];
 
-const frontedChecked = async ({ template, auth, name, as }) => {
+const frontedChecked = async ({ template, auth, name, as, browser = false }) => {
   const fronted = `examples/${name}`;
   const frontedProject = join(root, fronted);
   // The app's half: a package of its own beside the crate, and one of this
@@ -2258,7 +2264,14 @@ const frontedChecked = async ({ template, auth, name, as }) => {
   // with everything else here and at the versions the lock file holds.
   const frontedWeb = join(frontedProject, "web");
   const webName = `${name}-web`;
-  const choice = auth === "none" ? [] : ["--auth", auth];
+  // The three with a browser's run (`scripts/golden-app-rust-browser.mjs` makes
+  // it) cover, between them, both templates and each way of asking who is
+  // calling. Two are of the template that has a program of its own to start
+  // for it. They list formation, for that run, and here it is this workspace's.
+  const choice = [
+    ...(auth === "none" ? [] : ["--auth", auth]),
+    ...(browser ? ["--tests", "playwright", "--cli", "workspace:*"] : []),
+  ];
 
   if (process.env.GOLDEN_APP_AS_IT_IS === undefined) {
     say(

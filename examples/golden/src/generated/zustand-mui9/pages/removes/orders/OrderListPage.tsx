@@ -107,7 +107,7 @@ export const OrderListPage = ({ client, pageSize = 25, onView, may = {} }: Order
           direction="row"
           spacing={1}
           useFlexGap
-          sx={{ alignItems: "flex-start", flexWrap: "wrap" }}
+          sx={{ alignItems: "flex-start", flexWrap: "wrap", rowGap: 2 }}
         >
           <TextField
             size="small"
@@ -144,7 +144,7 @@ export const OrderListPage = ({ client, pageSize = 25, onView, may = {} }: Order
           direction="row"
           spacing={1}
           useFlexGap
-          sx={{ alignItems: "flex-start", flexWrap: "wrap" }}
+          sx={{ alignItems: "flex-start", flexWrap: "wrap", rowGap: 2 }}
         >
           <TextField
             size="small"
@@ -181,7 +181,7 @@ export const OrderListPage = ({ client, pageSize = 25, onView, may = {} }: Order
           direction="row"
           spacing={1}
           useFlexGap
-          sx={{ alignItems: "flex-start", flexWrap: "wrap" }}
+          sx={{ alignItems: "flex-start", flexWrap: "wrap", rowGap: 2 }}
         >
           <TextField
             size="small"

@@ -695,13 +695,40 @@ const actionCells = (
       ];
 
 /**
- * Kept on one line: a heading, and a row's buttons. A table squeezed for room
+ * Kept on one line: a heading, and a row's buttons (`HELD_AT_THE_END`). A table squeezed for room
  * breaks whatever it can, and what it broke first was "Due On" over two lines
  * and a row's two buttons one above the other, which doubles every row's
  * height. The container scrolls sideways instead. Not the cells of a record:
  * a long note should wrap.
  */
 const ON_ONE_LINE = exprProp("sx", object({ whiteSpace: lit("nowrap") }));
+
+/**
+ * The column of a row's buttons: held at the end of what can be seen while
+ * the other columns scroll under it. Seen on a phone: it was
+ * the column past the edge, "View" was cut to "VIE", and nothing said there
+ * was more to the side. Where the table fits, a held column is where it was.
+ *
+ * It needs a surface of its own, or what scrolls under it shows through. That
+ * is the page's, which is what MUI gives a heading it holds (`stickyHeader`).
+ * A table set down on another colour gives these cells that colour.
+ *
+ * The buttons are on one line, but for a phone (below MUI's `sm`), where a
+ * table short of room puts them under one another. Three on a line took two
+ * thirds of a phone's width, and being held, took it from every other column.
+ */
+const HELD_AT_THE_END = exprProp(
+  "sx",
+  object({
+    whiteSpace: object({ xs: lit("normal"), sm: lit("nowrap") }),
+    position: lit("sticky"),
+    // A pixel past the edge, which the container cuts off. A column is seldom
+    // a whole number of pixels wide, and where it was rounded down, what is
+    // under it showed in the last one.
+    right: lit("-1px"),
+    bgcolor: lit("background.default"),
+  }),
+);
 
 /** How a heading sits in its cell: a number's at the end, where its values are, and on one line. */
 const headingProps = (column: TableColumn): readonly PropBinding[] => [
@@ -797,7 +824,7 @@ const table: UiAdapter["table"] = ({ label, columns, rows, row, key, actions, wi
                       present,
                       element(
                         "TableCell",
-                        [staticProp("align", "right"), ON_ONE_LINE],
+                        [staticProp("align", "right"), HELD_AT_THE_END],
                         [text("Actions")],
                       ),
                     ),
@@ -845,7 +872,7 @@ const table: UiAdapter["table"] = ({ label, columns, rows, row, key, actions, wi
                         present,
                         element(
                           "TableCell",
-                          [staticProp("align", "right"), ON_ONE_LINE],
+                          [staticProp("align", "right"), HELD_AT_THE_END],
                           actions.map((action) =>
                             when(
                               action.offered === undefined
@@ -1167,7 +1194,9 @@ const rangeEnd = (control: ListRangeControl, end: ListRangeEndSite): ElementNode
  *
  * The pair wraps, as the row it is in does. Side by side the two are wider
  * than a narrow phone, and a pair that could not put its second end under
- * its first would push the page sideways there.
+ * its first would push the page sideways there. Under one another they are as
+ * far apart as any other two boxes there: closer, the second's label, which
+ * stands on its top edge, was against the box above.
  */
 const rangeGroup = (range: ListRangeSite): ElementNode =>
   element(
@@ -1177,12 +1206,15 @@ const rangeGroup = (range: ListRangeSite): ElementNode =>
       staticProp("aria-label", range.label),
       staticProp("direction", "row"),
       staticProp("spacing", 1),
-      // The gap between the two is then the gap between the rows of a pair
-      // that wrapped as well, which margins on the children would not be.
+      // A gap, and not margins on the children, which a pair that wrapped
+      // would have none of between its rows.
       staticProp("useFlexGap"),
       // From the top, as the row they are in is: a line of help under one end
       // does not move the other.
-      exprProp("sx", object({ alignItems: lit("flex-start"), flexWrap: lit("wrap") })),
+      exprProp(
+        "sx",
+        object({ alignItems: lit("flex-start"), flexWrap: lit("wrap"), rowGap: lit(2) }),
+      ),
     ],
     [rangeEnd(range.control, range.from), rangeEnd(range.control, range.to)],
   );

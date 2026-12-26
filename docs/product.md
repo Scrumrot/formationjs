@@ -1149,7 +1149,7 @@ and what a schema itself rules has none of its own:
   can make it.
 - **Tests with a form or a resource written outside a project**, which today is written
   with none.
-- **A browser's own run of the app. Built, for `fullstack`** (0.8.0).
+- **A browser's own run of the app. Built, for every template with an app** (0.8.0).
   What it writes, what holds it and what is left is further down, with the other things a
   schema can drive.
 
@@ -1895,14 +1895,15 @@ tools` (`scripts/mcp-in-app.ts`, and nine faults planted for it in
   a record of a resource is created, changed or removed, with a body typed from the schema.
   A followed list is the same signal for a page that is open. This is for a system that is
   not.
-- **A browser's own run of the app. Built, for `fullstack`** (0.8.0; the
+- **A browser's own run of the app. Built, for every template with an app** (0.8.0; the
   owner said yes to Playwright on 2026-12-24). `formation create --template fullstack
 --tests playwright` adds a layer of the template: `playwright.config.ts`,
   `test/browser/` and a `test:e2e` script. For every resource with a page it opens the
   list, creates a record through the form, reads it, moves it where its state has moves,
   changes it, removes it, and provokes one refusal, in light and in dark and at a phone's
   width. Each page it stops at is measured: the contrast of text, what runs off the screen
-  sideways, and controls with no name. That the app has its styles at all is asked once. The tests are written once and made of what the app
+  sideways, and controls with no name. The buttons of a row in a list are held to being in
+  sight, which a table wider than a phone once put past its edge. That the app has its styles at all is asked once. The tests are written once and made of what the app
   publishes (its pages, its examples, its moves), so nothing is regenerated for a resource
   that is added. The app is built and served as it is deployed, under its own policy, with
   one difference: its theme is written with the mode `system`, so that both of its palettes
@@ -1921,8 +1922,20 @@ tools` (`scripts/mcp-in-app.ts`, and nine faults planted for it in
     second address where it writes none. No certificate is shown and none is checked. Node
     can end TLS and ask for a certificate. What a project has not got is an authority to
     issue one, which takes a package or a program of the system's.
+  - _A Rust project_ has the same run, file for file, in `web/`. The run is a layer of the
+    `web-app` part, which every template with an app stands on. What a template has of its
+    own is what starts its service and where the run hears what there is to go through
+    (`published.ts`). A Rust service publishes its examples and its rules in Rust, so there
+    the run asks formation (`publishedOf`, in `@formationjs/cli`), which reads them out of
+    the config and the schemas. The program is the one `cargo build` left, started with the
+    environment the app's own tests give it, and is never built by the run. In
+    `rust-fullstack-single` it is one process on one port. Held by three examples that
+    cover both templates and each way of asking who is calling
+    (`scripts/golden-app-rust-browser.mjs`): the run is made from a terminal that names a
+    real provider and a real database, has to say so where no program is built, notices
+    the faults the TypeScript journeys plant, and goes through a resource that is added.
   - _Held by_ the journey of `examples/golden-app-fullstack`, which is created with it and
-    runs it in CI, and by five faults planted there (`browserFaults` in
+    runs it in CI, and by six faults planted there (`browserFaults` in
     `scripts/golden-app.mjs`): each passes every other test of the project and fails this
     one. That gives this repository, for that app, the look a person has had to remember to
     take. The apps that ask who is calling run it in their journeys as well, with faults of
@@ -1963,7 +1976,7 @@ tools` (`scripts/mcp-in-app.ts`, and nine faults planted for it in
   - _Held by_ the journey of `examples/golden-app-fullstack-shadcn`, created with
     `--tests playwright`: every resource's pages in light, in dark and at a phone's width,
     over a resource with a field of each kind the kit draws (a line, a paragraph, a number,
-    a switch, a choice, a date, another record, a state with moves), and four faults only
+    a switch, a choice, a date, another record, a state with moves), and five faults only
     that run finds (`kitFaults` in `scripts/golden-app.mjs`). Beside a sign-in it is held
     by the journey of `examples/golden-app-fullstack-shadcn-oidc`: its own tests take a
     person through an identity provider, and three faults in the frame are planted there

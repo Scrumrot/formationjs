@@ -306,12 +306,13 @@ key: it carries in the same kit's files, and says so in a line where the key nam
 `examples/golden-app-fullstack-shadcn` and `examples/golden-app-fullstack-shadcn-oidc` are
 made with it, the second with `--auth oidc`.
 
-`--tests playwright` gives a `fullstack` project a browser's own run of its app (from
-0.8.0). `npm run test:e2e` then starts the service and the built app, on ports of their
+`--tests playwright` gives a project with an app a browser's own run of it (from
+0.8.0): `fullstack`, `rust-fullstack` and `rust-fullstack-single` take it. `npm run test:e2e` then starts the service and the built app, on ports of their
 own and with records kept in memory, and goes through the app in Chromium. For every
 resource with a page it opens the list, makes a record through the form with the
 resource's own example, reads it, changes it and removes it, moves it along where its
-state has moves, and types one value the schema refuses. It does so in light, in dark and
+state has moves, and types one value the schema refuses. The buttons of a record's row have
+to be in sight without scrolling sideways. It does so in light, in dark and
 at a phone's width. On each page it stops at, nothing may run off the screen sideways,
 text has to stand out from what it is on by at least 4.5 to 1, and every control has to
 have a name. Text over a picture is one thing it cannot measure, and
@@ -319,7 +320,14 @@ have a name. Text over a picture is one thing it cannot measure, and
 you add is gone through too, where it has an example to make a record from, and has its
 list opened where it has none. It lists one package, `@playwright/test`, and the browser is a
 download made once (`npx playwright install chromium`), which is why a project that does
-not ask has none of this. Every other template refuses it.
+not ask has none of this. `service` and `rust-service` have no app, and refuse it.
+
+In a Rust project the run is in `web/`, and the service it starts is the program
+`cargo build` left, so build that first: the run compiles nothing, and one that finds no
+program says so and fails. In a `rust-fullstack-single` project that one program serves the
+app as well, as it does deployed. The run finds out which resources there are, and what
+makes a record of each, by asking formation, since a Rust service publishes that in Rust. So
+the app's package lists `@formationjs/cli` and `tsx` too.
 
 A project that asks who is calling has a run that can answer. With `--auth oidc` it starts
 the development provider as well, and every test signs in at the app's own button and the
@@ -328,7 +336,9 @@ the service refuses. After a sign-out the app shows nothing and asks for nothing
 tab. Somebody without the role for a move has no button for it and is refused it. With
 `--auth client-certificate` it stands in for the proxy and writes the headers one writes.
 No certificate is shown or checked in that run. Every `examples/golden-app-fullstack*` is
-made with it. Two of them are not on Hono: `examples/golden-app-fullstack-express` has
+made with it, and so are three of the Rust ones: `examples/golden-app-axum-fullstack`,
+`examples/golden-app-axum-single-oidc` and
+`examples/golden-app-axum-single-client-certificate`. Two of the TypeScript ones are not on Hono: `examples/golden-app-fullstack-express` has
 Express behind the app and signs somebody in, and `examples/golden-app-fullstack-fastify`
 has Fastify and goes by a certificate.
 
@@ -4041,7 +4051,7 @@ pnpm test         # unit tests, straight from source, and the laws
 pnpm laws         # the laws alone: claims held against schemas made at random
 pnpm golden       # build, regenerate examples/golden, typecheck and run every target stack
 pnpm golden:rust  # the Rust target: regenerate, clippy, and compare with the TypeScript service (needs cargo)
-pnpm golden:app:rust  # the Rust project template: recreate it, lint and test it, run the program (one step takes openssl, and is skipped without it)
+pnpm golden:app:rust  # the Rust project template: recreate it, lint and test it, run the program, and its app in a browser (one step takes openssl, and is skipped without it)
 pnpm check:packages   # every tarball holds what its manifest's exports, bin and files promise
 pnpm check:advisories # no version a template names, or a lock file holds, has a known vulnerability (asks osv.dev)
 pnpm check:images     # every image a template is built on is pinned to the digest its tag names today (asks the image's registry)

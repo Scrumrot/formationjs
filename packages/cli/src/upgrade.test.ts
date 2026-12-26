@@ -759,6 +759,91 @@ describe("the texts the next upgrade starts from", () => {
   );
 });
 
+describe("the range of formation in a crate's app, which has a package of its own", () => {
+  // Written there for the app's run in a browser. The project's root is a
+  // crate and has no package.json, which is the one place an upgrade looked.
+  const inCrate = async (
+    act: (
+      upgraded: (cli?: string) => ReturnType<typeof executeUpgrade>,
+      web: string,
+    ) => Promise<void>,
+  ): Promise<void> => {
+    const folder = await mkdtemp(join(tmpdir(), "formation-upgrade-spec-"));
+    const root = join(folder, "app");
+    const git = (...args: readonly string[]) =>
+      execFileSync("git", ["-c", "user.name=a", "-c", "user.email=a@b.c", ...args], {
+        cwd: root,
+        stdio: "ignore",
+      });
+
+    try {
+      await executeCreate(
+        "app",
+        {
+          template: "rust-fullstack-single",
+          tests: "playwright",
+          cli: "~0.6.0",
+          version: "0.6.2",
+          force: false,
+          dryRun: false,
+        },
+        folder,
+      );
+      git("init", "-q");
+      git("add", "-A");
+      git("commit", "-qm", "as created");
+      await act(
+        (cli) =>
+          executeUpgrade(
+            {
+              version: "0.7.0",
+              force: false,
+              dryRun: false,
+              ...(cli === undefined ? {} : { cli }),
+            },
+            root,
+          ),
+        join(root, "web", "package.json"),
+      );
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  };
+  const rangeIn = async (file: string): Promise<unknown> =>
+    (JSON.parse(await readFile(file, "utf8")) as { devDependencies: Record<string, unknown> })
+      .devDependencies["@formationjs/cli"];
+
+  it("is kept as it was created, and said where it leaves this version out", () =>
+    inCrate(async (upgraded, web) => {
+      expect(await rangeIn(web)).toBe("~0.6.0");
+
+      const run = await upgraded();
+
+      expect(run.ok).toBe(true);
+      expect(await rangeIn(web)).toBe("~0.6.0");
+      expect(run.diagnostics.map(({ message }) => message)).toContainEqual(
+        expect.stringMatching(
+          /^web\/package\.json asks for .* the app's run in a browser .*, in web\//,
+        ),
+      );
+    }));
+
+  it("is the one asked for with --cli, over one that was moved by hand", () =>
+    inCrate(async (upgraded, web) => {
+      const text = await readFile(web, "utf8");
+
+      await writeFile(web, text.replace('"~0.6.0"', '"~0.6.1"'));
+      expect(await rangeIn(web)).toBe("~0.6.1");
+      execFileSync("git", ["-c", "user.name=a", "-c", "user.email=a@b.c", "commit", "-qam", "m"], {
+        cwd: join(web, "..", ".."),
+        stdio: "ignore",
+      });
+
+      expect((await upgraded("^0.7.0")).ok).toBe(true);
+      expect(await rangeIn(web)).toBe("^0.7.0");
+    }));
+});
+
 describe("a template's entry that needs a key the project's config does not have", () => {
   // The app's entry in a template imports `./theme`, which a sync writes
   // from "theme" under "web" and only where that key is. The config is the

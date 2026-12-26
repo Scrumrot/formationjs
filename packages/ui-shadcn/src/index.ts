@@ -974,6 +974,32 @@ const WORDS = staticProp("className", "whitespace-normal");
  */
 const PROSE = staticProp("className", "min-w-48 whitespace-normal");
 
+/**
+ * The column of a row's buttons, held at the end of what can be seen while
+ * the other columns scroll under it. On a phone it was the column past the
+ * edge, and nothing said there was more to the side. Where the table fits, a
+ * held column is where it was.
+ *
+ * It needs a surface of its own, or what scrolls under it shows through: the
+ * page's. A table set down on another colour gives these cells that colour.
+ * It is held a pixel past the edge, which the container cuts off: a column is
+ * seldom a whole number of pixels wide, and where it was rounded down, what
+ * is under it showed in the last one.
+ */
+const HELD = "sticky -right-px bg-background text-right";
+const HELD_HEADING = staticProp("className", HELD);
+
+/**
+ * And in a row the kit tints under the pointer. The tint is the row's own
+ * background, which the cell's covers, so the cell lays the same one over its
+ * surface: before its content, and behind it, since a cell that is held is a
+ * layer of its own.
+ */
+const HELD_BUTTONS = staticProp(
+  "className",
+  `${HELD} before:absolute before:inset-0 before:-z-10 before:transition-colors group-hover/row:before:bg-muted/50`,
+);
+
 /** A column's heading as its words and nothing else. */
 const plainHeading = (column: TableColumn): ElementNode =>
   element("TableHead", column.numeric ? [END] : [], [text(column.header)]);
@@ -1059,7 +1085,7 @@ const table: UiAdapter["table"] = ({ label, columns, rows, row, key, actions, wi
             [
               ...columns.map(columnHeading),
               ...actionCells(actions, (present) =>
-                when(present, element("TableHead", [END], [text("Actions")])),
+                when(present, element("TableHead", [HELD_HEADING], [text("Actions")])),
               ),
             ],
           ),
@@ -1099,7 +1125,8 @@ const table: UiAdapter["table"] = ({ label, columns, rows, row, key, actions, wi
             key,
             body: element(
               "TableRow",
-              [],
+              // Named, for the held cell to know the pointer is over the row.
+              actions.length === 0 ? [] : [staticProp("className", "group/row")],
               [
                 ...columns.map((column) =>
                   element(
@@ -1113,11 +1140,20 @@ const table: UiAdapter["table"] = ({ label, columns, rows, row, key, actions, wi
                     present,
                     element(
                       "TableCell",
-                      [END],
+                      [HELD_BUTTONS],
                       [
                         element(
                           "div",
-                          [staticProp("className", "flex justify-end gap-2")],
+                          // Under one another where the table is short of
+                          // room on a phone: three side by side are two
+                          // thirds of its width, and held, so taken from
+                          // every other column.
+                          [
+                            staticProp(
+                              "className",
+                              "flex flex-wrap justify-end gap-2 sm:flex-nowrap",
+                            ),
+                          ],
                           actions.map((action) =>
                             when(
                               action.offered === undefined

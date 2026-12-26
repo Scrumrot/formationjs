@@ -1,5 +1,5 @@
-import { roles } from "../../src/app";
 import { at } from "./addresses";
+import { roles } from "./published";
 
 // Who calls the project in this run, as far as the processes it starts have
 // to be told. Here a proxy in front of the app says whose certificate a
