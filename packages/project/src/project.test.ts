@@ -1940,6 +1940,16 @@ describe("what this package's templates are put together from", () => {
       "base/schemas/task.json",
       "base/test/web.test.tsx",
       "formation.template.json",
+      "tests/playwright/README.md",
+      "tests/playwright/package.json",
+      "tests/playwright/playwright.config.ts",
+      "tests/playwright/test/browser/addresses.ts",
+      "tests/playwright/test/browser/app.spec.ts",
+      "tests/playwright/test/browser/app.ts",
+      "tests/playwright/test/browser/form.ts",
+      "tests/playwright/test/browser/look.ts",
+      "tests/playwright/test/browser/records.ts",
+      "tests/playwright/test/browser/service.ts",
     ]);
 
     // And every file of every part is in the project as the part has it,
@@ -1964,7 +1974,7 @@ describe("what this package's templates are put together from", () => {
       }),
     );
 
-    expect(combinations).toHaveLength(9);
+    expect(combinations).toHaveLength(18);
     expect(replaced.flat()).toEqual([]);
   });
 
@@ -3123,7 +3133,72 @@ describe("the whole-app template", () => {
   });
 
   it("is offered with everything the service is: its app has a half of each way of signing in", () => {
-    expect(templates.fullstack.options).toEqual(templates.service.options);
+    // And a browser's run besides, which is of the app. No other template has one.
+    expect(templates.fullstack.options).toEqual({
+      ...templates.service.options,
+      tests: ["none", "playwright"],
+    });
+    expect(templateIds.filter((id) => templates[id].options.tests !== undefined)).toEqual([
+      "fullstack",
+    ]);
+  });
+
+  it("adds a browser's run only where it is asked for, and changes nothing else by it", async () => {
+    const variables = { name: "depot", cli: "*", api: "Hono" };
+    const left = await readTemplate("fullstack", variables, { api: "hono", auth: "none" });
+    const none = await readTemplate("fullstack", variables, {
+      api: "hono",
+      auth: "none",
+      tests: "none",
+    });
+    const asked = await readTemplate("fullstack", variables, {
+      api: "hono",
+      auth: "none",
+      tests: "playwright",
+    });
+    const paths = left.map((file) => file.path);
+
+    expect(none).toEqual(left);
+    expect(
+      asked
+        .filter((file) => !paths.includes(file.path))
+        .map((file) => file.path)
+        .sort(),
+    ).toEqual([
+      "playwright.config.ts",
+      "test/browser/addresses.ts",
+      "test/browser/app.spec.ts",
+      "test/browser/app.ts",
+      "test/browser/form.ts",
+      "test/browser/look.ts",
+      "test/browser/records.ts",
+      "test/browser/service.ts",
+    ]);
+    expect(
+      left
+        .filter((file) => asked.find((other) => other.path === file.path)?.content !== file.content)
+        .map((file) => file.path)
+        .sort(),
+    ).toEqual(["README.md", "package.json"]);
+
+    // One package, one script, and nothing of the browser's in a project
+    // that did not ask: the browser is a large download.
+    const packageOf = (files: typeof left): Readonly<Record<string, Record<string, string>>> =>
+      JSON.parse(files.find((file) => file.path === "package.json")?.content ?? "{}");
+    const [before, after] = [packageOf(left), packageOf(asked)];
+
+    expect(after).toEqual({
+      ...before,
+      scripts: { ...before["scripts"], "test:e2e": "playwright test" },
+      devDependencies: { ...before["devDependencies"], "@playwright/test": "^1.66.1" },
+    });
+    expect(left.filter((file) => /playwright|test:e2e/i.test(file.content))).toEqual([]);
+  });
+
+  it("puts what runs the browser in no config: it is files a create writes once", () => {
+    expect(
+      configFor(templates.fullstack, { api: "hono", auth: "none", tests: "playwright" }),
+    ).toEqual(configFor(templates.fullstack, { api: "hono", auth: "none" }));
   });
 
   it("lays its own way of signing in over the service's", async () => {

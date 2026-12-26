@@ -329,6 +329,13 @@ describe("a template in a directory", () => {
     });
   });
 
+  it("leaves a template its own tests directory, where its manifest offers no tests option", () =>
+    // A folder a template's author may well keep, and may have had since
+    // before there was such an option. Nothing of it goes into a project.
+    inTemplate({ ...whole, "tests/mine.test.ts": "" }, async (root) => {
+      expect(await loadProblems(root)).toEqual([]);
+    }));
+
   it("does not need a directory for a choice that adds nothing to the base", () =>
     // `api/hono` is not there: Hono is the base as it stands.
     inTemplate(whole, async (root) => {

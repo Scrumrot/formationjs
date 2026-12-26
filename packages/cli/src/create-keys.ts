@@ -2,9 +2,9 @@ import { posix } from "node:path";
 
 import type { Diagnostic, GeneratedFile, Outcome } from "@formationjs/core";
 import { failed, ok } from "@formationjs/core";
-import type { ProjectConfig } from "@formationjs/project";
+import type { ProjectConfig, Template } from "@formationjs/project";
 import { templateIds, templates } from "@formationjs/project";
-import { resolveData, resolveServer } from "@formationjs/registry";
+import { authIds, resolveData, resolveServer, resolveTests } from "@formationjs/registry";
 import { GRAPH_DEPENDENCY } from "@formationjs/server-kit";
 
 import { DATA_NEEDS, dataProblems } from "./data.js";
@@ -166,6 +166,51 @@ const toolRefusals = (
         ),
       ]
     : [];
+};
+
+/**
+ * What stops `--tests` in this project, or nothing. A template's option and
+ * not a key, since the files are a template's, and here for the two answers
+ * the option by itself has not: a template with none of the files is told of
+ * the ones that have them, as `--data` is, and a run that is not written for
+ * the way callers are identified is refused in the registry's words.
+ *
+ * `auth` is what the project would be created with. It is held to the
+ * registry only for a template of ours: the registry speaks of the files this
+ * package ships, and somebody's own template may well sign in.
+ */
+export const testsRefusals = (
+  name: string,
+  template: Template,
+  tests: string | undefined,
+  auth: string | undefined,
+  ours: boolean,
+): readonly Diagnostic[] => {
+  if (tests === undefined || tests === NO_KEY) return [];
+
+  const offered = template.options.tests;
+
+  if (offered === undefined) {
+    const having = templateIds.filter(
+      (id) => templates[id].status === "available" && templates[id].options.tests !== undefined,
+    );
+
+    return [
+      refusal(
+        "stack/incompatible",
+        `--tests is what runs a project's app in a browser, and the ${name} template has no such run. Leave --tests out, or create from a template that has one: ${having.join(", ")}.`,
+      ),
+    ];
+  }
+
+  // One the template does not offer is said with every other option's.
+  const known = authIds.find((id) => id === (auth ?? NO_KEY));
+
+  if (!ours || !offered.includes(tests) || known === undefined) return [];
+
+  const resolution = resolveTests(tests, known);
+
+  return resolution.kind === "invalid" ? resolution.diagnostics : [];
 };
 
 /**

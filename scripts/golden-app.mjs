@@ -110,9 +110,17 @@ const apps = [
     // `App.tsx` and a test that were written once. Turning the asking on is
     // the sharpest of them: the app as created signs nobody in, and has to
     // say so on the page and not draw pages that cannot load.
+    //
+    // And it is the one app with a browser's own run (`--tests playwright`):
+    // the committed look at what the pages come to on a screen, light, dark
+    // and at a phone's width, which until it had one a person had to remember
+    // to take. Here, because the run signs nobody in and this is the full-stack
+    // app that asks nobody who they are. What it notices that no other test
+    // of the project does is held by `browserFaults`.
     directory: "examples/golden-app-fullstack",
     name: "@formationjs/example-golden-app-fullstack",
-    options: ["--template", "fullstack"],
+    options: ["--template", "fullstack", "--tests", "playwright"],
+    browser: true,
   },
   {
     // The same app, signing somebody in: the one golden app whose tests take
@@ -640,6 +648,20 @@ const answeringTools = (directory) => {
 };
 
 const variants = [
+  {
+    // A resource with a state, a list and a number, in the app whose tests
+    // open a browser. What was created has one resource, and its form has
+    // neither: this is the claim that the run needs no line changed for a
+    // resource that is added. One look, since what a page looks like in the
+    // other two is asked of the app as it was created.
+    name: "a-state-moved-in-a-browser",
+    in: (directory) => directory === FULL_STACK,
+    steps: (project) => {
+      addOpenMoving(project.copy);
+      project.typecheck();
+      project.inBrowser("light");
+    },
+  },
   {
     // The created project's own README: to put every read on record, set
     // "audit" to "reads-and-writes" under "server" and run npm run sync. That
@@ -1848,37 +1870,41 @@ const inCopyOf = (directory, name, body) => {
 };
 
 /**
- * Makes one fault in a copy of a golden app and checks that its tests fail.
+ * Makes one fault in a copy of a golden app, and checks that it still compiles.
  *
  * The text a fault replaces has to be there, exactly once. A fault that no
  * longer applies (the generator writes that statement differently now) would
  * otherwise leave the copy as it was, and "the tests pass" would be reported
  * as the tests missing it. It is an error of this script, said as one.
  */
+const makeFault = (directory, fault, { copy, tool }) => {
+  const path = join(copy, fault.file);
+  const before = readFileSync(path, "utf8");
+
+  if (before.split(fault.from).length !== 2) {
+    throw new Error(
+      `${directory}: cannot make the fault "${fault.name}". ${fault.file} does not hold ${JSON.stringify(fault.from)} exactly once. The generator's output has changed: change the fault to match it.`,
+    );
+  }
+
+  // A function as the replacement, so that "$1" stays the two characters it is.
+  writeFileSync(
+    path,
+    before.replace(fault.from, () => fault.to),
+  );
+  execFileSync(process.execPath, [tool("typescript", "bin", "tsc"), "--noEmit"], {
+    cwd: copy,
+    stdio: "inherit",
+  });
+};
+
+/** Makes one fault in a copy of a golden app and checks that its tests fail. */
 const checkFault = (directory, fault, position, prepare = () => {}) =>
   inCopyOf(directory, `fault-${position + 1}`, ({ copy, tool }) => {
     // What the copy is put through first, where the fault is in something
     // the app as created does not have.
     prepare(copy);
-
-    const path = join(copy, fault.file);
-    const before = readFileSync(path, "utf8");
-
-    if (before.split(fault.from).length !== 2) {
-      throw new Error(
-        `${directory}: cannot make the fault "${fault.name}". ${fault.file} does not hold ${JSON.stringify(fault.from)} exactly once. The generator's output has changed: change the fault to match it.`,
-      );
-    }
-
-    // A function as the replacement, so that "$1" stays the two characters it is.
-    writeFileSync(
-      path,
-      before.replace(fault.from, () => fault.to),
-    );
-    execFileSync(process.execPath, [tool("typescript", "bin", "tsc"), "--noEmit"], {
-      cwd: copy,
-      stdio: "inherit",
-    });
+    makeFault(directory, fault, { copy, tool });
 
     const tested = spawnSync(process.execPath, [tool("vitest", "vitest.mjs"), "run"], {
       cwd: copy,
@@ -1918,6 +1944,146 @@ const checkFault = (directory, fault, position, prepare = () => {}) =>
       `${directory}, with ${fault.name}: its own tests fail, as they should${
         fault.caught === undefined ? "" : ` (${fault.caught.length} named)`
       }`,
+    );
+  });
+
+// ---- What only a browser notices ---------------------------------------------------
+//
+// The full-stack app is created with a browser's own run (`--tests playwright`,
+// `npm run test:e2e`). Each fault below is one a person would see at once and
+// the rest of the project's tests say nothing of, which is what the run is
+// for: so each has to leave `npm test` passing and make the browser's run
+// fail, and fail for what is wrong and not for something else (`said`).
+//
+// Each is looked at in the one look it shows in (`look`), and the run stops at
+// its first failure. The whole run, in all three, is made once, on the app
+// with nothing wrong with it.
+
+/**
+ * Adds the expense to the app that asks nobody who they are: a resource with a
+ * state, whose page has a button for each move. No template starts with one,
+ * and the browser's run presses those buttons only where there are some.
+ */
+const addOpenMoving = (copy) => {
+  writeFileSync(join(copy, "schemas", "expense.json"), expense);
+  execFileSync(process.execPath, [cli, "add", "schemas/expense.json"], {
+    cwd: copy,
+    stdio: "inherit",
+  });
+};
+
+const browserFaults = [
+  {
+    // Stored, and the form shut on it, while the list stays the list from
+    // before. The project's other tests make their records through the API
+    // or from a file, and none through the form.
+    name: "a record made through the form, and nowhere in the list until it is loaded again",
+    file: PAGE,
+    from: "        asked: { ...held.asked },\n        loading: true,\n        problem: undefined,\n      }));\n\n      return undefined;\n",
+    to: "        problem: undefined,\n      }));\n\n      return undefined;\n",
+    look: "light",
+    said: "shows it in the list, without being loaded again",
+  },
+  {
+    // A colour that reads well on white. In dark it is near black on black,
+    // and an app that starts light has nobody looking at it dark.
+    name: "names of fields in a colour that can be read in light only",
+    file: "src/resources/tasks/TaskDetails.tsx",
+    from: '"& dt": { color: "text.secondary" },',
+    to: '"& dt": { color: "#5f6368" },',
+    look: "dark",
+    said: "text under 4.5 to 1",
+  },
+  {
+    // The box a wide table scrolls in, not scrolling: the whole page is then
+    // as wide as the table, and slides about under a thumb.
+    name: "a table that makes the page wider than a phone",
+    file: "src/resources/tasks/TaskListTable.tsx",
+    from: "    <TableContainer>\n",
+    to: '    <TableContainer sx={{ overflowX: "visible" }}>\n',
+    look: "phone",
+    // Words of the failure itself. Its label is also a line of the file, and
+    // a failure on the line beside it is printed with that line under it.
+    said: "pixels wide on a screen of 375",
+  },
+  {
+    // A picture where the word was, which says nothing to a screen reader.
+    name: "a button with no name",
+    file: "src/resources/tasks/TaskListPage.tsx",
+    from: "            Export\n",
+    to: '            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" />\n',
+    look: "light",
+    said: "controls with no name",
+  },
+  {
+    // Moved, and said to be, over a page that still shows the word before.
+    name: "a record moved, and its page still showing the word it held",
+    file: "src/resources/expenses/useExpenseDetailsPage.ts",
+    prepare: addOpenMoving,
+    from: [
+      "                asked: { again: held.asked.again + 1 },",
+      "                // The expense as the routes answered, with its version: what",
+      "                // is drawn, and what the next move is made from, until the",
+      "                // read has answered.",
+      "                answered: {",
+      "                  id,",
+      '                  answer: { kind: "found", record: reply.record, version: reply.version },',
+      "                },\n",
+    ].join("\n"),
+    to: "",
+    look: "light",
+    said: "moves it to submitted",
+  },
+];
+
+/**
+ * A project's `test:e2e`, run in a copy. The browser is not fetched here: the
+ * journey has seen to it once.
+ */
+const inBrowser = ({ copy, tool }, ...args) =>
+  spawnSync(process.execPath, [tool("@playwright", "test", "cli.js"), "test", ...args], {
+    cwd: copy,
+    encoding: "utf8",
+  });
+
+/** Makes one fault in a copy, and checks that the browser's run fails for it and nothing else of the project does. */
+const checkBrowserFault = (directory, fault, position) =>
+  inCopyOf(directory, `browser-fault-${position + 1}`, (project) => {
+    const { copy, tool } = project;
+
+    (fault.prepare ?? (() => {}))(copy);
+    makeFault(directory, fault, project);
+
+    const tested = spawnSync(process.execPath, [tool("vitest", "vitest.mjs"), "run"], {
+      cwd: copy,
+      encoding: "utf8",
+    });
+
+    if (tested.status !== 0) {
+      console.error(tested.stdout, tested.stderr);
+      throw new Error(
+        `${directory}, with ${fault.name}: its other tests notice, so it is not a fault that only the browser's run does. Make another here.`,
+      );
+    }
+
+    const looked = inBrowser(project, `--project=${fault.look}`, "--max-failures=1");
+
+    if (looked.status === 0) {
+      console.error(looked.stdout);
+      throw new Error(
+        `${directory}, with ${fault.name}: the browser's run still passes. It did not notice.`,
+      );
+    }
+
+    if (!`${looked.stdout}`.includes(fault.said)) {
+      console.error(looked.stdout, looked.stderr);
+      throw new Error(
+        `${directory}, with ${fault.name}: the browser's run fails, and not for ${JSON.stringify(fault.said)}.`,
+      );
+    }
+
+    console.log(
+      `${directory}, with ${fault.name}: its other tests pass, and the browser's run fails, as it should`,
     );
   });
 
@@ -2554,6 +2720,13 @@ const checkVariant = (directory, variant) =>
           inCopy,
         ),
       test: () => execFileSync(process.execPath, [tool("vitest", "vitest.mjs"), "run"], inCopy),
+      // Its `test:e2e`, in one of its looks, for the same reason.
+      inBrowser: (look) =>
+        execFileSync(
+          process.execPath,
+          [tool("@playwright", "test", "cli.js"), "test", `--project=${look}`],
+          inCopy,
+        ),
       // The project's `build:web`, for the same reason. What it writes is in
       // the copy, and goes with it.
       buildWeb: () =>
@@ -2581,7 +2754,7 @@ const chosen = (directory) =>
 
 apps
   .filter((app) => chosen(app.directory))
-  .forEach(({ directory, name, options, reads, graph, tools, moves }) => {
+  .forEach(({ directory, name, options, reads, graph, tools, moves, browser }) => {
     // The apps a table is added to after their create. Their committed
     // migrations then hold that table, and a create over them would take the
     // project for one that has dropped it: a migration that drops the table,
@@ -2643,6 +2816,18 @@ apps
     // named here.
     if (existsSync(join(root, directory, "src", "web-server.ts"))) {
       execFileSync(process.execPath, [smokeWeb, directory], inherit);
+    }
+
+    if (browser === true) {
+      // As its README tells a person to. Nothing is fetched where the browser
+      // is there, which on CI it is (the workflow installs it, with what it
+      // needs of the system). And no other version of one is tidied away: a
+      // machine this is run on may have a project that uses it.
+      execSync(`pnpm --filter ${name} exec playwright install chromium`, {
+        ...inherit,
+        env: { ...process.env, PLAYWRIGHT_SKIP_BROWSER_GC: "1" },
+      });
+      execSync(`pnpm --filter ${name} run test:e2e`, inherit);
     }
 
     variants
@@ -2988,4 +3173,9 @@ BY_FRAMEWORK.filter(chosen).forEach((directory) =>
       position,
     addBrokenAnswers,
   ),
+);
+// And there, the ones that only its browser's run notices: see the note over
+// `browserFaults`.
+(chosen(FULL_STACK) ? browserFaults : []).forEach((fault, position) =>
+  checkBrowserFault(FULL_STACK, fault, position),
 );

@@ -129,7 +129,14 @@ import {
 import { everyEntry } from "./add-all.js";
 import { attempt, codeOf, messageOf } from "./cause.js";
 import { staysInside } from "./contain.js";
-import { PACKAGE_CODES, configAsked, keysOf, withPackages } from "./create-keys.js";
+import {
+  NO_KEY,
+  PACKAGE_CODES,
+  configAsked,
+  keysOf,
+  testsRefusals,
+  withPackages,
+} from "./create-keys.js";
 import type { DataLayer } from "./data.js";
 import { dataLayer, dataProblems, dataUninstalled } from "./data.js";
 import type { DeliveredFile } from "./deliver.js";
@@ -3529,6 +3536,11 @@ export type CreateOptions = ProjectRunOptions &
     /** How callers are identified, where the template leaves that open. Default: the template's first. */
     auth?: string;
     /**
+     * What runs the app in a browser, where the template has the files for
+     * it, or `none`. Default: the template's first, which is none in ours.
+     */
+    tests?: string;
+    /**
      * What the app's pages read and write through ("data" under "web"), for a
      * template with a web app: a data library of the registry's, or `none`.
      * Not a template's option: see `create-keys.ts`.
@@ -3914,9 +3926,19 @@ export const executeCreate = async (
   // Whose mistake a template that cannot be generated from is: ours for one
   // of ours, and for any other its author's, who is told what to fix.
   const ours = !isTemplatePath(options.template);
+  const untested = testsRefusals(source.name, template, options.tests, options.auth, ours);
+
+  // Asked first, so that a template with no such option is answered with the
+  // ones that have it, and not with only that this one leaves it shut.
+  if (untested.length > 0) return failedRun({ command: "create" }, "usage", untested);
+
   const chosen = chooseOptions(template, {
     ...(options.api === undefined ? {} : { api: options.api }),
     ...(options.auth === undefined ? {} : { auth: options.auth }),
+    // `none` is what leaving it out means, of a template with no such option too.
+    ...(options.tests === undefined || template.options.tests === undefined
+      ? {}
+      : { tests: options.tests }),
   });
 
   // Before the lock, which makes the directory: a command refused for how it
@@ -4055,6 +4077,11 @@ export const executeCreate = async (
         // somebody sets later. Empty says none, and is still written: it
         // is how a record of this version is told from an older one.
         keys: keysOf(config),
+        // No key of the config says this one (`isConfigured`), so the record is
+        // the one place an upgrade can learn that the project has these files.
+        ...(chosen.choices.tests === undefined || chosen.choices.tests === NO_KEY
+          ? {}
+          : { tests: chosen.choices.tests }),
         name,
         files: skeleton.map((file) => file.path),
       },

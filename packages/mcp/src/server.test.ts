@@ -601,6 +601,36 @@ describe("a whole project", () => {
     }
   });
 
+  it("creates a project with a browser's run of its app when it is told to, and says why not", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "formation-mcp-tests-"));
+
+    try {
+      const client = await connect(cwd);
+      const created = await call(client, "create_project", {
+        directory: "shop",
+        template: "fullstack",
+        tests: "playwright",
+        dryRun: true,
+      });
+      const refused = await call(client, "create_project", {
+        directory: "other",
+        tests: "playwright",
+        dryRun: true,
+      });
+
+      expect(created.failed).toBe(false);
+      expect(created.value.files?.map((file) => file.path)).toEqual(
+        expect.arrayContaining(["playwright.config.ts", "test/browser/app.spec.ts"]),
+      );
+      expect(refused.failed).toBe(true);
+      expect(refused.value.diagnostics?.[0]?.message).toContain(
+        "a template that has one: fullstack.",
+      );
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   it("creates a project with a cache for its pages and a graph beside its routes when it is told to, and says why not", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "formation-mcp-keys-"));
 

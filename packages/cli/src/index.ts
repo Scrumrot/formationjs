@@ -90,5 +90,7 @@ export {
 } from "./project.js";
 export type { AdoptOptions } from "./adopt.js";
 export { executeAdopt } from "./adopt.js";
+// For a created project's own run in a browser, which draws its app both ways.
+export { themeAs } from "./theme.js";
 export type { UpgradeOptions } from "./upgrade.js";
 export { executeUpgrade } from "./upgrade.js";

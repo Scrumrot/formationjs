@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { dataLibraries, dataLibraryIds } from "./catalog.js";
+import { dataLibraries, dataLibraryIds, testRunnerIds, testRunners } from "./catalog.js";
 import type { StackSelection } from "./resolve-stack.js";
+import type { AuthId } from "./server.js";
+import { authIds } from "./server.js";
 import {
   compatibleStateLibraries,
   compatibleUiLibraries,
   resolveData,
   resolveStack,
+  resolveTests,
   resolveUi,
   uiSelection,
 } from "./resolve-stack.js";
@@ -101,6 +104,16 @@ describe("resolveStack", () => {
     expect(resolveStack({ ...pilot, testRunners: ["vitest"] }).kind).toBe("invalid");
   });
 
+  it("refuses a browser's run of one form, and says where it is asked for", () => {
+    // Available, and not here: a form is no app to start. Passed over, a
+    // `generate --tests playwright` would write no test and say nothing.
+    const result = resolveStack({ ...pilot, testRunners: ["playwright"] });
+
+    expect(result.kind === "invalid" && result.diagnostics.map(({ message }) => message)).toEqual([
+      "Playwright runs a whole app in a browser, and one form is no app to start. It is asked for where a project is created: formation create --tests playwright.",
+    ]);
+  });
+
   it("reports every bad option at once rather than stopping at the first", () => {
     const result = resolveStack({ ...pilot, framework: "ember", uiLibrary: "bootstrap" });
 
@@ -181,6 +194,42 @@ describe("resolveUi", () => {
     const resolution = resolveUi("mui", "vue");
 
     expect(resolution.kind).toBe("invalid");
+  });
+});
+
+describe("resolveTests", () => {
+  const said = (value: string, auth: AuthId): readonly string[] => {
+    const resolution = resolveTests(value, auth);
+
+    return resolution.kind === "invalid"
+      ? resolution.diagnostics.map((diagnostic) => `${diagnostic.code}: ${diagnostic.message}`)
+      : [];
+  };
+
+  it("lets a project whose routes are open have Playwright's run, and no other", () => {
+    // Written down: a sign-in in the browser is what the other two wait for.
+    expect(authIds.map((auth) => [auth, resolveTests("playwright", auth).kind])).toEqual([
+      ["none", "valid"],
+      ["oidc", "invalid"],
+      ["client-certificate", "invalid"],
+    ]);
+    expect(said("playwright", "oidc")).toEqual([
+      "stack/incompatible: Playwright's run of an app signs nobody in, and an app created with --auth oidc is behind a sign-in. It is written for --auth: none.",
+    ]);
+  });
+
+  it("says a runner that is planned is on the roadmap, and one it has not heard of is unknown", () => {
+    expect(said("vitest", "none")[0]).toContain('test runner "vitest" is on the roadmap');
+    expect(said("cypress", "none")[0]).toContain('Unknown test runner "cypress"');
+  });
+
+  it("says of every browser's runner which ways of asking it is written for", () => {
+    // One that said none would be refused whatever a project asked.
+    expect(
+      testRunnerIds.filter(
+        (id) => testRunners[id].style === "browser" && (testRunners[id].auths ?? []).length === 0,
+      ),
+    ).toEqual([]);
   });
 });
 

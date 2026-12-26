@@ -500,7 +500,8 @@ describe("a variable formation does not have", () => {
 });
 
 describe("formation check-template", () => {
-  // Each of formation's own, in every combination, with nothing to say: the
+  // Each of formation's own, in every combination a create makes (it refuses a
+  // browser's run beside a sign-in), with nothing to say: the
   // check's own control. A finding here is a fault in a template that ships,
   // or the check taking sound code for a fault, and either has to be known.
   it.each(templateIds)("passes the %s template whatever is chosen, in silence", async (id) => {
@@ -509,7 +510,9 @@ describe("formation check-template", () => {
     expect(result.diagnostics).toEqual([]);
     expect(result.ok).toBe(true);
     expect(result.checked?.map((entry) => entry.choices)).toEqual(
-      combinations(templates[id].options),
+      combinations(templates[id].options).filter(
+        ({ tests, auth }) => tests !== "playwright" || auth === "none",
+      ),
     );
     expect(result.checked?.every((entry) => entry.files > 1)).toBe(true);
     expect(result.files).toEqual([]);
@@ -539,6 +542,10 @@ describe("formation check-template", () => {
 
       expect(read.length).toBeGreaterThan(1);
       expect(created.map((result) => result.ok)).toEqual(read.map(() => true));
+      // None of a browser's run beside a sign-in, which a create refuses.
+      expect(
+        read.flatMap(({ choices }) => (choices.tests === "playwright" ? [choices.auth] : [])),
+      ).toEqual(["none", "none", "none"]);
       // Every path the check read, against every path a create would write:
       // the same list, for each way the options combine. A count would be
       // the same for a file taken from the wrong part.

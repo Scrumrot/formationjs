@@ -1149,9 +1149,9 @@ and what a schema itself rules has none of its own:
   can make it.
 - **Tests with a form or a resource written outside a project**, which today is written
   with none.
-- **A browser's own run of the app**, for the whole-app templates. It brings a dependency
-  (Playwright), which the owner said yes to on 2026-12-24. What it is to write is further
-  down, with the other things a schema can drive.
+- **A browser's own run of the app. Built, for `fullstack` with open routes** (0.8.0).
+  What it writes, what holds it and what is left is further down, with the other things a
+  schema can drive.
 
 For the per-rule tests the runner is Vitest, which every created project already uses. Jest
 is the same generator with other imports (`plan.md` §7) and is offered where a form or a
@@ -1891,14 +1891,32 @@ tools` (`scripts/mcp-in-app.ts`, and nine faults planted for it in
   a record of a resource is created, changed or removed, with a body typed from the schema.
   A followed list is the same signal for a page that is open. This is for a system that is
   not.
-- **A browser's own run of the app, as a generator.** The owner said yes to Playwright on
-  2026-12-24. `--tests playwright` is in the registry as planned, and what it writes for a
-  resource's pages is known from the schema: open the list, create a record, change it,
-  remove it, and one refusal, in light and in dark and at a phone's width. A project that
-  does not ask for it gets nothing, since the browsers are a large download. The examples
-  ask for it, which gives this repository the look in CI that a person has had to remember
-  to take. Measuring the contrast of text and finding what runs off the screen come second:
-  those are what the look has found.
+- **A browser's own run of the app. Built, for `fullstack` with open routes** (0.8.0; the
+  owner said yes to Playwright on 2026-12-24). `formation create --template fullstack
+--tests playwright` adds a layer of the template: `playwright.config.ts`,
+  `test/browser/` and a `test:e2e` script. For every resource with a page it opens the
+  list, creates a record through the form, reads it, moves it where its state has moves,
+  changes it, removes it, and provokes one refusal, in light and in dark and at a phone's
+  width. Each page it stops at is measured: the contrast of text, what runs off the screen
+  sideways, and controls with no name. The tests are written once and made of what the app
+  publishes (its pages, its examples, its moves), so nothing is regenerated for a resource
+  that is added. The app is built and served as it is deployed, under its own policy, with
+  one difference: its theme is written with the mode `system`, so that both of its palettes
+  are seen. A project that does not ask for it gets nothing, since the browser is a large
+  download.
+  - _Held by_ the journey of `examples/golden-app-fullstack`, which is created with it and
+    runs it in CI, and by five faults planted there (`browserFaults` in
+    `scripts/golden-app.mjs`): each passes every other test of the project and fails this
+    one. That gives this repository, for that app, the look a person has had to remember to
+    take.
+  - _Not built:_ an app that asks who is calling (`--auth oidc`, `--auth
+client-certificate`) needs a sign-in in the browser first, and is refused, so
+    `golden-app-fullstack-oidc` and `golden-app-fullstack-client-certificate` do not ask
+    for it. The two Rust whole-app templates have no such layer, and neither do their
+    examples. Contrast is not measured for text over a picture or a gradient of two
+    colours, for what a style draws before or after an element, or for a state nobody put
+    the page in (a pointer over a button). shadcn/ui is not looked at: no template draws
+    with it.
 - **What a project is behind on.** `formation doctor` reads a project and says: the template
   it was created from has moved on, a floor in its `package.json` now lets in a version
   with a known advisory, a key its CLI knows is not in its config, its lock file and its

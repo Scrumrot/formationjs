@@ -24,6 +24,7 @@ export { packageNameProblem } from "./package-name.js";
 
 export type {
   ChosenOptions,
+  ConfiguredOption,
   PartId,
   Status,
   Template,
@@ -40,6 +41,7 @@ export {
   builtIn,
   chooseOptions,
   configFor,
+  isConfigured,
   partIds,
   parts,
   readTemplate,

@@ -164,7 +164,13 @@ export const CHOICES: Readonly<Record<string, () => readonly Choice[]>> = {
     { id: "ts", label: "TypeScript", status: "available" },
     { id: "js", label: "JavaScript", status: "planned" },
   ],
-  "generate --tests": () => choicesFrom(testRunnerIds, (id) => testRunners[id]),
+  // The ones that test a component: a browser's run is of an app, and is
+  // `create`'s to write.
+  "generate --tests": () =>
+    choicesFrom(
+      testRunnerIds.filter((id) => testRunners[id].style === "component"),
+      (id) => testRunners[id],
+    ),
   "resource --api": () => choicesFrom(apiFrameworkIds, (id) => apiFrameworks[id]),
   "resource --db": () => choicesFrom(databaseIds, (id) => databases[id]),
   "resource --client": () => choicesFrom(apiClientIds, (id) => apiClients[id]),
@@ -197,6 +203,17 @@ export const CHOICES: Readonly<Record<string, () => readonly Choice[]>> = {
       ),
       (id) => auths[id],
     ),
+  // The same rule again, with `none` first, which is no runner of the
+  // registry's and is what leaving the flag out means.
+  "create --tests": () => [
+    { id: NO_KEY, label: "None: no browser is started", status: "available" },
+    ...choicesFrom(
+      testRunnerIds.filter((id) =>
+        templateIds.some((template) => (templates[template].options.tests ?? []).includes(id)),
+      ),
+      (id) => testRunners[id],
+    ),
+  ],
   // The registry's list, and not the templates': no template has a file for
   // any of these three, so which of them a project can be created with is
   // what the registry says is written. `none` first, which is no library of

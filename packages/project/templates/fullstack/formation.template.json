@@ -31,6 +31,7 @@
   },
   "options": {
     "api": ["hono", "express", "fastify"],
-    "auth": ["none", "oidc", "client-certificate"]
+    "auth": ["none", "oidc", "client-certificate"],
+    "tests": ["none", "playwright"]
   }
 }

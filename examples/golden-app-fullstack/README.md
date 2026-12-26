@@ -298,6 +298,29 @@ a 404.
 points it at the real API, listening on a port of its own with its records in memory. It
 goes through every page `pages.tsx` lists, so a resource you add is covered by it.
 
+**In a browser.** `npm run test:e2e` starts the service and the built app on ports of
+their own (`test/browser/addresses.ts`), with records kept in memory, and goes through
+the app in Chromium as a person would. The browser is a download made once:
+
+```bash
+npx playwright install chromium
+npm run test:e2e
+```
+
+For every resource with a page it opens the list, makes a record through the form with the
+resource's own example, changes it, removes it, and types one value the schema refuses,
+which has to be said beside its field. A record whose state has moves is moved along one,
+where the app has a page for one record. All of it three times: in light, in dark and at a
+phone's width. On each page it stops at,
+nothing may run off the screen sideways and text has to stand out from what it is on by at
+least 4.5 to 1 (`test/browser/look.ts` says what that cannot see). A resource you add is
+gone through too, where the app publishes an example to make its record from. One with
+none has its list opened and no more, and the run names it as a test left out. It signs nobody in, so it is for a project whose routes are open.
+
+It is a script of its own and not part of `npm test`, and `.github/workflows/ci.yml` does
+not run it. To have it there, add `npx playwright install --with-deps chromium` and
+`npm run test:e2e` after the tests.
+
 ## Signing in
 
 This section is about a project created with `--auth oidc`, and at its end about one

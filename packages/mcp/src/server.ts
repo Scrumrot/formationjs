@@ -540,6 +540,12 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
           .describe(
             "How the service finds out who is calling, where the template leaves it open: none (default: every route is open) oidc (a bearer token from an OpenID Connect provider, checked by the project's src/auth.ts, or src/auth.rs in a Rust project) or client-certificate (a proxy in front checks the caller's certificate, a smart card's for one, and the same file reads whose it was from a header the proxy writes). With either the config gets an access rule per resource, signed-in for everything, which is the user's to tighten: tell them it is there. See describe for the list.",
           ),
+        tests: z
+          .string()
+          .optional()
+          .describe(
+            "A run of the whole app in a browser: none (default: the project has no such tests) or playwright (npm run test:e2e starts the service and the app on ports of their own, opens every page, makes, changes and removes a record of each resource, and measures the contrast of text and whether anything runs off the screen, in light, in dark and at a phone's width). For the fullstack template with auth none, and refused for any other. The browser is a download the user makes once (npx playwright install chromium): tell them. See describe for the list.",
+          ),
         data: z
           .string()
           .optional()
@@ -587,6 +593,7 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
           ...(args.name === undefined ? {} : { name: args.name }),
           ...(args.api === undefined ? {} : { api: args.api }),
           ...(args.auth === undefined ? {} : { auth: args.auth }),
+          ...(args.tests === undefined ? {} : { tests: args.tests }),
           ...(args.data === undefined ? {} : { data: args.data }),
           ...(args.graphql === undefined ? {} : { graphql: args.graphql }),
           ...(args.mcp === undefined ? {} : { mcp: args.mcp }),
