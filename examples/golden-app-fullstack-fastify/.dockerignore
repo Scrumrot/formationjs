@@ -1,0 +1,16 @@
+# What an image is built from is the source. These are made again inside it,
+# or have no business there.
+node_modules/
+dist/
+
+# A local run's embedded database: data, and from another machine.
+.data/
+
+.git/
+.github/
+.formation/lock
+
+# How it is deployed, which no image is built from. Terraform also keeps its
+# providers here (hundreds of megabytes) and its state, which holds the
+# database's password, and neither should be sent to a build.
+deploy/

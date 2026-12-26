@@ -87,6 +87,8 @@ const GENERATED = {
     "examples/golden-app-fullstack-oidc",
     "examples/golden-app-fullstack-client-certificate",
     "examples/golden-app-fullstack-shadcn-oidc",
+    "examples/golden-app-fullstack-express",
+    "examples/golden-app-fullstack-fastify",
   ],
   "golden:app:rust": [
     "examples/golden-app-axum",

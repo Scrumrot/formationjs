@@ -1,0 +1,21 @@
+# Who the servers believe, on AWS, under this overlay: nobody, and so they
+# do not start.
+#
+# The server does not start until it is told which header a proxy writes a
+# certificate's subject in (`src/auth.ts`). This overlay has no proxy: it is
+# the project with nothing in front of it, reached by a forward from your
+# own machine. So this file makes nothing, and applied as it is the servers
+# stop as they start, saying which setting they lack. That is on purpose.
+# Whatever was written here would be believed of every request that reached
+# a server, and nothing in front of the servers would have checked it.
+#
+# What checks a certificate on AWS is the load balancer Terraform makes once
+# it is given a domain and `client_ca_bundle`. ../aws-door is this overlay
+# behind that load balancer, and its identity.yaml has the ConfigMap, with
+# the headers and the authorities written from what Terraform says of the
+# load balancer and not typed. That is the overlay this project is released
+# with: README.md, A way in.
+#
+# There is nothing to take a `#` off here, as ../local/identity.yaml has for
+# a cluster that is yours alone. Made-up headers are for a place nothing
+# else reaches, and a cluster on AWS is not one.

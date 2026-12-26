@@ -1846,9 +1846,10 @@ tools` (`scripts/mcp-in-app.ts`, and nine faults planted for it in
   is asked of the record shown, what a move answered being drawn until the cache has
   been answered again, and a record held without its state. `schemas/memo.json` there
   is a state its schema does not require, typechecked both ways.
-  `examples/golden-app-fullstack-oidc` has the
-  expense too, so one committed app is generated with the buttons, typechecked against
-  the browser's types and built. Its own tests press none, so no fault is planted there.
+  `examples/golden-app-fullstack-oidc` and `examples/golden-app-fullstack-express` have
+  the expense too, so two committed apps are generated with the buttons (the first through
+  the cache, the second without it), typechecked against the browser's types and built.
+  What presses the buttons there is the browser's run, further down.
 
   Known and not closed:
   - The moves hold one field and not the record. Whoever may update a record may change
@@ -1929,6 +1930,19 @@ tools` (`scripts/mcp-in-app.ts`, and nine faults planted for it in
     `certifiedFaults`): a sign-out that leaves somebody at the provider, a button for a move
     their roles do not allow, a name nobody can read in dark, and a certificate's subject
     that makes the page wider than a phone.
+  - _On Express and on Fastify_ it is held by the journeys of
+    `examples/golden-app-fullstack-express` (`--auth oidc`) and
+    `examples/golden-app-fullstack-fastify` (`--auth client-certificate`). Until those
+    there was no whole app that was not on Hono: a create on either wrote a project, and
+    nothing here installed one. Neither needed a line of a template or an emitter changed.
+    Beside the browser's faults each has its framework's own planted, which the tests that
+    ask through the app notice (`onExpressFaults`, `onFastifyFaults`): a file of records
+    Express leaves unread, a followed list whose reader hung up and Express told nobody,
+    and a caller read from headers Fastify was handed already joined. Each journey also
+    creates that API asking nobody, with no browser's run, and typechecks, tests and builds
+    it. The other pairs (Express beside a certificate, Fastify
+    beside a sign-in, either beside shadcn/ui) are made by nothing here. Neither API's
+    whole app has been taken through a clean-room journey: no image of one was built.
   - _Not built:_ a sign-in that runs out, in the browser. The provider gives every token of
     a run one life, and a short one would end the other tests' sign-ins too. The project's
     `test/sign-in.test.tsx` holds it, in a document with no screen. Somebody without a role
@@ -1968,6 +1982,8 @@ tools` (`scripts/mcp-in-app.ts`, and nine faults planted for it in
     eighteen of the thirty-six that `fullstack` has. The other eighteen are shadcn, or a
     browser's run, or both, beside Express and beside Fastify (each with its three ways of
     asking who is calling), and are drafted and counted and not compared with a create.
+    Two of those are examples, which a real create writes: Express with a sign-in and
+    Fastify with a certificate, each with a browser's run.
   - _Not built:_ an example of a Rust project drawn with it. The template's tests hold what
     is laid down, and one of each was made once by hand, typechecked and built, without its
     tests against the Rust service. An animation when a dialog or a list opens: the kit's

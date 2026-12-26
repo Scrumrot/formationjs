@@ -206,6 +206,8 @@ jobs:
           - golden-app-fullstack-oidc
           - golden-app-fullstack-client-certificate
           - golden-app-fullstack-shadcn-oidc
+          - golden-app-fullstack-express
+          - golden-app-fullstack-fastify
           - showcase
     runs-on: ubuntu-latest
     # Twenty-seven minutes on one run, against the thirty this limit was:
@@ -271,6 +273,14 @@ jobs:
       - name: Chromium, for the app drawn with shadcn/ui that signs somebody in
         if: matrix.app == 'golden-app-fullstack-shadcn-oidc'
         run: pnpm --filter @formationjs/example-golden-app-fullstack-shadcn-oidc exec playwright install --with-deps chromium
+
+      - name: Chromium, for the whole app on Express
+        if: matrix.app == 'golden-app-fullstack-express'
+        run: pnpm --filter @formationjs/example-golden-app-fullstack-express exec playwright install --with-deps chromium
+
+      - name: Chromium, for the whole app on Fastify
+        if: matrix.app == 'golden-app-fullstack-fastify'
+        run: pnpm --filter @formationjs/example-golden-app-fullstack-fastify exec playwright install --with-deps chromium
 
       - name: Golden apps
         if: matrix.app != 'showcase'
