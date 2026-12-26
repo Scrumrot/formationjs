@@ -33,6 +33,7 @@ import { EXTENSION as TSX, emitAppPages, emitResourceMap } from "@formationjs/fr
 import type {
   ProjectConfig,
   ResourceEntry,
+  Template,
   TemplateChoices,
   TemplateSource,
   TemplateVariables,
@@ -73,6 +74,9 @@ import {
   resolveUi,
   schemaLibraries,
   schemaLibraryIds,
+  uiLibraries,
+  uiLibraryIds,
+  uiSelection,
 } from "@formationjs/registry";
 import type {
   Access,
@@ -125,6 +129,7 @@ import {
   toolsIdentify,
   toolsRecord,
 } from "@formationjs/server-kit";
+import { DEFAULT_UI_ALIAS } from "@formationjs/ui-shadcn";
 
 import { everyEntry } from "./add-all.js";
 import { attempt, codeOf, messageOf } from "./cause.js";
@@ -135,6 +140,7 @@ import {
   configAsked,
   keysOf,
   testsRefusals,
+  uiRefusals,
   withPackages,
 } from "./create-keys.js";
 import type { DataLayer } from "./data.js";
@@ -144,6 +150,8 @@ import { RECORDS, deliver } from "./deliver.js";
 import {
   componentsAliasFor,
   componentsAliasNear,
+  componentPaths,
+  componentsLacked,
   copyInCommand,
   inferSchemaLibrary,
   upTo,
@@ -175,7 +183,7 @@ import {
 import type { RunProblem, RunResult } from "./run.js";
 import { deliveredRun, failedRun } from "./run.js";
 import { toSelection } from "./stack-command.js";
-import { themeFile, themeProblems } from "./theme.js";
+import { themeFile, themeNotes, themeProblems } from "./theme.js";
 import { cliRangeIn } from "./upgrade-plan.js";
 import type { PruneScope } from "./write.js";
 
@@ -1523,7 +1531,7 @@ const webOf = async (
   const theme = themeFile(web, ui.ui.uiLibrary);
   const data = dataLayer(web);
 
-  return ok({
+  const asked: Web = {
     ...(web.app === undefined ? {} : { app: web.app }),
     ...(theme === undefined ? {} : { theme }),
     ...(data === undefined ? {} : { data }),
@@ -1549,7 +1557,9 @@ const webOf = async (
         ? await componentsAliasFor(ui.ui, root)
         : await componentsAliasNear(ui.ui, resolve(root, web.out), root),
     ),
-  });
+  };
+
+  return ok(asked, themeNotes(web, ui.ui.uiLibrary));
 };
 
 /**
@@ -1974,32 +1984,35 @@ const settleProject = async (
     return { targets, records: read.flatMap((one) => statedOf(one, targets)) };
   };
 
-  return ok({
-    server: resolution.server,
-    language,
-    logs: logs.value,
-    audited: audited.value,
-    imports: imports.value,
-    web: web.value,
-    webOut,
-    resources: async (entries) => {
-      const read = await Promise.all(entries.map(asked));
-      const others = knownOf(read);
-      const pointed = read.flatMap((one) => pointing(one, others.targets));
+  return ok(
+    {
+      server: resolution.server,
+      language,
+      logs: logs.value,
+      audited: audited.value,
+      imports: imports.value,
+      web: web.value,
+      webOut,
+      resources: async (entries) => {
+        const read = await Promise.all(entries.map(asked));
+        const others = knownOf(read);
+        const pointed = read.flatMap((one) => pointing(one, others.targets));
 
-      return Promise.all(read.map((one) => generated(one, others, pointed)));
-    },
-    known: async (entries) => knownOf(await Promise.all(entries.map(asked))),
-    readAs: async (entries) => {
-      const read = await Promise.all(entries.map(asked));
-      const targets = read.flatMap(targetOf);
+        return Promise.all(read.map((one) => generated(one, others, pointed)));
+      },
+      known: async (entries) => knownOf(await Promise.all(entries.map(asked))),
+      readAs: async (entries) => {
+        const read = await Promise.all(entries.map(asked));
+        const targets = read.flatMap(targetOf);
 
-      return read.map((one) => statedOf(one, targets)[0]?.resource);
+        return read.map((one) => statedOf(one, targets)[0]?.resource);
+      },
+      // Tried alone, to learn whether it can be a resource of this project:
+      // what points at it from the others is nothing that could stop it.
+      resource: async (entry, index, others) => generated(await asked(entry, index), others, []),
     },
-    // Tried alone, to learn whether it can be a resource of this project:
-    // what points at it from the others is nothing that could stop it.
-    resource: async (entry, index, others) => generated(await asked(entry, index), others, []),
-  });
+    web.diagnostics,
+  );
 };
 
 /**
@@ -2177,6 +2190,8 @@ export const generateProject = async (
           ),
         });
   const everything = [
+    // What was said of the config itself, and stopped nothing.
+    ...settled.diagnostics,
     ...all,
     ...(past?.previous.diagnostics ?? []),
     ...(past?.existing.diagnostics ?? []),
@@ -2336,6 +2351,21 @@ export const generateProject = async (
       ? []
       : await dataUnlisted(root, web.app, web.data.library);
   const unlisted = graph?.kind === "ok" ? await graphUnlisted(root) : [];
+  // One list for the project: every resource's form shares a button with
+  // every other's, and a component named twice would be added twice.
+  const copied = resources
+    .flatMap((resource) => [
+      ...(resource.form?.copyIn?.components ?? []),
+      ...(resource.listTable?.copyIn?.components ?? []),
+      ...(resource.listPage?.copyIn?.components ?? []),
+    ])
+    .filter((name, at, all) => all.indexOf(name) === at)
+    .sort();
+  const copyIn = await componentsLacked(
+    copied,
+    web?.view.componentsAlias ?? DEFAULT_UI_ALIAS,
+    web?.out === undefined ? [root] : upTo(resolve(root, web.out), root),
+  );
 
   return ok(
     {
@@ -2348,16 +2378,7 @@ export const generateProject = async (
               imports,
             ),
       resources: resources.map((resource) => resource.name),
-      // One list for the project: every resource's form shares a button with
-      // every other's, and a component named twice would be added twice.
-      copyIn: resources
-        .flatMap((resource) => [
-          ...(resource.form?.copyIn?.components ?? []),
-          ...(resource.listTable?.copyIn?.components ?? []),
-          ...(resource.listPage?.copyIn?.components ?? []),
-        ])
-        .filter((name, at, all) => all.indexOf(name) === at)
-        .sort(),
+      copyIn,
     },
     [...everything, ...unclosed, ...uninstalled, ...unlisted],
   );
@@ -2842,8 +2863,20 @@ const cargoRun = (auth: string | undefined, skeleton: readonly GeneratedFile[]):
  * The step a run cannot take for a copy-in UI kit: adding the components what
  * it wrote imports. None where nothing needs adding.
  */
-const copyInSteps = (project: GeneratedProject): readonly string[] => {
-  const command = copyInCommand({ copyIn: { components: project.copyIn } });
+const copyInSteps = (
+  project: GeneratedProject,
+  skeleton: readonly GeneratedFile[] = [],
+): readonly string[] => {
+  // A project that is being created has nothing on disk to find them in, and
+  // a template may bring them: ours does, for the kit it was made with. The
+  // default alias, because that is what these files were written with.
+  const brought = (name: string): boolean =>
+    componentPaths(DEFAULT_UI_ALIAS, name).some((path) =>
+      skeleton.some((file) => file.path === path || file.path.endsWith(`/${path}`)),
+    );
+  const command = copyInCommand({
+    copyIn: { components: project.copyIn.filter((name) => !brought(name)) },
+  });
 
   return command === undefined ? [] : [command];
 };
@@ -3536,6 +3569,11 @@ export type CreateOptions = ProjectRunOptions &
     /** How callers are identified, where the template leaves that open. Default: the template's first. */
     auth?: string;
     /**
+     * What draws the app ("ui" under "web"), where the template leaves that
+     * open. Default: the template's first, which is MUI in ours.
+     */
+    ui?: string;
+    /**
      * What runs the app in a browser, where the template has the files for
      * it, or `none`. Default: the template's first, which is none in ours.
      */
@@ -3563,6 +3601,24 @@ const apiLabel = (id: string | undefined): string => {
   const known = apiFrameworkIds.find((candidate) => candidate === id);
 
   return known === undefined ? (id ?? "") : apiFrameworks[known].label;
+};
+
+/**
+ * The kit a template's files are written for, as a project's record holds it:
+ * nothing where it is the first the template offers, so that a record that says
+ * nothing, as every one made before there was a choice, is read as that one.
+ */
+export const kitOnRecord = (
+  template: Template,
+  { ui }: TemplateChoices,
+): Readonly<{ ui?: string }> => (ui === undefined || ui === template.options.ui?.[0] ? {} : { ui });
+
+/** `MUI` for `mui` and for `mui@7`, and nothing for a project that draws nothing. */
+export const uiLabel = (value: string | undefined): string => {
+  const id = value === undefined ? undefined : uiSelection(value).id;
+  const known = uiLibraryIds.find((candidate) => candidate === id);
+
+  return known === undefined ? (id ?? "") : uiLibraries[known].label;
 };
 
 /**
@@ -3813,6 +3869,7 @@ export const variablesFor = (
   name,
   cli,
   api: apiLabel(config.server.api),
+  ui: uiLabel(config.web?.ui),
   crate: name.replace(/-/g, "_"),
   slug: slugOf(name),
 });
@@ -3926,7 +3983,10 @@ export const executeCreate = async (
   // Whose mistake a template that cannot be generated from is: ours for one
   // of ours, and for any other its author's, who is told what to fix.
   const ours = !isTemplatePath(options.template);
-  const untested = testsRefusals(source.name, template, options.tests, options.auth, ours);
+  const untested = [
+    ...uiRefusals(source.name, template, options.ui),
+    ...testsRefusals(source.name, template, options.tests, options.auth, ours),
+  ];
 
   // Asked first, so that a template with no such option is answered with the
   // ones that have it, and not with only that this one leaves it shut.
@@ -3935,6 +3995,9 @@ export const executeCreate = async (
   const chosen = chooseOptions(template, {
     ...(options.api === undefined ? {} : { api: options.api }),
     ...(options.auth === undefined ? {} : { auth: options.auth }),
+    // One that names the kit a template is drawn with, where it leaves none
+    // open, has been let through as what leaving it out means.
+    ...(options.ui === undefined || template.options.ui === undefined ? {} : { ui: options.ui }),
     // `none` is what leaving it out means, of a template with no such option too.
     ...(options.tests === undefined || template.options.tests === undefined
       ? {}
@@ -4082,6 +4145,8 @@ export const executeCreate = async (
         ...(chosen.choices.tests === undefined || chosen.choices.tests === NO_KEY
           ? {}
           : { tests: chosen.choices.tests }),
+        // The config says this one, and it may say another tomorrow.
+        ...kitOnRecord(template, chosen.choices),
         name,
         files: skeleton.map((file) => file.path),
       },
@@ -4122,7 +4187,7 @@ export const executeCreate = async (
               : [
                   `cd ${app}`,
                   "npm install",
-                  ...copyInSteps(project.value),
+                  ...copyInSteps(project.value, skeleton),
                   ...(scriptsOf(skeleton, app)?.includes("dev") === true ? ["npm run dev"] : []),
                 ]),
           ]
@@ -4130,7 +4195,7 @@ export const executeCreate = async (
             `cd ${directory}`,
             ...(scripts === undefined ? [] : ["npm install"]),
             // Before the app is run: it imports them.
-            ...copyInSteps(project.value),
+            ...copyInSteps(project.value, skeleton),
             ...(scripts?.includes("dev") === true ? ["npm run dev"] : []),
           ],
     };

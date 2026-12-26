@@ -315,8 +315,8 @@ describe("a run on a terminal", () => {
       "    +              Start a task",
       "                 </Button>",
       '    This file draws a screen. Order, sections and columns are "layout" on the resource in',
-      '    formation.config.json. Colours are "theme" under "web" with Material UI, and the app\'s',
-      "    own stylesheet with shadcn. A part of your own goes in a component beside it.",
+      '    formation.config.json. Colours are "theme" under "web", and with shadcn the app\'s own',
+      "    stylesheet as well. A part of your own goes in a component beside it.",
       // What `--force` costs, said where it is offered.
       "Nothing was written. --force replaces the file and discards these lines.",
     ]);
@@ -360,7 +360,7 @@ describe("a run on a terminal", () => {
 
     expect(complained(refused([page])).includes(sentence)).toBe(false);
     expect(complained(refused([{ ...page, moved: true }])).slice(-4)).toEqual([
-      "    own stylesheet with shadcn. A part of your own goes in a component beside it.",
+      "    stylesheet as well. A part of your own goes in a component beside it.",
       sentence,
       "    formation's.",
       "Nothing was written. --force replaces the file and discards these lines.",

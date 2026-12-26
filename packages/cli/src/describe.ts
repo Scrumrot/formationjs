@@ -203,6 +203,14 @@ export const CHOICES: Readonly<Record<string, () => readonly Choice[]>> = {
       ),
       (id) => auths[id],
     ),
+  // And the kits a template has files for.
+  "create --ui": () =>
+    choicesFrom(
+      uiLibraryIds.filter((id) =>
+        templateIds.some((template) => (templates[template].options.ui ?? []).includes(id)),
+      ),
+      (id) => uiLibraries[id],
+    ),
   // The same rule again, with `none` first, which is no runner of the
   // registry's and is what leaving the flag out means.
   "create --tests": () => [

@@ -108,6 +108,27 @@ describe("a table of records", () => {
     );
   });
 
+  it("lets words wrap under shadcn, whose cell keeps them on one line, and keeps a paragraph from being squeezed", () => {
+    const { content } = written(
+      [
+        field("room", text),
+        field("notes", { kind: "string", format: "multiline" }),
+        field("minutes", { kind: "number", integer: true }),
+      ],
+      shadcn,
+    );
+
+    expect(content).toContain('<TableCell className="whitespace-normal">{row.room}</TableCell>');
+    expect(content).toContain(
+      '<TableCell className="min-w-48 whitespace-normal">{row.notes}</TableCell>',
+    );
+    expect(content).toContain('<TableCell className="text-right">{row.minutes}</TableCell>');
+    // The other kit's cell wraps as it is, and is told nothing new.
+    expect(written([field("notes", { kind: "string", format: "multiline" })]).content).toContain(
+      "<TableCell>{row.notes}</TableCell>",
+    );
+  });
+
   it("shows nothing for a value that is not there, and never the word undefined", () => {
     const { content } = written([
       field("room", text, { optional: true }),
@@ -543,7 +564,9 @@ describe("a table of records that point at others", () => {
   });
 
   it("is drawn by shadcn as a plain link", () => {
-    expect(drawn(shadcn)).toContain('className="underline-offset-4 hover:underline"');
+    expect(drawn(shadcn)).toContain(
+      'className="underline decoration-muted-foreground/50 underline-offset-4 hover:decoration-current"',
+    );
     expect(drawn(shadcn)).not.toContain("@mui/material");
   });
 

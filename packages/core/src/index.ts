@@ -1,6 +1,9 @@
 export type { Diagnostic, DiagnosticCode, DiagnosticSeverity, Outcome } from "./diagnostics.js";
 export { failed, hasErrors, ok } from "./diagnostics.js";
 
+export type { Rgb } from "./contrast.js";
+export { BLACK, READABLE, WHITE, channelsOf, contrast, hexOf, mixed, seenOn } from "./contrast.js";
+
 export type { CharacterClass, Unseen } from "./characters.js";
 export {
   CHARACTER_CLASSES,

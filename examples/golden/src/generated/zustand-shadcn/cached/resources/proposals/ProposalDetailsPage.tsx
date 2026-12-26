@@ -38,7 +38,13 @@ export const ProposalDetailsPage = ({ client, id, back, may }: ProposalDetailsPa
         <Alert variant="destructive">
           <AlertDescription>
             <p>{page.problem}</p>
-            <Button type="button" variant="outline" size="sm" onClick={page.reload}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="mt-1 text-foreground"
+              onClick={page.reload}
+            >
               Load again
             </Button>
           </AlertDescription>

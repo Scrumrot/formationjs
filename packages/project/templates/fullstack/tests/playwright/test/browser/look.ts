@@ -320,6 +320,28 @@ export const looksRight = async (page: Page, where: string): Promise<void> => {
     .toEqual([]);
 };
 
+/**
+ * Whether the page is as a browser draws one that has no styles: in the font a
+ * text has when nothing gives it one, inside the margin a browser puts round a
+ * page. Both, since an app may keep either on purpose. Black on white can be
+ * read and its controls have names, so nothing above says a word about it.
+ */
+export const isBare = (page: Page): Promise<boolean> =>
+  page.evaluate(() => {
+    const { fontFamily, marginTop, marginLeft } = getComputedStyle(document.body);
+    const untouched = document.createElement("span");
+
+    // Asked of the browser and not written here: what it falls back on is its own.
+    untouched.style.setProperty("all", "initial");
+    document.body.append(untouched);
+
+    const fallback = getComputedStyle(untouched).fontFamily;
+
+    untouched.remove();
+
+    return fontFamily === fallback && marginTop === "8px" && marginLeft === "8px";
+  });
+
 /** How light what the page is on is, from 0 (black) to 255. */
 export const lightness = (page: Page): Promise<number> =>
   page.evaluate(() => {

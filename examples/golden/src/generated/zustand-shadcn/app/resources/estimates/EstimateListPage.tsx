@@ -61,7 +61,10 @@ export const EstimateListPage = ({
         className="flex flex-wrap items-start gap-3"
         onSubmit={page.narrow}
       >
-        <Field className="w-48" data-invalid={page.narrowing.days.error !== undefined}>
+        <Field
+          className="w-[calc(50%-0.375rem)] sm:w-48"
+          data-invalid={page.narrowing.days.error !== undefined}
+        >
           <FieldLabel htmlFor="estimate-list-page-filter-days">Days</FieldLabel>
           <Input
             id="estimate-list-page-filter-days"
@@ -81,7 +84,7 @@ export const EstimateListPage = ({
             </FieldError>
           ) : null}
         </Field>
-        <Field className="w-48">
+        <Field className="w-[calc(50%-0.375rem)] sm:w-48">
           <FieldLabel htmlFor="estimate-list-page-filter-note">Note</FieldLabel>
           <Input
             id="estimate-list-page-filter-note"
@@ -89,8 +92,15 @@ export const EstimateListPage = ({
             onChange={(event) => page.narrowing.note.setValue(event.target.value)}
           />
         </Field>
-        <div role="group" aria-label="Days" className="flex flex-wrap items-start gap-2">
-          <Field className="w-40" data-invalid={page.narrowing["days.from"].error !== undefined}>
+        <div
+          role="group"
+          aria-label="Days"
+          className="flex w-full flex-wrap items-start gap-2 sm:w-auto"
+        >
+          <Field
+            className="w-[calc(50%-0.25rem)] sm:w-40"
+            data-invalid={page.narrowing["days.from"].error !== undefined}
+          >
             <FieldLabel htmlFor="estimate-list-page-range-1-from">Days from</FieldLabel>
             <Input
               id="estimate-list-page-range-1-from"
@@ -110,7 +120,10 @@ export const EstimateListPage = ({
               </FieldError>
             ) : null}
           </Field>
-          <Field className="w-40" data-invalid={page.narrowing["days.to"].error !== undefined}>
+          <Field
+            className="w-[calc(50%-0.25rem)] sm:w-40"
+            data-invalid={page.narrowing["days.to"].error !== undefined}
+          >
             <FieldLabel htmlFor="estimate-list-page-range-1-to">Days to</FieldLabel>
             <Input
               id="estimate-list-page-range-1-to"
@@ -131,24 +144,31 @@ export const EstimateListPage = ({
             ) : null}
           </Field>
         </div>
-        <Button type="submit" variant="outline" className="mt-7">
-          Apply
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          className="mt-7"
-          disabled={page.showAll === undefined}
-          onClick={page.showAll}
-        >
-          Clear
-        </Button>
+        <div className="flex gap-2 sm:mt-[calc(1.203125rem+var(--spacing,0.25rem)*3)]">
+          <Button type="submit" variant="outline">
+            Apply
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={page.showAll === undefined}
+            onClick={page.showAll}
+          >
+            Clear
+          </Button>
+        </div>
       </form>
       {page.problem !== undefined ? (
         <Alert variant="destructive">
           <AlertDescription>
             <p>{page.problem}</p>
-            <Button type="button" variant="outline" size="sm" onClick={page.reload}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="mt-1 text-foreground"
+              onClick={page.reload}
+            >
               Load again
             </Button>
           </AlertDescription>
@@ -197,7 +217,10 @@ export const EstimateListPage = ({
         open={page.viewing.open}
         onOpenChange={(open) => (open ? undefined : page.closeDetails())}
       >
-        <DialogContent className="max-h-[85vh] overflow-y-auto" aria-describedby={undefined}>
+        <DialogContent
+          className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
+          aria-describedby={undefined}
+        >
           <DialogHeader>
             <DialogTitle>Estimate</DialogTitle>
           </DialogHeader>
@@ -214,7 +237,14 @@ export const EstimateListPage = ({
         </DialogContent>
       </Dialog>
       <Dialog open={page.editing.open} onOpenChange={(open) => (open ? undefined : page.close())}>
-        <DialogContent className="max-h-[85vh] overflow-y-auto" aria-describedby={undefined}>
+        <DialogContent
+          className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus();
+          }}
+          aria-describedby={undefined}
+        >
           <DialogHeader>
             <DialogTitle>{"Edit estimate"}</DialogTitle>
           </DialogHeader>

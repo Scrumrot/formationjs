@@ -631,6 +631,34 @@ describe("a whole project", () => {
     }
   });
 
+  it("creates a project drawn with the kit it is told, and says why not", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "formation-mcp-ui-"));
+
+    try {
+      const client = await connect(cwd);
+      const created = await call(client, "create_project", {
+        directory: "shop",
+        template: "fullstack",
+        ui: "shadcn",
+        dryRun: true,
+      });
+      const refused = await call(client, "create_project", {
+        directory: "other",
+        ui: "shadcn",
+        dryRun: true,
+      });
+
+      expect(created.failed).toBe(false);
+      expect(created.value.files?.map((file) => file.path)).toEqual(
+        expect.arrayContaining(["components.json", "src/components/ui/button.tsx"]),
+      );
+      expect(refused.failed).toBe(true);
+      expect(refused.value.diagnostics?.[0]?.message).toContain("fullstack");
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   it("creates a project with a cache for its pages and a graph beside its routes when it is told to, and says why not", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "formation-mcp-keys-"));
 

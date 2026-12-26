@@ -74,7 +74,7 @@ export const TopicListPage = ({ client, pageSize = 25, onView, may = {} }: Topic
         className="flex flex-wrap items-start gap-3"
         onSubmit={page.narrow}
       >
-        <Field className="w-48">
+        <Field className="w-[calc(50%-0.375rem)] sm:w-48">
           <FieldLabel htmlFor="topic-list-page-filter-title">Title</FieldLabel>
           <Input
             id="topic-list-page-filter-title"
@@ -82,24 +82,31 @@ export const TopicListPage = ({ client, pageSize = 25, onView, may = {} }: Topic
             onChange={(event) => page.narrowing.title.setValue(event.target.value)}
           />
         </Field>
-        <Button type="submit" variant="outline" className="mt-7">
-          Apply
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          className="mt-7"
-          disabled={page.showAll === undefined}
-          onClick={page.showAll}
-        >
-          Clear
-        </Button>
+        <div className="flex gap-2 sm:mt-[calc(1.203125rem+var(--spacing,0.25rem)*3)]">
+          <Button type="submit" variant="outline">
+            Apply
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={page.showAll === undefined}
+            onClick={page.showAll}
+          >
+            Clear
+          </Button>
+        </div>
       </form>
       {page.problem !== undefined ? (
         <Alert variant="destructive">
           <AlertDescription>
             <p>{page.problem}</p>
-            <Button type="button" variant="outline" size="sm" onClick={page.reload}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="mt-1 text-foreground"
+              onClick={page.reload}
+            >
               Load again
             </Button>
           </AlertDescription>
@@ -119,7 +126,13 @@ export const TopicListPage = ({ client, pageSize = 25, onView, may = {} }: Topic
                 ))}
               </ul>
             ) : null}
-            <Button type="button" variant="outline" size="sm" onClick={page.dismissImport}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="mt-1 text-foreground"
+              onClick={page.dismissImport}
+            >
               Dismiss
             </Button>
           </AlertDescription>
@@ -170,7 +183,10 @@ export const TopicListPage = ({ client, pageSize = 25, onView, may = {} }: Topic
         open={page.viewing.open}
         onOpenChange={(open) => (open ? undefined : page.closeDetails())}
       >
-        <DialogContent className="max-h-[85vh] overflow-y-auto" aria-describedby={undefined}>
+        <DialogContent
+          className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
+          aria-describedby={undefined}
+        >
           <DialogHeader>
             <DialogTitle>Topic</DialogTitle>
           </DialogHeader>
@@ -185,7 +201,14 @@ export const TopicListPage = ({ client, pageSize = 25, onView, may = {} }: Topic
         </DialogContent>
       </Dialog>
       <Dialog open={page.editing.open} onOpenChange={(open) => (open ? undefined : page.close())}>
-        <DialogContent className="max-h-[85vh] overflow-y-auto" aria-describedby={undefined}>
+        <DialogContent
+          className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus();
+          }}
+          aria-describedby={undefined}
+        >
           <DialogHeader>
             <DialogTitle>
               {page.editing.record !== undefined ? "Edit topic" : "New topic"}

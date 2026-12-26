@@ -29,7 +29,7 @@ export const EstimateListTableRelated = ({ shown }: EstimateListTableRelatedProp
         <a
           href={shown.link.href}
           onClick={shown.link.onClick}
-          className="underline-offset-4 hover:underline"
+          className="underline decoration-muted-foreground/50 underline-offset-4 hover:decoration-current"
         >
           {shown.label}
         </a>
@@ -170,13 +170,15 @@ export const EstimateListTable = ({
       <TableBody>
         {rows.length === 0 ? (
           <TableRow>
-            <TableCell colSpan={5}>{emptyLabel}</TableCell>
+            <TableCell colSpan={5} className="py-6 text-muted-foreground">
+              {emptyLabel}
+            </TableCell>
           </TableRow>
         ) : null}
         {rows.map((row) => (
           <TableRow key={row.id}>
-            <TableCell>{row.id}</TableCell>
-            <TableCell>
+            <TableCell className="whitespace-normal">{row.id}</TableCell>
+            <TableCell className="whitespace-normal">
               {related.topicId !== undefined ? (
                 <EstimateListTableRelated shown={related.topicId(row.topicId)} />
               ) : (
@@ -184,7 +186,7 @@ export const EstimateListTable = ({
               )}
             </TableCell>
             <TableCell className="text-right">{row.days}</TableCell>
-            <TableCell>{row.note ?? ""}</TableCell>
+            <TableCell className="whitespace-normal">{row.note ?? ""}</TableCell>
             {onView !== undefined || onEdit !== undefined || onRemove !== undefined ? (
               <TableCell className="text-right">
                 <div className="flex justify-end gap-2">

@@ -217,12 +217,11 @@ A refused run shows what stands in the way (from 0.7.0). Under each file are the
 that differ: a line that begins `-` is formation's, one that begins `+` is yours, and
 `--force` discards yours. Then it says where a change like that belongs. A file that only
 draws a screen (a form and its controls, a table, a record, a page) is changed by `layout`
-in a project's config, by `theme` there for a colour with Material UI (with shadcn that is
-the app's own stylesheet), or by a component of your own beside it. Every other
-file follows from the schema and the config, and is changed there. Which of the two a file
-is comes from the generator, and nothing in a project can call a handler a drawing. A
-terminal shows the first forty lines of each file. `--json` has all of them, as
-`standing`. `formation generate` on a terminal still names the files and no more.
+in a project's config, by `theme` there for a colour, or by a component of your own beside
+it. Every other file follows from the schema and the config, and is changed there. Which
+of the two a file is comes from the generator, and nothing in a project can call a handler
+a drawing. A terminal shows the first forty lines of each file. `--json` has all of them,
+as `standing`. `formation generate` on a terminal still names the files and no more.
 
 Three details keep that rule from misfiring. Generated files are formatted with your
 project's own Prettier configuration, `.editorconfig` included, so your formatter leaves
@@ -241,6 +240,7 @@ formation create my-api --auth oidc        # with its routes closed to callers i
 formation create my-api --graphql graph    # answering reads at POST /graphql as well
 formation create my-api --mcp tools        # with tools for an agent at POST /mcp
 formation create my-api --template rust-service   # or in Rust, on axum
+formation create my-app --template fullstack --ui shadcn          # its app drawn with shadcn/ui
 formation create my-app --template fullstack --tests playwright   # with a browser's own run of its app
 cd my-api && npm install && npm run dev
 ```
@@ -290,6 +290,22 @@ message says what to give instead: `--data` with a template that has no web app,
 `--graphql` or `--mcp` beside an API it is not built for, and an id that is not one of
 the ones listed. `--dry-run` reports the same refusal, or the same files.
 
+`--ui shadcn` gives a project with a web app one drawn with shadcn/ui and Tailwind 4, in
+place of MUI (from 0.8.0). It goes with `fullstack`, `rust-fullstack` and
+`rust-fullstack-single`, beside every `--api`, `--auth` and `--data` they take. `mui` is what
+leaving it out means. The pages, the forms and their behaviour are the same, and what they
+are made of is the kit's: its components are in `src/components/ui`, as its own tool would
+have copied them, and its colours are the variables of `src/web/styles.css`, light and
+dark. Both are the project's to change, and neither is written again by a run. No package
+of MUI's or Emotion's is in such a project. The option writes `"ui": "shadcn"` under
+`"web"`. It chooses at create, and the key is no switch afterwards: change it, and `sync`
+writes the resources' components and the app's theme for the kit it names, while the frame,
+the stylesheet and the packages around them stay the kit's the project was created with.
+That kit is kept in `.formation/manifest.json`, and `formation upgrade` goes by it and not by the
+key: it carries in the same kit's files, and says so in a line where the key names another.
+`examples/golden-app-fullstack-shadcn` and `examples/golden-app-fullstack-shadcn-oidc` are
+made with it, the second with `--auth oidc`.
+
 `--tests playwright` gives a `fullstack` project a browser's own run of its app (from
 0.8.0). `npm run test:e2e` then starts the service and the built app, on ports of their
 own and with records kept in memory, and goes through the app in Chromium. For every
@@ -305,7 +321,7 @@ list opened where it has none. It lists one package, `@playwright/test`, and the
 download made once (`npx playwright install chromium`), which is why a project that does
 not ask has none of this. It signs nobody in, so it is refused with `--auth oidc` and
 `--auth client-certificate`, and with every other template.
-`examples/golden-app-fullstack` is made with it.
+`examples/golden-app-fullstack` and `examples/golden-app-fullstack-shadcn` are made with it.
 
 ```bash
 formation add schemas/customer.json     # a new resource: generated, saved, mounted
@@ -509,8 +525,9 @@ page with neither.
 A resource gets what it can use. One with no `list` operation gets no table and no page,
 one that takes no writes gets no form, and neither is reported: the section says what the
 project wants, and each resource's operations say what there is to draw. For shadcn/ui the
-run ends with the one `npx shadcn@latest add …` line for everything the project's
-components import. Take the section out and the next `sync` removes what it wrote, the
+run ends with the one `npx shadcn@latest add …` line for the components the project's
+files import and its folder of them does not have (from 0.8.0; before, for every one they
+import). Take the section out and the next `sync` removes what it wrote, the
 module of pages included.
 
 Two limits. The section needs routes (`api`, or a `client` for
@@ -566,9 +583,9 @@ the way of the next run.
 out is the UI library's own.
 
 - `mode` is `light`, `dark`, or `system` for whichever the reader's system asks for.
-- `primary` and `secondary` are colours, as `#rgb` or `#rrggbb`. On a dark page a colour
-  too dark for text to be read in is written as the nearest lighter one that can be (4.5
-  to 1). On a light page it is the colour you gave. A dark page's red for an error is no
+- `primary` and `secondary` are colours, as `#rgb` or `#rrggbb`. With MUI, on a dark page a
+  colour too dark for text to be read in is written as the nearest lighter one that can be
+  (4.5 to 1), and on a light page it is the colour you gave. shadcn is told below. A dark page's red for an error is no
   token: it is MUI's own, written lighter by the same rule, since as MUI has it the line
   under a field that says what is wrong with it is 3.13 to 1 in a dialog.
 - `radius` is how round a corner is, in pixels: a whole number from 0 to 32.
@@ -577,12 +594,22 @@ out is the UI library's own.
 - `font` is a font family as CSS writes one. No font is fetched or bundled for it, so
   name one the reader's machine has and end with a generic family.
 
-It needs `app`, and `ui` to be `mui`, `mui@7` or `mui@9`. A module that makes MUI's
-theme from the tokens is written beside the module of pages, as `theme.ts`, and written
-again on every run. The app's entry hands it to MUI's `ThemeProvider`. For what the tokens
-do not reach, make a theme of your own over that one (`createTheme(theme, { ... })`) in a
-file of yours. With `shadcn` the key is refused: that kit's colours and corners are the
-CSS variables of a stylesheet the app owns, which formation does not write.
+It needs `app`. A module that puts the tokens to use is written beside the module of
+pages, as `theme.ts`, and written again on every run.
+
+With MUI that module exports MUI's theme (`theme`), and the app's entry hands it to
+`ThemeProvider`. For what the tokens do not reach, make a theme of your own over that one
+(`createTheme(theme, { ... })`) in a file of yours.
+
+With `shadcn` (from 0.8.0) it exports `applyTheme`, which the app's entry calls with the
+page's root element. It puts the kit's `dark` class on it or takes it off, by `mode`, and
+sets the CSS variables the tokens stand for: `primary` with what is written on it and what it turns to under a pointer, `radius`,
+the unit every space is counted in for `density`, and the `font`. A button is filled with
+`primary` itself where that stands out from the page by 3 to 1, and otherwise with the nearest
+colour that does: a darker one on a light page and a lighter one on a dark page. A link is
+written in the nearest one that can be read there (4.5 to 1). Every other colour is
+the app's own stylesheet's, and is changed there. The kit has no second brand colour, so
+`secondary` changes nothing and the run says so (`project/theme-unused`).
 
 A project created from `fullstack`, `rust-fullstack` or `rust-fullstack-single` has
 `"theme": { "mode": "light" }` and an entry that uses it. A project created before 0.7.0

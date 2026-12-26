@@ -41,16 +41,16 @@ files into the service's by hand, and keep `fullstack`'s `formation.template.jso
 from=node_modules/@formationjs/project
 cp -r $from/templates/service ./templates/app
 cp -r $from/parts/web-app/. $from/parts/web-front/. $from/parts/web-door/. ./templates/app/
-# then templates/fullstack over that, its two package.json files merged by hand
+# then templates/fullstack over that, its package.json files merged by hand
 ```
 
 `rust-fullstack` is put together the same way from `rust-service`, with one difference:
 two of the parts go in a folder of the project and not at its root, because the root is
 the crate's. Copy `rust-service`, then `parts/web-app` and `parts/web-front` into a
 `web/` folder of it, then `parts/web-door` at the root, then `rust-fullstack`. One
-file is merged by hand there, for one choice. `rust-fullstack` holds the `package.json`
-of `web/` in its `base`, and in `auth/oidc/web/package.json` only what checking tokens
-adds to it, which the CLI merges because `web/` is where it placed a part. In a template
+file is merged by hand there. `rust-fullstack` holds the `package.json` of `web/` in its
+`base`, and in `ui/mui/web/package.json` and `auth/oidc/web/package.json` only what the kit
+and checking tokens add to it, which the CLI merges because `web/` is where it placed a part. In a template
 of your own a `package.json` is merged at the root alone, and that file would replace
 the base's whole: write its lines into a copy of the base's and keep that there.
 
@@ -87,6 +87,11 @@ templates/api/
     oidc/                     laid over the base after the api layer
       package.json
       src/auth.ts
+  ui/
+    shadcn/                   then what draws the app (from 0.8.0)
+      src/web/App.tsx
+    shadcn+oidc/              and what only the two choices together need
+      src/web/session.ts
   tests/
     playwright/               and what runs the app in a browser over that (from 0.8.0)
       package.json
@@ -105,7 +110,8 @@ Three things are not plain replacement:
   `package.json` in a folder (`fixtures/package.json`) is a file like any other: a
   layer's replaces the base's whole, and it is written as it stands.
 - **Variables are substituted**: `{{name}}` (the project's name), `{{cli}}` (the version
-  range of `@formationjs/cli`), `{{api}}` (what answers HTTP, as a person names it: `Hono`)
+  range of `@formationjs/cli`), `{{api}}` (what answers HTTP, as a person names it: `Hono`),
+  `{{ui}}` (what draws the app, the same way: `MUI`; from 0.8.0),
   `{{crate}}` (the name as Rust spells it in a path: `my_api`) and `{{slug}}` (the name
   as a cluster and an image registry take it, `@acme/shop` as `acme-shop`). Into a `.json` file a
   value is written as the inside of a JSON string, so there a variable has to sit inside
@@ -307,14 +313,14 @@ what lets it be checked, copied and handed on as one thing. To use a part, copy 
 }
 ```
 
-| Key         | What it is                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `formation` | The format the manifest is written in. `1`. Required, so that a later format can be told from a mistake.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `label`     | What the template is called in the output of a run. Required.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `summary`   | One line about it. Optional.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `config`    | The `formation.config.json` a project created from the template starts with, every option at its default. It is read by the config's own parser: the same keys, the same rules. Required.                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `options`   | What the template leaves open. Three options exist today: `api`, the framework that answers HTTP, `auth`, how the service finds out who is calling (`none`, `oidc`, `client-certificate`), and `tests` (from 0.8.0), what runs the app in a browser (`none`, `playwright`). An option's choices are listed default first, and for `api` and `auth` the first has to be what the config names for it. A project created with an `auth` other than `none` has `{ "read": "signed-in", "write": "signed-in" }` written into the config for each starter resource, since a project that identifies its callers has to say who may do what. |
-| `$schema`   | Optional, and means nothing to formation: where an editor finds a schema for the file.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Key         | What it is                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `formation` | The format the manifest is written in. `1`. Required, so that a later format can be told from a mistake.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `label`     | What the template is called in the output of a run. Required.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `summary`   | One line about it. Optional.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `config`    | The `formation.config.json` a project created from the template starts with, every option at its default. It is read by the config's own parser: the same keys, the same rules. Required.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `options`   | What the template leaves open. Four options exist today: `api`, the framework that answers HTTP, `auth`, how the service finds out who is calling (`none`, `oidc`, `client-certificate`), `ui` (from 0.8.0), what draws the app (`mui`, `shadcn`), and `tests` (from 0.8.0), what runs the app in a browser (`none`, `playwright`). An option's choices are listed default first, and for `api`, `auth` and `ui` the first has to be what the config names for it. A project created with an `auth` other than `none` has `{ "read": "signed-in", "write": "signed-in" }` written into the config for each starter resource, since a project that identifies its callers has to say who may do what. The choices for `ui` and `tests` that are not the first are put on the project's record, which is where `formation upgrade` reads them. |
+| `$schema`   | Optional, and means nothing to formation: where an editor finds a schema for the file.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
 The stack the config names decides what is generated. `"api": "axum"` makes the project a
 Rust crate, with the rules a crate has (resources under `src`, a name Cargo accepts).
@@ -334,14 +340,15 @@ provide for it.
 imports that stack's libraries, and the project's `package.json` or `Cargo.toml` is the
 template's file:
 
-| The manifest's config has                 | What is generated imports                                           |
-| ----------------------------------------- | ------------------------------------------------------------------- |
-| `"api": "hono"`                           | `hono`, `zod`                                                       |
-| `"api": "express"`                        | `express`, `zod`                                                    |
-| `"api": "fastify"`                        | `fastify`, `zod`                                                    |
-| `"api": "axum"`                           | the crates `axum`, `serde`, `serde_json`, `sqlx`, `time`, `regress` |
-| `"api": "axum"`, with `"logs": "tracing"` | the crate `tracing` as well                                         |
-| `web`, with `mui` and `zustand`           | `react`, `@mui/material`, `zustand`, `zod`                          |
+| The manifest's config has                 | What is generated imports                                                              |
+| ----------------------------------------- | -------------------------------------------------------------------------------------- |
+| `"api": "hono"`                           | `hono`, `zod`                                                                          |
+| `"api": "express"`                        | `express`, `zod`                                                                       |
+| `"api": "fastify"`                        | `fastify`, `zod`                                                                       |
+| `"api": "axum"`                           | the crates `axum`, `serde`, `serde_json`, `sqlx`, `time`, `regress`                    |
+| `"api": "axum"`, with `"logs": "tracing"` | the crate `tracing` as well                                                            |
+| `web`, with `mui` and `zustand`           | `react`, `@mui/material`, `zustand`, `zod`                                             |
+| `web`, with `shadcn` and `zustand`        | `react`, `zustand`, `zod`, and the kit's components by its alias (`@/components/ui/…`) |
 
 `"logs"` is a Rust template's to set, under `"server"`. A route that answers 500 says
 why on standard error unless the config says `"logs": "tracing"`, which makes it an
@@ -383,6 +390,36 @@ framework and `zod`, which a template with an API on Hono lists already. A templ
 needs nothing for it and has no layer for it. It is refused for a template whose API
 the tools are not built beside (anything but Hono today) or whose config names no
 `app`, and `--mcp none` takes the key out of a project whose template sets it.
+
+What draws the app is an option of the template with a layer for each choice, `ui` (from
+0.8.0), and it is a key of the config as well, `"ui"` under `"web"`. `formation create` takes
+it as `--ui` and writes the key. The generated pages follow the key, and the layer is
+everything round them that names the kit: the frame, the entry, the build, and the packages.
+In formation's own templates the `web-app` part holds the app as MUI draws it, and its
+`ui/shadcn` layer replaces what differs. The packages of each kit are the template's to list
+(`ui/mui/package.json`, `ui/shadcn/package.json`), so that a project has one kit's and never
+both: a layer adds and replaces, and cannot take a package out of the base.
+
+The kit the layer was laid for is put on record with the template's name, in
+`.formation/manifest.json`, where it is not the first your manifest lists. A record that names
+none means the first, which is what every project made before there was a choice has. So keep
+the first of the list first: moving it is taken for a change of kit in every such project.
+`formation upgrade` reads the kit from there and never from `"ui"` in the config, which says
+what the resources' components are drawn with and may be changed on any day. Where the two
+differ it carries in the files of the kit on record and says so.
+
+A template that offers `shadcn` owes the generated files three things more than its packages:
+the kit's components where `components.json` says they are (`create` writes no
+`npx shadcn add` step for one that is there), the alias they are imported by, known to the
+compiler, the build and the tests, and a stylesheet with the kit's variables. With a `theme`
+its entry calls `applyTheme` from the generated module.
+
+Where two choices each have the same file, the later layer's would take the other's half
+away. For that there is a layer for the pair (from 0.8.0), named for both with a `+`:
+`ui/shadcn+client-certificate/` is read after `ui/shadcn/`, in a project created with both.
+The first name is a choice of the option the directory is under, and the second is one of an
+option laid before it, in the order `api`, `auth`, `ui`, `tests`. Any other is refused. A `ui`
+directory in a template whose manifest lists no such option is left alone.
 
 What runs the app in a browser is neither kind (from 0.8.0). It is files that a create
 writes once and the project then owns, so it is an option of the template, `tests`, with

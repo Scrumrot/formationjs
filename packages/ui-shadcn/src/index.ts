@@ -59,6 +59,8 @@ import {
   unbound,
 } from "@formationjs/ui-kit";
 
+export { SHADCN_THEME_EXPORT, UNUSED_THEME_TOKENS, emitShadcnTheme } from "./theme.js";
+
 /**
  * The shadcn/ui adapter: controls and chrome built from shadcn's `Field`
  * family, the layout components it ships for forms that are not tied to any
@@ -705,7 +707,13 @@ const pointed: UiAdapter["pointed"] = ({ label, link }) =>
       [
         exprProp("href", member(link, "href")),
         eventProp("click", member(link, "onClick")),
-        staticProp("className", "underline-offset-4 hover:underline"),
+        // Underlined as it stands, and not only under a pointer: it is among
+        // plain words in a table, and a colour of its own is not something
+        // this kit gives a link.
+        staticProp(
+          "className",
+          "underline decoration-muted-foreground/50 underline-offset-4 hover:decoration-current",
+        ),
       ],
       [exprNode(label)],
     ),
@@ -952,6 +960,20 @@ const actionCells = (
 
 const END = staticProp("className", "text-right");
 
+/**
+ * A value that is words may take more than one line. The kit's cell keeps
+ * everything on one, and a record with a paragraph in it then pushed every
+ * column after it out of sight, the row's own buttons with them. A number
+ * stays on one line: broken in two it is two numbers.
+ */
+const WORDS = staticProp("className", "whitespace-normal");
+
+/**
+ * A paragraph, which is also kept from being the column that gives way: on a
+ * phone it came out a word a line, and one record filled the screen.
+ */
+const PROSE = staticProp("className", "min-w-48 whitespace-normal");
+
 /** A column's heading as its words and nothing else. */
 const plainHeading = (column: TableColumn): ElementNode =>
   element("TableHead", column.numeric ? [END] : [], [text(column.header)]);
@@ -1057,7 +1079,14 @@ const table: UiAdapter["table"] = ({ label, columns, rows, row, key, actions, wi
               [
                 element(
                   "TableCell",
-                  [staticProp("colSpan", columns.length + (actions.length === 0 ? 0 : 1))],
+                  [
+                    staticProp("colSpan", columns.length + (actions.length === 0 ? 0 : 1)),
+                    // Quieter than a record would be, with room round it. At
+                    // the start of the line and not in the middle, where the
+                    // kit's own data table has it: the middle of a table that
+                    // scrolls sideways is off a phone's screen.
+                    staticProp("className", "py-6 text-muted-foreground"),
+                  ],
                   [exprNode(empty)],
                 ),
               ],
@@ -1073,9 +1102,11 @@ const table: UiAdapter["table"] = ({ label, columns, rows, row, key, actions, wi
               [],
               [
                 ...columns.map((column) =>
-                  element("TableCell", column.numeric ? [END] : [], [
-                    column.content ?? exprNode(column.cell),
-                  ]),
+                  element(
+                    "TableCell",
+                    [column.numeric ? END : column.prose === true ? PROSE : WORDS],
+                    [column.content ?? exprNode(column.cell)],
+                  ),
                 ),
                 ...actionCells(actions, (present) =>
                   when(
@@ -1295,9 +1326,11 @@ const filterField = (page: string, field: ListFilters["fields"][number]): Elemen
   return element(
     "Field",
     // As wide as a short value needs, and all the same, so that the row reads
-    // as a row. A `Field` is as wide as what holds it unless told.
+    // as a row. A `Field` is as wide as what holds it unless told. On a
+    // phone two stand side by side: one under another, they filled the
+    // screen before the first record.
     [
-      staticProp("className", "w-48"),
+      staticProp("className", "w-[calc(50%-0.375rem)] sm:w-48"),
       ...(error === undefined ? [] : [exprProp("data-invalid", isDefined(error))]),
     ],
     [
@@ -1429,7 +1462,10 @@ const rangeEnd = (id: string, control: ListRangeControl, end: ListRangeEndSite):
     "Field",
     // Narrower than a field's own control, and both ends the same: the two
     // are read as a pair.
-    [staticProp("className", "w-40"), exprProp("data-invalid", isDefined(end.error))],
+    [
+      staticProp("className", "w-[calc(50%-0.25rem)] sm:w-40"),
+      exprProp("data-invalid", isDefined(end.error)),
+    ],
     [
       element("FieldLabel", [staticProp("htmlFor", id)], [text(end.label)]),
       element("Input", [
@@ -1456,8 +1492,7 @@ const rangeEnd = (id: string, control: ListRangeControl, end: ListRangeEndSite):
  * not the kit's `FieldSet`: its legend would be a third line of text over two
  * labels that each already say the field's name.
  *
- * The pair wraps, as the row it is in does: side by side the two are wider
- * than a narrow phone, and would push the page sideways there.
+ * On a phone the pair takes a line to itself and each end half of it.
  */
 const rangeGroup = (page: string, range: ListRangeSite, place: number): ElementNode =>
   element(
@@ -1465,7 +1500,7 @@ const rangeGroup = (page: string, range: ListRangeSite, place: number): ElementN
     [
       staticProp("role", "group"),
       staticProp("aria-label", range.label),
-      staticProp("className", "flex flex-wrap items-start gap-2"),
+      staticProp("className", "flex w-full flex-wrap items-start gap-2 sm:w-auto"),
     ],
     [
       rangeEnd(rangeId(page, place, "from"), range.control, range.from),
@@ -1474,11 +1509,21 @@ const rangeGroup = (page: string, range: ListRangeSite, place: number): ElementN
   );
 
 /**
+ * Level with the controls: a `FieldLabel` is 1.375 lines of 0.875rem, and the
+ * gap under it three of Tailwind's steps, which are smaller in an app that
+ * asks for less room ("density"). No one class says both, and a button a few
+ * pixels off the box beside it is seen. The step is said beside its name for
+ * Tailwind 3, which has no such variable.
+ */
+const FILTER_BUTTONS = "flex gap-2 sm:mt-[calc(1.203125rem+var(--spacing,0.25rem)*3)]";
+
+/**
  * The controls over the list, as a form of their own: Enter in any of them
  * asks, and so does the button. Named as a search, which is the landmark a
  * screen reader's user goes to for this. The buttons stand at the top of the
- * row, a label's height down, so that a line of help under one field does not
- * move them.
+ * row, a label and its gap down (`FILTER_BUTTONS`), so that a line of help
+ * under one field does not move them. On a phone they have a line of their
+ * own, and nothing beside them to be level with.
  */
 const filterBar = (page: string, filters: ListFilters): ElementNode =>
   element(
@@ -1493,27 +1538,42 @@ const filterBar = (page: string, filters: ListFilters): ElementNode =>
       ...filters.fields.map((field) => filterField(page, field)),
       ...filters.ranges.map((range, place) => rangeGroup(page, range, place)),
       element(
-        "Button",
+        "div",
+        [staticProp("className", FILTER_BUTTONS)],
         [
-          staticProp("type", "submit"),
-          staticProp("variant", "outline"),
-          staticProp("className", "mt-7"),
+          element(
+            "Button",
+            [staticProp("type", "submit"), staticProp("variant", "outline")],
+            [text("Apply")],
+          ),
+          element(
+            "Button",
+            [
+              staticProp("type", "button"),
+              staticProp("variant", "ghost"),
+              exprProp("disabled", binary("===", filters.clear, undefinedExpr)),
+              eventProp("click", filters.clear),
+            ],
+            [text("Clear")],
+          ),
         ],
-        [text("Apply")],
-      ),
-      element(
-        "Button",
-        [
-          staticProp("type", "button"),
-          staticProp("variant", "ghost"),
-          staticProp("className", "mt-7"),
-          exprProp("disabled", binary("===", filters.clear, undefinedExpr)),
-          eventProp("click", filters.clear),
-        ],
-        [text("Clear")],
       ),
     ],
   );
+
+/**
+ * Opened with the focus on the dialog and in none of its fields. Radix puts it
+ * in the first one, and that field is then left by whatever is pressed next:
+ * it says it is required, the line it says it in moves the form down under
+ * the pointer, and what was pressed is not what the pointer is let go on. The
+ * first press was lost, on a switch, on a choice and on Cancel alike.
+ */
+const FOCUS_THE_DIALOG = eventProp(
+  "openAutoFocus",
+  raw(
+    "(event) => { event.preventDefault(); if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus(); }",
+  ),
+);
 
 /** Shut by whatever the kit shuts a dialog with (Escape, its own close button), which reports it as "no longer open". */
 const onShut = (shut: Expr): PropBinding =>
@@ -1532,6 +1592,12 @@ const pageButton = (label: string, handler: Expr): ElementNode =>
     ],
     [text(label)],
   );
+
+/**
+ * A button inside an `Alert`: in the page's own colour, since what is red there
+ * is what went wrong and not the way on from it, and clear of the words.
+ */
+const IN_ALERT = staticProp("className", "mt-1 text-foreground");
 
 /** What went wrong, and the one thing to do about it. Nothing where nothing has. */
 const problemBanner = (problem: Expr, reload: Expr): ElementNode =>
@@ -1554,6 +1620,7 @@ const problemBanner = (problem: Expr, reload: Expr): ElementNode =>
                 staticProp("type", "button"),
                 staticProp("variant", "outline"),
                 staticProp("size", "sm"),
+                IN_ALERT,
                 eventProp("click", reload),
               ],
               [text("Load again")],
@@ -1798,6 +1865,7 @@ const importOutcome = (site: ImportSite): ElementNode => {
                 staticProp("type", "button"),
                 staticProp("variant", "outline"),
                 staticProp("size", "sm"),
+                IN_ALERT,
                 eventProp("click", site.dismiss),
               ],
               [text("Dismiss")],
@@ -1921,7 +1989,7 @@ const listPage: UiAdapter["listPage"] = ({
                   [
                     // A record can be taller than the window, and a dialog
                     // does not scroll unless it is told to.
-                    staticProp("className", "max-h-[85vh] overflow-y-auto"),
+                    staticProp("className", "max-h-[calc(100dvh-2rem)] overflow-y-auto"),
                     // Said out loud that there is no description, which is
                     // otherwise taken for one that was forgotten.
                     exprProp("aria-describedby", undefinedExpr),
@@ -1970,11 +2038,14 @@ const listPage: UiAdapter["listPage"] = ({
                   "DialogContent",
                   [
                     // A form can be taller than the window, and a dialog does
-                    // not scroll unless it is told to.
+                    // not scroll unless it is told to. As much room at the
+                    // top and the bottom as the kit leaves at the sides, so
+                    // that a form of ordinary length needs no scrolling.
                     staticProp(
                       "className",
-                      `max-h-[85vh] overflow-y-auto${EDITOR_WIDTH[editor.columns ?? 1]}`,
+                      `max-h-[calc(100dvh-2rem)] overflow-y-auto${EDITOR_WIDTH[editor.columns ?? 1]}`,
                     ),
+                    FOCUS_THE_DIALOG,
                     // Said out loud that there is no description, which is
                     // otherwise taken for one that was forgotten.
                     exprProp("aria-describedby", undefinedExpr),

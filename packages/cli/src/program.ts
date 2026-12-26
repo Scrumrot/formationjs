@@ -255,6 +255,10 @@ export const buildProgram = (): Command => {
       "how the service finds out who is calling, where the template leaves it open (none, oidc, client-certificate)",
     )
     .option(
+      "--ui <id>",
+      'what draws the app, where the template leaves it open (mui, shadcn), written as "ui" under "web" in the config. For fullstack, rust-fullstack and rust-fullstack-single. shadcn is shadcn/ui on Tailwind, its components written into src/components/ui (web/src/components/ui in a project in Rust) as files of the project. Left out, mui',
+    )
+    .option(
       "--tests <id>",
       "a run of the whole app in a browser, for a template that has one (none, playwright): npm run test:e2e then opens every page, makes, changes and removes a record of each resource, in light, in dark and at a phone's width. For fullstack with --auth none. Left out, or none, the project has no such tests and downloads no browser",
     )
@@ -286,6 +290,7 @@ export const buildProgram = (): Command => {
       const name = optionalString(options["name"]);
       const api = optionalString(options["api"]);
       const auth = optionalString(options["auth"]);
+      const ui = optionalString(options["ui"]);
       const tests = optionalString(options["tests"]);
       const data = optionalString(options["data"]);
       const graphql = optionalString(options["graphql"]);
@@ -296,6 +301,7 @@ export const buildProgram = (): Command => {
           template: String(options["template"]),
           ...(api === undefined ? {} : { api }),
           ...(auth === undefined ? {} : { auth }),
+          ...(ui === undefined ? {} : { ui }),
           ...(tests === undefined ? {} : { tests }),
           ...(data === undefined ? {} : { data }),
           ...(graphql === undefined ? {} : { graphql }),

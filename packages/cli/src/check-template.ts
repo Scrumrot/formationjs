@@ -583,7 +583,7 @@ const variableProblems = (drafted: Drafted): readonly Diagnostic[] =>
       ].map((name): Diagnostic => ({
         severity: "warning",
         code: "project/template-invalid",
-        message: `The template's "${entry.file.path}" has "{{${name}}}" in it, which is not a variable formation writes in: those are {{name}}, {{slug}}, {{crate}}, {{api}} and {{cli}}. It would be written into the project as it stands.`,
+        message: `The template's "${entry.file.path}" has "{{${name}}}" in it, which is not a variable formation writes in: those are {{name}}, {{slug}}, {{crate}}, {{api}}, {{ui}} and {{cli}}. It would be written into the project as it stands.`,
         source: entry.file.path,
       })),
     );

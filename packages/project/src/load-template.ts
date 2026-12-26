@@ -6,7 +6,13 @@ import { failed, fileText, ok } from "@formationjs/core";
 
 import { TEMPLATE_FILE, parseTemplate } from "./manifest.js";
 import type { Template, TemplateSource } from "./template.js";
-import { BASE, invalidTemplate, templateDirectory, templateOptionNames } from "./template.js";
+import {
+  BASE,
+  invalidTemplate,
+  isLayer,
+  templateDirectory,
+  templateOptionNames,
+} from "./template.js";
 
 /**
  * A template from a directory: one that is not this package's own.
@@ -61,10 +67,11 @@ const layerProblems = async (
 
         const offered = template.options[option];
 
-        // A folder of tests is an ordinary thing to keep beside a template,
-        // and templates had one before `tests` was an option. A template that
-        // offers no such option is left its folder.
-        if (offered === undefined && option === "tests") return [];
+        // A folder of tests, or of a user interface, is an ordinary thing to
+        // keep beside a template, and templates had one before `tests` and
+        // `ui` were options. A template that offers no such option is left
+        // its folder.
+        if (offered === undefined && (option === "tests" || option === "ui")) return [];
 
         if (offered === undefined) {
           return [
@@ -77,7 +84,7 @@ const layerProblems = async (
         }
 
         return (await directoriesIn(directory))
-          .filter((choice) => !offered.includes(choice))
+          .filter((choice) => !isLayer(template.options, option, choice))
           .map((choice) =>
             invalidTemplate(
               `"${option}/${choice}" is a layer the manifest does not list. The ${option} option offers: ${offered.join(", ")}.`,

@@ -4,6 +4,7 @@ import type { Diagnostic, GeneratedFile, ThemeMode, ThemeTokens } from "@formati
 import type { UiLibraryId } from "@formationjs/registry";
 import { uiLibraryIds, uiSelection } from "@formationjs/registry";
 import { emitMuiTheme } from "@formationjs/ui-mui";
+import { UNUSED_THEME_TOKENS, emitShadcnTheme } from "@formationjs/ui-shadcn";
 
 /**
  * A project's theme, from the tokens under `web` in its config to the one
@@ -32,18 +33,10 @@ export const themePath = (app: string): string =>
  * Why each UI library has no theme written for it, or nothing for one that
  * has. A record with an entry for every library the registry names, so that
  * one added there has to say here whether the tokens reach it.
- *
- * shadcn is refused and not attempted. Its theme is the CSS variables of the
- * app's own stylesheet, a file the app owns from the day shadcn is set up,
- * and what a colour is written as there differs between the versions of
- * Tailwind an app may be on. Tokens written into it would be an edit to
- * somebody's file, which is the thing layout and theme as data are for
- * avoiding.
  */
 const NO_THEME: Readonly<Record<UiLibraryId, string | undefined>> = {
   mui: undefined,
-  shadcn:
-    'whose colours and corners are the CSS variables of the app\'s own stylesheet, which formation does not write: leave "theme" out, and set them there',
+  shadcn: undefined,
   mantine: 'for which no theme is written yet: leave "theme" out',
   vuetify: 'for which no theme is written yet: leave "theme" out',
 };
@@ -74,7 +67,7 @@ export const themeProblems = (
       ? []
       : [
           invalid(
-            `"theme" is written as a Material UI theme, and "ui" is ${JSON.stringify(web.ui)}, ${refused}.`,
+            `"theme" is written for MUI and for shadcn/ui, and "ui" is ${JSON.stringify(web.ui)}, ${refused}.`,
             ["web", "theme"],
           ),
         ]),
@@ -99,6 +92,27 @@ export const themeProblems = (
 };
 
 /**
+ * What is said beside a theme that is written: the tokens asked for that the
+ * library has no place for. The rest of the theme is what was asked for, so
+ * the run goes on. Without this the token would be read, checked, kept in the
+ * config and seen nowhere, and its author would go looking for the mistake.
+ */
+export const themeNotes = (
+  web: Readonly<{ theme?: ThemeTokens }>,
+  library: UiLibraryId,
+): readonly Diagnostic[] =>
+  library !== "shadcn"
+    ? []
+    : Object.entries(UNUSED_THEME_TOKENS)
+        .filter(([token]) => web.theme?.[token as keyof ThemeTokens] !== undefined)
+        .map(([token, why]) => ({
+          severity: "warning",
+          code: "project/theme-unused",
+          message: `"${token}" under "theme" changes nothing in an app drawn with shadcn/ui: ${why}. Leave it out, and set the variables you want in the app's own stylesheet.`,
+          path: ["web", "theme", token],
+        }));
+
+/**
  * The theme's module, where the project asks for one: not yet formatted, and
  * with no header. Nothing for a project with no theme, which is every
  * project made before there were tokens: such a project is written as it
@@ -116,6 +130,7 @@ export const themeFile = (
     case "mui":
       return { path: themePath(web.app), content: emitMuiTheme(web.theme) };
     case "shadcn":
+      return { path: themePath(web.app), content: emitShadcnTheme(web.theme) };
     case "mantine":
     case "vuetify":
       return undefined;

@@ -61,7 +61,10 @@ export const AnswerListPage = ({
         className="flex flex-wrap items-start gap-3"
         onSubmit={page.narrow}
       >
-        <Field className="w-48" data-invalid={page.narrowing.questionId.error !== undefined}>
+        <Field
+          className="w-[calc(50%-0.375rem)] sm:w-48"
+          data-invalid={page.narrowing.questionId.error !== undefined}
+        >
           <FieldLabel htmlFor="answer-list-page-filter-questionId">Question</FieldLabel>
           <Input
             id="answer-list-page-filter-questionId"
@@ -81,7 +84,7 @@ export const AnswerListPage = ({
             </FieldError>
           ) : null}
         </Field>
-        <Field className="w-48">
+        <Field className="w-[calc(50%-0.375rem)] sm:w-48">
           <FieldLabel htmlFor="answer-list-page-filter-internal">Internal</FieldLabel>
           <Select
             value={page.narrowing.internal.value === "" ? "__any__" : page.narrowing.internal.value}
@@ -99,7 +102,10 @@ export const AnswerListPage = ({
             </SelectContent>
           </Select>
         </Field>
-        <Field className="w-48" data-invalid={page.narrowing.confidence.error !== undefined}>
+        <Field
+          className="w-[calc(50%-0.375rem)] sm:w-48"
+          data-invalid={page.narrowing.confidence.error !== undefined}
+        >
           <FieldLabel htmlFor="answer-list-page-filter-confidence">Confidence</FieldLabel>
           <Input
             id="answer-list-page-filter-confidence"
@@ -119,9 +125,13 @@ export const AnswerListPage = ({
             </FieldError>
           ) : null}
         </Field>
-        <div role="group" aria-label="Question" className="flex flex-wrap items-start gap-2">
+        <div
+          role="group"
+          aria-label="Question"
+          className="flex w-full flex-wrap items-start gap-2 sm:w-auto"
+        >
           <Field
-            className="w-40"
+            className="w-[calc(50%-0.25rem)] sm:w-40"
             data-invalid={page.narrowing["questionId.from"].error !== undefined}
           >
             <FieldLabel htmlFor="answer-list-page-range-1-from">Question from</FieldLabel>
@@ -144,7 +154,7 @@ export const AnswerListPage = ({
             ) : null}
           </Field>
           <Field
-            className="w-40"
+            className="w-[calc(50%-0.25rem)] sm:w-40"
             data-invalid={page.narrowing["questionId.to"].error !== undefined}
           >
             <FieldLabel htmlFor="answer-list-page-range-1-to">Question to</FieldLabel>
@@ -167,9 +177,13 @@ export const AnswerListPage = ({
             ) : null}
           </Field>
         </div>
-        <div role="group" aria-label="Confidence" className="flex flex-wrap items-start gap-2">
+        <div
+          role="group"
+          aria-label="Confidence"
+          className="flex w-full flex-wrap items-start gap-2 sm:w-auto"
+        >
           <Field
-            className="w-40"
+            className="w-[calc(50%-0.25rem)] sm:w-40"
             data-invalid={page.narrowing["confidence.from"].error !== undefined}
           >
             <FieldLabel htmlFor="answer-list-page-range-2-from">Confidence from</FieldLabel>
@@ -192,7 +206,7 @@ export const AnswerListPage = ({
             ) : null}
           </Field>
           <Field
-            className="w-40"
+            className="w-[calc(50%-0.25rem)] sm:w-40"
             data-invalid={page.narrowing["confidence.to"].error !== undefined}
           >
             <FieldLabel htmlFor="answer-list-page-range-2-to">Confidence to</FieldLabel>
@@ -215,24 +229,31 @@ export const AnswerListPage = ({
             ) : null}
           </Field>
         </div>
-        <Button type="submit" variant="outline" className="mt-7">
-          Apply
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          className="mt-7"
-          disabled={page.showAll === undefined}
-          onClick={page.showAll}
-        >
-          Clear
-        </Button>
+        <div className="flex gap-2 sm:mt-[calc(1.203125rem+var(--spacing,0.25rem)*3)]">
+          <Button type="submit" variant="outline">
+            Apply
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={page.showAll === undefined}
+            onClick={page.showAll}
+          >
+            Clear
+          </Button>
+        </div>
       </form>
       {page.problem !== undefined ? (
         <Alert variant="destructive">
           <AlertDescription>
             <p>{page.problem}</p>
-            <Button type="button" variant="outline" size="sm" onClick={page.reload}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="mt-1 text-foreground"
+              onClick={page.reload}
+            >
               Load again
             </Button>
           </AlertDescription>
@@ -280,7 +301,10 @@ export const AnswerListPage = ({
         open={page.viewing.open}
         onOpenChange={(open) => (open ? undefined : page.closeDetails())}
       >
-        <DialogContent className="max-h-[85vh] overflow-y-auto" aria-describedby={undefined}>
+        <DialogContent
+          className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
+          aria-describedby={undefined}
+        >
           <DialogHeader>
             <DialogTitle>Answer</DialogTitle>
           </DialogHeader>
@@ -298,7 +322,11 @@ export const AnswerListPage = ({
       </Dialog>
       <Dialog open={page.editing.open} onOpenChange={(open) => (open ? undefined : page.close())}>
         <DialogContent
-          className="max-h-[85vh] overflow-y-auto sm:max-w-2xl"
+          className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl"
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus();
+          }}
           aria-describedby={undefined}
         >
           <DialogHeader>

@@ -528,8 +528,12 @@ describe("formation check-template", () => {
     const sorted = (paths: readonly string[]): readonly string[] => [...paths].sort();
 
     try {
-      const read = await checkedProjects(builtIn("fullstack"), { cli: "^0.0.0" }, true);
+      const all = await checkedProjects(builtIn("fullstack"), { cli: "^0.0.0" }, true);
       const reported = (await executeCheckTemplate("fullstack", { cli: "^0.0.0" })).checked ?? [];
+      // What draws the app and what answers HTTP have no layer between them,
+      // so the second kit is created on one framework and not on each. A
+      // create is two seconds, and there are 24 ways to ask for one.
+      const read = all.filter(({ choices }) => choices.ui === "mui" || choices.api === "hono");
       const created = await Promise.all(
         read.map((entry, at) =>
           executeCreate(
@@ -545,7 +549,7 @@ describe("formation check-template", () => {
       // None of a browser's run beside a sign-in, which a create refuses.
       expect(
         read.flatMap(({ choices }) => (choices.tests === "playwright" ? [choices.auth] : [])),
-      ).toEqual(["none", "none", "none"]);
+      ).toEqual(["none", "none", "none", "none"]);
       // Every path the check read, against every path a create would write:
       // the same list, for each way the options combine. A count would be
       // the same for a file taken from the wrong part.
@@ -554,7 +558,7 @@ describe("formation check-template", () => {
       );
       // And what the command says of each is that list, counted.
       expect(reported.map((entry) => [entry.choices, entry.files])).toEqual(
-        read.map((entry) => [entry.choices, entry.paths.length]),
+        all.map((entry) => [entry.choices, entry.paths.length]),
       );
       // The service's, each part's, the template's own and the generated,
       // so that two empty lists are not what agreed.
@@ -576,13 +580,13 @@ describe("formation check-template", () => {
       await rm(cwd, { recursive: true, force: true });
     }
     // Longer than the thirty seconds every test here is given: this one
-    // creates each project the template can be made as, whole, about fifteen seconds
-    // alone and past thirty when the whole suite runs beside it on a
+    // creates sixteen of the projects the template can be made as, whole, about a
+    // minute alone here and past thirty when the whole suite runs beside it on a
     // developer's machine. It timed out there in every full run and passed
     // alone each time, and `pnpm test` is a line of the release, which a
     // timeout stops. The limit says nothing of the code, so it is one the
     // slowest machine has room in.
-  }, 120_000);
+  }, 240_000);
 
   it("names the file at fault in a layer, and the choices that reach it", () =>
     withTemplate(

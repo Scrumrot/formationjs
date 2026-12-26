@@ -123,6 +123,27 @@ const apps = [
     browser: true,
   },
   {
+    // The same app drawn with the other kit: shadcn/ui, whose components are
+    // files of the project, on a stylesheet Tailwind builds. The frame round
+    // the pages is written again for it, and so is the build, and a layer no
+    // project is made from is one nothing checks.
+    //
+    // With the browser's run, which is the point of it. Until this app there
+    // was no place where these pages were drawn with their styles: the forms
+    // and tables of `examples/golden` are tested in a document that has none.
+    //
+    // And with two resources of its own (see `addPurchases`), because the
+    // starter schema leaves out what this kit draws in its own way: a number,
+    // a field that points at another record, and a button for each move of a
+    // state. Committed with them, so that the first thing seen when the
+    // emitter changes is these files.
+    directory: "examples/golden-app-fullstack-shadcn",
+    name: "@formationjs/example-golden-app-fullstack-shadcn",
+    options: ["--template", "fullstack", "--ui", "shadcn", "--tests", "playwright"],
+    browser: true,
+    purchases: true,
+  },
+  {
     // The same app, signing somebody in: the one golden app whose tests take
     // a person from the button, through an identity provider, to a page, with
     // the project's own service checking that provider's tokens. One web
@@ -165,6 +186,19 @@ const apps = [
     name: "@formationjs/example-golden-app-fullstack-client-certificate",
     options: ["--template", "fullstack", "--auth", "client-certificate"],
   },
+  {
+    // The other kit's frame beside a sign-in. The frame is what draws who is
+    // signed in, the button that signs them in and the one that signs them
+    // out, and the app drawn with that kit above signs nobody in, so nothing
+    // there presses either. The project's own tests here do, through an
+    // identity provider. No `--tests`: the browser's run signs nobody in.
+    //
+    // And the kit beside a certificate is held in this one's journey, without
+    // a third example for it: see `besideCertificate`.
+    directory: "examples/golden-app-fullstack-shadcn-oidc",
+    name: "@formationjs/example-golden-app-fullstack-shadcn-oidc",
+    options: ["--template", "fullstack", "--ui", "shadcn", "--auth", "oidc"],
+  },
 ];
 
 /** The app that identifies its callers: where a fault in doing so is made. */
@@ -175,6 +209,7 @@ const IDENTIFIES = [
   IDENTIFYING,
   "examples/golden-app-fullstack-oidc",
   "examples/golden-app-fullstack-client-certificate",
+  "examples/golden-app-fullstack-shadcn-oidc",
 ];
 
 const inherit = { cwd: root, stdio: "inherit" };
@@ -376,6 +411,77 @@ const expense = `${JSON.stringify(
   null,
   2,
 )}\n`;
+
+// Two resources that between them have one of everything a form here draws: a
+// line of text and a long one, a number, a switch, a choice, a date, a field
+// that points at another record, and a state with its moves.
+const supplier = `${JSON.stringify(
+  {
+    title: "Supplier",
+    type: "object",
+    required: ["name"],
+    properties: {
+      name: { type: "string", minLength: 1, maxLength: 120 },
+      email: { type: "string", format: "email" },
+    },
+  },
+  null,
+  2,
+)}\n`;
+
+const purchase = `${JSON.stringify(
+  {
+    title: "Purchase",
+    type: "object",
+    required: ["item", "supplierId", "quantity", "status"],
+    properties: {
+      item: { type: "string", minLength: 1, maxLength: 120 },
+      supplierId: { type: "string", format: "uuid", "x-formation-references": "Supplier" },
+      quantity: { type: "integer", minimum: 1, maximum: 1000 },
+      category: { type: "string", enum: ["hardware", "software", "services"] },
+      neededOn: { type: "string", format: "date" },
+      urgent: { type: "boolean", default: false },
+      reason: { type: "string", maxLength: 2000 },
+      status: {
+        type: "string",
+        enum: ["draft", "submitted", "approved", "rejected"],
+        default: "draft",
+        "x-formation-moves": {
+          draft: ["submitted"],
+          submitted: ["approved", "rejected"],
+          rejected: ["draft"],
+        },
+      },
+    },
+  },
+  null,
+  2,
+)}\n`;
+
+/** Adds the two, the one that is pointed at first, as a person adds a resource. */
+const addPurchases = (directory, formation) =>
+  [
+    ["supplier", supplier],
+    ["purchase", purchase],
+  ].forEach(([name, schema]) => {
+    const path = `schemas/${name}.json`;
+
+    writeFileSync(join(directory, path), schema);
+    formation("add", path);
+    // Committed, so held to the repository's format check, as the expense is.
+    execFileSync(process.execPath, [
+      prettier,
+      "--write",
+      join(directory, path),
+      join(directory, "formation.config.json"),
+    ]);
+  });
+
+/** The folders of what those two apps are given after their create, which a create over them would find in its way. */
+const ADDED = {
+  moves: ["expenses"],
+  purchases: ["suppliers", "purchases"],
+};
 
 /**
  * Whose an expense is, and who may make which move, as a config states them:
@@ -2036,6 +2142,148 @@ const browserFaults = [
   },
 ];
 
+// The same, in the app drawn with shadcn/ui. What that kit is drawn with is the
+// project's own files, so two of the four are made in those: a stylesheet and
+// components that the rest of the project's tests never see drawn, since they
+// run in a document with no styles at all.
+const KIT = "examples/golden-app-fullstack-shadcn";
+
+const kitFaults = [
+  {
+    // What is left is black on white, which is read, with a name to every
+    // control: the page of an app that has lost its look and nothing else.
+    name: "an app whose stylesheet is not on the page",
+    file: "src/web/main.tsx",
+    from: 'import "./styles.css";\n',
+    to: "",
+    look: "dark",
+    said: "drawn as a browser draws one with no styles",
+  },
+  {
+    // A grey that is right in the light half of the palette, copied into the dark one.
+    name: "names of fields in a colour that can be read in light only",
+    file: "src/web/styles.css",
+    from: "  --muted-foreground: #a1a1a1;\n",
+    to: "  --muted-foreground: #6b6b6b;\n",
+    look: "dark",
+    said: "text under 4.5 to 1",
+  },
+  {
+    name: "a table that makes the page wider than a phone",
+    file: "src/components/ui/table.tsx",
+    from: '"relative w-full overflow-x-auto"',
+    to: '"relative w-full"',
+    look: "phone",
+    said: "pixels wide on a screen of 375",
+  },
+  {
+    name: "a button with no name",
+    file: "src/resources/tasks/TaskListPage.tsx",
+    from: "            Export\n",
+    to: '            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" />\n',
+    look: "light",
+    said: "controls with no name",
+  },
+];
+
+// And in the frame of that kit where somebody signs in. It is a whole file of
+// its own, so what the other kit's frame is held to says nothing of it: each
+// of these is a line of it that a copy could have lost, and the project still
+// compiles without.
+const KIT_SIGNED = "examples/golden-app-fullstack-shadcn-oidc";
+const FRAME = "src/web/App.tsx";
+
+const frameFaults = [
+  {
+    name: "a button to sign in with that asks nobody",
+    file: FRAME,
+    from: "onClick={session.signIn}>",
+    to: "onClick={() => void session.signIn}>",
+    caught: [
+      "sends the browser to the provider, and draws the app for whoever comes back",
+      "says that the sign-in has run out when the service stops taking it, whichever page asked",
+    ],
+  },
+  {
+    name: "a button to sign out with that signs nobody out",
+    file: FRAME,
+    from: "onClick={session.signOut}>",
+    to: "onClick={() => void session.signOut}>",
+    caught: ["signs out of the provider too, so that signing in asks who it is again"],
+  },
+  {
+    name: "a navigation that names pages the viewer is not shown",
+    file: FRAME,
+    from: "const shown = pages.filter((page) => page.shownTo(session.viewer));",
+    to: "const shown = [...pages];",
+    caught: [
+      "shows somebody nobody knows only the pages open to anyone, and tells them of the rest",
+    ],
+  },
+];
+
+/**
+ * That an app drawn with shadcn/ui was built with its stylesheet: a class the
+ * frame uses, and a variable of the kit's. A build that lost Tailwind's plugin
+ * ends well and writes the file as it found it, and no test of a project
+ * reads what its build wrote.
+ */
+const holdsItsStyles = (project) => {
+  const assets = join(project, "dist", "web", "assets");
+  const styles = readdirSync(assets)
+    .filter((name) => name.endsWith(".css"))
+    .map((name) => readFileSync(join(assets, name), "utf8"))
+    .join("\n");
+  const absent = [".bg-primary", ".min-h-svh", "--primary-foreground:"].filter(
+    (held) => !styles.includes(held),
+  );
+
+  if (absent.length > 0) {
+    throw new Error(`${project}: its built stylesheet does not hold ${absent.join(", ")}.`);
+  }
+};
+
+/**
+ * The kit beside a certificate: a project created, typechecked, tested and
+ * built, and removed.
+ *
+ * That choice has a build of its own (a layer for the pair), which no example
+ * is made with. It is a line or two apart from two that are, so it is held here
+ * and not by a third example to install and read. Made inside this one, where
+ * every package it lists is found, for the reasons given at `inCopyOf`.
+ */
+const besideCertificate = (directory) => {
+  const source = join(root, directory);
+  const project = join(source, ".formation", "certified");
+  const run = (args) => execFileSync(process.execPath, args, { cwd: project, stdio: "inherit" });
+  const tool = (...path) => join(source, "node_modules", ...path);
+
+  rmSync(project, { recursive: true, force: true });
+
+  try {
+    execFileSync(
+      process.execPath,
+      [
+        ...[cli, "create", project, "--name", "certified", "--cli", "workspace:*"],
+        ...["--template", "fullstack", "--ui", "shadcn", "--auth", "client-certificate"],
+      ],
+      inherit,
+    );
+    // It has to be the pair's build that is run, and not the kit's alone.
+    if (!readFileSync(join(project, "vite.config.ts"), "utf8").includes("CLIENT_CERT_SUBJECT")) {
+      throw new Error(`${directory}: the kit beside a certificate has the build of a kit alone.`);
+    }
+
+    run([tool("typescript", "bin", "tsc"), "--noEmit"]);
+    run([tool("vitest", "vitest.mjs"), "run"]);
+    run([tool("vite", "bin", "vite.js"), "build"]);
+    holdsItsStyles(project);
+    console.log(`${directory}, the kit beside a certificate: compiles, passes and builds`);
+  } finally {
+    rmSync(project, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+};
+
 /**
  * A project's `test:e2e`, run in a copy. The browser is not fetched here: the
  * journey has seen to it once.
@@ -2754,7 +3002,7 @@ const chosen = (directory) =>
 
 apps
   .filter((app) => chosen(app.directory))
-  .forEach(({ directory, name, options, reads, graph, tools, moves, browser }) => {
+  .forEach(({ directory, name, options, reads, graph, tools, moves, purchases, browser }) => {
     // The apps a table is added to after their create. Their committed
     // migrations then hold that table, and a create over them would take the
     // project for one that has dropped it: a migration that drops the table,
@@ -2767,9 +3015,15 @@ apps
     // after the add. The add writes the files of a resource with no rules
     // yet, finds others in their place, and stops: on CI every time, and
     // never on a machine that has run this before and kept its manifest.
-    if (moves === true) {
-      rmSync(join(root, directory, "migrations"), { recursive: true, force: true });
-      rmSync(join(root, directory, dirname(EXPENSES_HANDLERS)), { recursive: true, force: true });
+    const added = [
+      ...(moves === true ? ADDED.moves : []),
+      ...(purchases === true ? ADDED.purchases : []),
+    ];
+
+    if (added.length > 0) {
+      ["migrations", ...added.map((resource) => `src/resources/${resource}`)].forEach((folder) =>
+        rmSync(join(root, directory, folder), { recursive: true, force: true }),
+      );
     }
 
     execFileSync(
@@ -2788,6 +3042,15 @@ apps
     if (tools === true) answeringTools(join(root, directory));
     if (moves === true) {
       addMoving(join(root, directory), (...args) =>
+        execFileSync(process.execPath, [cli, ...args], {
+          cwd: join(root, directory),
+          stdio: "inherit",
+        }),
+      );
+    }
+
+    if (purchases === true) {
+      addPurchases(join(root, directory), (...args) =>
         execFileSync(process.execPath, [cli, ...args], {
           cwd: join(root, directory),
           stdio: "inherit",
@@ -2816,6 +3079,11 @@ apps
     // named here.
     if (existsSync(join(root, directory, "src", "web-server.ts"))) {
       execFileSync(process.execPath, [smokeWeb, directory], inherit);
+    }
+
+    // Drawn with shadcn/ui, whose stylesheet is made by the build.
+    if (existsSync(join(root, directory, "components.json"))) {
+      holdsItsStyles(join(root, directory));
     }
 
     if (browser === true) {
@@ -3179,3 +3447,13 @@ BY_FRAMEWORK.filter(chosen).forEach((directory) =>
 (chosen(FULL_STACK) ? browserFaults : []).forEach((fault, position) =>
   checkBrowserFault(FULL_STACK, fault, position),
 );
+// And in the same app drawn with the other kit: see the note over `kitFaults`.
+(chosen(KIT) ? kitFaults : []).forEach((fault, position) =>
+  checkBrowserFault(KIT, fault, position),
+);
+// And in its frame where somebody signs in: see the note over `frameFaults`.
+// Numbered from seven hundred. Then the kit beside the other way of asking.
+(chosen(KIT_SIGNED) ? frameFaults : []).forEach((fault, position) =>
+  checkFault(KIT_SIGNED, fault, 700 + position),
+);
+if (chosen(KIT_SIGNED)) besideCertificate(KIT_SIGNED);

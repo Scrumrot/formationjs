@@ -10,7 +10,7 @@ import { examples, linked, listable } from "../../src/app";
 import { pages } from "../../src/web/pages";
 import type { Body } from "./form";
 import { LEFT_OUT, fillForm, namesOf, schemaOf, typedIn } from "./form";
-import { lightness, looksRight } from "./look";
+import { isBare, lightness, looksRight } from "./look";
 import { emptied, ready } from "./records";
 
 // Every resource that has a page, gone through as somebody at a browser would:
@@ -143,6 +143,13 @@ test("draws the page light or dark, as the browser asks", async ({ page, colorSc
   await (colorScheme === "dark"
     ? expect.poll(() => lightness(page)).toBeLessThan(80)
     : expect.poll(() => lightness(page)).toBeGreaterThan(200));
+});
+
+test("has its styles", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("main")).toContainText(/\S/);
+  // The app is on the page by now, and what styles it came before it or with it.
+  expect(await isBare(page), "the page is drawn as a browser draws one with no styles").toBe(false);
 });
 
 test("says so at an address that is no page", async ({ page }) => {

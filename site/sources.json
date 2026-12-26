@@ -1,6 +1,6 @@
 {
   "configures-itself.mdx": {
-    "packages/cli/src/config-schema.ts": "d559301f2420eba5"
+    "packages/cli/src/config-schema.ts": "65ee613707d83e16"
   },
   "getting-started.mdx": {
     "README.md#Use it": "469cc05e4d292704",
@@ -25,14 +25,14 @@
   },
   "guides/forms.md": {
     "README.md#Use it": "469cc05e4d292704",
-    "README.md#What you get": "5db22c75b63e04e5"
+    "README.md#What you get": "745049daa47a915d"
   },
   "guides/projects.md": {
     "packages/project/templates/fullstack/base/README.md#What is here": "d9725467a8661af8",
     "packages/project/templates/fullstack/base/README.md#Add a resource": "c532affd0f0613da",
     "packages/project/templates/fullstack/base/README.md#When a schema changes": "c74e5b204515d5d5",
-    "packages/project/TEMPLATES.md#What a template is": "9ebb40d06c7cf13e",
-    "packages/project/TEMPLATES.md#The manifest": "cb2135c89fa09033"
+    "packages/project/TEMPLATES.md#What a template is": "e97afaf4487274ee",
+    "packages/project/TEMPLATES.md#The manifest": "981a41ce6de94d11"
   },
   "guides/resources-in-the-browser.md": {
     "README.md#The server side": "3afca02bede24b50",
@@ -44,7 +44,7 @@
   },
   "guides/schemas.md": {
     "skills/formation/reference/schema.md#Shape the schema, not the output": "ecf28817dabdcc94",
-    "skills/formation/reference/diagnostics.md#Diagnostics": "051c23f47d305c08",
+    "skills/formation/reference/diagnostics.md#Diagnostics": "cef93e0dfe484a81",
     "README.md#What a schema's text may hold": "f3764938d2e8a0d9"
   },
   "guides/signing-in.md": {
@@ -71,14 +71,14 @@
   "index.mdx": {},
   "reference/commands.md": {},
   "reference/configuration.md": {
-    "skills/formation/reference/config.md#The config file": "7e80769b14a5e00f"
+    "skills/formation/reference/config.md#The config file": "4ea1b2ef3b0a680d"
   },
   "reference/glossary.md": {
-    "skills/formation/reference/config.md#The config file": "7e80769b14a5e00f"
+    "skills/formation/reference/config.md#The config file": "4ea1b2ef3b0a680d"
   },
   "reference/stacks.md": {},
   "reference/templates.md": {
-    "packages/project/TEMPLATES.md#What a template is": "9ebb40d06c7cf13e"
+    "packages/project/TEMPLATES.md#What a template is": "e97afaf4487274ee"
   },
   "see-it-work.mdx": {}
 }

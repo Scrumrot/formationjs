@@ -118,14 +118,16 @@ export const TopicListTable = ({
       <TableBody>
         {rows.length === 0 ? (
           <TableRow>
-            <TableCell colSpan={4}>{emptyLabel}</TableCell>
+            <TableCell colSpan={4} className="py-6 text-muted-foreground">
+              {emptyLabel}
+            </TableCell>
           </TableRow>
         ) : null}
         {rows.map((row) => (
           <TableRow key={row.id}>
-            <TableCell>{row.id}</TableCell>
-            <TableCell>{row.owner}</TableCell>
-            <TableCell>{row.title}</TableCell>
+            <TableCell className="whitespace-normal">{row.id}</TableCell>
+            <TableCell className="whitespace-normal">{row.owner}</TableCell>
+            <TableCell className="whitespace-normal">{row.title}</TableCell>
             {onView !== undefined || onEdit !== undefined || onRemove !== undefined ? (
               <TableCell className="text-right">
                 <div className="flex justify-end gap-2">

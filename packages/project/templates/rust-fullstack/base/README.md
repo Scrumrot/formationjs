@@ -259,6 +259,8 @@ What is drawn for a resource is in its folder under `web/src/resources/`:
 `<Name>Form/`, and `client.ts`, which is what calls the resource's routes. `"web"` in
 `formation.config.json` says what they are written for, and where:
 
+<!-- formation:block written-for -->
+
 ```json
 {
   "web": {
@@ -272,6 +274,8 @@ What is drawn for a resource is in its folder under `web/src/resources/`:
 }
 ```
 
+<!-- formation:end -->
+
 `"out"` is there because the service is not TypeScript: what is written for a browser has
 no place in a folder of Rust, so it is given one of its own. `web/src/web/pages.tsx` is
 regenerated on every sync and lists a page for each resource that can be listed, in the
@@ -281,6 +285,8 @@ each page, and shows the page the address names. A page you write yourself goes 
 `web/src/web/resource-map.tsx`, generated with it, holds each resource's form, details and
 client by name.
 
+<!-- formation:block what-it-looks-like -->
+
 **What it looks like is in the config as well.** `"theme"` under `"web"` is a few
 tokens, each of which may be left out: `mode` (`light`, `dark` or `system`), `primary` and
 `secondary` (a colour, as `#rrggbb`), `radius` (a corner, in pixels), `density`
@@ -288,6 +294,8 @@ tokens, each of which may be left out: `mode` (`light`, `dark` or `system`), `pr
 reader's machine has: none is fetched). `web/src/web/theme.ts` is written from them on every
 sync, and `main.tsx` hands it to the app. For what the tokens do not reach, make a theme
 of your own over that one in a file of yours, and hand `main.tsx` yours.
+
+<!-- formation:end -->
 
 `"layout"` on a resource says where its fields go: the sections of its form, how many
 columns each is drawn in, and which fields are the columns of its table.
@@ -460,7 +468,7 @@ npm run start:web     # the app, on 8080, with the API behind /api
 ```
 
 `npm run build:front` and `npm run build:web` build one half of that. Everything the app
-is built from (React, MUI, Vite) is under `devDependencies`, and so is everything else in
+is built from (React, {{ui}}, Vite) is under `devDependencies`, and so is everything else in
 `web/package.json`: it is all in `web/dist/web/` once built, and nothing is installed
 where the app is served.
 
@@ -487,7 +495,7 @@ It does four things.
   each as it arrived, a header sent twice as two, and a request with too many header
   lines is refused: more on all of it below.
 - **Sends a Content-Security-Policy with no `unsafe-inline` in it.** Scripts from this
-  origin only. MUI writes `<style>` elements as it draws, so styles are let in from this
+  origin only. {{ui}} writes `<style>` elements as it draws, so styles are let in from this
   origin or carrying a number made for that one answer, which `web/src/web/main.tsx`
   hands to what writes them. Requests go to this origin and to the origins the settings
   name. Beside it: no framing, no guessing at a file's type, no referrer, and

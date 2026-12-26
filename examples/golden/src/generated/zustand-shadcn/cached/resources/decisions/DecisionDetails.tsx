@@ -19,7 +19,7 @@ export const DecisionDetailsRelated = ({ shown }: DecisionDetailsRelatedProps) =
         <a
           href={shown.link.href}
           onClick={shown.link.onClick}
-          className="underline-offset-4 hover:underline"
+          className="underline decoration-muted-foreground/50 underline-offset-4 hover:decoration-current"
         >
           {shown.label}
         </a>

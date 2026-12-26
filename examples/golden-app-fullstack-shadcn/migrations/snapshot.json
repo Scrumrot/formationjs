@@ -1,0 +1,265 @@
+{
+  "version": 1,
+  "migrations": ["0001_create_tasks.sql", "0002_create_suppliers.sql", "0003_create_purchases.sql"],
+  "tables": [
+    {
+      "name": "purchases",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "gen_random_uuid()",
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "item",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "purchases_item_min_length",
+              "expression": "char_length(\"item\") >= 1"
+            },
+            {
+              "name": "purchases_item_max_length",
+              "expression": "char_length(\"item\") <= 120"
+            }
+          ]
+        },
+        {
+          "name": "supplier_id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "purchases_quantity_min",
+              "expression": "\"quantity\" >= 1"
+            },
+            {
+              "name": "purchases_quantity_max",
+              "expression": "\"quantity\" <= 1000"
+            }
+          ]
+        },
+        {
+          "name": "category",
+          "type": "text",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "purchases_category_in",
+              "expression": "\"category\" in ('hardware', 'software', 'services')"
+            }
+          ]
+        },
+        {
+          "name": "needed_on",
+          "type": "date",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "urgent",
+          "type": "boolean",
+          "nullable": true,
+          "default": "false",
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "reason",
+          "type": "text",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "purchases_reason_max_length",
+              "expression": "char_length(\"reason\") <= 2000"
+            }
+          ]
+        },
+        {
+          "name": "status",
+          "type": "text",
+          "nullable": false,
+          "default": "'draft'",
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "purchases_status_in",
+              "expression": "\"status\" in ('draft', 'submitted', 'approved', 'rejected')"
+            }
+          ]
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "purchases_supplier_id_fkey",
+          "column": "supplier_id",
+          "table": "suppliers",
+          "key": "id"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "purchases_supplier_id_idx",
+          "column": "supplier_id"
+        }
+      ]
+    },
+    {
+      "name": "suppliers",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "gen_random_uuid()",
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "suppliers_name_min_length",
+              "expression": "char_length(\"name\") >= 1"
+            },
+            {
+              "name": "suppliers_name_max_length",
+              "expression": "char_length(\"name\") <= 120"
+            }
+          ]
+        },
+        {
+          "name": "email",
+          "type": "text",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ]
+    },
+    {
+      "name": "tasks",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "gen_random_uuid()",
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "title",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "tasks_title_min_length",
+              "expression": "char_length(\"title\") >= 1"
+            },
+            {
+              "name": "tasks_title_max_length",
+              "expression": "char_length(\"title\") <= 200"
+            }
+          ]
+        },
+        {
+          "name": "notes",
+          "type": "text",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "tasks_notes_max_length",
+              "expression": "char_length(\"notes\") <= 2000"
+            }
+          ]
+        },
+        {
+          "name": "done",
+          "type": "boolean",
+          "nullable": true,
+          "default": "false",
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "priority",
+          "type": "text",
+          "nullable": true,
+          "default": "'normal'",
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "tasks_priority_in",
+              "expression": "\"priority\" in ('low', 'normal', 'high')"
+            }
+          ]
+        },
+        {
+          "name": "due_on",
+          "type": "date",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "default": "now()",
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "default": "now()",
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ]
+    }
+  ]
+}

@@ -94,6 +94,21 @@ describe("npm create formation", () => {
     ).toEqual(["--tests"]);
   });
 
+  it("hands on --ui untouched, and looks for it among what npm kept", () => {
+    const argv = ["node", "create-formation", "my-app", "--ui", "shadcn"];
+    const flags =
+      buildProgram()
+        .commands.find((command) => command.name() === createArguments(argv)[2])
+        ?.options.flatMap((option) => (option.long === undefined ? [] : [option.long])) ?? [];
+
+    expect(createArguments(argv).slice(2)).toEqual(["create", "my-app", "--ui", "shadcn"]);
+    expect(
+      keptByNpm(flags, ["node", "create-formation", "my-app", "shadcn"], {
+        npm_config_ui: "true",
+      }),
+    ).toEqual(["--ui"]);
+  });
+
   it("hands on --mcp untouched, and looks for it among what npm kept", () => {
     const argv = ["node", "create-formation", "my-api", "--mcp", "tools"];
     const flags =

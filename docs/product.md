@@ -1161,7 +1161,7 @@ And for what an app looks like, which the owner asked for on 2026-12-18 (every c
 looked like every other, and changing that meant editing a generated file, which stops
 every later `sync` until the edit is taken out or forced away):
 
-- **Layout and theme, as data. Built, for Material UI** (2026-12-22). `theme` under `web`
+- **Layout and theme, as data. Built** (2026-12-22). `theme` under `web`
   is six tokens (light or dark, two colours, a corner, a density, a font), and `sync`
   writes the theme from them. `layout` on a resource is its form's sections (a title, one
   to three columns, the fields in order) and its table's columns. A field no section names
@@ -1175,9 +1175,12 @@ every later `sync` until the edit is taken out or forced away):
   asked to (`startsAgain`), and its resource turns the client's answer into what the form
   takes (`outcome.ts`). A module beside the app's pages maps each resource to what is
   generated for it, typed exactly, for a screen that is no resource's own page
-  (`resource-map.tsx`). Not built: a theme for shadcn/ui,
-  whose colours are the app's own stylesheet; a colour for a dark page given outright (it
-  is worked out from the one colour, lightened until text in it reads); a layout for a
+  (`resource-map.tsx`). For shadcn/ui the theme came later (0.8.0): the module sets the
+  kit's `dark` class and the CSS variables the tokens stand for, over the app's own
+  stylesheet. Five of the six tokens are built for it. `secondary` is not, because the kit
+  has no second brand colour (what it calls secondary is a lesser button's grey), and a
+  run says so (`project/theme-unused`). Not built: a colour for a dark page given outright
+  (it is worked out from the one colour, lightened until text in it reads); a layout for a
   nested value's own fields; sections in `details`, which is one list; the order of a page's filters.
 - **Something to drag them with.** An editor that reads and writes those two keys and
   nothing else, so that what it makes is a diff of the config and every app it can draw is
@@ -1860,10 +1863,10 @@ tools` (`scripts/mcp-in-app.ts`, and nine faults planted for it in
   - Which buttons are drawn goes by the record as the page read it and by what the page
     was told of the viewer. A button may be there and be refused, which the page says.
   - Under MUI the buttons were looked at in a browser, in light, dark and at a phone's
-    width, with the contrast of their text measured. Under shadcn/ui they were not: no
-    template draws it, so what holds them there is jsdom's tests. Neither was tried with
-    a screen reader: the sentence a move ends in is a live region that also takes focus
-    where the button pressed has gone, and one reader may say it twice.
+    width, with the contrast of their text measured. Under shadcn/ui they are too since
+    `examples/golden-app-fullstack-shadcn`. Neither was tried with a screen reader: the
+    sentence a move ends in is a live region that also takes focus where the button
+    pressed has gone, and one reader may say it twice.
   - A created app's own tests draw the first page that has a record and press no move.
   - `"moves"` in `formation.config.json` has no control in the form generated from the
     config's own schema: it is an object keyed by an author's words, which that form
@@ -1898,7 +1901,7 @@ tools` (`scripts/mcp-in-app.ts`, and nine faults planted for it in
   list, creates a record through the form, reads it, moves it where its state has moves,
   changes it, removes it, and provokes one refusal, in light and in dark and at a phone's
   width. Each page it stops at is measured: the contrast of text, what runs off the screen
-  sideways, and controls with no name. The tests are written once and made of what the app
+  sideways, and controls with no name. That the app has its styles at all is asked once. The tests are written once and made of what the app
   publishes (its pages, its examples, its moves), so nothing is regenerated for a resource
   that is added. The app is built and served as it is deployed, under its own policy, with
   one difference: its theme is written with the mode `system`, so that both of its palettes
@@ -1915,12 +1918,50 @@ client-certificate`) needs a sign-in in the browser first, and is refused, so
     for it. The two Rust whole-app templates have no such layer, and neither do their
     examples. Contrast is not measured for text over a picture or a gradient of two
     colours, for what a style draws before or after an element, or for a state nobody put
-    the page in (a pointer over a button). shadcn/ui is not looked at: no template draws
-    with it.
+    the page in (a pointer over a button).
+- **A whole app drawn with shadcn/ui. Built** (0.8.0; the owner said yes to its seven
+  packages by name). `formation create --template fullstack --ui shadcn` lays the kit's
+  layer of the `web-app` part over the same app: Tailwind 4 through its Vite plugin, a
+  stylesheet with the kit's variables for light and dark, the `@` alias, `components.json`,
+  every component the generated pages and the frame import, and the frame itself. The two
+  Rust whole-app templates take it as well, since they stand on the same part and no Rust
+  had to change. The policy the app is served under is the one it was: Radix writes a
+  `<style>` of its own for a list that scrolls and for a dialog that holds the page still,
+  so the number MUI is handed is handed to it too, and nothing unsafe is let in.
+  - _Held by_ the journey of `examples/golden-app-fullstack-shadcn`, created with
+    `--tests playwright`: every resource's pages in light, in dark and at a phone's width,
+    over a resource with a field of each kind the kit draws (a line, a paragraph, a number,
+    a switch, a choice, a date, another record, a state with moves), and four faults only
+    that run finds (`kitFaults` in `scripts/golden-app.mjs`). Beside a sign-in it is held
+    by the journey of `examples/golden-app-fullstack-shadcn-oidc`: its own tests take a
+    person through an identity provider, and three faults in the frame are planted there
+    (`frameFaults`). The same journey creates the kit with `--auth client-certificate`,
+    typechecks it, runs its tests, builds it with the build it alone has, and removes it.
+    Every one of these builds is asked for its stylesheet. The ring that shows where the
+    keyboard is, and what `primary` comes to on a light page and a dark one, at rest and
+    under a pointer, are worked out from the stylesheet and the theme in tests
+    (`project.test.ts`, `theme.test.ts`).
+  - _The kit is on record._ `upgrade` takes it from `.formation/manifest.json`, beside
+    `tests`, and not from `"ui"` in the config, which somebody may change and which only the
+    generated components and the theme follow. Where the two differ it says so and carries in
+    the kit the project was created with.
+  - _Checked and not compared:_ `check-template` drafts and counts every combination of the
+    template's choices. The test that a draft lists what a real create writes makes
+    sixteen of the twenty-four that `fullstack` has. The other eight are shadcn beside
+    Express and beside Fastify (each with its three ways of asking who is calling, and with a
+    browser's run), and are drafted and counted and not compared with a create.
+  - _Not built:_ an example of a Rust project drawn with it. The template's tests hold what
+    is laid down, and one of each was made once by hand, typechecked and built, without its
+    tests against the Rust service. An animation when a dialog or a list opens: the kit's
+    classes for it are in its components and mean nothing without `tw-animate-css`, a
+    package nobody has been asked for. A change of kit in a project that exists. And
+    nothing holds that the open page's name is brought into view in a navigation wider
+    than a phone: it was looked at.
 - **What a project is behind on.** `formation doctor` reads a project and says: the template
   it was created from has moved on, a floor in its `package.json` now lets in a version
   with a known advisory, a key its CLI knows is not in its config, its lock file and its
-  `package.json` disagree. It changes nothing. `upgrade` and `sync` are what act.
+  `package.json` disagree, its config names a UI kit that is not the one its frame was
+  created with (which `upgrade` says today and `sync` does not). It changes nothing. `upgrade` and `sync` are what act.
 - **A project's own data dictionary.** One page written from the schemas: each resource,
   its fields, what each holds and who may do what. It is what a new member of a team asks
   for first, and the schemas already hold all of it.

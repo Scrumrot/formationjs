@@ -202,8 +202,10 @@ jobs:
           - golden-app-fastify
           - golden-app-oidc
           - golden-app-fullstack
+          - golden-app-fullstack-shadcn
           - golden-app-fullstack-oidc
           - golden-app-fullstack-client-certificate
+          - golden-app-fullstack-shadcn-oidc
           - showcase
     runs-on: ubuntu-latest
     # Twenty-seven minutes on one run, against the thirty this limit was:
@@ -245,7 +247,7 @@ jobs:
       - name: Build
         run: pnpm build
 
-      # For the one project created with a browser's own run (`--tests
+      # For the two projects created with a browser's own run (`--tests
       # playwright`), and for no other: it is a large download, and what it
       # needs of the system with it. Not cached. The system's part has to be
       # installed on every runner anyway, and the browser is the smaller part
@@ -253,6 +255,10 @@ jobs:
       - name: Chromium
         if: matrix.app == 'golden-app-fullstack'
         run: pnpm --filter @formationjs/example-golden-app-fullstack exec playwright install --with-deps chromium
+
+      - name: Chromium, for the app drawn with shadcn/ui
+        if: matrix.app == 'golden-app-fullstack-shadcn'
+        run: pnpm --filter @formationjs/example-golden-app-fullstack-shadcn exec playwright install --with-deps chromium
 
       - name: Golden apps
         if: matrix.app != 'showcase'

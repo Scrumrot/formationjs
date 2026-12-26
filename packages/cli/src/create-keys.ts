@@ -169,6 +169,40 @@ const toolRefusals = (
 };
 
 /**
+ * What stops `--ui` in this project where its template leaves the kit shut, or
+ * nothing. A template's option like `--api`, and told apart from it here for
+ * the reason `--tests` is: a template with no web app has nothing for a kit
+ * to draw, and is told of the ones that offer the choice. What an offering
+ * template lacks is said with every other option's (`chooseOptions`).
+ */
+export const uiRefusals = (
+  name: string,
+  template: Template,
+  ui: string | undefined,
+): readonly Diagnostic[] => {
+  // The kit a template is drawn with, asked for by name, is what leaving the
+  // flag out means.
+  if (ui === undefined || template.options.ui !== undefined || template.config.web?.ui === ui) {
+    return [];
+  }
+
+  const having = templateIds.filter(
+    (id) => templates[id].status === "available" && templates[id].options.ui !== undefined,
+  );
+
+  return [
+    refusal(
+      "stack/incompatible",
+      `--ui is what draws a project's app, and the ${name} template ${
+        template.config.web === undefined
+          ? "has no web app"
+          : `is written for ${template.config.web.ui} alone`
+      }. Leave --ui out, or create from a template that leaves it open: ${having.join(", ")}.`,
+    ),
+  ];
+};
+
+/**
  * What stops `--tests` in this project, or nothing. A template's option and
  * not a key, since the files are a template's, and here for the two answers
  * the option by itself has not: a template with none of the files is told of

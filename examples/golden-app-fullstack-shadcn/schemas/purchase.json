@@ -1,0 +1,48 @@
+{
+  "title": "Purchase",
+  "type": "object",
+  "required": ["item", "supplierId", "quantity", "status"],
+  "properties": {
+    "item": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "supplierId": {
+      "type": "string",
+      "format": "uuid",
+      "x-formation-references": "Supplier"
+    },
+    "quantity": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000
+    },
+    "category": {
+      "type": "string",
+      "enum": ["hardware", "software", "services"]
+    },
+    "neededOn": {
+      "type": "string",
+      "format": "date"
+    },
+    "urgent": {
+      "type": "boolean",
+      "default": false
+    },
+    "reason": {
+      "type": "string",
+      "maxLength": 2000
+    },
+    "status": {
+      "type": "string",
+      "enum": ["draft", "submitted", "approved", "rejected"],
+      "default": "draft",
+      "x-formation-moves": {
+        "draft": ["submitted"],
+        "submitted": ["approved", "rejected"],
+        "rejected": ["draft"]
+      }
+    }
+  }
+}

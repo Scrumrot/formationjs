@@ -170,7 +170,7 @@ describe("what a template is made of", () => {
       ].map(([, when, where]) => [job, when, where]),
     );
 
-    expect(asked).toEqual(["golden-app-fullstack"]);
+    expect(asked).toEqual(["golden-app-fullstack", "golden-app-fullstack-shadcn"]);
     expect(installs).toEqual(asked.map((name) => ["golden-apps", name, name]));
     expect(Object.values(blocks).join("\n").split("playwright install")).toHaveLength(
       asked.length + 1,

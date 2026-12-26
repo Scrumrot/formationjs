@@ -145,6 +145,49 @@ export const copyInCommand = (form: Pick<GeneratedForm, "copyIn">): string | und
     ? undefined
     : `npx shadcn@latest add ${form.copyIn.components.join(" ")}`;
 
+/**
+ * Where a copied-in component would be, as paths from the folder its alias is
+ * resolved in: `@/components/ui` is `src/components/ui` in most projects and
+ * `components/ui` in one with no `src`. Those two are what `shadcn init`
+ * sets up. An alias of another kind has no path here.
+ */
+export const componentPaths = (alias: string, name: string): readonly string[] => {
+  const within = /^[@~]\/(.+)$/.exec(alias)?.[1];
+
+  return within === undefined
+    ? []
+    : ["src/", ""].flatMap((under) => [
+        `${under}${within}/${name}.tsx`,
+        `${under}${within}/${name}.jsx`,
+      ]);
+};
+
+/**
+ * Those of the components that none of the folders has yet, which are the ones
+ * to add. Adding one that is there writes over what the project has made of
+ * it, so a project that has them all is given no command. Where an alias
+ * leads nowhere this can follow, every component is one to add, as before.
+ */
+export const componentsLacked = async (
+  names: readonly string[],
+  alias: string,
+  folders: readonly string[],
+): Promise<readonly string[]> => {
+  const there = await Promise.all(
+    names.map(async (name) =>
+      (
+        await Promise.all(
+          folders.flatMap((folder) =>
+            componentPaths(alias, name).map((path) => readText(join(folder, path))),
+          ),
+        )
+      ).some((found) => found !== undefined),
+    ),
+  );
+
+  return names.filter((_, at) => there[at] !== true);
+};
+
 const posix = (path: string): string => path.split("\\").join("/");
 
 const MODULE_EXTENSIONS: readonly string[] = [".ts", ".mts", ".cts", ".js", ".mjs", ".cjs", ".tsx"];

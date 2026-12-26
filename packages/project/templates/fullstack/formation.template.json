@@ -32,6 +32,7 @@
   "options": {
     "api": ["hono", "express", "fastify"],
     "auth": ["none", "oidc", "client-certificate"],
+    "ui": ["mui", "shadcn"],
     "tests": ["none", "playwright"]
   }
 }
