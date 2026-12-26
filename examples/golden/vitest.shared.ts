@@ -72,6 +72,8 @@ export const projectFor = ({ state, ui }: Target): TestProjectInlineConfiguratio
     test: {
       name: `${state}-${ui}`,
       environment: "jsdom",
+      // A test that ran and asked nothing fails: see the root `vitest.config.ts`.
+      expect: { requireAssertions: true },
       include: ["src/**/*.test.tsx"],
       setupFiles: [...setup.setupFiles],
       // A select portals its menu and animates it; a cold first run under

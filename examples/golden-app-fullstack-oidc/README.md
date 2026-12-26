@@ -298,6 +298,49 @@ a 404.
 points it at the real API, listening on a port of its own with its records in memory. It
 goes through every page `pages.tsx` lists, so a resource you add is covered by it.
 
+**In a browser.** `npm run test:e2e` starts the service and the built app on ports of
+their own (`test/browser/addresses.ts`), with records kept in memory, and goes through
+the app in Chromium as a person would. The browser is a download made once:
+
+```bash
+npx playwright install chromium
+npm run test:e2e
+```
+
+For every resource with a page it opens the list, makes a record through the form with the
+resource's own example, changes it, removes it, and types one value the schema refuses,
+which has to be said beside its field. A record whose state has moves is moved along one,
+where the app has a page for one record. All of it three times: in light, in dark and at a
+phone's width. The app has to have its styles, and on each page the run stops at nothing may
+run off the screen sideways and text has to stand out from what it is on by at least 4.5 to
+1 (`test/browser/look.ts` says what that cannot see). A resource you add is
+gone through too, where the app publishes an example to make its record from. One with
+none has its list opened and no more, and the run names it as a test left out.
+
+The run signs somebody in, so it starts the development provider too, on a port of its own.
+Every test presses the app's own Sign in button and answers the provider's page, as
+somebody who holds every role your rules name. No test writes a token anywhere. Beside
+what is above (`test/browser/signing-in.spec.ts`):
+
+- Before anybody has signed in, no page address shows a page, a record or the names of the
+  pages, and the service answers a read with 401.
+- After Sign out the app shows nothing and asks for nothing, in its other tabs too, and the
+  provider asks who it is again. A tab that was at the provider's page meanwhile comes back
+  signed out.
+- For each move that takes a role, somebody with every role but that one has no button for
+  the move and is refused it by the service, 403. Then, given the role, they have the
+  button and may. A move this cannot be tried on is named as a test left out.
+
+That a sign-in which has run out is said to have is not in this run: the provider gives
+every token of a run the same life. `test/sign-in.test.tsx` holds it.
+
+The run goes by what `test/browser/callers.ts` says and by no `OIDC_` setting of your
+terminal or of an env file, so it never reaches your real provider.
+
+It is a script of its own and not part of `npm test`, and `.github/workflows/ci.yml` does
+not run it. To have it there, add `npx playwright install --with-deps chromium` and
+`npm run test:e2e` after the tests.
+
 ## Signing in
 
 This section is about a project created with `--auth oidc`, and at its end about one
@@ -308,7 +351,7 @@ Somebody signs in at an identity provider (Keycloak, Entra ID, Okta: anything th
 OpenID Connect), not here. The app sends the browser to the provider, which does whatever
 signing in takes there (a password, a second factor, a certificate on a card), and the
 browser comes back with a token. `src/web/session.ts` is the app's half of that and
-`src/auth.ts` is the service's, which checks the token on every request. Three things are
+`src/auth.ts` is the service's, which checks the token on every request. Four things are
 decided in `session.ts`:
 
 - The app is a public client using the authorization code flow with PKCE. It holds no
@@ -319,6 +362,11 @@ decided in `session.ts`:
   still holds.
 - Who the viewer is, and the roles they hold, is asked of the service (`/whoami`) and not
   read out of the token. The buttons the app offers follow what the service says.
+- Signing out signs out the app's other tabs in the same browser. A tab that is loaded is
+  told, and draws nothing more. One that is at the provider, or on its way there or back,
+  reads when the sign-out was (a time in `localStorage`, and nothing of who) and does not
+  finish a sign-in begun before it. The service is told nothing: a token is good there
+  until it runs out, whoever holds it.
 
 When a token runs out, the next request any page makes is answered 401, and the app goes
 back to asking the viewer to sign in, saying that the sign-in ran out. The service checks

@@ -206,15 +206,13 @@ describe("resolveTests", () => {
       : [];
   };
 
-  it("lets a project whose routes are open have Playwright's run, and no other", () => {
-    // Written down: a sign-in in the browser is what the other two wait for.
+  it("lets a project have Playwright's run however it asks who is calling", () => {
+    // Written down, and not read off the table: a new way of asking is refused
+    // until there is a run for it, and is then added here.
     expect(authIds.map((auth) => [auth, resolveTests("playwright", auth).kind])).toEqual([
       ["none", "valid"],
-      ["oidc", "invalid"],
-      ["client-certificate", "invalid"],
-    ]);
-    expect(said("playwright", "oidc")).toEqual([
-      "stack/incompatible: Playwright's run of an app signs nobody in, and an app created with --auth oidc is behind a sign-in. It is written for --auth: none.",
+      ["oidc", "valid"],
+      ["client-certificate", "valid"],
     ]);
   });
 

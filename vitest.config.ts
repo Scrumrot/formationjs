@@ -54,6 +54,10 @@ export const config = defineConfig({
     // a whole project or two went from 14 seconds to 26 on a CI runner with
     // that, and the next feature that made a generated file longer took one
     // past thirty. The cost to a person is about half a second a resource.
+    // A test that ran and asked nothing is a failure, and not a pass. One
+    // that goes over a list which came back empty is how that happens, and it
+    // looks the same in a report as one that checked every item.
+    expect: { requireAssertions: true },
     testTimeout: 60_000,
     hookTimeout: 60_000,
     // Twelve files at once at most, and a machine with fewer threads is left

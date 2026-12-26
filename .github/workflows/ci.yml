@@ -247,7 +247,7 @@ jobs:
       - name: Build
         run: pnpm build
 
-      # For the two projects created with a browser's own run (`--tests
+      # For the projects created with a browser's own run (`--tests
       # playwright`), and for no other: it is a large download, and what it
       # needs of the system with it. Not cached. The system's part has to be
       # installed on every runner anyway, and the browser is the smaller part
@@ -259,6 +259,18 @@ jobs:
       - name: Chromium, for the app drawn with shadcn/ui
         if: matrix.app == 'golden-app-fullstack-shadcn'
         run: pnpm --filter @formationjs/example-golden-app-fullstack-shadcn exec playwright install --with-deps chromium
+
+      - name: Chromium, for the app that signs somebody in
+        if: matrix.app == 'golden-app-fullstack-oidc'
+        run: pnpm --filter @formationjs/example-golden-app-fullstack-oidc exec playwright install --with-deps chromium
+
+      - name: Chromium, for the app that goes by a certificate
+        if: matrix.app == 'golden-app-fullstack-client-certificate'
+        run: pnpm --filter @formationjs/example-golden-app-fullstack-client-certificate exec playwright install --with-deps chromium
+
+      - name: Chromium, for the app drawn with shadcn/ui that signs somebody in
+        if: matrix.app == 'golden-app-fullstack-shadcn-oidc'
+        run: pnpm --filter @formationjs/example-golden-app-fullstack-shadcn-oidc exec playwright install --with-deps chromium
 
       - name: Golden apps
         if: matrix.app != 'showcase'

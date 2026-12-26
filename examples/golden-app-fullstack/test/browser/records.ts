@@ -1,15 +1,15 @@
-import type { APIRequestContext } from "@playwright/test";
 import { expect } from "@playwright/test";
 
 import type { ResourceExample } from "../../src/app";
 import { examples, linked, listable } from "../../src/app";
-import { SERVICE } from "./addresses";
+import type { Service } from "./asking";
+import { NAMED } from "./asking";
 import type { Body } from "./form";
 import { inTurn } from "./form";
 
 // What is in the service before a test opens a page: nothing, and then the
 // records its own has to point at. Asked of the service and not of the app,
-// since it is not what is being tested.
+// since it is not what is being tested, and as somebody it knows where it asks.
 
 const everyExample: readonly ResourceExample[] = [...examples, ...linked];
 
@@ -18,7 +18,7 @@ const everyExample: readonly ResourceExample[] = [...examples, ...linked];
  * empty list whatever the last one left. One that is pointed at is refused
  * until what points at it has gone, so it is gone round once for each resource.
  */
-export const emptied = async (request: APIRequestContext): Promise<void> => {
+export const emptied = async ({ ask }: Service): Promise<void> => {
   const removable = everyExample.filter(
     ({ resource, operations }) => listable.includes(resource) && operations.includes("delete"),
   );
@@ -27,17 +27,31 @@ export const emptied = async (request: APIRequestContext): Promise<void> => {
     removable.map((_, round) => round),
     () =>
       inTurn(removable, async ({ resource, key }) => {
-        const listed = await request.get(`${SERVICE.url}/${resource}?limit=200`);
-        const { items } = (await listed.json()) as Readonly<{ items: readonly Body[] }>;
+        const listed = await ask("GET", `${resource}?limit=200`);
 
-        await inTurn(items, async (item) => {
-          await request.delete(
-            `${SERVICE.url}/${resource}/${encodeURIComponent(String(item[key]))}`,
-          );
+        expect(listed.status, `the list of ${resource}, to empty it`).toBe(200);
+
+        await inTurn((listed.body as Readonly<{ items: readonly Body[] }>).items, async (item) => {
+          await ask("DELETE", `${resource}/${encodeURIComponent(String(item[key]))}`);
         });
       }),
   );
 };
+
+/**
+ * A body with whoever sends it in the place of the name an example has where
+ * it says whose a record is. Left as it was, what they make would be somebody
+ * else's, and not theirs to change.
+ */
+const theirs = (body: Body, name: string): Body =>
+  Object.fromEntries(
+    Object.entries(body).map(([field, value]) => [
+      field,
+      Array.isArray(value)
+        ? value.map((one: unknown): unknown => (one === NAMED ? name : one))
+        : value,
+    ]),
+  );
 
 /**
  * An example made ready to type in: a record of each resource it points at is
@@ -48,7 +62,7 @@ export const emptied = async (request: APIRequestContext): Promise<void> => {
  * have no first record, and that is said instead of gone round.
  */
 export const ready = async (
-  request: APIRequestContext,
+  service: Service,
   example: ResourceExample,
   making: readonly string[] = [],
 ): Promise<Readonly<{ create: Body; replace: Body }>> => {
@@ -67,22 +81,34 @@ export const ready = async (
       );
     }
 
-    const { create } = await ready(request, other, [...making, example.resource]);
-    const made = await request.post(`${SERVICE.url}/${need.of}`, { data: create });
+    const { create } = await ready(service, other, [...making, example.resource]);
+    const made = await service.ask("POST", need.of, create);
 
     // One whose key is in its example is there already where two fields point
     // at it, and is the one both mean.
-    if (made.status() === 409 && other.key in create) {
+    if (made.status === 409 && other.key in create) {
       return { ...held, [need.field]: create[other.key] };
     }
 
-    expect(made.status(), `a record of ${need.of}, to point at`).toBe(201);
+    expect(made.status, `a record of ${need.of}, to point at`).toBe(201);
 
-    return { ...held, [need.field]: ((await made.json()) as Body)[other.key] };
+    return { ...held, [need.field]: made.body[other.key] };
   }, Promise.resolve({}));
 
   return {
-    create: { ...(example.bodies.create as Body), ...keys },
-    replace: { ...(example.bodies.replace as Body), ...keys },
+    create: { ...theirs(example.bodies.create as Body, service.name), ...keys },
+    replace: { ...theirs(example.bodies.replace as Body, service.name), ...keys },
   };
+};
+
+/** One record of an example, made. Answers with its key, or with the one its example is made under where it is there already. */
+export const made = async (service: Service, example: ResourceExample): Promise<string> => {
+  const { create } = await ready(service, example);
+  const { status, body } = await service.ask("POST", example.resource, create);
+
+  if (status === 409 && example.key in create) return String(create[example.key]);
+
+  expect(status, `a record of ${example.resource}`).toBe(201);
+
+  return String(body[example.key]);
 };

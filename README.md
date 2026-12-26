@@ -319,9 +319,16 @@ have a name. Text over a picture is one thing it cannot measure, and
 you add is gone through too, where it has an example to make a record from, and has its
 list opened where it has none. It lists one package, `@playwright/test`, and the browser is a
 download made once (`npx playwright install chromium`), which is why a project that does
-not ask has none of this. It signs nobody in, so it is refused with `--auth oidc` and
-`--auth client-certificate`, and with every other template.
-`examples/golden-app-fullstack` and `examples/golden-app-fullstack-shadcn` are made with it.
+not ask has none of this. Every other template refuses it.
+
+A project that asks who is calling has a run that can answer. With `--auth oidc` it starts
+the development provider as well, and every test signs in at the app's own button and the
+provider's own page. It also holds what signing in is for. Before it, nothing is shown and
+the service refuses. After a sign-out the app shows nothing and asks for nothing, in every
+tab. Somebody without the role for a move has no button for it and is refused it. With
+`--auth client-certificate` it stands in for the proxy and writes the headers one writes.
+No certificate is shown or checked in that run. Every `examples/golden-app-fullstack*` is
+made with it.
 
 ```bash
 formation add schemas/customer.json     # a new resource: generated, saved, mounted

@@ -60,11 +60,11 @@ const config = JSON.parse(
   readFileSync(existsSync(here) || !existsSync(above) ? here : above, "utf8"),
 );
 
-/** Every role the project's rules name, each once. */
+/** Every role the project's rules name, each once: who may ask, and who may make a move. */
 const roles = [
   ...new Set(
     config.resources.flatMap((resource) =>
-      Object.values(resource.access ?? {})
+      [...Object.values(resource.access ?? {}), ...Object.values(resource.moves ?? {})]
         .filter(Array.isArray)
         .flat(),
     ),

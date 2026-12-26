@@ -2107,16 +2107,30 @@ describe("what this package's templates are put together from", () => {
       "base/schemas/task.json",
       "base/test/web.test.tsx",
       "formation.template.json",
+      "tests/playwright+client-certificate/README.md",
+      "tests/playwright+client-certificate/test/browser/callers.ts",
+      "tests/playwright+client-certificate/test/browser/certificate.spec.ts",
+      "tests/playwright+client-certificate/test/browser/proxy.ts",
+      "tests/playwright+client-certificate/test/browser/session.ts",
+      "tests/playwright+oidc/README.md",
+      "tests/playwright+oidc/test/browser/callers.ts",
+      "tests/playwright+oidc/test/browser/identity.ts",
+      "tests/playwright+oidc/test/browser/session.ts",
+      "tests/playwright+oidc/test/browser/signing-in.spec.ts",
       "tests/playwright/README.md",
       "tests/playwright/package.json",
       "tests/playwright/playwright.config.ts",
       "tests/playwright/test/browser/addresses.ts",
       "tests/playwright/test/browser/app.spec.ts",
       "tests/playwright/test/browser/app.ts",
+      "tests/playwright/test/browser/asking.ts",
+      "tests/playwright/test/browser/callers.ts",
       "tests/playwright/test/browser/form.ts",
       "tests/playwright/test/browser/look.ts",
       "tests/playwright/test/browser/records.ts",
       "tests/playwright/test/browser/service.ts",
+      "tests/playwright/test/browser/session.ts",
+      "tests/playwright/test/browser/settings.ts",
       // What each kit adds to the app's packages, and what the README says of
       // the one that is not the default. The kit's own files are the part's.
       "ui/mui/package.json",
@@ -3349,10 +3363,14 @@ describe("the whole-app template", () => {
       "test/browser/addresses.ts",
       "test/browser/app.spec.ts",
       "test/browser/app.ts",
+      "test/browser/asking.ts",
+      "test/browser/callers.ts",
       "test/browser/form.ts",
       "test/browser/look.ts",
       "test/browser/records.ts",
       "test/browser/service.ts",
+      "test/browser/session.ts",
+      "test/browser/settings.ts",
     ]);
     expect(
       left
@@ -3373,6 +3391,92 @@ describe("the whole-app template", () => {
       devDependencies: { ...before["devDependencies"], "@playwright/test": "^1.66.1" },
     });
     expect(left.filter((file) => /playwright|test:e2e/i.test(file.content))).toEqual([]);
+  });
+
+  // What a run is told of who calls it, for each way a project asks.
+  const RUNS = {
+    none: { own: [], names: [] },
+    oidc: {
+      own: ["test/browser/identity.ts", "test/browser/signing-in.spec.ts"],
+      names: ["OIDC_ISSUER", "OIDC_AUDIENCE", "OIDC_JWKS_URL", "OIDC_CLIENT_ID", "OIDC_SCOPE"],
+    },
+    "client-certificate": {
+      own: ["test/browser/certificate.spec.ts", "test/browser/proxy.ts"],
+      names: [
+        "CLIENT_CERT_SUBJECT_HEADER",
+        "CLIENT_CERT_ISSUER_HEADER",
+        "CLIENT_CERT_ISSUERS",
+        "CLIENT_CERT_ROLES",
+      ],
+    },
+  } as const;
+  const WAYS = Object.keys(RUNS) as readonly (keyof typeof RUNS)[];
+
+  it.each(WAYS)(
+    "gives a browser's run what it needs to be somebody, and nothing that is for another way of asking, with --auth %s",
+    async (auth) => {
+      const variables = { name: "depot", cli: "*", api: "Hono" };
+      const [plain, open, files] = await Promise.all(
+        [{ auth }, { auth: "none", tests: "playwright" }, { auth, tests: "playwright" }].map(
+          (choices) => readTemplate("fullstack", variables, { api: "hono", ...choices }),
+        ),
+      );
+      const inRun = (all: typeof files): readonly string[] =>
+        (all ?? []).map(({ path }) => path).filter((path) => path.startsWith("test/browser/"));
+      const of = (path: string): string => files?.find((file) => file.path === path)?.content ?? "";
+
+      expect([...inRun(files)].sort()).toEqual([...inRun(open), ...RUNS[auth].own].sort());
+
+      // The run says which way of asking it is for, and stops at another.
+      expect(of("test/browser/callers.ts")).toContain(
+        auth === "none"
+          ? "export const WRITTEN_FOR: string | undefined = undefined;"
+          : `export const WRITTEN_FOR: string | undefined = "${auth}";`,
+      );
+      RUNS[auth].names.forEach((name) =>
+        expect(of("test/browser/callers.ts"), name).toMatch(new RegExp(`\\b${name}: `)),
+      );
+
+      // Everything else of the project is what it is without the run.
+      expect(
+        (plain ?? [])
+          .filter(({ path, content }) => of(path) !== content)
+          .map(({ path }) => path)
+          .sort(),
+      ).toEqual(["README.md", "package.json"]);
+      // And the README says it once, for this way and for no other.
+      expect(of("README.md").match(/test\/browser\/callers\.ts/g) ?? []).toHaveLength(
+        auth === "none" ? 0 : 1,
+      );
+      expect(of("README.md")).not.toMatch(/It signs nobody in, so it is for/);
+    },
+  );
+
+  it("starts nothing of a browser's run anywhere but on this machine", async () => {
+    const files = (
+      await Promise.all(
+        WAYS.map((auth) =>
+          readTemplate(
+            "fullstack",
+            { name: "depot", cli: "*", api: "Hono" },
+            { auth, tests: "playwright" },
+          ),
+        ),
+      )
+    )
+      .flat()
+      .filter(({ path }) => path.startsWith("test/browser/"));
+
+    expect([
+      ...new Set(files.flatMap(({ content }) => content.match(/HOST = "[^"]*"/g) ?? [])),
+    ]).toEqual(['HOST = "127.0.0.1"']);
+    // Each that listens by itself says where. Node's default is every address.
+    expect(files.flatMap(({ content }) => content.match(/\.listen\([^)]*\)/g) ?? [])).toEqual([
+      ".listen(port, HOST, up)",
+    ]);
+    expect(files.find(({ path }) => path === "test/browser/identity.ts")?.content).toContain(
+      "host: HOST,",
+    );
   });
 
   it("puts what runs the browser in no config: it is files a create writes once", () => {

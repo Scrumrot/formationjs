@@ -609,6 +609,7 @@ describe("a whole project", () => {
       const created = await call(client, "create_project", {
         directory: "shop",
         template: "fullstack",
+        auth: "oidc",
         tests: "playwright",
         dryRun: true,
       });
@@ -620,7 +621,7 @@ describe("a whole project", () => {
 
       expect(created.failed).toBe(false);
       expect(created.value.files?.map((file) => file.path)).toEqual(
-        expect.arrayContaining(["playwright.config.ts", "test/browser/app.spec.ts"]),
+        expect.arrayContaining(["playwright.config.ts", "test/browser/signing-in.spec.ts"]),
       );
       expect(refused.failed).toBe(true);
       expect(refused.value.diagnostics?.[0]?.message).toContain(

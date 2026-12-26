@@ -1,6 +1,7 @@
 import { defineConfig } from "@playwright/test";
 
 import { APP } from "./test/browser/addresses";
+import { PAGES, STARTED } from "./test/browser/callers";
 
 // The app in a browser, as somebody uses it: `npm run test:e2e`.
 //
@@ -25,7 +26,7 @@ export default defineConfig({
   timeout: 60_000,
   // A `test.only` left behind is a run that asked one question.
   forbidOnly: process.env["CI"] !== undefined,
-  use: { baseURL: APP.url, screenshot: "only-on-failure" },
+  use: { baseURL: PAGES.url, screenshot: "only-on-failure" },
   // One look each. The app follows the browser's preference between light and
   // dark for this run, whatever the project's own theme says: see
   // `test/browser/app.ts`.
@@ -42,6 +43,8 @@ export default defineConfig({
       // sure to answer: a project need not serve a list or a description.
       wait: { stdout: /Listening on/ },
     },
+    // Whatever stands in for what says who is calling, where somebody does.
+    ...STARTED,
     {
       name: "app",
       command: "node --import tsx test/browser/app.ts",

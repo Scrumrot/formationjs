@@ -17,7 +17,7 @@ import { clock, waitedFor } from "./waited";
 // to send with each request. The service's `auth` module is the half that
 // checks that token.
 //
-// The rest of the app knows only what `Session` says. Three things are decided
+// The rest of the app knows only what `Session` says. Four things are decided
 // in this file and nowhere else:
 //
 //   - The flow is the authorization code flow with PKCE, as a public client:
@@ -29,6 +29,14 @@ import { clock, waitedFor } from "./waited";
 //   - Who the viewer is, and the roles they hold, is asked of the service
 //     (`/whoami`) and not read out of the token. The service is the one that
 //     decides, and the buttons the app offers follow what it says.
+//   - Signing out signs out every tab of the app in this browser. Each tab
+//     holds a token of its own, in memory, and the provider is asked to
+//     forget who signed in only once: a tab that was not told would go on
+//     showing its pages to whoever comes to this machine next, for as long as
+//     its token is good. A tab that is loaded is told. One that is at the
+//     provider, or on its way there or back, reads when the sign-out was and
+//     does not finish a sign-in begun before it. What is not undone is the
+//     token itself: the service takes it until it runs out.
 //
 // The settings. Deployed, the app is told them by what serves it, from that
 // process's own settings (see `./served.ts`), so one build goes anywhere.
@@ -93,6 +101,51 @@ const UNDER_WAY = "sign-in";
  */
 const WAS_SIGNED_IN = "signed-in";
 
+/**
+ * Where the app's tabs tell each other of a sign-out. Only tabs of this
+ * browser, at this app's own address, can say anything there or hear it, and
+ * all there is to say is that one signed out: never who, and never a token.
+ */
+const SIGN_OUTS = "sign-outs";
+
+/** What is said to somebody who signed out in another tab of the app. */
+const ELSEWHERE = "You signed out in another tab.";
+
+/**
+ * When somebody last signed out of the app in this browser, where every tab
+ * of it can read: a moment, and nothing about who. Telling the other tabs
+ * reaches the ones that are loaded. One that was on its way to the provider
+ * or back from it was not there to be told, and reads it here instead.
+ */
+const SIGNED_OUT_AT = "signed-out-at";
+
+/** When this page was loaded. Nothing it holds is from before that. */
+const LOADED = Date.now();
+
+/** Whether somebody signed out of the app, in any tab, at a moment or after it. */
+const signedOutSince = (moment: number): boolean => {
+  try {
+    // Nothing kept, or something that is no number, is `NaN`, which is not
+    // after anything.
+    return Number(window.localStorage.getItem(SIGNED_OUT_AT) ?? Number.NaN) >= moment;
+  } catch {
+    // A browser that keeps nothing for this page kept no sign-out either.
+    return false;
+  }
+};
+
+/**
+ * Set once this page's sign-in is over: signed out here or in another tab, or
+ * no longer taken by the service. It stays so for as long as the page is
+ * loaded, since signing in again loads the page again. `resumed` goes on
+ * holding the token it found, so this is what keeps a component that is drawn
+ * later from taking that token up.
+ */
+const ended = new AbortController();
+
+/** Ends this page's sign-in, with what to say about it where there is something. */
+const end = (said?: string): void => ended.abort(said);
+
 /** What has to be remembered across the trip to the provider and back. */
 type UnderWay = Readonly<{
   verifier: string;
@@ -100,6 +153,8 @@ type UnderWay = Readonly<{
   nonce: string;
   /** Where in the app the viewer was, to be put back there. */
   back: string;
+  /** When the trip began. A sign-out after that, in any tab, ends it. */
+  began: number;
 }>;
 
 type Held =
@@ -120,6 +175,19 @@ const signedOut = (said?: string): Held => ({
   kind: "signed-out",
   ...(said === undefined ? {} : { said }),
 });
+
+/**
+ * What this page holds once its sign-in is over, or `undefined` while it is
+ * not. A sign-out this page was not told of (it was not being shown) is read
+ * from what the browser kept.
+ */
+const over = (): Held | undefined =>
+  ended.signal.aborted
+    ? // `abort()` with nothing to say gives an error as the reason.
+      signedOut(typeof ended.signal.reason === "string" ? ended.signal.reason : undefined)
+    : signedOutSince(LOADED)
+      ? signedOut(ELSEWHERE)
+      : undefined;
 
 /** The app's own address at the provider: where it is sent back to. */
 const redirectUri = (): string => `${window.location.origin}/`;
@@ -146,8 +214,14 @@ const provider = async (): Promise<Provider> => {
   return { server: await oauth.processDiscoveryResponse(issuer, response), issuer };
 };
 
-/** Sends the browser to the provider. It comes back to `finish`. */
-const begin = async (): Promise<void> => {
+/**
+ * Sends the browser to the provider, which comes back to `finish`. Or does
+ * not, where somebody signed out in another tab while the provider was being
+ * asked where to go: the provider may not have been told yet, and would sign
+ * this tab in again as the person who just left.
+ */
+const begin = async (): Promise<"leaving" | "signed-out-meanwhile"> => {
+  const began = Date.now();
   const { server } = await provider();
   const verifier = oauth.generateRandomCodeVerifier();
   const underWay: UnderWay = {
@@ -155,6 +229,7 @@ const begin = async (): Promise<void> => {
     state: oauth.generateRandomState(),
     nonce: oauth.generateRandomNonce(),
     back: `${window.location.pathname}${window.location.search}`,
+    began,
   };
   const at = new URL(server.authorization_endpoint ?? "");
 
@@ -169,11 +244,16 @@ const begin = async (): Promise<void> => {
     code_challenge_method: "S256",
   }).forEach(([name, value]) => at.searchParams.set(name, value));
 
-  window.sessionStorage.setItem(UNDER_WAY, JSON.stringify(underWay));
   // Taken back the moment it is used, so that a provider that sends the
   // browser straight back with a refusal does not start this again, for ever.
   window.sessionStorage.removeItem(WAS_SIGNED_IN);
+
+  if (signedOutSince(began)) return "signed-out-meanwhile";
+
+  window.sessionStorage.setItem(UNDER_WAY, JSON.stringify(underWay));
   leaveFor(at.href);
+
+  return "leaving";
 };
 
 /** What came of asking the service who a token's holder is. */
@@ -234,6 +314,16 @@ const finish = async (underWay: UnderWay, waiting: () => void): Promise<Held> =>
   window.history.replaceState(null, "", underWay.back);
   window.dispatchEvent(new PopStateEvent("popstate"));
 
+  // A trip this tab kept before it wrote down when one began is taken as
+  // older than any sign-out there has been: asked to sign in once more, and
+  // never signed in over a sign-out.
+  const began = typeof underWay.began === "number" ? underWay.began : 0;
+
+  // Somebody signed out in another tab while this one was at the provider,
+  // which had not been told yet and so sent it back with a code. The code is
+  // not spent.
+  if (signedOutSince(began)) return signedOut(ELSEWHERE);
+
   try {
     const { server, issuer } = await provider();
     const answer = oauth.validateAuthResponse(server, client(), here, underWay.state);
@@ -270,6 +360,9 @@ const finish = async (underWay: UnderWay, waiting: () => void): Promise<Held> =>
         "You signed in, and the service did not accept it. Its OIDC_ISSUER, OIDC_AUDIENCE and OIDC_JWKS_URL have to match the provider this app sent you to.",
       );
     }
+
+    // Asked again, since the provider and the service were both waited for.
+    if (signedOutSince(began)) return signedOut(ELSEWHERE);
 
     window.sessionStorage.setItem(WAS_SIGNED_IN, "yes");
 
@@ -319,10 +412,8 @@ const resume = async (waiting: () => void): Promise<Held> => {
   }
 
   if (window.sessionStorage.getItem(WAS_SIGNED_IN) !== null) {
-    await begin();
-
-    // The browser is leaving. Nothing is drawn in the meantime.
-    return { kind: "starting" };
+    // Leaving, and nothing is drawn in the meantime. Or not.
+    return (await begin()) === "leaving" ? { kind: "starting" } : signedOut(ELSEWHERE);
   }
 
   return signedOut();
@@ -345,6 +436,44 @@ const resumed = ((): Readonly<{ found: Promise<Held>; away: AbortSignal }> => {
   };
 })();
 
+/**
+ * Keeps when somebody signed out. A browser that has no room for it, or keeps
+ * nothing for this page, is no reason to leave them signed in here: the tabs
+ * that are loaded are told all the same.
+ */
+const keepSignOut = (): void => {
+  try {
+    window.localStorage.setItem(SIGNED_OUT_AT, String(Date.now()));
+  } catch {
+    // Nothing else holds it. The provider is still asked to forget them.
+  }
+};
+
+/**
+ * Forgets a sign-out dated later than now. None is: the clock was ahead when
+ * it was kept and has been put right since, and until the clock caught up
+ * with it nobody could sign in here, nor work out why. Only for somebody who
+ * presses Sign in, which they did after that sign-out, whatever the clock
+ * says.
+ */
+const forgetLaterSignOut = (): void => {
+  try {
+    if (Number(window.localStorage.getItem(SIGNED_OUT_AT) ?? Number.NaN) > Date.now()) {
+      window.localStorage.removeItem(SIGNED_OUT_AT);
+    }
+  } catch {
+    // A browser that keeps nothing for this page kept no sign-out to forget.
+  }
+};
+
+/** Tells the app's other tabs that somebody signed out. This one knows. */
+const tellOtherTabs = (): void => {
+  const others = new BroadcastChannel(SIGN_OUTS);
+
+  others.postMessage("signed-out");
+  others.close();
+};
+
 /** The session, for the component at the top of the app. */
 export const useSession = (): Session => {
   const [held, setHeld] = useState<Held>({ kind: "starting" });
@@ -357,9 +486,50 @@ export const useSession = (): Session => {
 
     if (resumed.away.aborted) wait();
     resumed.away.addEventListener("abort", wait, { signal: leaving.signal });
-    void resumed.found.then((found) => (leaving.signal.aborted ? undefined : setHeld(found)));
 
-    return () => leaving.abort();
+    const others = new BroadcastChannel(SIGN_OUTS);
+
+    // Whatever ended the sign-in, here or in another tab.
+    const stop = (): void => {
+      // Forgotten as well, or loading this tab again would go to the provider
+      // to sign in by itself.
+      window.sessionStorage.removeItem(WAS_SIGNED_IN);
+      // A tab where nobody is signed in has nothing to be told.
+      setHeld((now) => (now.kind === "signed-out" ? now : (over() ?? now)));
+    };
+
+    ended.signal.addEventListener("abort", stop, { signal: leaving.signal });
+    // The tab that signed out hears itself here, and has ended already.
+    others.addEventListener("message", () => end(ELSEWHERE));
+    // A page the browser kept whole while another was looked at, and puts back
+    // as it was, was told nothing in between.
+    window.addEventListener(
+      "pageshow",
+      (shown) => {
+        if (shown.persisted && signedOutSince(LOADED)) end(ELSEWHERE);
+      },
+      { signal: leaving.signal },
+    );
+
+    void resumed.found.then((found) => {
+      if (leaving.signal.aborted) return;
+
+      const now = found.kind === "signed-in" ? over() : undefined;
+
+      // Somebody signed out while this tab was still being signed in, or
+      // before this component was drawn. The token found is from before that,
+      // and is not used.
+      if (now === undefined) setHeld(found);
+      else {
+        window.sessionStorage.removeItem(WAS_SIGNED_IN);
+        setHeld(now);
+      }
+    });
+
+    return () => {
+      leaving.abort();
+      others.close();
+    };
   }, []);
 
   const token = held.kind === "signed-in" ? held.token : undefined;
@@ -378,7 +548,8 @@ export const useSession = (): Session => {
       // goes back to asking who is looking.
       if (response.status === 401) {
         window.sessionStorage.removeItem(WAS_SIGNED_IN);
-        setHeld(signedOut(RAN_OUT));
+        // Drawn by what listens for the end, as a sign-out is.
+        end(RAN_OUT);
       }
 
       return response;
@@ -387,14 +558,20 @@ export const useSession = (): Session => {
   );
 
   const signIn = (): void => {
-    void begin().catch((cause: unknown) =>
-      setHeld(signedOut(`Signing in did not work: ${reason(cause)}`)),
+    forgetLaterSignOut();
+    void begin().then(
+      (went) => (went === "leaving" ? undefined : setHeld(signedOut(ELSEWHERE))),
+      (cause: unknown) => setHeld(signedOut(`Signing in did not work: ${reason(cause)}`)),
     );
   };
 
   const signOut = (): void => {
     window.sessionStorage.removeItem(WAS_SIGNED_IN);
-    setHeld(signedOut());
+    // Kept first, for the tabs that are not there to be told.
+    keepSignOut();
+    // Drawn by what listens for the end, with nothing to say about it.
+    end();
+    tellOtherTabs();
     // The provider's own sign-in is ended too, where it says how: without
     // that, Sign in would answer at once as the same person.
     void provider().then(

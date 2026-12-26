@@ -96,6 +96,8 @@ templates/api/
     playwright/               and what runs the app in a browser over that (from 0.8.0)
       package.json
       playwright.config.ts
+    playwright+oidc/          and what the run needs to sign somebody in
+      test/browser/session.ts
 ```
 
 A project is `base` with the chosen layers laid over it. A file in a layer replaces the
@@ -431,7 +433,10 @@ files. The choice is put on record with the template's name, in
 `.formation/manifest.json`, and `formation upgrade` reads it from there. A template of
 your own offers it by listing `"tests": ["none", "playwright"]` under `options` and
 holding a layer of that name. List `none` first, so that a project is given a browser to
-download only when it asks. A `tests` directory in a template whose manifest lists no
+download only when it asks. Where your template leaves `auth` open, a run has to be able
+to be somebody: `fullstack` has `tests/playwright+oidc/`, which starts the development
+provider and signs in at it, and `tests/playwright+client-certificate/`, which stands in
+for the proxy. A `tests` directory in a template whose manifest lists no
 such option is left alone, and goes into no project.
 
 That is what formation's own templates come to today, and it follows the adapters, which

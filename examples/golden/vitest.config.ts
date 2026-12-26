@@ -24,6 +24,8 @@ export const config = defineConfig({
         test: {
           name: "zustand-mui9-axum",
           environment: "node",
+          // A test that ran and asked nothing fails: see the root `vitest.config.ts`.
+          expect: { requireAssertions: true },
           include: ["src/**/*.test.ts"],
         },
       },

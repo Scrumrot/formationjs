@@ -159,7 +159,7 @@ describe("what a template is made of", () => {
     const script = readFileSync(new URL("./golden-app.mjs", import.meta.url), "utf8");
     const asked = [
       ...script.matchAll(
-        /directory: "examples\/([a-z-]+)",\s+name: "[^"]+",\s+options: \[[^\]]*"--tests", "playwright"/g,
+        /directory: "examples\/([a-z-]+)",\s+name: "[^"]+",\s+options: \[(?:(?!directory:)[^])*?"--tests", "playwright"/g,
       ),
     ].map(([, name]) => name);
     const installs = Object.entries(blocks).flatMap(([job, block]) =>
@@ -170,7 +170,13 @@ describe("what a template is made of", () => {
       ].map(([, when, where]) => [job, when, where]),
     );
 
-    expect(asked).toEqual(["golden-app-fullstack", "golden-app-fullstack-shadcn"]);
+    expect(asked).toEqual([
+      "golden-app-fullstack",
+      "golden-app-fullstack-shadcn",
+      "golden-app-fullstack-oidc",
+      "golden-app-fullstack-client-certificate",
+      "golden-app-fullstack-shadcn-oidc",
+    ]);
     expect(installs).toEqual(asked.map((name) => ["golden-apps", name, name]));
     expect(Object.values(blocks).join("\n").split("playwright install")).toHaveLength(
       asked.length + 1,

@@ -550,7 +550,7 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
           .string()
           .optional()
           .describe(
-            "A run of the whole app in a browser: none (default: the project has no such tests) or playwright (npm run test:e2e starts the service and the app on ports of their own, opens every page, makes, changes and removes a record of each resource, and measures the contrast of text and whether anything runs off the screen, in light, in dark and at a phone's width). For the fullstack template with auth none, and refused for any other. The browser is a download the user makes once (npx playwright install chromium): tell them. See describe for the list.",
+            "A run of the whole app in a browser: none (default: the project has no such tests) or playwright (npm run test:e2e starts the service and the app on ports of their own, opens every page, makes, changes and removes a record of each resource, and measures the contrast of text and whether anything runs off the screen, in light, in dark and at a phone's width). For the fullstack template, with any auth, and refused for any other: with oidc the run signs somebody in at the development provider, and with client-certificate it stands in for the proxy. The browser is a download the user makes once (npx playwright install chromium): tell them. See describe for the list.",
           ),
         data: z
           .string()

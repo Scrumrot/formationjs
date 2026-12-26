@@ -31,7 +31,7 @@
     "packages/project/templates/fullstack/base/README.md#What is here": "d9725467a8661af8",
     "packages/project/templates/fullstack/base/README.md#Add a resource": "c532affd0f0613da",
     "packages/project/templates/fullstack/base/README.md#When a schema changes": "c74e5b204515d5d5",
-    "packages/project/TEMPLATES.md#What a template is": "e97afaf4487274ee",
+    "packages/project/TEMPLATES.md#What a template is": "462f12f28f1eb11f",
     "packages/project/TEMPLATES.md#The manifest": "981a41ce6de94d11"
   },
   "guides/resources-in-the-browser.md": {
@@ -49,7 +49,7 @@
   },
   "guides/signing-in.md": {
     "README.md#Who may call it": "55374bb1bf4b5483",
-    "packages/project/templates/fullstack/base/README.md#Signing in": "3c30af54bd0a07bf",
+    "packages/project/templates/fullstack/base/README.md#Signing in": "788f7a2c4e5312dc",
     "packages/project/templates/fullstack/base/README.md#Who is calling": "f316387a7f6d0c41"
   },
   "guides/what-it-refuses.md": {
@@ -78,7 +78,7 @@
   },
   "reference/stacks.md": {},
   "reference/templates.md": {
-    "packages/project/TEMPLATES.md#What a template is": "e97afaf4487274ee"
+    "packages/project/TEMPLATES.md#What a template is": "462f12f28f1eb11f"
   },
   "see-it-work.mdx": {}
 }
