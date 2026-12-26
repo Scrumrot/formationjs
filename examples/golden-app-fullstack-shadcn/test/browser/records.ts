@@ -1,11 +1,11 @@
 import { expect } from "@playwright/test";
 
-import type { ResourceExample } from "../../src/app";
-import { examples, linked, listable } from "../../src/app";
 import type { Service } from "./asking";
 import { NAMED } from "./asking";
 import type { Body } from "./form";
 import { inTurn } from "./form";
+import type { ResourceExample } from "./published";
+import { examples, linked, listable } from "./published";
 
 // What is in the service before a test opens a page: nothing, and then the
 // records its own has to point at. Asked of the service and not of the app,
@@ -77,7 +77,7 @@ export const ready = async (
 
     if (other === undefined) {
       throw new Error(
-        `${example.resource} needs a record of ${need.of}, and src/app.ts publishes no example of one`,
+        `${example.resource} needs a record of ${need.of}, and the service publishes no example of one`,
       );
     }
 

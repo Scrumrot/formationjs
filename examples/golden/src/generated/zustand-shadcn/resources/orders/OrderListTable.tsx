@@ -200,7 +200,7 @@ export const OrderListTable = ({
             <TableHead>Reference</TableHead>
           )}
           {onView !== undefined || onEdit !== undefined || onRemove !== undefined ? (
-            <TableHead className="text-right">Actions</TableHead>
+            <TableHead className="sticky -right-px bg-background text-right">Actions</TableHead>
           ) : null}
         </TableRow>
       </TableHeader>
@@ -213,7 +213,7 @@ export const OrderListTable = ({
           </TableRow>
         ) : null}
         {rows.map((row) => (
-          <TableRow key={row.id}>
+          <TableRow key={row.id} className="group/row">
             <TableCell className="whitespace-normal">{row.customer.name}</TableCell>
             <TableCell className="whitespace-normal">{row.customer.email}</TableCell>
             <TableCell className="whitespace-normal">{row.customer.website ?? ""}</TableCell>
@@ -254,8 +254,8 @@ export const OrderListTable = ({
             <TableCell className="min-w-48 whitespace-normal">{row.notes ?? ""}</TableCell>
             <TableCell className="whitespace-normal">{row.reference ?? ""}</TableCell>
             {onView !== undefined || onEdit !== undefined || onRemove !== undefined ? (
-              <TableCell className="text-right">
-                <div className="flex justify-end gap-2">
+              <TableCell className="sticky -right-px bg-background text-right before:absolute before:inset-0 before:-z-10 before:transition-colors group-hover/row:before:bg-muted/50">
+                <div className="flex flex-wrap justify-end gap-2 sm:flex-nowrap">
                   {onView !== undefined ? (
                     <Button
                       type="button"

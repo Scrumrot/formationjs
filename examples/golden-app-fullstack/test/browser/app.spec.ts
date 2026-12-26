@@ -1,16 +1,15 @@
-import { readFileSync } from "node:fs";
-
 import type { Page } from "@playwright/test";
 import { expect } from "@playwright/test";
 
-// The app module as a whole, beside the names below: `moves` is there only
-// where a schema says which words a record's state may go between.
-import * as published from "../../src/app";
-import { examples, linked, listable } from "../../src/app";
 import { pages } from "../../src/web/pages";
 import type { Body } from "./form";
 import { LEFT_OUT, fillForm, namesOf, schemaOf, typedIn } from "./form";
-import { isBare, lightness, looksRight } from "./look";
+import { buttonsInSight, isBare, lightness, looksRight } from "./look";
+import { configured } from "./project";
+// All that is published, beside the names below: `moves` is there only
+// where a schema says which words a record's state may go between.
+import * as published from "./published";
+import { examples, linked, listable } from "./published";
 import { emptied, ready } from "./records";
 import { opens, test } from "./session";
 
@@ -133,9 +132,7 @@ const opened = async (page: Page, path: string): Promise<void> => {
 test.beforeEach(({ service }) => emptied(service));
 
 test("draws the page light or dark, as the browser asks", async ({ page, colorScheme }) => {
-  const { web } = JSON.parse(
-    readFileSync(new URL("../../formation.config.json", import.meta.url), "utf8"),
-  ) as Readonly<{ web?: Readonly<{ theme?: unknown }> }>;
+  const { web } = configured<Readonly<{ web?: Readonly<{ theme?: unknown }> }>>();
 
   // Then the app's theme is somebody's own, and so is what it follows.
   test.skip(web?.theme === undefined, "formation.config.json states no theme");
@@ -177,7 +174,7 @@ paged.forEach(({ page: { path, title, record }, example, stated }) => {
     });
 
     if (example === undefined) {
-      test.skip("makes, changes and removes a record: src/app.ts publishes no example to make one from", () => {});
+      test.skip("makes, changes and removes a record: the service publishes no example to make one from", () => {});
       return;
     }
 
@@ -271,6 +268,7 @@ paged.forEach(({ page: { path, title, record }, example, stated }) => {
       await test.step("shows it in the list, without being loaded again", async () => {
         await expect(row).toBeVisible();
         await looksRight(page, `${path}, with a record`);
+        await buttonsInSight(row, `${path}, with a record`);
       });
 
       if (operations.includes("read") || record === undefined) {

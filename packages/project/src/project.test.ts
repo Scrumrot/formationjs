@@ -1525,7 +1525,7 @@ describe("what this package's templates are put together from", () => {
       expect(files.some((path) => path.startsWith("base/"))).toBe(true);
       // Laid out as a template is, and holding nothing else: a file beside
       // `base` and the options' directories is a file no project gets.
-      expect(files.filter((path) => !/^(base|api|auth|ui)\//.test(path))).toEqual([]);
+      expect(files.filter((path) => !/^(base|api|auth|ui|tests)\//.test(path))).toEqual([]);
     });
   });
 
@@ -1569,6 +1569,9 @@ describe("what this package's templates are put together from", () => {
       "auth/client-certificate",
       "auth/oidc",
       "base",
+      "tests/playwright",
+      "tests/playwright+client-certificate",
+      "tests/playwright+oidc",
       "ui/shadcn",
       "ui/shadcn+client-certificate",
     ]);
@@ -1866,6 +1869,9 @@ describe("what this package's templates are put together from", () => {
       "src/front-settings.ts",
       "src/front.ts",
       "src/web-server.ts",
+      // How a browser's run starts this program, and where its two halves are.
+      "test/browser/addresses.ts",
+      "test/browser/app.ts",
       "test/cross-site.test.ts",
       "test/front-settings.test.ts",
       "test/front.test.ts",
@@ -1876,6 +1882,7 @@ describe("what this package's templates are put together from", () => {
       "dev/identity.ts",
       "dev/serve-identity.ts",
       "index.html",
+      "playwright.config.ts",
       "scripts/dev.mjs",
       "src/components/ui/alert.tsx",
       "src/components/ui/button.tsx",
@@ -1901,6 +1908,21 @@ describe("what this package's templates are put together from", () => {
       "src/web/session.ts",
       "src/web/styles.css",
       "src/web/waited.ts",
+      "test/browser/app.spec.ts",
+      "test/browser/asking.ts",
+      "test/browser/built.ts",
+      "test/browser/callers.ts",
+      "test/browser/certificate.spec.ts",
+      "test/browser/form.ts",
+      "test/browser/identity.ts",
+      "test/browser/look.ts",
+      "test/browser/project.ts",
+      "test/browser/proxy.ts",
+      "test/browser/records.ts",
+      "test/browser/session.ts",
+      "test/browser/settings.ts",
+      "test/browser/signing-in.spec.ts",
+      "test/browser/written-for.ts",
       "test/identity.test.ts",
       "test/jsdom.setup.ts",
       "test/waited.test.tsx",
@@ -2107,30 +2129,14 @@ describe("what this package's templates are put together from", () => {
       "base/schemas/task.json",
       "base/test/web.test.tsx",
       "formation.template.json",
+      // How a browser's run is started here and where it hears what there is,
+      // and what the README says of it. The run itself is the parts'.
       "tests/playwright+client-certificate/README.md",
-      "tests/playwright+client-certificate/test/browser/callers.ts",
-      "tests/playwright+client-certificate/test/browser/certificate.spec.ts",
-      "tests/playwright+client-certificate/test/browser/proxy.ts",
-      "tests/playwright+client-certificate/test/browser/session.ts",
       "tests/playwright+oidc/README.md",
-      "tests/playwright+oidc/test/browser/callers.ts",
-      "tests/playwright+oidc/test/browser/identity.ts",
-      "tests/playwright+oidc/test/browser/session.ts",
-      "tests/playwright+oidc/test/browser/signing-in.spec.ts",
       "tests/playwright/README.md",
       "tests/playwright/package.json",
-      "tests/playwright/playwright.config.ts",
-      "tests/playwright/test/browser/addresses.ts",
-      "tests/playwright/test/browser/app.spec.ts",
-      "tests/playwright/test/browser/app.ts",
-      "tests/playwright/test/browser/asking.ts",
-      "tests/playwright/test/browser/callers.ts",
-      "tests/playwright/test/browser/form.ts",
-      "tests/playwright/test/browser/look.ts",
-      "tests/playwright/test/browser/records.ts",
+      "tests/playwright/test/browser/published.ts",
       "tests/playwright/test/browser/service.ts",
-      "tests/playwright/test/browser/session.ts",
-      "tests/playwright/test/browser/settings.ts",
       // What each kit adds to the app's packages, and what the README says of
       // the one that is not the default. The kit's own files are the part's.
       "ui/mui/package.json",
@@ -2200,6 +2206,14 @@ describe("what this package's templates are put together from", () => {
       "base/web/test/service.ts",
       "base/web/test/web.test.tsx",
       "formation.template.json",
+      // How a browser's run starts the program, and what it asks of formation.
+      "tests/playwright+client-certificate/README.md",
+      "tests/playwright+oidc/README.md",
+      "tests/playwright/README.md",
+      "tests/playwright/web/package.json",
+      "tests/playwright/web/test/browser/program.ts",
+      "tests/playwright/web/test/browser/published.ts",
+      "tests/playwright/web/test/browser/service.ts",
       // What each kit adds to the app's packages, and what the README says of
       // the one that is not the default. The kit's own files are the part's.
       "ui/mui/web/package.json",
@@ -2238,7 +2252,11 @@ describe("what this package's templates are put together from", () => {
     // parts are as the parts have them: nothing of this template's own is
     // laid over a file of theirs.
     expect(combinations).toEqual(
-      AUTH.flatMap((auth) => ["mui", "shadcn"].map((ui) => ({ auth, ui }))),
+      AUTH.flatMap((auth) =>
+        ["mui", "shadcn"].flatMap((ui) =>
+          ["none", "playwright"].map((tests) => ({ auth, ui, tests })),
+        ),
+      ),
     );
     expect(replaced.flat()).toEqual([]);
   });
@@ -3326,15 +3344,16 @@ describe("the whole-app template", () => {
   });
 
   it("is offered with everything the service is: its app has a half of each way of signing in", () => {
-    // And a browser's run besides, which is of the app. No other template has one.
+    // And a browser's run besides, which is of the app. Every template with
+    // an app has one, and no other.
     expect(templates.fullstack.options).toEqual({
       ...templates.service.options,
       ui: ["mui", "shadcn"],
       tests: ["none", "playwright"],
     });
-    expect(templateIds.filter((id) => templates[id].options.tests !== undefined)).toEqual([
-      "fullstack",
-    ]);
+    expect(templateIds.filter((id) => templates[id].options.tests !== undefined)).toEqual(
+      templateIds.filter((id) => templates[id].config.web !== undefined),
+    );
   });
 
   it("adds a browser's run only where it is asked for, and changes nothing else by it", async () => {
@@ -3364,13 +3383,17 @@ describe("the whole-app template", () => {
       "test/browser/app.spec.ts",
       "test/browser/app.ts",
       "test/browser/asking.ts",
+      "test/browser/built.ts",
       "test/browser/callers.ts",
       "test/browser/form.ts",
       "test/browser/look.ts",
+      "test/browser/project.ts",
+      "test/browser/published.ts",
       "test/browser/records.ts",
       "test/browser/service.ts",
       "test/browser/session.ts",
       "test/browser/settings.ts",
+      "test/browser/written-for.ts",
     ]);
     expect(
       left
@@ -3411,30 +3434,41 @@ describe("the whole-app template", () => {
     },
   } as const;
   const WAYS = Object.keys(RUNS) as readonly (keyof typeof RUNS)[];
+  const ASKED_OF_ALL = { auth: "none", tests: "playwright" } as const;
 
-  it.each(WAYS)(
-    "gives a browser's run what it needs to be somebody, and nothing that is for another way of asking, with --auth %s",
-    async (auth) => {
+  // The templates with an app, and the folder its package is in.
+  const APPS = [
+    { id: "fullstack", at: "", more: { api: "hono" } },
+    { id: "rust-fullstack", at: "web/", more: {} },
+    { id: "rust-fullstack-single", at: "web/", more: {} },
+  ] as const;
+
+  it.each(APPS.flatMap((app) => WAYS.map((auth) => ({ ...app, auth }))))(
+    "gives a browser's run what it needs to be somebody, and nothing that is for another way of asking, in $id with --auth $auth",
+    async ({ id, at, more, auth }) => {
       const variables = { name: "depot", cli: "*", api: "Hono" };
       const [plain, open, files] = await Promise.all(
         [{ auth }, { auth: "none", tests: "playwright" }, { auth, tests: "playwright" }].map(
-          (choices) => readTemplate("fullstack", variables, { api: "hono", ...choices }),
+          (choices) => readTemplate(id, variables, { ...more, ...choices }),
         ),
       );
       const inRun = (all: typeof files): readonly string[] =>
-        (all ?? []).map(({ path }) => path).filter((path) => path.startsWith("test/browser/"));
+        (all ?? [])
+          .map(({ path }) => path)
+          .filter((path) => path.startsWith(`${at}test/browser/`))
+          .map((path) => path.slice(at.length));
       const of = (path: string): string => files?.find((file) => file.path === path)?.content ?? "";
 
       expect([...inRun(files)].sort()).toEqual([...inRun(open), ...RUNS[auth].own].sort());
 
       // The run says which way of asking it is for, and stops at another.
-      expect(of("test/browser/callers.ts")).toContain(
+      expect(of(`${at}test/browser/callers.ts`)).toContain(
         auth === "none"
           ? "export const WRITTEN_FOR: string | undefined = undefined;"
           : `export const WRITTEN_FOR: string | undefined = "${auth}";`,
       );
       RUNS[auth].names.forEach((name) =>
-        expect(of("test/browser/callers.ts"), name).toMatch(new RegExp(`\\b${name}: `)),
+        expect(of(`${at}test/browser/callers.ts`), name).toMatch(new RegExp(`\\b${name}: `)),
       );
 
       // Everything else of the project is what it is without the run.
@@ -3443,7 +3477,7 @@ describe("the whole-app template", () => {
           .filter(({ path, content }) => of(path) !== content)
           .map(({ path }) => path)
           .sort(),
-      ).toEqual(["README.md", "package.json"]);
+      ).toEqual(["README.md", `${at}package.json`]);
       // And the README says it once, for this way and for no other.
       expect(of("README.md").match(/test\/browser\/callers\.ts/g) ?? []).toHaveLength(
         auth === "none" ? 0 : 1,
@@ -3455,28 +3489,133 @@ describe("the whole-app template", () => {
   it("starts nothing of a browser's run anywhere but on this machine", async () => {
     const files = (
       await Promise.all(
-        WAYS.map((auth) =>
-          readTemplate(
-            "fullstack",
-            { name: "depot", cli: "*", api: "Hono" },
-            { auth, tests: "playwright" },
+        APPS.flatMap(({ id }) =>
+          WAYS.map((auth) =>
+            readTemplate(
+              id,
+              { name: "depot", cli: "*", api: "Hono" },
+              { auth, tests: "playwright" },
+            ),
           ),
         ),
       )
     )
       .flat()
-      .filter(({ path }) => path.startsWith("test/browser/"));
+      .filter(({ path }) => /^(?:web\/)?test\/browser\//.test(path));
 
     expect([
       ...new Set(files.flatMap(({ content }) => content.match(/HOST = "[^"]*"/g) ?? [])),
     ]).toEqual(['HOST = "127.0.0.1"']);
     // Each that listens by itself says where. Node's default is every address.
-    expect(files.flatMap(({ content }) => content.match(/\.listen\([^)]*\)/g) ?? [])).toEqual([
-      ".listen(port, HOST, up)",
-    ]);
-    expect(files.find(({ path }) => path === "test/browser/identity.ts")?.content).toContain(
-      "host: HOST,",
+    const listens = files.flatMap(({ content }) => content.match(/\.listen\([^)]*\)/g) ?? []);
+
+    expect(listens).toEqual(APPS.map(() => ".listen(port, HOST, up)"));
+
+    const providers = files.filter(({ path }) => path.endsWith("test/browser/identity.ts"));
+
+    expect(providers).toHaveLength(APPS.length);
+    providers.forEach(({ content }) => expect(content).toContain("host: HOST,"));
+
+    // The Rust service is a program of its own, and is told, over whatever
+    // the terminal says. What it is handed is what its own tests hand it.
+    const programs = files.filter(({ path }) => path.endsWith("test/browser/program.ts"));
+
+    expect(programs).toHaveLength(2 * WAYS.length);
+    programs.forEach(({ content }) =>
+      expect(content).toContain(
+        "env: { ...environmentFor(process.env, told), PORT: String(port), HOST },",
+      ),
     );
+  });
+
+  it("drops what the terminal says of who is calling in every process of a browser's run, before anything is started", async () => {
+    const started = await Promise.all(
+      APPS.flatMap(({ id, at }) =>
+        WAYS.map(async (auth) => {
+          const files = await readTemplate(
+            id,
+            { name: "depot", cli: "*", api: "Hono" },
+            { auth, tests: "playwright" },
+          );
+          const of = (name: string): string =>
+            files.find(({ path }) => path === `${at}test/browser/${name}.ts`)?.content ?? "";
+
+          return ["service", "app", "identity", "proxy"].flatMap((name) => {
+            const text = of(name);
+            // `built` tells, and is held to it below.
+            const told = text.search(/^tell\(|^await built\(/m);
+            const begins = text.search(
+              /^await import\("\.\.\/\.\.\/src|^started\(|^await standing\(|^const \{ issuer \}/m,
+            );
+
+            return text === "" ? [] : [{ what: `${id}, ${auth}: ${name}`, told, begins }];
+          });
+        }),
+      ),
+    );
+    const all = started.flat();
+
+    // Each way three processes at the most: two templates with a service apart
+    // from what serves the app, and one without.
+    expect(all).toHaveLength(2 * (2 + 3 + 3) + (1 + 2 + 2));
+    all.forEach(({ what, told, begins }) => {
+      expect(told, what).toBeGreaterThan(-1);
+      expect(begins, what).toBeGreaterThan(told);
+    });
+
+    const [built] = (
+      await readTemplate("fullstack", { name: "depot", cli: "*", api: "Hono" }, ASKED_OF_ALL)
+    ).filter(({ path }) => path === "test/browser/built.ts");
+
+    expect(built?.content).toMatch(/built = async[^]*?\n {2}tell\([^]*?await build\(/);
+  });
+
+  it("asks one run of every app, whatever its service is written in", async () => {
+    const [whole, ...rust] = await Promise.all(
+      APPS.map(async ({ id, at }) =>
+        Object.fromEntries(
+          (
+            await Promise.all(
+              WAYS.map(async (auth) =>
+                (
+                  await readTemplate(
+                    id,
+                    { name: "depot", cli: "*", api: "Hono" },
+                    { auth, tests: "playwright" },
+                  )
+                )
+                  .filter(({ path }) =>
+                    [`${at}test/browser/`, `${at}playwright`].some((start) =>
+                      path.startsWith(start),
+                    ),
+                  )
+                  .map(({ path, content }) => [`${auth}: ${path.slice(at.length)}`, content]),
+              ),
+            )
+          ).flat(),
+        ),
+      ),
+    );
+    const apart = (one: Readonly<Record<string, string>> = {}, other = whole) => [
+      ...new Set(
+        [...Object.keys(one), ...Object.keys(other ?? {})]
+          .filter((path) => one[path] !== other?.[path])
+          .map((path) => path.replace(/^[^:]*: test\/browser\//, "")),
+      ),
+    ];
+
+    // What starts the service, and where the run hears what that serves.
+    expect(apart(rust[0]).sort()).toEqual(["program.ts", "published.ts", "service.ts"]);
+    // And here one program is both, so there is no service to start by itself.
+    expect(apart(rust[1]).sort()).toEqual([
+      "addresses.ts",
+      "app.ts",
+      "program.ts",
+      "published.ts",
+      "service.ts",
+    ]);
+    // Two templates of one crate say the rest the same.
+    expect(apart(rust[0], rust[1]).sort()).toEqual(["addresses.ts", "app.ts", "service.ts"]);
   });
 
   it("puts what runs the browser in no config: it is files a create writes once", () => {
@@ -3742,6 +3881,7 @@ describe("the whole-app template over the Rust service", () => {
     expect(templates["rust-fullstack"].options).toEqual({
       auth: [...WAYS],
       ui: templates.fullstack.options.ui,
+      tests: templates.fullstack.options.tests,
     });
     expect(templates["rust-fullstack"].options.auth).toEqual(
       templates["rust-service"].options.auth,
@@ -4683,6 +4823,7 @@ describe("the whole-app template over the Rust service, as one container", () =>
     expect(templates[ID].options).toEqual({
       auth: ["none", "oidc", "client-certificate"],
       ui: ["mui", "shadcn"],
+      tests: ["none", "playwright"],
     });
     // Generated for exactly as the Rust whole app is.
     expect(templates[ID].config).toEqual(templates["rust-fullstack"].config);
@@ -4737,6 +4878,15 @@ describe("the whole-app template over the Rust service, as one container", () =>
       "base/web/test/service.ts",
       "base/web/test/web.test.tsx",
       "formation.template.json",
+      // How a browser's run starts the one program, and where that listens.
+      "tests/playwright+client-certificate/README.md",
+      "tests/playwright+oidc/README.md",
+      "tests/playwright/README.md",
+      "tests/playwright/web/package.json",
+      "tests/playwright/web/test/browser/addresses.ts",
+      "tests/playwright/web/test/browser/app.ts",
+      "tests/playwright/web/test/browser/program.ts",
+      "tests/playwright/web/test/browser/published.ts",
       // What each kit adds to the app's packages, and what the README says of
       // the one that is not the default. The kit's own files are the part's.
       "ui/mui/web/package.json",

@@ -1,16 +1,16 @@
 import type { Page } from "@playwright/test";
 import { expect } from "@playwright/test";
 
-// The app module as a whole, beside the names below: `moves` is there only
-// where a schema says which words a record's state may go between.
-import * as published from "../../src/app";
-import type { AccessGrant, ResourceExample } from "../../src/app";
-import { examples, grants, linked, listable, resources, roles } from "../../src/app";
 import { pages } from "../../src/web/pages";
 import { SERVICE } from "./addresses";
 import { asking } from "./asking";
 import { IDENTITY, PAGES } from "./callers";
 import { looksRight } from "./look";
+// All that is published, beside the names below: `moves` is there only
+// where a schema says which words a record's state may go between.
+import * as published from "./published";
+import type { AccessGrant, ResourceExample } from "./published";
+import { examples, grants, linked, listable, resources, roles } from "./published";
 import { emptied, made } from "./records";
 import type { Person } from "./session";
 import { FIRST, answersAs, nameSaid, opens, signsIn, test, wayIn, whoAreYou } from "./session";
@@ -289,7 +289,7 @@ const tried: readonly Tried[] = stating.flatMap((stated) => {
     const way = wayTo(person, stated, to, stated.start);
 
     return example === undefined
-      ? left("src/app.ts publishes no example to make a record from")
+      ? left("the service publishes no example to make a record from")
       : page?.record === undefined
         ? left("the app has no page for one record, which is where the button is")
         : !["read", "update"].every((one) =>

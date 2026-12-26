@@ -207,6 +207,25 @@ const cliNamedIn = (text: string | undefined): CliNamed | undefined => {
 export const cliRangeIn = (text: string | undefined): string | undefined => cliNamedIn(text)?.range;
 
 /**
+ * The path of the `package.json` that names formation's own command, among a
+ * template's files, and the range it names it by. The project's own is asked
+ * first. It is another where the root is a crate and the app beside it has a
+ * package of its own (`web/package.json`), which names it for the run that
+ * goes through the app in a browser.
+ */
+export const cliNamedAmong = (
+  files: readonly Readonly<{ path: string; content: string }>[],
+): Readonly<{ path: string; range: string }> | undefined =>
+  files
+    .filter(({ path }) => path === "package.json" || path.endsWith("/package.json"))
+    .flatMap(({ path, content }) => {
+      const range = cliRangeIn(content);
+
+      return range === undefined ? [] : [{ path, range }];
+    })
+    .sort((one, other) => one.path.split("/").length - other.path.split("/").length)[0];
+
+/**
  * A `package.json` with another range for formation's own command, in the
  * section it is already in, and the path of names to it. Nothing where the
  * file does not name the command: which section it would go in is not ours to

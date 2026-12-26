@@ -184,7 +184,9 @@ import type { RunProblem, RunResult } from "./run.js";
 import { deliveredRun, failedRun } from "./run.js";
 import { toSelection } from "./stack-command.js";
 import { themeFile, themeNotes, themeProblems } from "./theme.js";
-import { cliRangeIn } from "./upgrade-plan.js";
+import { cliNamedAmong } from "./upgrade-plan.js";
+import type { Published } from "./published.js";
+import { publishedFrom } from "./published.js";
 import type { PruneScope } from "./write.js";
 
 /**
@@ -2385,6 +2387,44 @@ export const generateProject = async (
 };
 
 /**
+ * What a Rust project says of itself, for its run in a browser: see
+ * `published.ts`. `root` is where its formation.config.json is.
+ *
+ * It throws, with what a sync would have said, where the project cannot be
+ * read: a run that went on with no resources would find nothing to try and
+ * pass.
+ */
+export const publishedOf = async (root: string): Promise<Published> => {
+  const file = join(root, CONFIG_FILE);
+  const config = await readConfig(root);
+
+  if (config === undefined) throw new Error(`There is no ${file}.`);
+
+  const settled =
+    config.kind === "failed" ? config : await settleProject(config.value, root, root, undefined);
+
+  if (config.kind === "failed" || settled.kind === "failed") {
+    throw new Error(`${file}: ${settled.diagnostics.map(({ message }) => message).join(" ")}`);
+  }
+
+  if (settled.value.language !== "rust") {
+    throw new Error(
+      `${file}: the service is TypeScript, and publishes this itself, from the module "app" under "server" names.`,
+    );
+  }
+
+  const { records } = await settled.value.known(config.value.resources);
+
+  if (records.length !== config.value.resources.length) {
+    throw new Error(
+      `${file}: a resource it lists cannot be read. Run formation sync, which says which and why.`,
+    );
+  }
+
+  return publishedFrom(records, settled.value.server.auth);
+};
+
+/**
  * What would be answered at the path GraphQL is, as the config's problem: a
  * resource served under it, which is mounted first and would answer every
  * query as a create, and a description served at it. The one address is the
@@ -4118,7 +4158,7 @@ export const executeCreate = async (
     const project = { value: drafted.value.project, diagnostics: drafted.value.diagnostics };
     const scripts = scriptsOf(skeleton);
     const app = appFolderOf(skeleton, config);
-    const range = cliRangeIn(skeleton.find((file) => file.path === "package.json")?.content);
+    const range = cliNamedAmong(skeleton)?.range;
     const delivery = await deliver({
       files: [
         ...skeleton,

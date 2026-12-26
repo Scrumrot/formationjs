@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join, posix, resolve } from "node:path";
+import { basename, dirname, join, posix, resolve } from "node:path";
 
 import type { Diagnostic, GeneratedFile, Outcome } from "@formationjs/core";
 import { failed, ok } from "@formationjs/core";
@@ -33,6 +33,7 @@ import { deliveredRun, failedRun } from "./run.js";
 import { THEME_MODULE, themePath } from "./theme.js";
 import type { JsonChange, Step, TemplateFile } from "./upgrade-plan.js";
 import {
+  cliNamedAmong,
   cliRangeIn,
   jsonChanges,
   leavesOut,
@@ -283,8 +284,8 @@ const settle = async (step: Step, cwd: string, started: Started): Promise<Settle
 };
 
 /**
- * `package.json` with the range `--cli` asked for, where the merge kept
- * another. To a merge a range moved by hand is a change of the project's, and
+ * The `package.json` that names formation (`named`) with the range `--cli`
+ * asked for, where the merge kept another. To a merge a range moved by hand is a change of the project's, and
  * is kept. The flag is the same person's later word on that one name, and it
  * was dropped for a warning that did not mention it.
  *
@@ -298,8 +299,13 @@ const settle = async (step: Step, cwd: string, started: Started): Promise<Settle
  * from the template already, and one that is put beside is said to be as it
  * was, which has to stay true.
  */
-const withRangeAsked = (step: Settled, asked: string, next: string | undefined): Settled => {
-  if (step.key !== PACKAGE || next === undefined) return step;
+const withRangeAsked = (
+  step: Settled,
+  asked: string,
+  named: string,
+  next: string | undefined,
+): Settled => {
+  if (step.key !== named || next === undefined) return step;
   if (step.kind !== "merged" && step.kind !== "keep") return step;
 
   const before = step.kind === "merged" ? step.content : step.existing;
@@ -522,10 +528,10 @@ const packagesChanged = (steps: readonly Settled[]): readonly Diagnostic[] =>
         ];
   });
 
-/** What `package.json` holds once a run is over, or nothing where the project has none. */
-const packageAfter = (steps: readonly Settled[]): string | undefined =>
+/** What the `package.json` at `named` holds once a run is over, or nothing where the project has none. */
+const packageAfter = (steps: readonly Settled[], named: string): string | undefined =>
   steps.flatMap((step) =>
-    step.key !== PACKAGE
+    step.key !== named
       ? []
       : step.kind === "merged"
         ? [step.content]
@@ -549,16 +555,22 @@ const rangeLeft = (
   steps: readonly Settled[],
   version: string | undefined,
   asked: string | undefined,
+  named: string,
 ): readonly Diagnostic[] => {
-  const range = cliRangeIn(packageAfter(steps));
+  const range = cliRangeIn(packageAfter(steps, named));
+  // A crate's app has no such script, and names formation for one thing.
+  const older =
+    named === PACKAGE
+      ? '"npm run sync" would write the generated files as the version it installs does'
+      : "the app's run in a browser would read the project as the version it installs does";
 
   return range === undefined || version === undefined || !leavesOut(range, version)
     ? []
     : [
         warning(
           range === asked
-            ? `${PACKAGE} now asks for ${CLI} ${range}, as --cli said, which leaves out ${version}, the version this run was made with, so "npm run sync" would write the generated files as the version it installs does.`
-            : `${PACKAGE} asks for ${CLI} ${range}, which leaves out ${version}, the version this run was made with. The range is the project's, so it is as it was, and "npm run sync" would write the generated files as the version it installs does. To move it: npm install --save-dev "${CLI}@^${version}".`,
+            ? `${named} now asks for ${CLI} ${range}, as --cli said, which leaves out ${version}, the version this run was made with, so ${older}.`
+            : `${named} asks for ${CLI} ${range}, which leaves out ${version}, the version this run was made with. The range is the project's, so it is as it was, and ${older}. To move it${named === PACKAGE ? "" : `, in ${dirname(named)}/`}: npm install --save-dev "${CLI}@^${version}".`,
         ),
       ];
 };
@@ -876,6 +888,8 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
   }
 
   const next = new Map(formatted.files.map(({ file, content }) => [file.path, content] as const));
+  const naming =
+    cliNamedAmong([...next].map(([path, content]) => ({ path, content })))?.path ?? PACKAGE;
   // The manifest is a file in a checkout, so a path in it is followed only in
   // the form formation records one in, and only to somewhere in the project.
   const before = (manifest.template?.files ?? []).filter(
@@ -912,7 +926,7 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
   const steps =
     wanted === undefined
       ? settled
-      : settled.map((step) => withRangeAsked(step, wanted, next.get(PACKAGE)));
+      : settled.map((step) => withRangeAsked(step, wanted, naming, next.get(naming)));
   const atRisk = await uncommitted(
     cwd,
     steps.flatMap((step) => (step.kind === "merged" && gave(step) ? [step.key] : [])),
@@ -951,8 +965,8 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
   // was: it is the one that can make the text again.
   const behind = steps.some((step) => step.kind === "unmerged");
   const version = behind ? manifest.template?.version : options.version;
-  const packageBehind = steps.some((step) => step.kind === "unmerged" && step.key === PACKAGE);
-  const recordedRange = packageBehind ? manifest.template?.cli : cliRangeIn(next.get(PACKAGE));
+  const packageBehind = steps.some((step) => step.kind === "unmerged" && step.key === naming);
+  const recordedRange = packageBehind ? manifest.template?.cli : cliRangeIn(next.get(naming));
   const delivery = await deliver({
     files: steps.flatMap((step) =>
       step.kind === "take" || step.kind === "same" ? [{ path: step.key, content: step.next }] : [],
@@ -994,11 +1008,12 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
         options.template ?? manifest.template?.id ?? source.value.name,
         choices.value,
         keyFlags(keys, source.value.template.config),
-        // Only where the template has the line: a project in Rust names no CLI.
-        cliRangeIn(next.get(PACKAGE)) === undefined ? undefined : range,
+        // Only where the template has the line: a project in Rust names no CLI,
+        // but for its app's run in a browser.
+        cliRangeIn(next.get(naming)) === undefined ? undefined : range,
       ),
     ),
-    ...rangeLeft(steps, options.version, options.cli),
+    ...rangeLeft(steps, options.version, options.cli, naming),
     // Every time where git passes it over, and otherwise when it changed.
     ...basesTold(basesHeld && (basesIgnored || bases !== basesBefore), basesIgnored),
     ...themeLeft(steps, config.value, source.value.template.config),

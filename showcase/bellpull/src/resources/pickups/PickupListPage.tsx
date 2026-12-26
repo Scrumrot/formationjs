@@ -69,7 +69,7 @@ export const PickupListPage = ({ client, pageSize = 25, onView, related }: Picku
           direction="row"
           spacing={1}
           useFlexGap
-          sx={{ alignItems: "flex-start", flexWrap: "wrap" }}
+          sx={{ alignItems: "flex-start", flexWrap: "wrap", rowGap: 2 }}
         >
           <TextField
             size="small"
