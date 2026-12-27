@@ -319,6 +319,15 @@ export type ListPageStateInput = Readonly<{
    * before there was a choice, to the letter.
    */
   data?: Readonly<{ from: string; list: string; writes?: string; reads: string }>;
+  /**
+   * The hook that follows the list, where the resource's list is followed: its
+   * module as the page's file imports it (`./useOrderFollow`), its name, and
+   * the exported type of how it stands. Given, the page counts what is told
+   * since it last asked for its list, and its handle has `news`: what is said
+   * of that, and what asks for the list again. Nothing is put in the table by
+   * it. Absent, the page's file is the one written without it, to the letter.
+   */
+  followed?: Readonly<{ from: string; hook: string; following: string }>;
 }>;
 
 export type ListPageState = Readonly<{
@@ -655,6 +664,98 @@ const useRelated = <Key extends string | number, Item, Filter = never, By extend
 };
 `;
 
+/**
+ * What the page holds of a list it follows, and the functions that say what
+ * each thing that happens does to it. `following` is the type of how the
+ * following stands. Its names are the page's file's own: none is one a
+ * generated page has for something else.
+ */
+const newsHelpers = (noun: string, following: string, creates: boolean): string => `
+/** What has been told of the list since it was last asked for. */
+type News = Readonly<{
+  /** Which following this is of. Another begins anew, from what there is then. */
+  turn: number;
+  /** What the list was narrowed to when these were told. */
+  about: string;
+  /**
+   * Each ${noun} that was told, by its key. \`asked\` once the list has been
+   * asked for since: its answer has them, wherever in the list they are.
+   */
+  told: readonly Readonly<{ key: string; asked: boolean }>[];${when(
+    creates,
+    `
+  /** The ones made on this page, which are no news to whoever made them. */
+  mine: readonly string[];`,
+  )}
+}>;
+
+const NO_NEWS: News = { turn: 0, about: "", told: []${when(creates, ", mine: []")} };
+
+/** Another ${noun} is told. */
+${
+  // A page that makes nothing has none of its own to leave out, and a function
+  // nothing calls does not compile in a project that asks for none.
+  creates
+    ? `const withTold = (news: News, about: string, key: string): News =>
+  news.mine.includes(key)
+    ? news
+    : {
+        ...news,
+        about,
+        told: [...(news.about === about ? news.told : []), { key, asked: false }],
+      };
+
+/** One was made on this page, which may be told before the answer to that is here. */
+const withMine = (news: News, key: string): News => ({
+  ...news,
+  told: news.told.filter((one) => one.key !== key),
+  mine: [...news.mine, key],
+});`
+    : `const withTold = (news: News, about: string, key: string): News => ({
+  ...news,
+  about,
+  told: [...(news.about === about ? news.told : []), { key, asked: false }],
+});`
+}
+
+/** The list is asked for. */
+const whileAsked = (news: News): News => ({
+  ...news,
+  told: news.told.map((one) => ({ ...one, asked: true })),
+});
+
+/**
+ * It was answered: what had been told by the time it was asked for is no
+ * longer news. Where the answer was not the list, it all still is.
+ */
+const onceAnswered = (news: News, listed: boolean): News => ({
+  ...news,
+  told: listed
+    ? news.told.filter(({ asked }) => !asked)
+    : news.told.map((one) => ({ ...one, asked: false })),
+});
+
+/** Followed from here on, with what there is now being no news. */
+const anew = (news: News): News => ({ ...news, turn: news.turn + 1, told: [] });
+
+/**
+ * What the line over the table says. How many are new, and that nobody is
+ * counting where that is so: a page that says nothing is otherwise taken to
+ * say that there is nothing. Not for a first failure, which is most often a
+ * service that is starting again and is over in a second. Short enough, with a
+ * count before it, for one line of a phone: a second line would move the table.
+ */
+const newsOf = (fresh: number, following: ${following}): string =>
+  [
+    ...(fresh === 0 ? [] : [\`\${fresh} new\`]),
+    ...(following.kind === "waiting" && following.failures > 1
+      ? ["Cannot check for new ones"]
+      : following.kind === "ended"
+        ? ["Stopped checking for new ones"]
+        : []),
+  ].join(". ");
+`;
+
 export const emitListPageState = (input: ListPageStateInput): ListPageState => {
   const hook = `use${input.name}ListPage`;
   const mayType = `${input.name}ListPageMay`;
@@ -740,7 +841,8 @@ export const emitListPageState = (input: ListPageStateInput): ListPageState => {
       : `SAID[${reply}.kind]`;
   const saved = saves.map((call) => `reply.kind === ${quoted(call.done)}`).join(" || ");
   const id = at("record", input.key);
-  const { data } = input;
+  const { data, followed } = input;
+  const follows = followed !== undefined;
   // What a write is made through: the client itself, or where there is a
   // cache, the client whose writes tell it. One name for every write the
   // page makes, so that none of them can be left going round the cache.
@@ -1326,16 +1428,62 @@ const importedFrom = (reply: ImportReply): Imported => {
                     )}
                   },
           )`;
+  // What is new, beside what the list is asked for. Told apart from the page's
+  // other state, since it changes when somebody else writes and nothing the
+  // page holds does.
+  //
+  // What was told before a request left is in the answer to it, so an answer
+  // takes that off the count and leaves what was told since. Counted from the
+  // answer alone, a record stored while it was on its way would be neither
+  // shown nor said.
+  const beganAsking = when(follows, "    setNews(whileAsked);\n");
+  const cameBack = when(
+    follows,
+    `setNews((held) => onceAnswered(held, reply.kind === ${quoted(calls.list.done)}));\n`,
+  );
+  // One text for every page that is followed: with nothing to narrow by, the
+  // one question there is.
+  const followsList = when(
+    follows,
+    `
+  // What the count is of. Narrowed another way it is another list, and what was
+  // told of the last one is no news of this.
+  const about = ${narrows ? "JSON.stringify(asked.narrowed)" : '""'};
+  const [news, setNews] = useState<News>(NO_NEWS);
+  // Before the list is asked for, so that this finds out what there is no later
+  // than the list does: what is stored between the two is then said to be new
+  // where it is also in the rows, and never left out of both.
+  const following = ${followed?.hook ?? ""}({
+    client,${when(narrows, "\n    filter: filterOf(asked.narrowed),")}
+    turn: news.turn,
+    onRecord: (record) => setNews((held) => withTold(held, about, String(${at("record", input.key)}))),
+  });
+  // Less the ones in view: a record is told a moment after it is stored, and a
+  // list asked for in that moment has it already.
+  const fresh =
+    news.about === about
+      ? news.told.filter(({ key }) => !${inView}.rows.some((row) => String(${at("row", input.key)}) === key))
+      : [];
+`,
+  );
   // The page asking the client itself, and keeping what came back.
   const asksItself = `  useEffect(() => {
 ${calledOff}
     const question = new AbortController();
 
-    void client.${calls.list.name}(${question}).then((reply) =>
+${when(follows, `    // What has been told by now is in the answer to this.\n${beganAsking}`)}    void client.${calls.list.name}(${question}).then((reply) =>${
+    follows
+      ? ` {
+      if (question.signal.aborted) return;
+
+      ${cameBack}      ${folded};
+    });`
+      : `
       question.signal.aborted
         ? undefined
         : ${folded},
-    );
+    );`
+  }
 
     return () => question.abort();
   }, [client, pageSize, asked]);
@@ -1360,7 +1508,15 @@ ${calledOff}
   // client. Where the question is a new one, the cache is asking it already
   // and this joins that request.
   useEffect(() => {
-    listed.again();
+${when(
+  follows,
+  `    // What has been told by now is in the answer to this. Said here as well as
+    // where the asking is seen: an answer that comes at once is never seen
+    // asked for. Not where the routes are being asked already, which this
+    // joins: that question left before what has been told since.
+    if (!listed.asking) setNews(whileAsked);
+`,
+)}    listed.again();
     // Not \`listed\`: it is made again on every render, and asks the same way
     // every time.
   }, [client, asked]);
@@ -1369,7 +1525,14 @@ ${calledOff}
     const { reply, asking } = listed;
 
     if (reply === undefined || asking) {
-      // The routes have not answered what was asked. What the cache holds
+${when(
+  follows,
+  `      // What has been told by now is in the answer they are being asked for,
+      // whoever asked: another page that shows this list may have.
+      if (asking) setNews(whileAsked);
+
+`,
+)}      // The routes have not answered what was asked. What the cache holds
       // for it is drawn meanwhile, where that is rows: beside the rows the
       // routes answered this page with, and never in their place
       // (\`meanwhile\`). Whether the page says it is loading is left as it
@@ -1404,7 +1567,7 @@ ${calledOff}
       return;
     }
 
-    ${folded};
+    ${cameBack}${when(follows, "    ")}${folded};
     // Only what the cache holds: it is acted on as it changes, with the
     // question as it is then. A question put again in the same words changes
     // nothing here until the routes have answered it, so that what was held
@@ -1419,7 +1582,7 @@ ${when(reactTypes.length > 0, `import type { ${reactTypes.join(", ")} } from "re
     data === undefined
       ? ""
       : `\nimport { ${[data.list, ...(data.writes === undefined ? [] : [data.writes]), ...(kept ? [data.reads] : [])].join(", ")} } from ${quoted(data.from)};`
-  }
+  }${when(follows, `\nimport { ${followed?.hook ?? ""} } from ${quoted(followed?.from ?? "")};\nimport type { ${followed?.following ?? ""} } from ${quoted(followed?.from ?? "")};`)}
 ${when(
   form !== undefined && edits,
   `import { type ${form?.dataType ?? ""}, ${given === undefined ? "" : `type ${given.type}, ${given.from}, `}${can.edit ? `${form?.valuesFrom ?? ""}, ` : ""}${form?.hook ?? ""} } from ${quoted(form?.from ?? "")};`,
@@ -1464,7 +1627,7 @@ ${when(guarded, `  may: ${mayType};\n`)}${when(
   related?: ${relatedType} | undefined;
 `,
   )}}>;
-${when(relates, `${RELATED_TYPES}\n${relatedOptionsType(relatedType, noun, pointing)}${useRelatedText(input.related?.limit ?? 0)}`)}
+${when(follows, newsHelpers(noun, followed?.following ?? "", can.create))}${when(relates, `${RELATED_TYPES}\n${relatedOptionsType(relatedType, noun, pointing)}${useRelatedText(input.related?.limit ?? 0)}`)}
 /** Every way a call made here can end other than with what it was made for. */
 type Refused = ${refused.map(quoted).join(" | ")};
 
@@ -1746,7 +1909,7 @@ ${asking}
     asksRemove,
     '  const mayRemove = typeof may.remove === "function" ? may.remove : undefined;\n',
   )}
-  const change = (changes: Partial<View>): void => setView((held) => ({ ...held, ...changes }));
+${followsList}  const change = (changes: Partial<View>): void => setView((held) => ({ ...held, ...changes }));
   /** Asks for another page of the list the page is showing (\`shown\`). */
   const ask = (offset: number): void =>
     setView((held) => ({
@@ -1990,7 +2153,17 @@ ${
     ${save}
 
     if (${saved}) {
-      // The page in view is fetched again: the record may be on it. And the
+${when(
+  follows && create !== undefined,
+  `      // Their own, which they know of: it is not news when it is told.
+      ${update === undefined ? "" : `if (reply.kind === ${quoted(create?.done ?? "")}) `}{
+        const { record: made } = reply;
+
+        setNews((held) => withMine(held, String(${at("made", input.key)})));
+      }
+
+`,
+)}      // The page in view is fetched again: the record may be on it. And the
       // dialog is shut, where it is still the opening this save was made in.
       // One answered late, after that was cancelled and the form opened on
       // another record, would shut it over whatever had been typed there.
@@ -2108,7 +2281,15 @@ ${
     }
 
     change({ importing: true, imported: undefined });
-    void ${writer}.${imported?.call.name ?? ""}(file).then((reply) =>
+    void ${writer}.${imported?.call.name ?? ""}(file).then((reply) => ${when(
+      follows,
+      `{
+      // Their own, and as many as the file held, which are not named: counted
+      // from here, which begins the following anew.
+      if (reply.kind === ${quoted(imported?.call.done ?? "")}) setNews(anew);
+
+`,
+    )}
       setView((held) => ({
         ...held,
         importing: false,
@@ -2120,8 +2301,7 @@ ${
               problem: undefined,${when(counts, "\n              written: held.written + 1,")}
             }
           : {}),
-      })),
-    );
+      }))${follows ? ";\n    });" : ",\n    );"}
   };
 
   const dismissImport = (): void => change({ imported: undefined });
@@ -2247,7 +2427,33 @@ ${when(
         loading: true,
         problem: undefined,
       })),
-    // Each is \`undefined\` where there is no such page, and while one is on its
+${when(
+  follows,
+  `    /**
+     * What there is that is not in view, from being told of it as it is
+     * stored. Nothing is put among the rows by itself: a list that moves under
+     * whoever is reading it is worse than one that is a moment behind.
+     */
+    news: {
+      /** In words, for the line over the table. Empty while there is nothing to say. */
+      said: newsOf(fresh.length, following),
+      /**
+       * The list, asked for as the page is asking for it now. And followed
+       * again, where that had ended.
+       */
+      again: (): void => {
+        if (following.kind === "ended") setNews(anew);
+
+        setView((held) => ({
+          ...held,
+          asked: { ...held.asked },
+          loading: true,
+          problem: undefined,
+        }));
+      },
+    },
+`,
+)}    // Each is \`undefined\` where there is no such page, and while one is on its
     // way: a second press would ask for the page after the one not yet seen.
     previous:
       view.loading || view.offset === 0
@@ -2306,6 +2512,7 @@ ${when(
       sorts,
       details: views,
       ...(data === undefined ? {} : { held: true as const }),
+      ...(follows ? { news: true as const } : {}),
       ...(relates ? { related: { type: relatedType, choices: picks.length > 0 } } : {}),
     },
     file: { path: `${hook}.ts`, content },

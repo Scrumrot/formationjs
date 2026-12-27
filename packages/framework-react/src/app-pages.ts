@@ -113,6 +113,12 @@ export type AppPageInput = Readonly<{
    * entry is for must take the question (`ListPageStateInput.byRecord`).
    */
   theirs?: Readonly<Partial<Record<"update" | "delete", string>>>;
+  /**
+   * Set where the page follows its list. In a project that identifies its
+   * callers it is then drawn anew for another viewer: a connection was opened
+   * as the last one, and the service goes on telling it what that one may see.
+   */
+  followed?: true;
 }>;
 
 export type AppPagesInput = Readonly<{
@@ -493,6 +499,10 @@ const rulesOf = (page: AppPageInput): readonly string[] => {
   ];
 };
 
+/** Whether a page is drawn anew when somebody else is looking (`AppPageInput.followed`). */
+const perViewer = (page: AppPageInput): boolean =>
+  page.followed === true && page.access !== undefined;
+
 const componentOf = (
   page: AppPageInput,
   pages: readonly AppPageInput[],
@@ -506,12 +516,14 @@ const componentOf = (
     "api",
     // Who is looking is whose the cache is, so a page under one takes the
     // viewer whether or not it has a button to withhold.
-    ...(buttons.length > 0 || data !== undefined ? ["viewer"] : []),
+    ...(buttons.length > 0 || data !== undefined || perViewer(page) ? ["viewer"] : []),
     ...(page.record === undefined && !linksOut(page, pages) ? [] : ["navigation"]),
   ];
   // A page that is handed its client and nothing else: one line with no
   // cache, and an element under the provider with one.
   const bare = buttons.length === 0 && page.record === undefined && related.length === 0;
+
+  const key = perViewer(page) ? " key={whose(viewer)}" : "";
 
   return [
     ...rulesOf(page),
@@ -520,17 +532,17 @@ const componentOf = (
     `const ${page.name}Page = ({ ${taken.join(", ")} }: PageProps): ReactElement => {`,
     ...clientOf(page, pages, data),
     ...(bare && data === undefined
-      ? [`  return <${page.page.component} client={client} />;`]
+      ? [`  return <${page.page.component}${key} client={client} />;`]
       : bare
         ? [
             "  return (",
-            ...provided(data, [`    <${page.page.component} client={client} />`]),
+            ...provided(data, [`    <${page.page.component}${key} client={client} />`]),
             "  );",
           ]
         : [
             "  return (",
             ...provided(data, [
-              `    <${page.page.component}`,
+              `    <${page.page.component}${key}`,
               "      client={client}",
               ...related,
               ...(buttons.length === 0
@@ -765,6 +777,18 @@ export const emitAppPages = (input: AppPagesInput): string => {
           "  <T,>(viewer: Viewer, holds: (record: T, subject: string) => boolean) =>",
           "  (record: T): boolean =>",
           '    viewer.kind !== "signed-in" || viewer.subject === "" || holds(record, viewer.subject);',
+          "",
+        ]
+      : []),
+    ...(input.pages.some(perViewer)
+      ? [
+          "/**",
+          " * Who is looking, as a page's key: one that follows its list is drawn anew",
+          " * for somebody else. Its connection was opened as the last one, and the",
+          " * service goes on telling that one what they may see.",
+          " */",
+          "const whose = (viewer: Viewer): string =>",
+          '  JSON.stringify(viewer.kind === "signed-in" ? [viewer.subject, viewer.roles] : null);',
           "",
         ]
       : []),

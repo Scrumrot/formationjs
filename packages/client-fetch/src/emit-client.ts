@@ -1720,6 +1720,21 @@ const callsOf = (
           },
         }
       : {}),
+    // Refused as a list is, and ended in the ways only a connection can be.
+    ...(followsList(input)
+      ? {
+          followed: {
+            name: "follow",
+            done: "ended",
+            others: [
+              ...["cut", "stopped", "busy"],
+              ...replies.list.others.map((reply) => reply.kind),
+              ...FAILURES,
+            ],
+            reply: names.followReply,
+          },
+        }
+      : {}),
     methods: Object.fromEntries(
       input.resource.operations.map((operation) => [
         operation,

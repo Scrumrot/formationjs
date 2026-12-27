@@ -1,0 +1,25 @@
+{
+  "server": {
+    "api": "hono",
+    "client": "fetch",
+    "auth": "oidc",
+    "out": "resources",
+    "app": "app.ts"
+  },
+  "web": {
+    "state": "zustand",
+    "ui": "shadcn",
+    "list": "page",
+    "app": "web/pages.tsx"
+  },
+  "resources": [
+    {
+      "schema": "../../../../schemas/notice.json",
+      "access": {
+        "read": "signed-in",
+        "write": "signed-in"
+      },
+      "follow": true
+    }
+  ]
+}

@@ -112,6 +112,8 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
+import { NOTICE, withNoticesFollowed } from "./in-browser.mjs";
+
 const root = fileURLToPath(new URL("../", import.meta.url));
 const cli = fileURLToPath(new URL("../packages/cli/dist/bin.js", import.meta.url));
 const directory = "examples/golden-app-axum";
@@ -2226,6 +2228,8 @@ const FRONTED = [
     name: "golden-app-axum-fullstack",
     as: "with an app in front",
     browser: true,
+    // One of its lists is followed, which its run in a browser looks at.
+    follows: true,
   },
   {
     template: "rust-fullstack",
@@ -2256,7 +2260,7 @@ const FRONTED = [
   },
 ];
 
-const frontedChecked = async ({ template, auth, name, as, browser = false }) => {
+const frontedChecked = async ({ template, auth, name, as, browser = false, follows = false }) => {
   const fronted = `examples/${name}`;
   const frontedProject = join(root, fronted);
   // The app's half: a package of its own beside the crate, and one of this
@@ -2300,6 +2304,28 @@ const frontedChecked = async ({ template, auth, name, as, browser = false }) => 
       name,
       "--force",
     );
+
+    if (follows) {
+      const config = join(frontedProject, "formation.config.json");
+      const schema = join(frontedProject, "schemas", "notice.json");
+
+      say(`${fronted}: a notice is added, and its list followed`);
+      writeFileSync(schema, `${JSON.stringify(NOTICE, null, 2)}\n`);
+      formation(frontedProject, "add", "schemas/notice.json");
+      writeFileSync(
+        config,
+        `${JSON.stringify(withNoticesFollowed(JSON.parse(readFileSync(config, "utf8"))), null, 2)}\n`,
+      );
+      // Committed, so held to the repository's format check, and
+      // `JSON.stringify` breaks a short list over lines where Prettier does not.
+      execFileSync(process.execPath, [
+        join(root, "node_modules", "prettier", "bin", "prettier.cjs"),
+        "--write",
+        schema,
+        config,
+      ]);
+      formation(frontedProject, "sync");
+    }
   }
 
   // Built where the first project was, as every project in this script is:
@@ -2534,7 +2560,12 @@ const frontedChecked = async ({ template, auth, name, as, browser = false }) => 
       writeFileSync(join(copy, "schemas", "purchase-order.json"), purchaseOrder);
       formation(copy, "add", "schemas/purchase-order.json");
 
-      if (!readdirSync(join(copy, "migrations")).includes("0002_create_customers.sql")) {
+      // By its name and not its number, which is one more where the notice is.
+      if (
+        !readdirSync(join(copy, "migrations")).some((file) =>
+          file.endsWith("_create_customers.sql"),
+        )
+      ) {
         fail("adding a resource wrote no migration for its table");
       }
       if (

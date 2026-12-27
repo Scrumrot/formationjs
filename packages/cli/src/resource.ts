@@ -37,7 +37,7 @@ import type {
   EmittedOutcome,
   ResourceMapEntry,
 } from "@formationjs/framework-react";
-import { emitOutcome } from "@formationjs/framework-react";
+import { emitFollow, emitOutcome, followBinding } from "@formationjs/framework-react";
 import type {
   ApiClientId,
   ApiFrameworkId,
@@ -97,6 +97,7 @@ import {
   resolveAccess,
   referrersAmong,
   resourceFromForm,
+  ownOrderFields,
   sortFields,
   supports,
   targetFromForm,
@@ -115,6 +116,7 @@ import type {
 } from "@formationjs/server-kit";
 import {
   DECIMAL_PATTERN,
+  FOLLOW,
   MAX_CSV_BYTES,
   MAX_LIMIT,
   WHOLE_PATTERN,
@@ -322,6 +324,12 @@ export type ResourceRequest = Readonly<{
    */
   data?: Readonly<{ library: DataLibraryId }>;
   /**
+   * Set where the project has a web side at all, whatever of it this resource
+   * has a use for. A list that is followed then gets the hook that follows it,
+   * with a page or without one.
+   */
+  web?: true;
+  /**
    * Where its fields go in its form, in its table and in one record read on
    * its own, and which of them its form is given, as a project's config says, and where in the config that is said. Held against the resource's
    * fields here, where those are first known: a name that is no field's
@@ -480,6 +488,8 @@ export type GeneratedResource = Readonly<{
        * `subject`. For whatever mounts the page, which knows who is looking.
        */
       theirs?: NonNullable<AppPageInput["theirs"]>;
+      /** Set where the page follows its list, for whatever mounts it. */
+      followed?: true;
       /**
        * The page for one record, where one was written: its component, which
        * is among `files`, and the property of a record that is its key. For
@@ -1314,6 +1324,18 @@ const listPageOf = (
         ...(data === undefined ? {} : { held: true as const }),
       },
       ...(calls.uncounted === true ? { uncounted: true } : {}),
+      // A line that says what is new, where the list is followed. The hook it
+      // is counted by is written by `viewsOf`, page or no page.
+      ...(calls.followed === undefined
+        ? {}
+        : {
+            followed: {
+              call: calls.followed,
+              from: `./${followBinding(resource.name).module}`,
+              hook: followBinding(resource.name).hook,
+              following: followBinding(resource.name).following,
+            },
+          }),
       ...(byRecord === undefined ? {} : { byRecord }),
       // Under its URL segment, which no two resources of a project share.
       ...(data === undefined
@@ -1516,6 +1538,51 @@ const outcomeFor = (
 };
 
 /**
+ * The hook that follows the resource's list, where that is followed and there
+ * is anything to draw it with. Written for a project with a web side and not
+ * only for a page: the screens a followed list is asked for are most often the
+ * project's own (a conversation, a queue), and have no generated page.
+ */
+const followFor = (
+  resource: Resource,
+  client: Emitted["client"],
+  // The module of hooks the pages read through, where there is a cache.
+  queries: GeneratedListPage["queries"],
+): GeneratedFile | undefined => {
+  const calls = client?.calls;
+  const list = calls?.methods.list;
+  const stamp = ownOrderFields(resource)[0]?.name;
+  const since = rangeFields(resource).find((range) => range.name === stamp)?.from;
+
+  return client?.recordType === undefined ||
+    calls?.followed === undefined ||
+    calls.filter === undefined ||
+    list === undefined ||
+    stamp === undefined ||
+    since === undefined
+    ? undefined
+    : emitFollow({
+        name: resource.name,
+        noun: spoken(resource.name).toLowerCase(),
+        plural: spoken(resource.plural).toLowerCase(),
+        key: resource.key.name,
+        stamp: { name: stamp, from: since },
+        late: FOLLOW.late,
+        client: {
+          from: `./${client.module}`,
+          type: calls.clientType,
+          record: client.recordType,
+          list,
+          follow: calls.followed,
+        },
+        filter: { type: calls.filter.type, from: `./${calls.filter.module}` },
+        ...(queries?.heard === undefined
+          ? {}
+          : { data: { from: `./${queries.module}`, hook: queries.heard } }),
+      });
+};
+
+/**
  * What is drawn with a client, of what a request asks for: the form, the
  * table and the page, and what a result says of each.
  */
@@ -1615,7 +1682,10 @@ const theirsOf = (
  * them, and puts these after it whichever way this comes out.
  */
 const viewsOf = (
-  request: Pick<ResourceRequest, "form" | "listTable" | "listPage" | "data" | "project" | "layout">,
+  request: Pick<
+    ResourceRequest,
+    "form" | "listTable" | "listPage" | "data" | "project" | "layout" | "web"
+  >,
   resource: Resource,
   described: FormIR,
   emitted: Emitted,
@@ -1796,6 +1866,10 @@ const viewsOf = (
   }
 
   const listPage = paged?.value;
+  const follow =
+    request.web === true || request.listPage !== undefined
+      ? followFor(resource, emitted.client, listPage?.queries)
+      : undefined;
   const outcome = outcomeFor(resource, emitted.client, form, request.project === true);
   const mapped = mappedOf(resource, emitted.client, form, given, outcome, listPage);
 
@@ -1803,6 +1877,7 @@ const viewsOf = (
     {
       files: [
         ...(outcome === undefined ? [] : [outcome.file]),
+        ...(follow === undefined ? [] : [follow]),
         // Beside the client it imports its row type from. One file, so no folder.
         ...(listTable === undefined ? [] : [listTable.file]),
         // Beside the table it draws, and for the same reason beside the client.
@@ -1849,6 +1924,7 @@ const viewsOf = (
                   record: emitted.client?.recordType ?? "",
                 },
                 ...(theirs === undefined ? {} : { theirs }),
+                ...(follow === undefined ? {} : { followed: true as const }),
                 ...(listPage.record === undefined
                   ? {}
                   : {

@@ -23,6 +23,10 @@
   "resources": [
     {
       "schema": "schemas/task.json"
+    },
+    {
+      "schema": "schemas/notice.json",
+      "follow": true
     }
   ]
 }

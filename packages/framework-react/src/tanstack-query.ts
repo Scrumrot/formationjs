@@ -120,6 +120,8 @@ export type QueriesInput = Readonly<{
      * the hook's client that the cache is not told of.
      */
     writes: readonly ListPageCall[];
+    /** The method that follows the list, where the resource's list is followed. */
+    follow?: ListPageCall;
   }>;
 }>;
 
@@ -149,6 +151,11 @@ export type QueriesBinding = Readonly<{
    * hands a page the clients of the resources its records point at.
    */
   through: string;
+  /**
+   * The hook that hands back the client with what it follows told to the
+   * cache. Absent where the list is not followed.
+   */
+  heard?: string;
 }>;
 
 export type Queries = Readonly<{
@@ -181,7 +188,7 @@ const NO_ANSWER = "unreachable";
  */
 export const emitQueries = (input: QueriesInput): Queries => {
   const { name, noun, slug } = input;
-  const { list, read, writes, type: clientType } = input.client;
+  const { list, read, writes, follow, type: clientType } = input.client;
   const reads = read !== undefined;
   const tells = writes.length > 0;
   const listHook = `use${name}List`;
@@ -189,6 +196,7 @@ export const emitQueries = (input: QueriesInput): Queries => {
   const writesHook = `use${name}Writes`;
   const readsHook = `use${name}Reads`;
   const through = `${lowerFirst(name)}Reads`;
+  const heardHook = `use${name}Heard`;
   const heldType = `${name}Held`;
   const questionType = `${name}ListQuestion`;
   const keys = `${lowerFirst(name)}Keys`;
@@ -728,7 +736,50 @@ ${writes.map((call) => `      ${call.name}: telling(cache, client.${call.name}),
   );
 };
 `,
-)}`;
+)}${when(
+    follow !== undefined,
+    `
+/**
+ * The client, with what is followed through it told to the cache: each record
+ * that comes marks what the cache holds as no longer current.
+ *
+ * Marked, and not written into what is held. A page of a list is a place in it,
+ * an order, a filter and a total, all of them the routes' to work out, and the
+ * record arrives with none of that, nor with the version its own page saves
+ * under. Written in, it would be shown where the routes do not have it.
+ *
+ * And marked with nothing asked for again. A list on screen would otherwise
+ * move under whoever is reading it, at a moment that is somebody else's, and
+ * each record written would be a request from every tab that is open. Its page
+ * says that there is something new, and asks when it is told to. Whatever is
+ * drawn next asks the routes as it always does, and a question of the project's
+ * own that goes by how old an answer is does not take this one for current.
+ */
+export const ${heardHook} = (client: ${clientType}): ${clientType} => {
+  const cache = useQueryClient();
+
+  return useMemo(
+    () => ({
+      ...client,
+${when(refuses, `      ${list.name}: (question) => ${heard(`client.${list.name}(question)`)},\n`)}      ${follow?.name ?? ""}: (query, onEvent, signal) =>
+        ${heard(`client
+          .${follow?.name ?? ""}(
+            query,
+            (event) => {
+              if (event.kind === "record") {
+                void cache.invalidateQueries({ queryKey: EVERY, refetchType: "none" });
+              }
+
+              return onEvent(event);
+            },
+            signal,
+          )`)},
+    }),
+    [cache, client],
+  );
+};
+`,
+  )}`;
 
   return {
     binding: {
@@ -738,6 +789,7 @@ ${writes.map((call) => `      ${call.name}: telling(cache, client.${call.name}),
       ...(tells ? { writes: writesHook } : {}),
       reads: readsHook,
       through,
+      ...(follow === undefined ? {} : { heard: heardHook }),
     },
     file: { path: `${QUERIES_MODULE}.ts`, content },
   };

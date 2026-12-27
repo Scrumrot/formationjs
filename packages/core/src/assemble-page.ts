@@ -256,6 +256,9 @@ const docOf = (input: ListPageInput): string => {
       : []),
     ...(writes === "" ? [] : [`, the form in a dialog to ${writes}`]),
     ...(can.remove ? [", and a question before one is removed"] : []),
+    ...(input.state.news === true
+      ? [". A line over it says how many are new since the list was last asked for"]
+      : []),
     `. Everything it does is in \`${input.state.hook}\`; this is what it looks like.`,
     ...(input.state.mayType === undefined
       ? []
@@ -418,6 +421,17 @@ export const assembleListPage = (input: ListPageInput, ui: UiAdapter): Assembled
       id: componentName.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase(),
       problem: handle("problem"),
       reload: handle("reload"),
+      ...(input.state.news === true
+        ? {
+            news: {
+              said: member(handle("news"), "said"),
+              again: member(handle("news"), "again"),
+              // Not "Show": the list is asked for as it is in view, and what is
+              // new may be on another page of it.
+              label: "Refresh",
+            },
+          }
+        : {}),
       ...(can.export ? { export: { label: "Export", handler: handle("exportList") } } : {}),
       // Where New is drawn, and withheld from whoever New is: a file of records
       // is records created.

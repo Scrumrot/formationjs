@@ -167,8 +167,11 @@ const applied = found.kind === "set-up" ? found.applied : [];
 // them somewhere else as well, or instead, hand `createApp` a fourth
 // argument: an `Audit`, from `./app`. It is waited for before a request is
 // answered.
+const leaving = new AbortController();
 const listening = await listen(
-  createApp(postgresRepositories(database.client), INFO, identify),
+  createApp(postgresRepositories(database.client), INFO, identify, undefined, {
+    leaving: leaving.signal,
+  }),
   serving,
 ).catch(async (cause: unknown) => {
   // A port that is taken, or a HOST that is no address of this machine: said
@@ -207,6 +210,7 @@ if (applied.length > 0) console.log(`Applied ${applied.join(", ")}`);
 // longer than that to stop (`terminationGracePeriodSeconds`), and has to go
 // on doing so when either setting is raised.
 const stop = (): void => {
+  leaving.abort();
   void listening
     .close()
     .then(() => closedWithin(database, serving.requestTimeout))

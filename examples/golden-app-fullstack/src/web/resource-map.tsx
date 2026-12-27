@@ -3,13 +3,21 @@
 import { useMemo } from "react";
 import type { ReactElement } from "react";
 
+import type { NoticeFormProps } from "../resources/notices/NoticeForm";
+import type { NoticeWire } from "../resources/notices/client";
 import type { TaskFormProps } from "../resources/tasks/TaskForm";
 import type { TaskWire } from "../resources/tasks/client";
+import { NoticeDetails } from "../resources/notices/NoticeDetails";
+import { NoticeDetailsPage } from "../resources/notices/NoticeDetailsPage";
+import { NoticeForm, useNoticeForm } from "../resources/notices/NoticeForm";
+import { NoticeListPage } from "../resources/notices/NoticeListPage";
 import { TaskDetails } from "../resources/tasks/TaskDetails";
 import { TaskDetailsPage } from "../resources/tasks/TaskDetailsPage";
 import { TaskForm, useTaskForm } from "../resources/tasks/TaskForm";
 import { TaskListPage } from "../resources/tasks/TaskListPage";
+import { createNoticeClient } from "../resources/notices/client";
 import { createTaskClient } from "../resources/tasks/client";
+import { noticeOutcome } from "../resources/notices/outcome";
 import { taskOutcome } from "../resources/tasks/outcome";
 import type { Api } from "./pages";
 
@@ -61,6 +69,37 @@ const TaskCreate = ({
   );
 };
 
+const NoticeCreate = ({
+  api,
+  onCreated,
+  said,
+  ...form
+}: Creating<NoticeFormProps, "notices", Parameters<typeof noticeOutcome>[1]>): ReactElement => {
+  const client = useMemo(
+    () => createNoticeClient({ url: `${api.url}/notices`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+  const { reset } = useNoticeForm();
+
+  return (
+    <NoticeForm
+      {...form}
+      onSubmit={async (data, still) => {
+        const reply = await client.create(data);
+
+        if (reply.kind === "created") {
+          // Somebody may have typed on, or be on another thread: what the form
+          // holds by now is only emptied where it is what was just saved.
+          if (still()) reset();
+          onCreated({ resource: "notices", record: reply.record });
+        }
+
+        return noticeOutcome(reply, said);
+      }}
+    />
+  );
+};
+
 export const resources = {
   tasks: {
     name: "Task",
@@ -79,16 +118,34 @@ export const resources = {
     ListPage: TaskListPage,
     RecordPage: TaskDetailsPage,
   },
+  notices: {
+    name: "Notice",
+    title: "Notices",
+    path: "/notices",
+    key: "id",
+    followed: true,
+    given: [],
+    pointsAt: {},
+    clientFor: (api: Api) => createNoticeClient({ url: `${api.url}/notices`, fetch: api.fetch }),
+    Form: NoticeForm,
+    useForm: useNoticeForm,
+    outcomeOf: noticeOutcome,
+    Create: NoticeCreate,
+    Details: NoticeDetails,
+    ListPage: NoticeListPage,
+    RecordPage: NoticeDetailsPage,
+  },
 } as const;
 
 export type ResourceName = keyof typeof resources;
 
 /** In the order formation.config.json lists them. */
-export const resourceNames: readonly ResourceName[] = ["tasks"];
+export const resourceNames: readonly ResourceName[] = ["tasks", "notices"];
 
 /** One record of each resource, as its client hands it back. */
 export type ResourceRecords = Readonly<{
   tasks: TaskWire;
+  notices: NoticeWire;
 }>;
 
 export type RecordOf<Name extends keyof ResourceRecords> = ResourceRecords[Name];
@@ -147,10 +204,11 @@ const DETAILS: {
   ) => ReactElement;
 } = {
   tasks: TaskDetails,
+  notices: NoticeDetails,
 };
 
 /** The resources a record of which can be drawn. */
-export type DetailedName = "tasks";
+export type DetailedName = "tasks" | "notices";
 
 /**
  * A record of whichever resource it is, drawn by that resource's own details.

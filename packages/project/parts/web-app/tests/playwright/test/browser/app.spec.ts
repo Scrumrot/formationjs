@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test";
 import { expect } from "@playwright/test";
 
 import { pages } from "../../src/web/pages";
+import { resources } from "../../src/web/resource-map";
 import type { Body } from "./form";
 import { LEFT_OUT, fillForm, namesOf, schemaOf, typedIn } from "./form";
 import { buttonsInSight, isBare, lightness, looksRight } from "./look";
@@ -70,6 +71,12 @@ const kept = (value: unknown): unknown =>
               .map(([part, held]) => [part, kept(held)]),
           )
         : value;
+
+/** Whether the list at a path is one its page follows ("follow", in formation.config.json). */
+const isFollowed = (path: string): boolean =>
+  Object.values<Readonly<{ path: string; followed: boolean }>>(resources).some(
+    (resource) => resource.path === path && resource.followed,
+  );
 
 /** Text as a pattern that finds that text. */
 const escaped = (text: string): string => text.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
@@ -347,6 +354,56 @@ paged.forEach(({ page: { path, title, record }, example, stated }) => {
         });
       }
     });
+
+    if (isFollowed(path)) {
+      test("says when somebody else stores a record, and shows it when it is told to", async ({
+        page,
+        service,
+      }, info) => {
+        test.skip(
+          once && info.project.name !== info.config.projects[0]?.name,
+          "its example can be made once, and no record of it can be removed",
+        );
+
+        const bodies = await ready(service, example);
+        const main = page.getByRole("main");
+        const line = main.locator('[aria-live="polite"]').filter({ hasText: /^1 new$/ });
+        const [followed] = await Promise.all([
+          page.waitForResponse(
+            (one) =>
+              one.request().headers()["accept"] === "text/event-stream" &&
+              new URL(one.url()).pathname === `/api/${resource}`,
+            { timeout: 10_000 },
+          ),
+          opened(page, path),
+        ]);
+
+        expect(followed.status(), "following the list").toBe(200);
+        await expect(line).toHaveCount(0);
+
+        // By the service and not on the page, as somebody else's would be.
+        const stored = await service.ask("POST", resource, bodies.create);
+
+        expect(stored.status, "a record stored by somebody else").toBe(201);
+
+        const row = main.getByRole("row").filter({
+          has: page.getByRole("button", {
+            name: new RegExp(` ${escaped(String(stored.body[key]))}$`),
+          }),
+        });
+
+        await expect(line, "what somebody else stored is said to be new").toBeVisible({
+          timeout: 10_000,
+        });
+        // Said, and not put under the pointer of whoever is reading the list.
+        await expect(row).toHaveCount(0);
+        await looksRight(page, `${path}, with one that is new`);
+
+        await main.getByRole("button", { name: "Refresh", exact: true }).click();
+        await expect(row).toBeVisible();
+        await expect(line).toHaveCount(0);
+      });
+    }
 
     test("refuses a value the schema does, beside its field", async ({ page, service }) => {
       const bodies = await ready(service, example);

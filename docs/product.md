@@ -1639,9 +1639,13 @@ question the registry already asks, and is listed there as `planned` before it i
   then draws what is held for it, which can be five minutes old, for as long as its
   one request takes;
   a write made round the cache (the resource map's `Create`) and somebody else's write
-  are seen when a page next asks. **Not built:** a followed list feeding the cache (a
-  followed list works as it did with the key set, and no generated page follows one
-  yet), a created app that has the key from the start with a journey of its own
+  are seen when a page next asks. A list
+  that is followed tells the cache too: each record that comes marks everything held as
+  stale and asks for nothing (`use<Name>Heard` in `queries.ts`). It is not written into
+  what is held. An answer to a list is a place in it, an order, a filter and a total,
+  which are the routes' to work out, and a record arrives with none of them, nor with the
+  version its own page saves under. And nothing is asked for again by itself, since a list
+  on screen would then move under whoever is reading it. **Not built:** a created app that has the key from the start with a journey of its own
   (`scripts/golden-app.mjs`), and Redux Toolkit, which is still refused at `web.data`.
 - **A followed list that keeps to its turn** (from a review of 2026-12-23). Built. A
   create ends the wait of every stream in its process, and each looks for what is new.
@@ -2252,7 +2256,31 @@ decision that has not been made.
   connection, since a proxy may never say that the service is gone. Something is written
   every two seconds while the process keeps up: with many streams and slow statements a turn
   comes round every streams times statement time over four, which has to stay well under
-  those 20 seconds. No page formation writes uses it.
+  those 20 seconds.
+- **The page of a followed list says what is new, and moves nothing.** Built for 0.8.0. In
+  a project with a `web` section a followed list gets `use<Name>Follow`, one hook in a
+  module of its own, and the generated list page is its first caller. The hook opens the
+  stream through the generated client, goes on from the last place when a connection ends,
+  waits as long as a full service says and otherwise 1, 2, 4 and up to 30 seconds with a
+  little chance in each, closes while nobody can see the tab (a browser gives a site six
+  connections where nothing speaks HTTP/2), and says how it stands as a union. The page
+  has a line over its table, a polite live region that is there from the first paint and as high when
+  it is empty, with "2 new" and a Refresh button that asks the list as the page is asking
+  it. **Why a new record is not put among the rows:** a followed list is in the order its
+  records were made, so what is new belongs on the last page and not the one in view, and
+  under any other order or filter where it goes is the routes' to say. Put in where it
+  belongs, it would move the row somebody is about to press. **How "new" is told apart:** a
+  stream with no place begins at the start of the list, which for a long one is a great
+  deal to read past. So the hook asks for the newest 20 first and follows from thirty
+  seconds before the last of them, by the service's stamps, dropping the 20 by key. **What
+  does not hold:** a record is counted from when the page first asked, and where that
+  first question fails and is asked again a second later, one stored in between is in
+  neither. A record that was changed or deleted is not told of, as on any followed list.
+  Held by `examples/golden/src/follow.test.tsx` in every kit and both ways of holding data,
+  and in a browser by `examples/golden-app-fullstack` and
+  `examples/golden-app-axum-fullstack`. **Not built:** the hook named in the
+  resource map, and a page for one record that says its record was changed, which a
+  followed list does not tell.
 - **A Rust API follows a list by turns, and has no wake yet.** `"follow": true` under
   `"api": "axum"` is the same stream: the bytes, the limits, the thirty seconds, and every
   turn asked as the caller, who is identified and asked for `"access"` afresh. What a

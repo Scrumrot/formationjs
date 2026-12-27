@@ -12,7 +12,7 @@ use time::OffsetDateTime;
 use time::macros::format_description;
 
 /// The resources this app serves, each under a path of its own name.
-pub const RESOURCES: [&str; 1] = ["tasks"];
+pub const RESOURCES: [&str; 2] = ["tasks", "notices"];
 
 /// A resource's generated example, with what a test needs to know in order to
 /// take it through every operation the resource has.
@@ -35,18 +35,32 @@ pub struct ResourceExample {
 /// Every resource's example. A project's tests walk this, so a resource added
 /// to the project is written to and read back by them the day it is added.
 pub fn examples() -> Vec<ResourceExample> {
-    vec![{
-        let example = crate::resources::tasks::example::task_example();
+    vec![
+        {
+            let example = crate::resources::tasks::example::task_example();
 
-        ResourceExample {
-            resource: "tasks",
-            key: "id",
-            operations: &["list", "read", "create", "update", "delete"],
-            create: example.create,
-            replace: example.replace,
-            refused: example.refused,
-        }
-    }]
+            ResourceExample {
+                resource: "tasks",
+                key: "id",
+                operations: &["list", "read", "create", "update", "delete"],
+                create: example.create,
+                replace: example.replace,
+                refused: example.refused,
+            }
+        },
+        {
+            let example = crate::resources::notices::example::notice_example();
+
+            ResourceExample {
+                resource: "notices",
+                key: "id",
+                operations: &["list", "read", "create", "update", "delete"],
+                create: example.create,
+                replace: example.replace,
+                refused: example.refused,
+            }
+        },
+    ]
 }
 
 /// A record an example needs made first: the field of both its bodies that
@@ -534,6 +548,246 @@ impl Audit for Unrecorded {
     }
 }
 
+/// The time a followed list goes by: a clock in milliseconds that never goes
+/// back, and a pause. The process's own is used where none is handed over
+/// (`Following::timed_by`). A test hands over its own, and then no test sleeps.
+pub trait FollowClock: Send + Sync + 'static {
+    /// This moment, in milliseconds since the start of 1970.
+    fn now(&self) -> f64;
+    /// A pause of so many milliseconds, counted from when this is called.
+    fn wait(
+        &self,
+        milliseconds: f64,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
+}
+
+/// The process's own clock: when it started, and how long ago that was.
+struct Elapsed {
+    origin: f64,
+    since: std::time::Instant,
+}
+
+impl FollowClock for Elapsed {
+    fn now(&self) -> f64 {
+        self.origin + self.since.elapsed().as_secs_f64() * 1000.0
+    }
+
+    fn wait(
+        &self,
+        milliseconds: f64,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
+        // A time that is no time at all is no wait, and never a panic.
+        let pause =
+            std::time::Duration::try_from_secs_f64(milliseconds / 1000.0).unwrap_or_default();
+
+        Box::pin(tokio::time::sleep(pause))
+    }
+}
+
+/// What following a list is given by whoever runs the service. `default()` is
+/// all of it left out, and each part is said by a method of its own.
+///
+/// `until` is handed what says the process is about to stop: every list being
+/// followed is then closed in order, and whoever followed it asks again and
+/// reaches a process that is staying. Without it a stop cuts them off.
+///
+/// `timed_by` is handed the time: see `FollowClock`.
+///
+/// It also holds the gate. At most 4 statements of followed lists are in flight
+/// at a time in a process, however many are following, so that followers cannot
+/// take every connection the database has. A copy is the same gate: an app
+/// hands one to every resource.
+///
+/// And it holds how many records the connections remember having sent, between
+/// all the lists followed in a process: at most 200,000 (`remembering`). One connection
+/// remembers up to 10,000 of the records it sent, and 200 may follow each list, so
+/// without it many who follow and one large import could take more memory than
+/// the process is given. A connection that finds no room left rests, as one
+/// does that has sent all it will remember, and goes on when the records it
+/// holds have grown old. A copy is the same count.
+///
+/// It is two counts: what connections with a name remember, and what those
+/// with none do. Those with no name may hold half of the room between them and
+/// no more, so that followers of a list that asks for no sign-in cannot take
+/// what a signed-in follower is given. Those with a name share the rest first
+/// come, first served.
+#[derive(Clone)]
+pub struct Following {
+    leaving: Option<tokio::sync::watch::Receiver<bool>>,
+    clock: std::sync::Arc<dyn FollowClock>,
+    gate: std::sync::Arc<tokio::sync::Semaphore>,
+    most: usize,
+    remembered: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    nameless: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl std::default::Default for Following {
+    fn default() -> Self {
+        Self {
+            leaving: None,
+            clock: std::sync::Arc::new(Elapsed {
+                origin: std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0.0, |since| since.as_secs_f64() * 1000.0),
+                since: std::time::Instant::now(),
+            }),
+            gate: std::sync::Arc::new(tokio::sync::Semaphore::new(4)),
+            most: 200_000,
+            remembered: std::sync::Arc::default(),
+            nameless: std::sync::Arc::default(),
+        }
+    }
+}
+
+impl Following {
+    /// Closes every followed list in order once `leaving` holds `true`.
+    pub fn until(mut self, leaving: tokio::sync::watch::Receiver<bool>) -> Self {
+        self.leaving = Some(leaving);
+        self
+    }
+
+    /// Goes by `clock` in place of the process's own.
+    pub fn timed_by(mut self, clock: impl FollowClock) -> Self {
+        self.clock = std::sync::Arc::new(clock);
+        self
+    }
+
+    /// Remembers at most `most` sent records between all who follow, in place of
+    /// 200,000: for a process that is given more memory than a created project's
+    /// container is, or less. No connection has less room than one page, so with
+    /// many connections more than this can be remembered.
+    pub fn remembering(mut self, most: usize) -> Self {
+        self.most = most;
+        self
+    }
+
+    /// How many sent records a connection may remember that remembers `mine` by
+    /// now: what the others leave of what the process has room for. `named` is
+    /// whether it is somebody's.
+    ///
+    /// One that is nobody's has what the others with no name leave of half the
+    /// room, or of what those with a name have left free where that is less. One
+    /// that is somebody's has what the others with a name leave of all the room
+    /// less what those with none hold. That is counted up to the half and no
+    /// further: a connection may go two pages past its room, and counted in full
+    /// those pages would come out of the half that is kept from them.
+    pub(crate) fn room(&self, named: bool, mine: usize) -> usize {
+        let half = self.most / 2;
+        let of_named = self.remembered.load(std::sync::atomic::Ordering::Relaxed);
+        let of_nameless = self.nameless.load(std::sync::atomic::Ordering::Relaxed);
+
+        if named {
+            (self.most - of_nameless.min(half)).saturating_sub(of_named.saturating_sub(mine))
+        } else {
+            self.most
+                .saturating_sub(of_named)
+                .min(half)
+                .saturating_sub(of_nameless.saturating_sub(mine))
+        }
+    }
+
+    /// Says that a connection which remembered `was` records remembers `is` by now,
+    /// and whether it is somebody's. Added before it is taken away, so that the
+    /// count is never short of what it was for a moment.
+    pub(crate) fn remembers(&self, named: bool, was: usize, is: usize) {
+        let count = if named {
+            &self.remembered
+        } else {
+            &self.nameless
+        };
+
+        count.fetch_add(is, std::sync::atomic::Ordering::Relaxed);
+        count.fetch_sub(was, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Runs `end` once so many milliseconds are over, whether or not anybody is
+    /// asking for anything by then: the wait is a task of its own. It stops
+    /// waiting when what this answers is dropped, so that a connection that is
+    /// gone leaves no task behind. Nothing is asked of what it answers: it is held
+    /// to be dropped.
+    pub(crate) fn after(
+        &self,
+        milliseconds: f64,
+        end: impl FnOnce() + Send + 'static,
+    ) -> Box<dyn Send> {
+        let mut over = self.clock.wait(milliseconds);
+        let (held, dropped) = tokio::sync::oneshot::channel::<()>();
+
+        tokio::spawn(async move {
+            let mut dropped = std::pin::pin!(dropped);
+            // Whichever is first: nobody holds this any more, or the time is over.
+            let ended = std::future::poll_fn(|context| {
+                if std::future::Future::poll(dropped.as_mut(), context).is_ready() {
+                    return std::task::Poll::Ready(false);
+                }
+
+                std::future::Future::poll(over.as_mut(), context).map(|()| true)
+            })
+            .await;
+
+            if ended {
+                end();
+            }
+        });
+
+        Box::new(held)
+    }
+
+    pub(crate) fn now(&self) -> f64 {
+        self.clock.now()
+    }
+
+    pub(crate) fn wait(
+        &self,
+        milliseconds: f64,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
+        self.clock.wait(milliseconds)
+    }
+
+    /// Ends when the process is about to stop, and never where nobody can say so:
+    /// none was handed over, or what would have said it is gone.
+    pub(crate) async fn left(&self) {
+        if let Some(leaving) = &self.leaving {
+            let mut leaving = leaving.clone();
+
+            if leaving.wait_for(|gone| *gone).await.is_ok() {
+                return;
+            }
+        }
+
+        std::future::pending::<()>().await;
+    }
+
+    /// Lets a statement through when there is room for one, and the rest in the
+    /// order they came.
+    ///
+    /// The statement is a task of its own, which holds its place until it ends.
+    /// Whoever asked may hang up meanwhile, and stops waiting. The database is
+    /// still at work on the statement, so its place is still taken: given up at
+    /// the hang-up, hanging up and asking again would put any number in flight.
+    /// One that is still waiting for room when its caller hangs up is never asked.
+    pub(crate) async fn through<T, F>(
+        &self,
+        statement: F,
+    ) -> Result<T, Box<dyn std::error::Error + Send + Sync>>
+    where
+        T: Send + 'static,
+        F: std::future::Future<Output = Result<T, Box<dyn std::error::Error + Send + Sync>>>
+            + Send
+            + 'static,
+    {
+        let place = self.gate.clone().acquire_owned().await?;
+
+        tokio::spawn(async move {
+            let answer = statement.await;
+
+            drop(place);
+            answer
+        })
+        .await?
+    }
+}
+
 async fn health() -> Json<Value> {
     Json(json!({ "ok": true }))
 }
@@ -546,7 +800,10 @@ async fn health() -> Json<Value> {
 /// is in the order it was written in where `serde_json` has its
 /// `preserve_order` feature, as this project's `Cargo.toml` asks.
 pub fn open_api(title: &str, version: &str) -> Value {
-    let parts: [Value; 1] = [crate::resources::tasks::openapi::task_open_api("/tasks")];
+    let parts: [Value; 2] = [
+        crate::resources::tasks::openapi::task_open_api("/tasks"),
+        crate::resources::notices::openapi::notice_open_api("/notices"),
+    ];
     // One half of every part, as the one object the document has for it.
     let gathered = |half: &str| -> Map<String, Value> {
         parts
@@ -593,7 +850,18 @@ pub fn memory_app() -> Router {
 /// a record is put on record and how to find out who is calling. A test hands
 /// it something that collects the first, or `Unrecorded` to keep none, and a
 /// caller of its own making for the second.
-pub fn memory_app_with<A: Audit, I: Identify>(audit: A, _identify: I) -> Router {
+pub fn memory_app_with<A: Audit, I: Identify>(audit: A, identify: I) -> Router {
+    memory_app_following(audit, identify, Following::default())
+}
+
+/// The same app, handed what following a list is given as well: how the process
+/// says it is about to stop, so that every followed list is closed in order, and
+/// for a test a clock of its own. See `Following`.
+pub fn memory_app_following<A: Audit, I: Identify>(
+    audit: A,
+    _identify: I,
+    following: Following,
+) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/openapi.json", get(described))
@@ -601,7 +869,15 @@ pub fn memory_app_with<A: Audit, I: Identify>(audit: A, _identify: I) -> Router 
             "/tasks",
             crate::resources::tasks::routes::task_routes(
                 crate::resources::tasks::repository::MemoryTaskRepository::new(),
+                audit.clone(),
+            ),
+        )
+        .nest(
+            "/notices",
+            crate::resources::notices::routes::notice_routes(
+                crate::resources::notices::repository::MemoryNoticeRepository::new(),
                 audit,
+                following,
             ),
         )
 }
@@ -618,15 +894,34 @@ pub fn postgres_app(pool: PgPool) -> Router {
 
 /// The app over the tables of a Postgres database, handed where every attempt
 /// to change a record is put on record and how to find out who is calling.
-pub fn postgres_app_with<A: Audit, I: Identify>(pool: PgPool, audit: A, _identify: I) -> Router {
+pub fn postgres_app_with<A: Audit, I: Identify>(pool: PgPool, audit: A, identify: I) -> Router {
+    postgres_app_following(pool, audit, identify, Following::default())
+}
+
+/// The same app, handed what following a list is given as well: see
+/// `memory_app_following`.
+pub fn postgres_app_following<A: Audit, I: Identify>(
+    pool: PgPool,
+    audit: A,
+    _identify: I,
+    following: Following,
+) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/openapi.json", get(described))
         .nest(
             "/tasks",
             crate::resources::tasks::routes::task_routes(
-                crate::resources::tasks::postgres::PostgresTaskRepository::new(pool),
+                crate::resources::tasks::postgres::PostgresTaskRepository::new(pool.clone()),
+                audit.clone(),
+            ),
+        )
+        .nest(
+            "/notices",
+            crate::resources::notices::routes::notice_routes(
+                crate::resources::notices::postgres::PostgresNoticeRepository::new(pool),
                 audit,
+                following,
             ),
         )
 }

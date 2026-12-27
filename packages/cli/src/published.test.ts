@@ -38,7 +38,8 @@ describe("what a Rust project publishes for its run in a browser", () => {
       Readonly<{ examples: readonly Readonly<{ accepted: unknown }>[] }>;
     const ours = await publishedOf(join(EXAMPLES, "golden-app-axum-fullstack"));
 
-    expect(ours.examples).toHaveLength(1);
+    expect(ours.resources).toEqual(["tasks", "notices"]);
+    expect(ours.examples).toHaveLength(2);
     expect(ours).toEqual({
       ...Object.fromEntries(Object.keys(ours).map((name) => [name, theirs[name]])),
       // The validator is a function of the service's, and nothing asks for it here.

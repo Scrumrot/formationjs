@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import type { MessageClient, MessageWire } from "./client";
 import type { MessageFilter, MessageSort } from "./repository";
+import { useMessageFollow } from "./useMessageFollow";
+import type { MessageFollowing } from "./useMessageFollow";
 
 // What the message page does. What it looks like is MessageListPage's, which calls
 // the hook at the foot of this file and draws what it returns. Nothing here
@@ -18,6 +20,65 @@ export type MessageListPageOptions = Readonly<{
   /** How many records are asked for at a time. */
   pageSize: number;
 }>;
+
+/** What has been told of the list since it was last asked for. */
+type News = Readonly<{
+  /** Which following this is of. Another begins anew, from what there is then. */
+  turn: number;
+  /** What the list was narrowed to when these were told. */
+  about: string;
+  /**
+   * Each message that was told, by its key. `asked` once the list has been
+   * asked for since: its answer has them, wherever in the list they are.
+   */
+  told: readonly Readonly<{ key: string; asked: boolean }>[];
+}>;
+
+const NO_NEWS: News = { turn: 0, about: "", told: [] };
+
+/** Another message is told. */
+const withTold = (news: News, about: string, key: string): News => ({
+  ...news,
+  about,
+  told: [...(news.about === about ? news.told : []), { key, asked: false }],
+});
+
+/** The list is asked for. */
+const whileAsked = (news: News): News => ({
+  ...news,
+  told: news.told.map((one) => ({ ...one, asked: true })),
+});
+
+/**
+ * It was answered: what had been told by the time it was asked for is no
+ * longer news. Where the answer was not the list, it all still is.
+ */
+const onceAnswered = (news: News, listed: boolean): News => ({
+  ...news,
+  told: listed
+    ? news.told.filter(({ asked }) => !asked)
+    : news.told.map((one) => ({ ...one, asked: false })),
+});
+
+/** Followed from here on, with what there is now being no news. */
+const anew = (news: News): News => ({ ...news, turn: news.turn + 1, told: [] });
+
+/**
+ * What the line over the table says. How many are new, and that nobody is
+ * counting where that is so: a page that says nothing is otherwise taken to
+ * say that there is nothing. Not for a first failure, which is most often a
+ * service that is starting again and is over in a second. Short enough, with a
+ * count before it, for one line of a phone: a second line would move the table.
+ */
+const newsOf = (fresh: number, following: MessageFollowing): string =>
+  [
+    ...(fresh === 0 ? [] : [`${fresh} new`]),
+    ...(following.kind === "waiting" && following.failures > 1
+      ? ["Cannot check for new ones"]
+      : following.kind === "ended"
+        ? ["Stopped checking for new ones"]
+        : []),
+  ].join(". ");
 
 /** Every way a call made here can end other than with what it was made for. */
 type Refused = "unauthenticated" | "forbidden" | "invalid" | "unreachable" | "unexpected";
@@ -335,6 +396,26 @@ const shown = (view: View): Asked => (view.loading ? view.asked : (view.answered
 export const useMessageListPage = ({ client, pageSize }: MessageListPageOptions) => {
   const [view, setView] = useState<View>(START);
   const { asked } = view;
+
+  // What the count is of. Narrowed another way it is another list, and what was
+  // told of the last one is no news of this.
+  const about = JSON.stringify(asked.narrowed);
+  const [news, setNews] = useState<News>(NO_NEWS);
+  // Before the list is asked for, so that this finds out what there is no later
+  // than the list does: what is stored between the two is then said to be new
+  // where it is also in the rows, and never left out of both.
+  const following = useMessageFollow({
+    client,
+    filter: filterOf(asked.narrowed),
+    turn: news.turn,
+    onRecord: (record) => setNews((held) => withTold(held, about, String(record.id))),
+  });
+  // Less the ones in view: a record is told a moment after it is stored, and a
+  // list asked for in that moment has it already.
+  const fresh =
+    news.about === about
+      ? news.told.filter(({ key }) => !view.rows.some((row) => String(row.id) === key))
+      : [];
   const change = (changes: Partial<View>): void => setView((held) => ({ ...held, ...changes }));
   /** Asks for another page of the list the page is showing (`shown`). */
   const ask = (offset: number): void =>
@@ -355,6 +436,8 @@ export const useMessageListPage = ({ client, pageSize }: MessageListPageOptions)
     // flag would do, and this is the platform's own.
     const question = new AbortController();
 
+    // What has been told by now is in the answer to this.
+    setNews(whileAsked);
     void client
       .list({
         limit: pageSize,
@@ -362,31 +445,31 @@ export const useMessageListPage = ({ client, pageSize }: MessageListPageOptions)
         filter: filterOf(asked.narrowed),
         ...(asked.sorted === undefined ? {} : { sort: asked.sorted }),
       })
-      .then((reply) =>
-        question.signal.aborted
-          ? undefined
-          : setView((held) =>
-              reply.kind !== "ok"
-                ? { ...held, loading: false, problem: SAID[reply.kind] }
-                : // Past the end, which is where removing a page's last record
-                  // leaves it: ask for the page that is last now. Only ever
-                  // backwards, so it cannot go round.
-                  reply.page.items.length === 0 &&
-                    lastOffset(reply.page.total, pageSize) < asked.offset
-                  ? {
-                      ...held,
-                      asked: { ...held.asked, offset: lastOffset(reply.page.total, pageSize) },
-                    }
-                  : {
-                      ...held,
-                      loading: false,
-                      rows: reply.page.items,
-                      offset: asked.offset,
-                      total: reply.page.total,
-                      answered: asked,
-                    },
-            ),
-      );
+      .then((reply) => {
+        if (question.signal.aborted) return;
+
+        setNews((held) => onceAnswered(held, reply.kind === "ok"));
+        setView((held) =>
+          reply.kind !== "ok"
+            ? { ...held, loading: false, problem: SAID[reply.kind] }
+            : // Past the end, which is where removing a page's last record
+              // leaves it: ask for the page that is last now. Only ever
+              // backwards, so it cannot go round.
+              reply.page.items.length === 0 && lastOffset(reply.page.total, pageSize) < asked.offset
+              ? {
+                  ...held,
+                  asked: { ...held.asked, offset: lastOffset(reply.page.total, pageSize) },
+                }
+              : {
+                  ...held,
+                  loading: false,
+                  rows: reply.page.items,
+                  offset: asked.offset,
+                  total: reply.page.total,
+                  answered: asked,
+                },
+        );
+      });
 
     return () => question.abort();
   }, [client, pageSize, asked]);
@@ -540,6 +623,29 @@ export const useMessageListPage = ({ client, pageSize }: MessageListPageOptions)
         loading: true,
         problem: undefined,
       })),
+    /**
+     * What there is that is not in view, from being told of it as it is
+     * stored. Nothing is put among the rows by itself: a list that moves under
+     * whoever is reading it is worse than one that is a moment behind.
+     */
+    news: {
+      /** In words, for the line over the table. Empty while there is nothing to say. */
+      said: newsOf(fresh.length, following),
+      /**
+       * The list, asked for as the page is asking for it now. And followed
+       * again, where that had ended.
+       */
+      again: (): void => {
+        if (following.kind === "ended") setNews(anew);
+
+        setView((held) => ({
+          ...held,
+          asked: { ...held.asked },
+          loading: true,
+          problem: undefined,
+        }));
+      },
+    },
     // Each is `undefined` where there is no such page, and while one is on its
     // way: a second press would ask for the page after the one not yet seen.
     previous:

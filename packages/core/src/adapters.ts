@@ -524,6 +524,13 @@ export type ListPageBinding = Readonly<{
    */
   held?: true;
   /**
+   * Set where the page follows its list, and its handle then has `news`:
+   * `said`, text that is empty while there is nothing to say, and `again`,
+   * which asks for the list. Absent, the handle has none and the markup must
+   * draw none.
+   */
+  news?: true;
+  /**
    * Given where the resource's records point at other resources' and the
    * state asks those about them. The page then takes `related` (of `type`,
    * exported by the state module) and hands it to the state; the page's
@@ -676,6 +683,24 @@ export type ListPageSite = Readonly<{
     apply: Expr;
     clear: Expr;
   }>;
+  /**
+   * What there is that is not in view, for a page that follows its list:
+   * `said` is text ("2 new"), and empty most of the time. Drawn as a line over
+   * the table, with the button that asks for the list (`again`, called
+   * `label`) beside it.
+   *
+   * The line is there from the first paint and takes the same room whether or
+   * not it says anything: it changes when somebody else writes, and a table
+   * that moved down then would move under whoever is about to press a row's
+   * button. Its text is a live region for the same two reasons
+   * (`aria-live="polite"`, `aria-atomic="true"`): nobody is interrupted by
+   * it, and what is put in an element that was already there is what is read
+   * out. It is that and not `role="status"`, which says the same, because the
+   * page has one status, the pager's, and a created project's own test asks
+   * for it by that role. The button is always drawn too: one
+   * that went when it was pressed would take the keyboard's place with it.
+   */
+  news?: Readonly<{ said: Expr; again: Expr; label: string }>;
   /** The table of records, already an element. */
   table: ElementNode;
   /**

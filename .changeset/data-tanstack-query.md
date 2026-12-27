@@ -15,4 +15,4 @@ A cache is one caller's. It is found by who is looking and by what the app sends
 
 The package is the project's to add, and no template lists it. A run that finds `@tanstack/react-query` missing from the project's `package.json` says the command that adds it, at `^5.108.9`, as a warning (`project/data-uninstalled`, a new code), on every run until it is listed.
 
-A followed list is not asked through the cache and works as it did. `client.listCsv` is not asked through it either.
+`client.listCsv` is not asked through the cache. A followed list tells it that what it holds is stale, and puts nothing in it.

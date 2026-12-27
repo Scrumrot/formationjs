@@ -323,6 +323,15 @@ export type ClientAdapterOutput = Readonly<{
      * which have no such method, or where there is no update.
      */
     revised?: ClientCall;
+    /**
+     * The method that follows the list, where the resource's list is followed:
+     * it takes `filter` as `list` does and the place to go on from as `after`,
+     * then what to call with each event and a signal that ends it, and answers
+     * when the connection is over. `done` is the service having closed it in
+     * order. Beside those the exported type of what it answers (`reply`). Not
+     * among `methods` either: it is `list`, asked another way.
+     */
+    followed?: ClientCall & Readonly<{ reply: string }>;
   }>;
 }>;
 
