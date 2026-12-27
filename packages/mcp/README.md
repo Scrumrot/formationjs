@@ -31,6 +31,10 @@ is `written`, `unchanged`, `planned` or `removed`, and a failure is a result wit
   `directory`: the project's, relative to the server's. Left out, it is the server's own.
   The result of `create_project` has a `directory` field with the value to pass, and the
   `schema` of `add_resource` is relative to that directory.
+- **Only the arguments a tool has.** Any other is refused with problem `usage` and code
+  `stack/unknown-option` before anything is run or written (from 0.8.0). The message names it,
+  lists the ones there are and says which was likely meant: the run that writes nothing is
+  `write: false`, and a call with `dryRun: true` used to be a run that wrote.
 - **One run at a time.** The tool calls of one turn are queued and run in turn, since runs
   in one directory read and write the same config, snapshot and manifest.
 - **A project's name.** The `name` of `create_project` has to follow npm's rules for the

@@ -9,6 +9,9 @@ export { printDiagnostics } from "./report.js";
 // not core to import from, which the MCP server does: the text a model reads
 // must show an escape where a diagnostic's path holds what cannot be seen.
 export { jsonText } from "@formationjs/core";
+// And how a name nobody knows is told from a misspelt one, for the arguments
+// of its tools: the same measure a template's folders are held to.
+export { nearestName } from "@formationjs/project";
 export type { Manifest, PendingFile, PruneScope, WritePlan } from "./write.js";
 export { emptyManifest, hashOf, parseManifest, planWrites } from "./write.js";
 export type { Disk } from "./commit.js";

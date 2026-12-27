@@ -878,7 +878,8 @@ What is the template's and what is the project's:
   file is added. One the project deleted stays deleted.
 - **A file edited on both sides** is merged, a `package.json` by name and any other by line. Where
   one line changed on both sides the project's file is left as it was, with the template's text
-  in `.formation/upgrade/`.
+  in `.formation/upgrade/`. Deleting that copy settles it (from 0.8.0): the file is not spoken of
+  again until your template changes it once more.
 - **`formation.config.json` is the project's from the day it is created.** A change to the
   `config` in your manifest reaches new projects only. One that existing projects need is theirs
   to make by hand, so say so where you announce the change.

@@ -945,7 +945,12 @@ and each ends, as a milestone does, with something a golden project or a test ch
   The manifest always held a hash of each file a project was given, so projects made before
   the command can use it. The text behind a hash comes from the project's git history, or
   from a project made again with the old version (`--from`): two real projects were tried,
-  and one had been edited before its first commit. Not built: a list of what each version
+  and one had been edited before its first commit. A conflict is settled by deleting the copy
+  that was put beside the file, and is then a merge somebody made: the text they were shown
+  is what the next one starts from. It was said again on every upgrade, with a new copy, so
+  that a new conflict looked like the old one. The copy being gone is the sign, and not the
+  file having changed, since keeping what one has is an answer too. It is no sign where git
+  ignores the copies alone: a clone then lacks one nobody there has read. Not built: a list of what each version
   changed and why, which is what somebody deciding whether to upgrade wants to read, and
   the lines themselves on a dry run ("what a run would change, shown", below).
 - **Adopt a project formation did not create. Built.** `add` and `sync` need a config and a

@@ -5,6 +5,7 @@ import type { Diagnostic, Outcome } from "@formationjs/core";
 import { failed, fileText, ok } from "@formationjs/core";
 
 import { TEMPLATE_FILE, parseTemplate } from "./manifest.js";
+import { nearestName } from "./nearest.js";
 import type { Template, TemplateSource } from "./template.js";
 import {
   BASE,
@@ -96,29 +97,6 @@ const layerProblems = async (
     )
   ).flat();
 
-/** How many letters have to be put in, taken out or changed to make one word the other. */
-const lettersApart = (one: string, other: string): number =>
-  [...one]
-    .reduce<readonly number[]>(
-      (above, letter, row) =>
-        [...other].reduce<readonly number[]>(
-          (line, against, column) => [
-            ...line,
-            Math.min(
-              (above[column + 1] ?? 0) + 1,
-              (line[column] ?? 0) + 1,
-              (above[column] ?? 0) + (letter === against ? 0 : 1),
-            ),
-          ],
-          [row + 1],
-        ),
-      Array.from({ length: other.length + 1 }, (_, column) => column),
-    )
-    .at(-1) ?? 0;
-
-/** How far a folder's name may be from a known one and still be taken for it, misspelt. */
-const MISSPELT = 2;
-
 /**
  * A folder at the top of the template that is no layer's, held to the names
  * there are for the reason `api/expres` is: `auths` for `auth` left
@@ -142,16 +120,10 @@ const folderProblems = async (
   return (await directoriesIn(root))
     .filter((name) => !known.includes(name) && !name.startsWith(".") && name !== "node_modules")
     .map((name) => {
-      const [nearest] = known
-        .map((candidate) => ({
-          candidate,
-          apart: lettersApart(name.toLowerCase(), candidate),
-        }))
-        .filter(({ apart }) => apart <= MISSPELT)
-        .sort((one, other) => one.apart - other.apart);
+      const nearest = nearestName(name, known);
 
       return invalidTemplate(
-        `"${name}" is a folder no project would get anything from: it is not "${BASE}", and not an option the manifest lists (${offered.join(", ") || "it lists none"}). ${nearest === undefined ? `The options there are: ${templateOptionNames.join(", ")}.` : `Did you mean "${nearest.candidate}"?`} A folder that is no layer goes beside the template's own and not in it.`,
+        `"${name}" is a folder no project would get anything from: it is not "${BASE}", and not an option the manifest lists (${offered.join(", ") || "it lists none"}). ${nearest === undefined ? `The options there are: ${templateOptionNames.join(", ")}.` : `Did you mean "${nearest}"?`} A folder that is no layer goes beside the template's own and not in it.`,
         join(root, name),
       );
     });

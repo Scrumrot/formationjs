@@ -87,6 +87,29 @@ export const stepFor = (
     : { kind: "both", key, next, existing, recorded };
 };
 
+/**
+ * The record with some files' conflicts settled. `settled` is the template's
+ * text of each, by path, that the project was shown and has dealt with.
+ *
+ * Settling one by hand is a merge somebody made, so it is recorded as one:
+ * what both sides start from is now the text that was shown. Then nothing
+ * else has to know of it. The template unchanged, the file is one edited here
+ * alone (`keep`), and the template changed again, only what it changed since
+ * is merged, and a conflict is a new one.
+ */
+export const withSettled = (
+  manifest: Manifest,
+  settled: Readonly<Record<string, string>>,
+): Manifest => ({
+  ...manifest,
+  files: {
+    ...manifest.files,
+    ...Object.fromEntries(
+      Object.entries(settled).map(([key, shown]) => [key, fingerprintOf(key, shown)]),
+    ),
+  },
+});
+
 // ---- JSON, merged as the value it is ------------------------------------------
 //
 // The one file of a template nearly every project edits is its `package.json`,

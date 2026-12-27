@@ -1216,6 +1216,173 @@ describe("a project created from a template of somebody's own", () => {
     }));
 });
 
+describe("a conflict that was settled by hand", () => {
+  const CLASH = "src/clash.ts";
+  const COPY = `.formation/upgrade/${CLASH}.new`;
+  const apart = (one: string, two: string): string => lines(one, "a = 1", "b = 1", "c = 1", two);
+  /** Each file a run warns of having left, by the first word of the warning. */
+  const left = (run: RunResult): readonly string[] =>
+    run.diagnostics.flatMap(({ severity, code, message }) =>
+      severity === "warning" && code === "project/upgrade-left"
+        ? [message.split(/[ :]/)[0] ?? ""]
+        : [],
+    );
+  /** A project whose edit of one line met the template's: said, with the copy put beside it. */
+  const conflicted = async (project: Project): Promise<void> => {
+    await project.write({ [CLASH]: apart("one = 3", "two = 1") });
+    project.commit();
+    await project.template({ ...FIRST, "base/src/clash.ts": apart("one = 2", "two = 1") });
+
+    const run = await project.upgrade();
+
+    expect(run.ok, said(run)).toBe(true);
+    expect(left(run)).toEqual([CLASH]);
+    expect(await project.read(COPY)).toBe(apart("one = 2", "two = 1"));
+    project.commit();
+  };
+  const settle = async (project: Project): Promise<void> => {
+    await rm(join(project.root, COPY));
+    project.commit();
+  };
+  const first = { ...FIRST, "base/src/clash.ts": apart("one = 1", "two = 1") };
+
+  it("is not said again while the template's side is unchanged, and no copy comes back", () =>
+    inProject(
+      async (project) => {
+        await conflicted(project);
+        await settle(project);
+
+        const next = await project.upgrade();
+
+        expect(next.ok, said(next)).toBe(true);
+        expect(left(next)).toEqual([]);
+        expect(outcomes(next)[CLASH]).toEqual(["unchanged", "kept"]);
+        // Once, so that a copy deleted unread is not passed over in silence.
+        expect(said(next)).toContain(`until the template changes it:\n  ${CLASH}`);
+        expect(await project.read(COPY)).toBeUndefined();
+        project.commit();
+
+        const after = await project.upgrade();
+
+        expect(said(after)).not.toContain(CLASH);
+        expect(await project.read(CLASH)).toBe(apart("one = 3", "two = 1"));
+        expect(await project.read(COPY)).toBeUndefined();
+      },
+      { first },
+    ));
+
+  it("is said again for as long as the copy is there, whatever became of the file", () =>
+    inProject(
+      async (project) => {
+        await conflicted(project);
+        expect(left(await project.upgrade())).toEqual([CLASH]);
+        await project.write({ [CLASH]: apart("one = 4", "two = 1") });
+        project.commit();
+        expect(left(await project.upgrade())).toEqual([CLASH]);
+        expect(await project.read(COPY)).toBe(apart("one = 2", "two = 1"));
+      },
+      { first },
+    ));
+
+  it("is said in full where the template changed those lines once more", () =>
+    inProject(
+      async (project) => {
+        await conflicted(project);
+        await settle(project);
+        await project.upgrade();
+        project.commit();
+        await project.template({ ...FIRST, "base/src/clash.ts": apart("one = 5", "two = 1") });
+
+        const run = await project.upgrade();
+
+        expect(left(run)).toEqual([CLASH]);
+        expect(said(run)).toContain("in the same lines the template changed");
+        expect(await project.read(COPY)).toBe(apart("one = 5", "two = 1"));
+        expect(await project.read(CLASH)).toBe(apart("one = 3", "two = 1"));
+      },
+      { first },
+    ));
+
+  // With no upgrade between the settling and the template's next change,
+  // which is how it nearly always goes.
+  it("is where the next merge starts from: only what the template changed since is carried in", () =>
+    inProject(
+      async (project) => {
+        await conflicted(project);
+        await settle(project);
+        await project.template({ ...FIRST, "base/src/clash.ts": apart("one = 2", "two = 2") });
+
+        const run = await project.upgrade();
+
+        expect(run.ok, said(run)).toBe(true);
+        expect(left(run)).toEqual([]);
+        expect(await project.read(CLASH)).toBe(apart("one = 3", "two = 2"));
+      },
+      { first },
+    ));
+
+  it("by taking the template's text whole does not stop the upgrade that changes it next", () =>
+    inProject(
+      async (project) => {
+        await conflicted(project);
+        await project.write({ [CLASH]: apart("one = 2", "two = 1") });
+        await settle(project);
+        await project.template({ ...FIRST, "base/src/clash.ts": apart("one = 5", "two = 1") });
+
+        const run = await project.upgrade();
+
+        expect(run.ok, said(run)).toBe(true);
+        expect(left(run)).toEqual([]);
+        expect(await project.read(CLASH)).toBe(apart("one = 5", "two = 1"));
+      },
+      { first },
+    ));
+
+  it("is one with a file the template brought and the project had, too", () =>
+    inProject(async (project) => {
+      await project.write({ "src/arrived.ts": lines("mine = 1") });
+      project.commit();
+      await project.template({ ...FIRST, "base/src/arrived.ts": lines("arrived = 1") });
+      expect(left(await project.upgrade())).toEqual(["src/arrived.ts"]);
+      expect(left(await project.upgrade())).toEqual(["src/arrived.ts"]);
+      await rm(join(project.root, ".formation/upgrade/src/arrived.ts.new"));
+      expect(left(await project.upgrade())).toEqual([]);
+      expect(await project.read("src/arrived.ts")).toBe(lines("mine = 1"));
+    }));
+
+  it("is not taken for one after a dry run, which showed nobody a copy", () =>
+    inProject(
+      async (project) => {
+        await project.write({ [CLASH]: apart("one = 3", "two = 1") });
+        project.commit();
+        await project.template({ ...FIRST, "base/src/clash.ts": apart("one = 2", "two = 1") });
+        expect(left(await project.upgrade({ dryRun: true }))).toEqual([CLASH]);
+        expect(left(await project.upgrade())).toEqual([CLASH]);
+      },
+      { first },
+    ));
+
+  it("cannot be told where git ignores the copies alone, and the run says so", () =>
+    inProject(
+      async (project) => {
+        await project.write({ ".gitignore": ".formation/upgrade/\n" });
+        await project.write({ [CLASH]: apart("one = 3", "two = 1") });
+        project.commit();
+        await project.template({ ...FIRST, "base/src/clash.ts": apart("one = 2", "two = 1") });
+        await project.upgrade();
+        project.commit();
+        // As a clone of it is: the record came along, and the copy did not.
+        await rm(join(project.root, ".formation/upgrade"), { recursive: true });
+
+        const run = await project.upgrade();
+
+        expect(left(run)).toEqual([CLASH, "This"]);
+        expect(said(run)).toContain("git ignores .formation/upgrade/");
+      },
+      { first },
+    ));
+});
+
 describe("what a run says to do next", () => {
   it("is nothing where nothing was done: a dry run, and one that found all of it up to date", () =>
     inProject(async (project) => {
