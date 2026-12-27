@@ -134,6 +134,7 @@ export type NoticeReviseReply =
 export type NoticeRemoveReply =
   | Readonly<{ kind: "removed" }>
   | Readonly<{ kind: "not_found" }>
+  | Readonly<{ kind: "referenced"; by: Readonly<{ resource: "Reply"; field: "noticeId" }> }>
   | Readonly<{ kind: "conflict" }>
   | Readonly<{ kind: "changed" }>
   | NoticeFailure;
@@ -346,6 +347,22 @@ const pageIn = async (response: Response): Promise<OnTheWire<NoticePage> | typeo
     typeof value["total"] === "number" &&
     (value["next"] === undefined || typeof value["next"] === "string")
     ? typed<OnTheWire<NoticePage>>(value)
+    : UNDECODED;
+};
+
+/**
+ * What points at a record, out of a 409 that says so, or `UNDECODED` when the
+ * body is not that: a 409 is also a record written to while a write was on
+ * its way, and whatever stands in front of the routes can answer one too.
+ */
+const referrerIn = async (
+  response: Response,
+): Promise<Readonly<{ resource: "Reply"; field: "noticeId" }> | typeof UNDECODED> => {
+  const value = await decode(response);
+  const by = isObject(value) && value["error"] === "referenced" ? value["by"] : undefined;
+
+  return isObject(by) && typeof by["resource"] === "string" && typeof by["field"] === "string"
+    ? typed<Readonly<{ resource: "Reply"; field: "noticeId" }>>(by)
     : UNDECODED;
 };
 
@@ -918,7 +935,11 @@ export const createNoticeClient = (options: NoticeClientOptions): NoticeClient =
 
       if (reply.kind === "unreachable") return reply;
       if (reply.response.status === 404) return { kind: "not_found" };
-      if (reply.response.status === 409) return { kind: "conflict" };
+      if (reply.response.status === 409) {
+        const by = await referrerIn(reply.response);
+
+        return by === UNDECODED ? { kind: "conflict" } : { kind: "referenced", by };
+      }
       if (reply.response.status === 412) return { kind: "changed" };
 
       return reply.response.status === 204 ? { kind: "removed" } : unexpected(reply.response);

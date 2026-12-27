@@ -809,6 +809,19 @@ describe("options", () => {
     );
   });
 
+  it("names the choices to whoever sent none of them, unless the schema has a sentence for it", () => {
+    const priced = {
+      ...options("low", "high"),
+      message: { text: "Pick one", authored: true },
+    } as FieldShape;
+
+    expect(model(options("low", "high"))).toContain('"Must be one of: low, high"');
+    expect(model(options(1, 2.5))).toContain('"Must be one of: 1, 2.5"');
+    expect(model(options("only"))).toContain('"Must be only"');
+    expect(model(priced)).toContain('"Pick one"');
+    expect(model(priced)).not.toContain("Must be");
+  });
+
   // Options in scripts that are spelled with what cannot be seen, each
   // made from its numbers so that this file holds none of them.
   const at = (...points: readonly number[]): string => String.fromCodePoint(...points);

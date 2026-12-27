@@ -52,6 +52,17 @@ export const NUMBER_MESSAGE = "Enter a number";
 export const WHOLE_NUMBER_MESSAGE = "Must be a whole number";
 /** A value that is none of the options, and a union with no branch chosen. */
 export const OPTION_MESSAGE = "Select an option";
+
+/**
+ * What a service answers in the place of that one, for a choice among values.
+ * The other is a form's sentence, read under a control that lists them. Whoever
+ * sent the request has no such list in front of them, so they are told it.
+ *
+ * The generated handlers in TypeScript say it of the values Zod names in its
+ * issue (`optionSaid`, in `@formationjs/server-kit`), and are held to this.
+ */
+export const optionsMessage = (values: readonly (string | number)[]): string =>
+  `Must be ${values.length === 1 ? "" : "one of: "}${values.map(String).join(", ")}`;
 export const DATE_MESSAGE = "Enter a date";
 export const DATE_TIME_MESSAGE = "Enter a date and time";
 

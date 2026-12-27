@@ -188,7 +188,7 @@ export const spendDecisionOpenApi = (mount = "/spend-decisions") => {
               name: "decision",
               in: "query",
               description: "Only the spend decisions that hold exactly this value.",
-              schema: { type: "string" },
+              schema: { type: "string", enum: ["yes", "no", "not-yet"] },
             },
             {
               name: "reason",

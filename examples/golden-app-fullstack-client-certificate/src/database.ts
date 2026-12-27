@@ -1,6 +1,7 @@
 import { isUtf8 } from "node:buffer";
-import { mkdir, readFile, readdir } from "node:fs/promises";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
 import { TLSSocket } from "node:tls";
 
 import { PGlite } from "@electric-sql/pglite";
@@ -39,6 +40,11 @@ export type Database = Session &
     alone: <Value>(work: (session: Session) => Promise<Value>) => Promise<Value>;
     /** Where the data is, in words, for the line the server prints when it starts. */
     description: string;
+    /**
+     * The folder an embedded database keeps its data in. Nothing for a
+     * Postgres of its own, and for an embedded one that keeps nothing.
+     */
+    folder?: string;
     close: () => Promise<void>;
   }>;
 
@@ -563,9 +569,9 @@ export const openDatabase = async (
     ? options.dataDir.slice("file://".length)
     : options.dataDir;
 
-  if (folder !== "" && !/^[a-z][a-z0-9+.-]+:\/\//i.test(folder)) {
-    await mkdir(folder, { recursive: true });
-  }
+  const inAFolder = folder !== "" && !/^[a-z][a-z0-9+.-]+:\/\//i.test(folder);
+
+  if (inAFolder) await mkdir(folder, { recursive: true });
 
   const embedded = await PGlite.create(options.dataDir);
   const session: Session = {
@@ -581,6 +587,7 @@ export const openDatabase = async (
     // can open a second: it is the connection of its own already.
     alone: (work) => work(session),
     description: `embedded Postgres in ${options.dataDir}`,
+    ...(inAFolder ? { folder } : {}),
     close: () => embedded.close(),
   };
 };
@@ -948,9 +955,9 @@ const NOT_LET_GO = "LOCK_NOT_LET_GO";
  * What an entry point says, in one line, of a run that was stopped by
  * something other than what it was running: Postgres ending its session or
  * stopping its statement, the connection going, or the lock not being let
- * go. `undefined` for anything else, which is thrown as it is: a migration
- * that fails has a position in a file, and everything Postgres said of it is
- * worth reading.
+ * go. And of a migration that failed, which says which file it was and what
+ * Postgres said of it (`migrationFailed`). `undefined` for anything else,
+ * which is thrown as it is.
  *
  * The two entry points ask, so as to say these as the Rust service says them.
  * Nothing in this program went wrong, and there is no stack in them worth
@@ -959,7 +966,7 @@ const NOT_LET_GO = "LOCK_NOT_LET_GO";
 export const inALine = (cause: unknown): string | undefined =>
   !(cause instanceof Error)
     ? undefined
-    : (cause as Readonly<{ code?: unknown }>).code === NOT_LET_GO
+    : [NOT_LET_GO, MIGRATION_FAILED].includes(String((cause as Readonly<{ code?: unknown }>).code))
       ? cause.message
       : sessionEnded(cause)
         ? `${SESSION_ENDED} (${cause.message})`
@@ -1087,6 +1094,48 @@ const underLock = <Value>(
     }
   });
 
+/** What marks a migration that Postgres refused. */
+const MIGRATION_FAILED = "MIGRATION_FAILED";
+
+/** What Postgres says of a statement it refused, besides the sentence itself. */
+type Refusal = Error & Readonly<{ detail?: unknown; hint?: unknown; position?: unknown }>;
+
+/**
+ * The failure of a migration, as whoever ran it needs it: which file, what
+ * Postgres said, the line of the file where Postgres says where, and what the
+ * run had already done. The driver's own error names no file, and its stack is
+ * the driver's and this module's.
+ *
+ * `before` is how much of the script was put in front of the file, which
+ * Postgres counts too when it says where.
+ */
+const migrationFailed = (
+  name: string,
+  sql: string,
+  before: number,
+  done: readonly string[],
+  cause: Refusal,
+): Error => {
+  const at = Number(cause.position ?? 0) - before;
+  const line =
+    at > 0 && at <= sql.length ? `, line ${sql.slice(0, at - 1).split("\n").length}` : "";
+  const further = [cause.detail, cause.hint].filter(
+    (said): said is string => typeof said === "string" && said !== "",
+  );
+
+  return Object.assign(
+    new Error(
+      [
+        `${name} failed${line}: ${cause.message}`,
+        ...further,
+        `Nothing of that file was kept. Correct it, and it is run again from its first statement.${done.length === 0 ? "" : ` Applied before it: ${done.join(", ")}.`}`,
+      ].join("\n"),
+      { cause },
+    ),
+    { code: MIGRATION_FAILED },
+  );
+};
+
 /** Applies what a database has not had, oldest first, on a session that holds the lock. */
 const applying = (
   session: Session,
@@ -1117,7 +1166,14 @@ const applying = (
       // the extra semicolon is an empty statement, which Postgres accepts.
       // `name` matched MIGRATION above, so it is safe to write into the
       // script.
-      await session.run(`${ledger}${sql}\n;\ninsert into "${LEDGER}" ("name") values ('${name}');`);
+      await session
+        .run(`${ledger}${sql}\n;\ninsert into "${LEDGER}" ("name") values ('${name}');`)
+        .catch((cause: unknown) => {
+          // What stopped the run and not the file is left as it is: see `inALine`.
+          throw refusedThere(cause) && !statementStopped(cause)
+            ? migrationFailed(name, sql, ledger.length, done, cause)
+            : cause;
+        });
       return [...done, name];
     }, Promise.resolve([]));
 
@@ -1331,6 +1387,151 @@ export const applyingNotice = (pending: readonly string[]): readonly string[] =>
   pending.length === 0
     ? []
     : [`Applying ${pending.join(", ")} from migrations/ to the embedded database.`];
+
+/** A migration that says it deletes data, with what it says it deletes, a line each. */
+export type Destroying = Readonly<{
+  name: string;
+  what: readonly string[];
+  /** Whether it lists the statements that make a rename of what it writes as a drop and an add. */
+  rename: boolean;
+}>;
+
+/**
+ * How `formation sync` writes, at the top of a migration that deletes data,
+ * that it does. One written by hand is held to by the same line, if it has it.
+ */
+const DESTROYS = /^-- DESTROYS DATA:[ \t]*\r?\n((?:--   .*(?:\r?\n|$))*)/m;
+
+/**
+ * Which of these migrations say that they delete data.
+ *
+ * `npm run dev` asks before it migrates the embedded database, and applies
+ * nothing while one of them does. `formation sync` writes a renamed field as a
+ * drop and an add, since it cannot tell one from the other, with the rename
+ * beside them for somebody to choose. Applied the moment it is written, the
+ * choice is made and the data gone before anybody has read the file.
+ */
+export const destroyingAmong = async (
+  directory: string,
+  names: readonly string[],
+): Promise<readonly Destroying[]> =>
+  (
+    await Promise.all(
+      names.map(async (name) => ({ name, sql: await readFile(join(directory, name), "utf8") })),
+    )
+  ).flatMap(({ name, sql }) => {
+    const said = DESTROYS.exec(sql);
+
+    return said === null
+      ? []
+      : [
+          {
+            name,
+            what: (said[1] ?? "")
+              .split(/\r?\n/)
+              .map((line) => line.replace(/^--\s*/, "").trim())
+              .filter((line) => line !== ""),
+            rename: /^-- If it was /m.test(sql),
+          },
+        ];
+  });
+
+/** What is said where the embedded database is not migrated for one of those, a line per element. */
+export const destroyingNotice = (
+  destroying: readonly Destroying[],
+  pending: readonly string[],
+): readonly string[] => [
+  ...destroying.map(
+    ({ name, what }) => `Not applied: ${name}, which deletes ${what.join(", ") || "data"}.`,
+  ),
+  ...(pending.length > destroying.length
+    ? [
+        `Nor is what is pending beside it: ${pending.filter((name) => !destroying.some((one) => one.name === name)).join(", ")}.`,
+      ]
+    : []),
+  "Read it in migrations/. To have it applied as it is, run: npm run migrate",
+  ...(destroying.some(({ rename }) => rename)
+    ? [
+        'If the field was renamed: put the statements it lists under "If it was" in the place of the add and the drop, take out its DESTROYS DATA lines, and save it. It is then applied, and the data kept.',
+      ]
+    : []),
+];
+
+/** What `npm run dev` starts the server with besides, and nothing else does. */
+export const WAIT_FOR_MIGRATIONS = "--wait-for-migrations";
+
+/**
+ * Whether a start that finds migrations pending waits for somebody to run
+ * them, where it would otherwise end. Only while the project is worked on:
+ * `tsx watch` starts this again when a file changes and at no other time, and
+ * `npm run migrate` changes none, so a server that ended would stay down
+ * after it. What a deployment starts ends, and says so, for whatever started
+ * it to see.
+ */
+export const waitsForMigrations = (args: readonly string[]): boolean =>
+  args.includes(WAIT_FOR_MIGRATIONS);
+
+/** What it says that it is doing. */
+export const WAITING_FOR_MIGRATIONS =
+  "Waiting for that. This server then starts by itself, with nothing to restart.";
+
+/** Where a run says that it has migrated an embedded database, in the folder of its data. */
+const MIGRATED = "formation_migrated";
+
+/**
+ * Says that an embedded database has been migrated, for a server that waits
+ * for it. Such a server has let the database go, since a folder is one
+ * process's at a time, and so cannot ask it. Called once whoever migrated it
+ * has let it go too. Of any other database it says nothing: that is asked.
+ */
+export const sayMigrated = async ({ folder }: Database): Promise<void> => {
+  if (folder !== undefined) {
+    await writeFile(join(folder, MIGRATED), `${new Date().toISOString()} ${process.pid}\n`);
+  }
+};
+
+/** Asks until the answer is yes, a moment apart. */
+const until = async (ask: () => Promise<boolean>, every: number): Promise<void> => {
+  if (await ask()) return;
+  await pause(every);
+  return until(ask, every);
+};
+
+/**
+ * Lets a database go once somebody has migrated it, for a server that then
+ * starts from the beginning. `told` is called when a run may begin.
+ *
+ * A Postgres of its own is asked, so whoever migrated it and from wherever is
+ * seen. One that does not answer has not said that it was migrated, and is
+ * asked again: it may be restarting.
+ */
+export const migratedByHand = async (
+  database: Database,
+  directory: string,
+  told: () => void,
+): Promise<void> => {
+  const { folder } = database;
+
+  if (folder === undefined) {
+    told();
+    await until(
+      () =>
+        migrationStatus(database, directory).then(
+          ({ pending }) => pending.length === 0,
+          () => false,
+        ),
+      500,
+    );
+    return database.close();
+  }
+
+  const said = (): Promise<string> => readFile(join(folder, MIGRATED), "utf8").catch(() => "");
+  const before = await said();
+
+  await database.close();
+  told();
+  return until(async () => (await said()) !== before, 200);
+};
 
 /** What came of setting a database up. */
 export type SetUp =

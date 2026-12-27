@@ -414,6 +414,22 @@ describe.each(FRAMEWORKS)("$name", (framework) => {
         ]);
       });
 
+      it("names the choices to whoever sent a value that is none of them, or left one out", async () => {
+        const app = await orders();
+        const saidOf = async (body: object) =>
+          ((await send(app, "POST", "/orders", body)).body as Readonly<{ issues: unknown }>).issues;
+
+        // Not the sentence a form says under a select: whoever sent this has no
+        // list in front of them.
+        expect(await saidOf({ ...validOrder, currency: "AUD", priority: 9 })).toEqual([
+          { path: "currency", message: "Must be one of: USD, EUR, GBP" },
+          { path: "priority", message: "Must be one of: 1, 2, 3" },
+        ]);
+        expect(await saidOf({ ...validOrder, currency: undefined })).toEqual([
+          { path: "currency", message: "Must be one of: USD, EUR, GBP" },
+        ]);
+      });
+
       it("tells a body that is not JSON from one that is JSON and wrong", async () => {
         const malformed = await send(await orders(), "POST", "/orders", "{ not json");
 

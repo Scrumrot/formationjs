@@ -104,7 +104,7 @@ fn device_input(
             &under(path, "frequency"),
             issues,
             &[(868000000.0, 868000000), (2400000000.0, 2400000000)],
-            "Select an option",
+            "Must be one of: 868000000, 2400000000",
         )
     });
     let interval = optional(fields.get("interval"), |value| {

@@ -1740,21 +1740,28 @@ const viewsOf = (
           resource.name,
           asked.at,
         );
+  // What a choice of columns or of details is told it leaves out. Not a field the
+  // form is given: the layout names that one, so whoever wrote it knows of it, and
+  // the key of the record another belongs to is left out of its list on purpose.
+  const missed = inputFields(resource).filter(
+    (field) => asked?.given?.includes(fieldName(field)) !== true,
+  );
   const chosen =
     asked?.list === undefined || tableTarget === undefined
       ? undefined
-      : listColumnsOf(asked.list, resource.fields, resource.name, asked.at);
+      : listColumnsOf(asked.list, missed, resource.fields, resource.name, asked.at);
   const details =
     asked?.details === undefined || request.listPage === undefined
       ? undefined
       : detailsShownOf(
           asked.details,
+          missed,
           resource.fields,
           resource.name,
           asked.at,
           asked.detailsBlank === "hide",
         );
-  const laid: readonly Diagnostic[] = [
+  const noted: readonly Diagnostic[] = [
     ...(sections?.diagnostics ?? []),
     ...(gives?.diagnostics ?? []),
     ...(chosen?.diagnostics ?? []),
@@ -1774,6 +1781,14 @@ const viewsOf = (
     ...(asked?.detailsBlank !== undefined && request.listPage === undefined
       ? [layoutUnused("detailsBlank", resource.name, asked.at)]
       : []),
+  ];
+  // What is wrong before what is only so. A field renamed in the schema and not
+  // under `given` is refused there, and is for that reason a field no section
+  // names: read in that order the second line explains itself, and the other
+  // way round it sends somebody to the sections.
+  const laid: readonly Diagnostic[] = [
+    ...noted.filter(({ severity }) => severity === "error"),
+    ...noted.filter(({ severity }) => severity !== "error"),
   ];
 
   if (

@@ -1,20 +1,25 @@
 import { authentication, createApp, postgresRepositories } from "./app";
 import { identifyFrom } from "./auth";
-import type { SetUp } from "./database";
+import type { Database, SetUp } from "./database";
 import {
   EMPTY_DATABASE_URL,
+  WAITING_FOR_MIGRATIONS,
   applyingNotice,
   closedWithin,
   databasePasswordFrom,
   databaseUrlIsEmpty,
+  destroyingAmong,
+  destroyingNotice,
   inALine,
   migrate,
+  migratedByHand,
   migratesEmbedded,
   migrationStatus,
   misnamedNotice,
   openConfiguredDatabase,
   setUp,
   unknownNotice,
+  waitsForMigrations,
 } from "./database";
 import { listen } from "./listen";
 import { listeningAt, settingsFrom, unbound } from "./settings";
@@ -83,26 +88,22 @@ if (password.kind === "refused") {
 }
 
 const { serving } = settings;
-const database = await openConfiguredDatabase();
-const status = await migrationStatus(database, MIGRATIONS);
 
-// A `.sql` file in migrations/ that is not named like a migration is never
-// applied. Said on every start, so that one written by hand under the wrong
-// name is not found out from a missing column.
-misnamedNotice(status.misnamed).forEach((line) => console.warn(line));
-
-// A database that has had migrations this build does not hold is one a later
-// version migrated, and this is that version's predecessor, deployed again.
-// It starts all the same, since going back is what is done when the later
-// version is wrong, and says what it found: nothing a migration did is undone
-// by going back, and this code runs on the tables as that migration left them.
-unknownNotice(status.unknown).forEach((line) => console.warn(line));
+/** What came of a start, and what there is to say of a database that was left, where it is not the usual. */
+type Found = SetUp & Readonly<{ said?: readonly string[] }>;
 
 // The start of `npm run dev`, on the embedded database. It names the files
-// first: one of them may drop a column, and nobody typed a command to have it
-// done.
-const migrateEmbedded = async (): Promise<SetUp> => {
-  applyingNotice(status.pending).forEach((line) => console.log(line));
+// first: nobody typed a command to have them applied. Where one of them says
+// that it deletes data none is applied, and it is left for somebody to read
+// (`destroyingAmong`, in `./database`).
+const migrateEmbedded = async (database: Database, pending: readonly string[]): Promise<Found> => {
+  const destroying = await destroyingAmong(MIGRATIONS, pending);
+
+  if (destroying.length > 0) {
+    return { kind: "left", pending, said: destroyingNotice(destroying, pending) };
+  }
+
+  applyingNotice(pending).forEach((line) => console.log(line));
 
   return { kind: "set-up", applied: await migrate(database, MIGRATIONS) };
 };
@@ -115,50 +116,82 @@ const migrateEmbedded = async (): Promise<SetUp> => {
 //
 // There is one exception, and it is `npm run dev` with no DATABASE_URL. The
 // embedded database of a project being worked on has its pending migrations
-// applied, whatever it holds. `formation sync` writes one while the server
-// runs, and a server that stopped over it would have to be brought back by
-// hand after every change to a schema. `npm run dev` asks for that by name
-// (`--migrate-embedded`, in package.json), `tsx` starts this again when a
-// file arrives in migrations/ or changes, and a database that DATABASE_URL
-// names is not touched by it (`migratesEmbedded`, in `./database`).
+// applied, unless one says that it deletes data. `formation sync` writes one
+// while the server runs, and a server that stopped over it would have to be
+// brought back by hand after every change to a schema. `npm run dev` asks for
+// that by name (`--migrate-embedded`, in package.json), `tsx` starts this
+// again when a file arrives in migrations/ or changes, and a database that
+// DATABASE_URL names is not touched by it (`migratesEmbedded`, in
+// `./database`).
 //
 // `setUp` asks once more whether there is nothing in it, when it holds the
-// lock a migration run holds. What was found above was found before that, and
-// a server that then waited for somebody else's migrator has a different
-// database in front of it when the wait is over.
-const upToDate = async (): Promise<SetUp> =>
-  status.fresh
+// lock a migration run holds. What was found before that was found before
+// that, and a server that then waited for somebody else's migrator has a
+// different database in front of it when the wait is over.
+const upToDate = async (database: Database): Promise<Found> => {
+  const status = await migrationStatus(database, MIGRATIONS);
+
+  // A `.sql` file in migrations/ that is not named like a migration is never
+  // applied. Said on every start, so that one written by hand under the wrong
+  // name is not found out from a missing column.
+  misnamedNotice(status.misnamed).forEach((line) => console.warn(line));
+
+  // A database that has had migrations this build does not hold is one a later
+  // version migrated, and this is that version's predecessor, deployed again.
+  // It starts all the same, since going back is what is done when the later
+  // version is wrong, and says what it found: nothing a migration did is undone
+  // by going back, and this code runs on the tables as that migration left them.
+  unknownNotice(status.unknown).forEach((line) => console.warn(line));
+
+  return status.fresh
     ? setUp(database, MIGRATIONS)
     : migratesEmbedded(process.argv)
-      ? migrateEmbedded()
+      ? migrateEmbedded(database, status.pending)
       : { kind: "left", pending: status.pending };
-const found = await upToDate().catch(async (cause: unknown) => {
-  // Stopped by something other than a migration of its own (its session
-  // ended under it, its lock was not let go): said in a line, and the
-  // server does not go on. Anything else is thrown as it is: a migration
-  // that fails, with everything Postgres said of it.
-  const line = inALine(cause);
+};
 
-  if (line === undefined) throw cause;
+/** The database, opened and up to date, with what was applied to get it there. Or the end of this process, and why. */
+const ready = async (): Promise<Readonly<{ database: Database; applied: readonly string[] }>> => {
+  const database = await openConfiguredDatabase();
+  const found = await upToDate(database).catch(async (cause: unknown) => {
+    // A migration that failed, or something that stopped the run (its session
+    // ended under it, its lock was not let go): said by name and in a line,
+    // and the server does not go on. Anything else is thrown as it is.
+    const line = inALine(cause);
 
-  console.error(line);
-  await database.close();
-  return process.exit(1);
-});
+    if (line === undefined) throw cause;
 
-if (found.kind === "left" && found.pending.length > 0) {
-  console.error(
-    `This database has not had ${found.pending.length === 1 ? "a migration" : `${found.pending.length} migrations`}: ${found.pending.join(", ")}`,
-  );
-  console.error("Read what is pending in migrations/, then run: npm run migrate");
+    console.error(line);
+    await database.close();
+    return process.exit(1);
+  });
+
+  if (found.kind === "set-up") return { database, applied: found.applied };
+  if (found.pending.length === 0) return { database, applied: [] };
+
+  (
+    found.said ?? [
+      `This database has not had ${found.pending.length === 1 ? "a migration" : `${found.pending.length} migrations`}: ${found.pending.join(", ")}`,
+      "Read what is pending in migrations/, then run: npm run migrate",
+    ]
+  ).forEach((line) => console.error(line));
+
+  // Under `npm run dev` it waits, and starts from the beginning once somebody
+  // has run them. Nothing is listening until then.
+  if (waitsForMigrations(process.argv)) {
+    await migratedByHand(database, MIGRATIONS, () => console.error(WAITING_FOR_MIGRATIONS));
+    return ready();
+  }
+
   console.error(
     "A migration of this database may be running at this moment. If one is, start this again when it has finished.",
   );
   await database.close();
-  process.exit(1);
-}
+  return process.exit(1);
+};
 
-const applied = found.kind === "set-up" ? found.applied : [];
+const { database, applied } = await ready();
+
 // Aborted when this process is told to stop: it closes the lists that are followed.
 const leaving = new AbortController();
 

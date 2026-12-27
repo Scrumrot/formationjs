@@ -198,6 +198,15 @@ export const said = (
     .filter((diagnostic) => diagnostic.severity === severity)
     .map((diagnostic) => [diagnostic.code, (diagnostic.path ?? []).join("."), diagnostic.message]);
 
+/** What a run says of the fields one part of the layout leaves out. */
+export const unplaced = (
+  result: RunResult,
+  part: "form" | "list" | "details",
+): readonly (readonly [string, string, string])[] =>
+  said(result, "info").filter(
+    ([code, path]) => code === "project/layout-unplaced" && path.endsWith(`.layout.${part}`),
+  );
+
 export const HOOK = `${FOLDER}/useSupplierListPage.ts`;
 
 export const written = (result: RunResult, path: string): string =>

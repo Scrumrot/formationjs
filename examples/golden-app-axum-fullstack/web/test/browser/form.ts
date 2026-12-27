@@ -22,6 +22,7 @@ export type Body = Readonly<Record<string, unknown>>;
 /** A part of a JSON Schema, as far as a field's title and its choices are read from it. */
 type Said = Readonly<{
   title?: string;
+  format?: string;
   enum?: readonly unknown[];
   properties?: Readonly<Record<string, Said>>;
   items?: Said;
@@ -50,6 +51,20 @@ export const schemaOf = (body: Body): Said =>
   schemas.find(({ properties }) =>
     Object.keys(body).every((field) => properties?.[field] !== undefined),
   ) ?? {};
+
+/** The text a body holds as a person would read it back: a line of it, and not a choice, a date or a key, which are shown as something else. */
+export const wordsOf = (body: Body): readonly string[] => {
+  const { properties } = schemaOf(body);
+
+  return Object.entries(body).flatMap(([field, value]) =>
+    typeof value === "string" &&
+    properties?.[field] !== undefined &&
+    properties[field].enum === undefined &&
+    properties[field].format === undefined
+      ? [value]
+      : [],
+  );
+};
 
 const letters = (words: string): readonly string[] => [
   ...words.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ""),

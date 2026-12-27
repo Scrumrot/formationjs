@@ -318,7 +318,8 @@ text has to stand out from what it is on by at least 4.5 to 1, and every control
 have a name. Text over a picture is one thing it cannot measure, and
 `test/browser/look.ts` in the project lists the rest. The tests name no resource, so one
 you add is gone through too, where it has an example to make a record from, and has its
-list opened where it has none. It lists one package, `@playwright/test`, and the browser is a
+list opened where it has none. One whose form is given a field (`layout.given`) has no New
+button: its record is made at the service, and is read, changed and removed on the page. It lists one package, `@playwright/test`, and the browser is a
 download made once (`npx playwright install chromium`), which is why a project that does
 not ask has none of this. `service` and `rust-service` have no app, and refuse it.
 
@@ -661,6 +662,9 @@ position: sections, columns and order, and no coordinates.
 A field the form's layout does not name is never dropped. It is drawn after the sections,
 in the schema's order, and the run says which fields those are (`project/layout-unplaced`,
 an `info`). So a field added to the schema later shows up in the form with nothing done.
+A field that `list` or `details` does not name is not shown there, and from 0.8.0 the run
+says which those are too, under the same code: only the fields a client sends, and not the
+key, the stamps or a field the form is given.
 With no `details`, a record's own page is read in the same sections. The dialog the form
 opens in is as wide as its widest section needs.
 
@@ -839,8 +843,12 @@ server sets up a database that has no tables at all. Any other database is left 
 with migrations pending the server stops and says to run `npm run migrate`, which is also
 what brings in a database that has tables and no record of what was applied to it. The
 exception is `npm run dev` with no `DATABASE_URL`: it applies what is pending to the
-embedded database, a migration that deletes data included, and starts the API again when
-`sync` writes one.
+embedded database, and starts the API again when `sync` writes one. From 0.8.0 a migration
+that deletes data is not applied there by itself. The service says which file it is and what
+would go, and waits: for `npm run migrate`, or for the file to be made the rename it may
+have been. With `DATABASE_URL` set, `npm run dev` waits for `npm run migrate` too (before
+0.8.0 it ended), and in both cases the API is back by itself. A page of a full-stack app that
+is open meanwhile waits with it, and has the new field without being loaded again.
 
 Two tests are behind it. For a series of schema changes, a database migrated step by step
 is compared, catalog to catalog in a real Postgres, with one created fresh from the final
@@ -1025,6 +1033,76 @@ What does not hold, and what it means for an app:
   create what they may not then read, so the routes are asked.
 - A version an edit saves against is asked of the routes as the form opens, and is never
   taken from what is held.
+
+### A page of your own
+
+A page that is no resource's list is a file beside the generated ones and a line in
+`src/web/App.tsx`, which is the project's own. Nothing generated is edited for it. It is
+handed what a generated page is (`PageProps`: how to reach the API, who is looking, and how
+to go elsewhere). In the project `create` writes, `src/web/FirstPage.tsx`:
+
+```tsx
+import { useEffect, useState } from "react";
+
+import { createTaskClient } from "../resources/tasks/client";
+import type { TaskWire } from "../resources/tasks/client";
+import type { PageProps } from "./pages";
+
+export const FirstPage = ({ api }: PageProps) => {
+  const [tasks, setTasks] = useState<readonly TaskWire[]>([]);
+  const [problem, setProblem] = useState<string | undefined>(undefined);
+
+  useEffect(() => {
+    const left = new AbortController();
+
+    void createTaskClient({ url: `${api.url}/tasks`, fetch: api.fetch })
+      .list({ filter: { priority: "high" }, limit: 100 })
+      .then((reply) => {
+        // An answer that comes after the page has gone is nobody's.
+        if (left.signal.aborted) return;
+
+        setTasks(reply.kind === "ok" ? reply.page.items : []);
+        setProblem(reply.kind === "ok" ? undefined : "The tasks could not be loaded.");
+      });
+
+    return () => left.abort();
+  }, [api]);
+
+  return (
+    <>
+      <h1>First</h1>
+      {problem === undefined ? null : <p role="alert">{problem}</p>}
+      <ul>
+        {tasks.map((task) => (
+          <li key={task.id}>{task.title}</li>
+        ))}
+      </ul>
+    </>
+  );
+};
+```
+
+And in `src/web/App.tsx`, in place of the line that imports `pages`:
+
+```tsx
+import { FirstPage } from "./FirstPage";
+import { authentication, pages as generated } from "./pages";
+```
+
+with this under the imports:
+
+```tsx
+/** The app's own page first, and then one for each resource. */
+const pages: readonly AppPage[] = [
+  { path: "/first", title: "First", shownTo: () => true, Page: FirstPage },
+  ...generated,
+];
+```
+
+The navigation, the addresses and what the app opens on are read from that list. A created
+project's README has the same, and its tests hold with the page there: they ask that the
+generated pages are in the navigation, and not that nothing else is (from 0.8.0). A page
+made of what is generated for several resources is the next section.
 
 ### What the app is made of
 

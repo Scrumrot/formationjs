@@ -1171,7 +1171,8 @@ every later `sync` until the edit is taken out or forced away):
   writes the theme from them. `layout` on a resource is its form's sections (a title, one
   to three columns, the fields in order) and its table's columns. A field no section names
   is drawn after them and the run says which, so a field added to the schema is never
-  lost to a layout written before it. Structured on purpose: sections and columns, and no
+  lost to a layout written before it. One left out of the columns or the details is said
+  too, in the same way (0.8.0). Structured on purpose: sections and columns, and no
   free placing. Layout is also built for shadcn/ui. A form can be given a field by the
   screen that draws it (`given`, 2026-12-23), for a record that belongs to another: it is
   a prop, sent and never asked for, and the list page then has no New. What one record
@@ -1904,13 +1905,24 @@ tools` (`scripts/mcp-in-app.ts`, and nine faults planted for it in
   a record of a resource is created, changed or removed, with a body typed from the schema.
   A followed list is the same signal for a page that is open. This is for a system that is
   not.
+- **A schema changed while a page is open. Built** (0.8.0, 2026-12-26). Add a field, run
+  `formation sync`, and the page that is open has the field in its table and its form, with
+  what the database holds in it, and is not loaded again. The files were always written
+  together. What failed was the moment between: the service was starting, the page asked,
+  and the development server refused it. It now holds a request until the service is there
+  (`vite.config.ts` in the project). `npm run dev` waits for a migration it does not apply
+  itself, and goes on once somebody has run it. It does not apply one that deletes data,
+  since a renamed field is written as a drop and an add, and nobody has read it yet. This is
+  about development. A page in front of a deployed API that is away says so, with a button
+  to load it again, and asks again by itself only where its list is followed.
 - **A browser's own run of the app. Built, for every template with an app** (0.8.0; the
   owner said yes to Playwright on 2026-12-24). `formation create --template fullstack
 --tests playwright` adds a layer of the template: `playwright.config.ts`,
   `test/browser/` and a `test:e2e` script. For every resource with a page it opens the
   list, creates a record through the form, reads it, moves it where its state has moves,
   changes it, removes it, and provokes one refusal, in light and in dark and at a phone's
-  width. Each page it stops at is measured: the contrast of text, what runs off the screen
+  width. Where a form is given a field its page has no New: the record is made at the
+  service, and the run names what it left out. Each page it stops at is measured: the contrast of text, what runs off the screen
   sideways, and controls with no name. The buttons of a row in a list are held to being in
   sight, which a table wider than a phone once put past its edge. That the app has its styles at all is asked once. The tests are written once and made of what the app
   publishes (its pages, its examples, its moves), so nothing is regenerated for a resource

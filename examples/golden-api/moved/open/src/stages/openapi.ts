@@ -193,7 +193,7 @@ export const stageOpenApi = (mount = "/stages") => {
               name: "stage",
               in: "query",
               description: "Only the stages that hold exactly this value.",
-              schema: { type: "string" },
+              schema: { type: "string", enum: ["idea", "trial", "kept", "dropped"] },
             },
             {
               name: "name.contains",

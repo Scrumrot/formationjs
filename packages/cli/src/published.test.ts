@@ -35,7 +35,12 @@ describe("what a Rust project publishes for its run in a browser", () => {
   it("is what the TypeScript service of the same schema publishes of itself", async () => {
     const module = `${EXAMPLES}/golden-app-fullstack/src/app.ts`;
     const theirs = (await import(module)) as Readonly<Record<string, unknown>> &
-      Readonly<{ examples: readonly Readonly<{ accepted: unknown }>[] }>;
+      Readonly<{
+        resources: readonly string[];
+        listable: readonly string[];
+        examples: readonly Readonly<{ accepted: unknown }>[];
+        linked: readonly Readonly<{ resource: string }>[];
+      }>;
     const ours = await publishedOf(join(EXAMPLES, "golden-app-axum-fullstack"));
 
     expect(ours.resources).toEqual(["tasks", "notices"]);
@@ -44,7 +49,13 @@ describe("what a Rust project publishes for its run in a browser", () => {
       ...Object.fromEntries(Object.keys(ours).map((name) => [name, theirs[name]])),
       // The validator is a function of the service's, and nothing asks for it here.
       examples: theirs.examples.map(({ accepted: _, ...example }) => example),
+      // It has a resource more, for a form that is given a field (`layout.given`).
+      resources: theirs.resources.filter((name) => name !== "replies"),
+      listable: theirs.listable.filter((name) => name !== "replies"),
+      linked: theirs.linked.filter(({ resource }) => resource !== "replies"),
     });
+    // And only that one is passed over.
+    expect(theirs.resources).toEqual(["tasks", "notices", "replies"]);
   });
 
   it("has the bodies the service's own examples have, and what each needs made first", async () => {

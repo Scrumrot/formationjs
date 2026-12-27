@@ -102,7 +102,12 @@ const COLLECTION: &str = r##"{
         "in": "query",
         "description": "Only the products that hold exactly this value.",
         "schema": {
-          "type": "string"
+          "type": "string",
+          "enum": [
+            "draft",
+            "live",
+            "retired"
+          ]
         }
       },
       {

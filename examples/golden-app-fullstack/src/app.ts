@@ -22,30 +22,64 @@ import {
   noticeRefused,
   noticeInputSchema,
 } from "./resources/notices";
+import type { ReplyRepository } from "./resources/replies";
+import {
+  createMemoryReplyRepository,
+  createPostgresReplyRepository,
+  createReplyRoutes,
+  replyOpenApi,
+  replyExample,
+  replyRefused,
+  replyInputSchema,
+} from "./resources/replies";
 import type { SqlClient } from "./resources/tasks";
 
 /** One repository per resource: everything the app asks of storage. */
 export type Repositories = Readonly<{
   tasks: TaskRepository;
   notices: NoticeRepository;
+  replies: ReplyRepository;
 }>;
 
 /** Storage that lives in memory: for tests, and for a first run with no database. */
-export const memoryRepositories = (): Repositories => ({
-  tasks: createMemoryTaskRepository(),
-  notices: createMemoryNoticeRepository(),
-});
+export const memoryRepositories = (): Repositories => {
+  // Each repository is handed what a database's foreign keys would keep for it: a
+  // write that names a record there is not is not made, and a record that another
+  // points at is not removed. Typed, and not inferred, because each is made
+  // from the others.
+  const held: Readonly<{
+    tasks: ReturnType<typeof createMemoryTaskRepository>;
+    notices: ReturnType<typeof createMemoryNoticeRepository>;
+    replies: ReturnType<typeof createMemoryReplyRepository>;
+  }> = {
+    tasks: createMemoryTaskRepository(),
+    notices: createMemoryNoticeRepository({
+      pointedAt: (key) =>
+        held.replies.pointing("noticeId", key)
+          ? { resource: "Reply", field: "noticeId" }
+          : undefined,
+    }),
+    replies: createMemoryReplyRepository({
+      holds: {
+        noticeId: (key) => held.notices.has(key),
+      },
+    }),
+  };
+
+  return held;
+};
 
 /** Storage in Postgres, through any client with a `query` method. */
 export const postgresRepositories = (client: SqlClient): Repositories => ({
   tasks: createPostgresTaskRepository(client),
   notices: createPostgresNoticeRepository(client),
+  replies: createPostgresReplyRepository(client),
 });
 
 export type { SqlClient };
 
 /** The path each resource is mounted under, in the order they are mounted. */
-export const resources = ["tasks", "notices"] as const;
+export const resources = ["tasks", "notices", "replies"] as const;
 
 /**
  * The resources that can be listed: a GET at such a resource's own path
@@ -53,7 +87,7 @@ export const resources = ["tasks", "notices"] as const;
  * like the rest and is not in here, so whatever walks every collection (a
  * test of the whole app, an index page) reads this list, not `resources`.
  */
-export const listable: readonly (typeof resources)[number][] = ["tasks", "notices"];
+export const listable: readonly (typeof resources)[number][] = ["tasks", "notices", "replies"];
 
 /**
  * What it takes to write to a resource, for a test that knows none of them.
@@ -121,7 +155,17 @@ export const examples: readonly ResourceExample[] = [
 export const linked: readonly (ResourceExample &
   Readonly<{
     needs: readonly Readonly<{ field: string; of: (typeof resources)[number] }>[];
-  }>)[] = [];
+  }>)[] = [
+  {
+    resource: "replies",
+    key: "id",
+    operations: ["list", "read", "create", "update", "delete"],
+    bodies: replyExample,
+    refused: replyRefused,
+    accepted: (body) => replyInputSchema.parseAsync(body),
+    needs: [{ field: "noticeId", of: "notices" }],
+  },
+];
 
 /** What the API says of itself at the top of its own description. */
 export type ApiInfo = Readonly<{ title: string; version: string; description?: string }>;
@@ -455,7 +499,11 @@ type Described = Readonly<{
  * they are, not as they were when something was last generated.
  */
 export const openApi = (info: ApiInfo) => {
-  const parts: readonly Described[] = [taskOpenApi("/tasks"), noticeOpenApi("/notices")];
+  const parts: readonly Described[] = [
+    taskOpenApi("/tasks"),
+    noticeOpenApi("/notices"),
+    replyOpenApi("/replies"),
+  ];
 
   return {
     openapi: "3.1.0",
@@ -522,6 +570,7 @@ export const createApp = (
   app.get("/openapi.json", (c) => c.json(openApi(info)));
   app.route("/tasks", createTaskRoutes(repositories.tasks, audit));
   app.route("/notices", createNoticeRoutes(repositories.notices, audit, attended));
+  app.route("/replies", createReplyRoutes(repositories.replies, audit));
 
   return app;
 };

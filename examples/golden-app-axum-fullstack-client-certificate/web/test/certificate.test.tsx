@@ -115,6 +115,19 @@ const WITHHELD = pages.filter((page) => !page.shownTo(ROLELESS));
  */
 const KNOWN_WITHIN = { timeout: 10_000 } as const;
 
+/**
+ * The names in the navigation that are pages formation generated. An app may have
+ * pages of its own beside them (`src/web/App.tsx`), and those are not these
+ * cases' to count.
+ */
+const generatedAmong = (
+  tabs: readonly HTMLElement[],
+  generated: readonly Readonly<{ title: string }>[],
+): readonly (string | null)[] =>
+  tabs
+    .map((tab) => tab.textContent)
+    .filter((title) => generated.some((page) => page.title === title));
+
 // For as long as the service asks who is calling. A project whose config stops
 // asking (`"auth": "none"`) has a service with nothing to say about whose
 // certificate a request came with, and so nobody here to find out about.
@@ -129,7 +142,7 @@ describe.runIf(authentication !== undefined)("who the app takes somebody for", (
     // Nothing is drawn for somebody until the service has said who they are.
     expect(screen.getByText("Finding out who you are...")).toBeDefined();
     expect(
-      (await screen.findAllByRole("tab", undefined, KNOWN_WITHIN)).map((tab) => tab.textContent),
+      generatedAmong(await screen.findAllByRole("tab", undefined, KNOWN_WITHIN), drawn),
     ).toEqual(drawn.map((page) => page.title));
     // As the service knows them: it is what the roles are written against.
     expect(screen.getByText(JANE)).toBeDefined();
@@ -201,7 +214,7 @@ describe.runIf(authentication !== undefined)("who the app takes somebody for", (
       });
       // And the app goes by that answer: the pages open to somebody who is
       // known and holds no role, each of them and no other.
-      expect(screen.queryAllByRole("tab").map((tab) => tab.textContent)).toEqual(
+      expect(generatedAmong(screen.queryAllByRole("tab"), pages)).toEqual(
         pages.filter((page) => page.shownTo(ROLELESS)).map((page) => page.title),
       );
     },

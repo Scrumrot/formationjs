@@ -7,6 +7,7 @@ import {
   migrationStatus,
   misnamedNotice,
   openConfiguredDatabase,
+  sayMigrated,
   unknownNotice,
 } from "./database";
 
@@ -16,7 +17,9 @@ import {
 // `npm run dev` keeps the embedded one up to date. This script does not ask, so
 // it is also the way to bring in a database that has tables and no record of
 // what was applied to them. The embedded database is one process's at a time:
-// stop `npm run dev` before running this on it.
+// stop `npm run dev` before running this on it, unless it says that it is
+// waiting for this. It has then let the database go, and starts by itself once
+// this is done.
 //
 // It fails, with a non-zero exit, when a migration does and when there is no
 // migrations directory where it was run: a deploy step that found nothing to
@@ -62,10 +65,11 @@ try {
   // how an older version being deployed again finds out that it is one.
   unknownNotice(unknown).forEach((line) => console.warn(line));
 } catch (cause) {
-  // A migration that fails is thrown as it is, with everything Postgres said
-  // of it. A run that something else stopped is not that (its session ended
-  // under it, its connection went, a limit on waiting ran out, its lock was
-  // not let go): it is said in a line, and the exit is not zero all the same.
+  // A migration that fails is said by the name of its file, with what
+  // Postgres said of it. So is a run that something else stopped (its session
+  // ended under it, its connection went, a limit on waiting ran out, its lock
+  // was not let go), in a line. Neither has a stack worth reading, and the
+  // exit is not zero all the same.
   const line = inALine(cause);
 
   if (line === undefined) throw cause;
@@ -75,3 +79,7 @@ try {
 } finally {
   await database.close();
 }
+
+// Last, with the database let go: a server that waits for this opens it now.
+// Zero counts as well as unset: closing the embedded Postgres sets it.
+if (!process.exitCode) await sayMigrated(database);

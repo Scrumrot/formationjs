@@ -4,26 +4,29 @@ Part of the formation skill: [SKILL.md](../SKILL.md) says when to read this.
 
 The generated code is decided by the schema. To change the output, change the schema and run again. These are the levers:
 
-| To get this                                       | Write this in the schema                                                                                 |
-| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| a field the client may not send (key, timestamps) | JSON Schema `readOnly: true`, or Zod `.readonly()`                                                       |
-| a timestamp the server stamps                     | a read-only date named `createdAt` or `updatedAt`                                                        |
-| a value the server sets itself                    | a read-only field with a default, not in `required`                                                      |
-| a field that says who created the record          | `"x-formation-caller": "creator"` on required, read-only text                                            |
-| a field that is a record's state, with moves      | `"x-formation-moves": { "draft": ["submitted"] }` on a closed set of text with a `default`               |
-| a default applied when a field is left out        | `default` on an optional field                                                                           |
-| a key the client mints (a SKU, a slug)            | a required key field that is not read-only                                                               |
-| a list that can be narrowed by a field            | a top-level text, boolean, integer or uuid field that is not read-only or a secret (a uuid: not the key) |
-| a list that can be narrowed to a range of a field | a top-level integer, number, date or date-time field, read-only ones included                            |
-| a list that can be sorted by a field              | a top-level field of one value: text, number, boolean or date                                            |
-| a label that is not the field name                | `title`                                                                                                  |
-| helper text under a control                       | `description`                                                                                            |
-| a select with readable options                    | `oneOf` of `{ const, title }`, or `enum` with `x-enumNames`                                              |
-| a check constraint in the table                   | `minimum`, `maximum`, `minLength`, `maxLength`, `enum`, `minItems`                                       |
-| a branch picker in a form                         | a discriminated union (`z.discriminatedUnion`, or a `discriminator`)                                     |
-| one picker for "one of these words, or a list"    | `anyOf` of an `enum` and one array (its `title` names the list in the picker)                            |
+| To get this                                          | Write this in the schema                                                                                 |
+| ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| a field the client may not send (key, timestamps)    | JSON Schema `readOnly: true`, or Zod `.readonly()`                                                       |
+| a timestamp the server stamps                        | a read-only date named `createdAt` or `updatedAt`                                                        |
+| a value the server sets itself                       | a read-only field with a default, not in `required`                                                      |
+| a field that is the key of another resource's record | `"x-formation-references": "Customer"` on a top-level field that holds what that key is                  |
+| a field that says who created the record             | `"x-formation-caller": "creator"` on required, read-only text                                            |
+| a field that is a record's state, with moves         | `"x-formation-moves": { "draft": ["submitted"] }` on a closed set of text with a `default`               |
+| a default applied when a field is left out           | `default` on an optional field                                                                           |
+| a key the client mints (a SKU, a slug)               | a required key field that is not read-only                                                               |
+| a list that can be narrowed by a field               | a top-level text, boolean, integer or uuid field that is not read-only or a secret (a uuid: not the key) |
+| a list that can be narrowed to a range of a field    | a top-level integer, number, date or date-time field, read-only ones included                            |
+| a list that can be sorted by a field                 | a top-level field of one value: text, number, boolean or date                                            |
+| a label that is not the field name                   | `title`                                                                                                  |
+| helper text under a control                          | `description`                                                                                            |
+| a select with readable options                       | `oneOf` of `{ const, title }`, or `enum` with `x-enumNames`                                              |
+| a check constraint in the table                      | `minimum`, `maximum`, `minLength`, `maxLength`, `enum`, `minItems`                                       |
+| a branch picker in a form                            | a discriminated union (`z.discriminatedUnion`, or a `discriminator`)                                     |
+| one picker for "one of these words, or a list"       | `anyOf` of an `enum` and one array (its `title` names the list in the picker)                            |
 
 A value the server sets itself ("status starts as open") is JSON Schema `readOnly: true` with `default` on a field that is not listed in `required`, or Zod `.default("open").readonly()`. Every repository fills it from the default. Listed in `required` with no way to fill it, the field is asked of a `managed` function instead (see `resource/managed-unfilled`).
+
+A field that points at another resource's record is `"x-formation-references": "Customer"` on a top-level property that holds what that resource's key is: a uuid (`"type": "string", "format": "uuid"`; in Zod, `z.uuid().meta({ "x-formation-references": "Customer" })`), a whole number or text. The value is the other resource's name as `formation.config.json` has it, not its path or its table. Both schemas have to be listed there: `formation resource` on one schema refuses it with `resource/reference-unusable`. It gives the column a foreign key and an index, a `422` at the field for a key that names no record, a `409` for a delete of a record something still points at, and in a web app a picker in the form and the other record's label in the list. Never write a join, a lookup or a picker for it. [server.md](server.md) has the whole of what it does.
 
 A field that says who created a record (from 0.7.0) is `"x-formation-caller": "creator"` on a top-level property that is required, read-only and plain text (`"type": "string", "readOnly": true`; in Zod, `z.string().readonly().meta({ "x-formation-caller": "creator" })`). A create writes the caller's subject into it, whatever the body says, and nothing changes it after. It needs a project that identifies its callers (`auth` set), a TypeScript API, and a `create` that is not open to `"anyone"`; anything else is `resource/caller-unusable`, and the message says which. It is what a rule under `records` in `formation.config.json` names to say "only whoever made it" (see the config reference). Do not ask a `managed` function for it and do not write it in a handler: no body and no code of the project's fills it.
 

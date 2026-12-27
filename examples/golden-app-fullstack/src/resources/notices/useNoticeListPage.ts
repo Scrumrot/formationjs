@@ -110,7 +110,14 @@ const newsOf = (fresh: number, following: NoticeFollowing): string =>
 
 /** Every way a call made here can end other than with what it was made for. */
 type Refused =
-  "invalid" | "not_found" | "conflict" | "changed" | "too_large" | "unreachable" | "unexpected";
+  | "invalid"
+  | "not_found"
+  | "conflict"
+  | "changed"
+  | "referenced"
+  | "too_large"
+  | "unreachable"
+  | "unexpected";
 
 /**
  * What is said for each. In one place, so that the same refusal reads the
@@ -124,6 +131,8 @@ const SAID: Readonly<Record<Refused, string>> = {
   conflict: "That notice was changed while this was on its way, so nothing was done. Try again.",
   changed:
     "Someone else has changed that notice since this was opened, so nothing was saved. Close this and open it again to see it as it is now.",
+  referenced:
+    "That notice is still in use: another record points at it, so it was not deleted. Delete what points at it, or point it somewhere else, and try again.",
   too_large: "That is more than the server takes in one request.",
   unreachable: "The server could not be reached. Check your connection and try again.",
   unexpected: "The server answered with something this page does not know what to do with.",

@@ -423,7 +423,7 @@ describe("the full-stack template", () => {
     // Replaced: one command starts both halves.
     expect(manifest.scripts["dev"]).toBe("node scripts/dev.mjs");
     expect(manifest.scripts["dev:api"]).toBe(
-      "tsx watch --clear-screen=false --env-file=dev.env --include=migrations/*.sql src/server.ts --migrate-embedded",
+      "tsx watch --clear-screen=false --env-file=dev.env --include=migrations/*.sql src/server.ts --migrate-embedded --wait-for-migrations",
     );
     expect(manifest.scripts["build"]).toBe("npm run build:api && npm run build:web");
     // Kept.

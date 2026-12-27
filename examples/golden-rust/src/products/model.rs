@@ -134,7 +134,7 @@ fn product_input(
             ("live", ProductStatus::Live),
             ("retired", ProductStatus::Retired),
         ],
-        "Select an option",
+        "Must be one of: draft, live, retired",
     );
     let tags = list(
         fields.get("tags"),

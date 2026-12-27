@@ -7,7 +7,7 @@ import {
   DATE_TIME_MESSAGE,
   FORMAT_MESSAGES,
   NUMBER_MESSAGE,
-  OPTION_MESSAGE,
+  optionsMessage,
   WHOLE_NUMBER_MESSAGE,
   lowerBoundMessage,
   maxItemsMessage,
@@ -254,9 +254,9 @@ const enumReading = (
   place: Place,
   context: Context,
 ): Reading => {
-  const message = quoted(shape.message?.text ?? OPTION_MESSAGE);
   const variants = variantsOf(shape);
   const values = shape.options.map((option) => option.value);
+  const message = quoted(shape.message?.text ?? optionsMessage(values));
   const texts = values.filter((value): value is string => typeof value === "string");
   const numbers = values.filter((value): value is number => typeof value === "number");
 

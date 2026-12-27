@@ -169,11 +169,24 @@ const rangeShown = (): string =>
     .map((status) => status.textContent ?? "")
     .find((said) => / to /.test(said) && !said.startsWith("Stored")) ?? "";
 
+/**
+ * The names in the navigation that are pages formation generated. An app may have
+ * pages of its own beside them (`src/web/App.tsx`), and those are not these
+ * cases' to count.
+ */
+const generatedAmong = (
+  tabs: readonly HTMLElement[],
+  generated: readonly Readonly<{ title: string }>[],
+): readonly (string | null)[] =>
+  tabs
+    .map((tab) => tab.textContent)
+    .filter((title) => generated.some((page) => page.title === title));
+
 describe("the app", () => {
   it("has every page in its navigation, under the name the page goes by", async () => {
     render(<Frame session={session()} url={await served()} />);
 
-    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(
+    expect(generatedAmong(screen.getAllByRole("tab"), pages)).toEqual(
       pages.map((page) => page.title),
     );
   });
@@ -181,9 +194,16 @@ describe("the app", () => {
   it.skipIf(pages.length === 0)("opens on its first page", async () => {
     render(<Frame session={session()} url={await served()} />);
 
-    expect(
-      await screen.findByRole("heading", { level: 1, name: pages[0]?.title ?? "" }),
-    ).toBeDefined();
+    // The first in the navigation, whoever's it is: a page of the project's own
+    // may be put before the generated ones, and what it draws is its own.
+    const [first] = screen.getAllByRole("tab");
+    const generated = pages.find((page) => page.title === first?.textContent);
+
+    expect(screen.getByRole("tab", { selected: true })).toBe(first);
+
+    if (generated !== undefined) {
+      expect(await screen.findByRole("heading", { level: 1, name: generated.title })).toBeDefined();
+    }
   });
 
   it.skipIf(writable === undefined)(
@@ -554,7 +574,7 @@ describe.runIf(authentication !== undefined)(
       at(withheld[0]?.path ?? "/");
       render(<Frame session={session(nobody)} url={await served()} />);
 
-      expect(screen.queryAllByRole("tab").map((tab) => tab.textContent)).toEqual(
+      expect(generatedAmong(screen.queryAllByRole("tab"), pages)).toEqual(
         pages.filter((page) => page.shownTo(nobody)).map((page) => page.title),
       );
       expect(

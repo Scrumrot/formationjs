@@ -4,8 +4,8 @@
   },
   "getting-started.mdx": {
     "README.md#Use it": "469cc05e4d292704",
-    "packages/project/templates/fullstack/base/README.md#Add a resource": "c532affd0f0613da",
-    "packages/project/templates/fullstack/base/README.md#When a schema changes": "c74e5b204515d5d5"
+    "packages/project/templates/fullstack/base/README.md#Add a resource": "c3c4b51353ca1923",
+    "packages/project/templates/fullstack/base/README.md#When a schema changes": "292ddfd09688703e"
   },
   "guides/agents.md": {
     "README.md#For coding agents": "7f4eb6ab3b2ccff2",
@@ -29,8 +29,8 @@
   },
   "guides/projects.md": {
     "packages/project/templates/fullstack/base/README.md#What is here": "d9725467a8661af8",
-    "packages/project/templates/fullstack/base/README.md#Add a resource": "c532affd0f0613da",
-    "packages/project/templates/fullstack/base/README.md#When a schema changes": "c74e5b204515d5d5",
+    "packages/project/templates/fullstack/base/README.md#Add a resource": "c3c4b51353ca1923",
+    "packages/project/templates/fullstack/base/README.md#When a schema changes": "292ddfd09688703e",
     "packages/project/TEMPLATES.md#What a template is": "807656d59756b211",
     "packages/project/TEMPLATES.md#The manifest": "196dc75013b75bbd"
   },
@@ -43,7 +43,7 @@
     "skills/formation/reference/server.md#Generate an entity's server side": "f412d15d2550f96f"
   },
   "guides/schemas.md": {
-    "skills/formation/reference/schema.md#Shape the schema, not the output": "ecf28817dabdcc94",
+    "skills/formation/reference/schema.md#Shape the schema, not the output": "d969544fd2046c9d",
     "skills/formation/reference/diagnostics.md#Diagnostics": "e05ab3f5002aa580",
     "README.md#What a schema's text may hold": "f3764938d2e8a0d9"
   },
@@ -71,10 +71,10 @@
   "index.mdx": {},
   "reference/commands.md": {},
   "reference/configuration.md": {
-    "skills/formation/reference/config.md#The config file": "03bb557b7f6da476"
+    "skills/formation/reference/config.md#The config file": "91563799556ec81a"
   },
   "reference/glossary.md": {
-    "skills/formation/reference/config.md#The config file": "03bb557b7f6da476"
+    "skills/formation/reference/config.md#The config file": "91563799556ec81a"
   },
   "reference/stacks.md": {},
   "reference/templates.md": {

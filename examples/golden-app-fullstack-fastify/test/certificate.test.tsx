@@ -121,6 +121,19 @@ afterEach(() => {
 /** A list the service does not hand to a caller it cannot identify, where the project has one. */
 const guarded = listable.find((resource) => (grants[resource]?.list ?? "anyone") !== "anyone");
 
+/**
+ * The names in the navigation that are pages formation generated. An app may have
+ * pages of its own beside them (`src/web/App.tsx`), and those are not these
+ * cases' to count.
+ */
+const generatedAmong = (
+  tabs: readonly HTMLElement[],
+  generated: readonly Readonly<{ title: string }>[],
+): readonly (string | null)[] =>
+  tabs
+    .map((tab) => tab.textContent)
+    .filter((title) => generated.some((page) => page.title === title));
+
 // For as long as the service asks who is calling. A project whose config stops
 // asking (`"auth": "none"`) has a service with nothing to say about whose
 // certificate a request came with, and so nobody here to find out about.
@@ -134,7 +147,7 @@ describe.runIf(authentication !== undefined)("who the app takes somebody for", (
 
     // Nothing is drawn for somebody until the service has said who they are.
     expect(screen.getByText("Finding out who you are...")).toBeDefined();
-    expect((await screen.findAllByRole("tab")).map((tab) => tab.textContent)).toEqual(
+    expect(generatedAmong(await screen.findAllByRole("tab"), pages)).toEqual(
       pages.map((page) => page.title),
     );
     // As the service knows them: it is what the roles are written against.

@@ -1,4 +1,4 @@
-import type { FieldNode } from "@formationjs/core";
+import type { FieldNode, FieldShape } from "@formationjs/core";
 import { jsonText, tsString, ZOD_DATE, ZOD_DATE_TIME, article } from "@formationjs/core";
 import type {
   Audited,
@@ -44,6 +44,7 @@ import {
   sortFields,
   supports,
 } from "@formationjs/resource";
+import { OPTION_MESSAGE } from "@formationjs/schema-zod";
 
 import type { Guard } from "./adapters.js";
 import { arrivedType } from "./emit-arrival.js";
@@ -854,6 +855,54 @@ const storableCheck = (names: ServerNames): readonly string[] => [
   "})),",
   "];",
   "};",
+  "",
+];
+
+/** Whether a choice among values is anywhere in a shape, with no sentence of the schema's own for a wrong one. */
+const choosesIn = (shape: FieldShape): boolean => {
+  // No `default` arm: a new shape has to say whether it holds others.
+  switch (shape.kind) {
+    case "enum":
+      return shape.message === undefined;
+    case "array":
+      return choosesIn(shape.of);
+    case "object":
+      return shape.fields.some((field) => choosesIn(field.shape));
+    case "union":
+      return shape.variants.some(choosesIn);
+    case "string":
+    case "number":
+    case "boolean":
+    case "date":
+    case "file":
+    case "unsupported":
+      return false;
+  }
+};
+
+const offersChoices = (resource: Resource): boolean =>
+  inputFields(resource).some((field) => choosesIn(field.shape));
+
+/** What the message of an issue is written as, in the handlers of a resource. */
+const messageOf = (resource: Resource): string =>
+  offersChoices(resource) ? "optionSaid(issue)" : "issue.message";
+
+/**
+ * Names the choices to whoever sent a value that is none of them. Said here and
+ * not in the schema, which a form validates with too: under a select that lists
+ * them, "Select an option" is the better sentence. In the words of
+ * `optionsMessage`, which a service in Rust answers with.
+ */
+const optionSaid: readonly string[] = [
+  "/**",
+  " * What is wrong with a value, as whoever sent it needs it. The schema's own",
+  " * sentence for a wrong choice is a form's, read under the choices: here they are",
+  " * named.",
+  " */",
+  "const optionSaid = (issue: z.core.$ZodIssue): string =>",
+  `  issue.code === "invalid_value" && issue.message === ${tsString(OPTION_MESSAGE)}`,
+  '    ? `Must be ${issue.values.length === 1 ? "" : "one of: "}${issue.values.map(String).join(", ")}`',
+  "    : issue.message;",
   "",
 ];
 
@@ -2235,11 +2284,12 @@ const helpers = (resource: Resource, names: ServerNames): readonly string[] => [
         `const OVER_LIMIT: ${names.answerType} = { status: 413, body: { error: "too_large" } };`,
         `const OUT_OF_TIME: ${names.answerType} = { status: 408, body: { error: "timed_out" } };`,
         "",
+        ...(offersChoices(resource) ? optionSaid : []),
         `const invalid = (error: z.ZodError): ${names.answerType} =>`,
         "  rejected(",
         "    error.issues.map((issue) => ({",
         `      path: issue.path.map(String).join("."),`,
-        "      message: issue.message,",
+        `      message: ${messageOf(resource)},`,
         "    })),",
         "  );",
         "",
@@ -3540,7 +3590,7 @@ const importing = (
   "issues: parsed.error.issues.map((issue) => ({",
   "row: row.row,",
   `path: issue.path.map(String).join("."),`,
-  "message: issue.message,",
+  `message: ${messageOf(resource)},`,
   "})),",
   "};",
   "",

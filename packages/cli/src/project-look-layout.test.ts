@@ -16,6 +16,7 @@ import {
   ascending,
   LIBRARIES,
   TWO_SECTIONS,
+  unplaced,
 } from "./project-look.test-kit.js";
 
 // What a layout does to the form, the table, the page and the record's own
@@ -59,7 +60,7 @@ describe.each(LIBRARIES)("a resource's layout, drawn by %s", (ui) => {
     inProject(async ({ synced }) => {
       const result = sound(await synced(laidOut(TWO_SECTIONS, ui)));
 
-      expect(said(result, "info").filter(([code]) => code === "project/layout-unplaced")).toEqual([
+      expect(unplaced(result, "form")).toEqual([
         [
           "project/layout-unplaced",
           "resources.1.layout.form",
@@ -83,9 +84,7 @@ describe.each(LIBRARIES)("a resource's layout, drawn by %s", (ui) => {
         ),
       );
 
-      expect(said(whole, "info").filter(([code]) => code === "project/layout-unplaced")).toEqual(
-        [],
-      );
+      expect(unplaced(whole, "form")).toEqual([]);
     }));
 
   it("gives the table the columns the layout names, in its order, and no others", () =>
@@ -183,8 +182,6 @@ describe.each(LIBRARIES)("a resource's layout, drawn by %s", (ui) => {
       expect(
         whole.files.filter((file) => file.status !== "unchanged").map((file) => file.path),
       ).toEqual([DETAILS]);
-      expect(said(whole, "info").filter(([code]) => code === "project/layout-unplaced")).toEqual(
-        [],
-      );
+      expect(unplaced(whole, "form")).toEqual([]);
     }));
 });

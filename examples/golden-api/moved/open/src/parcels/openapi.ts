@@ -188,7 +188,7 @@ export const parcelOpenApi = (mount = "/parcels") => {
               name: "state",
               in: "query",
               description: "Only the parcels that hold exactly this value.",
-              schema: { type: "string" },
+              schema: { type: "string", enum: ["__proto__", "constructor", "toString"] },
             },
             {
               name: "label.contains",

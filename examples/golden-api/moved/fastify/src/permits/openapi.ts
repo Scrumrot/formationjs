@@ -190,7 +190,7 @@ export const permitOpenApi = (mount = "/permits") => {
               name: "state",
               in: "query",
               description: "Only the permits that hold exactly this value.",
-              schema: { type: "string" },
+              schema: { type: "string", enum: ["requested", "granted", "revoked"] },
             },
             {
               name: "code.contains",
