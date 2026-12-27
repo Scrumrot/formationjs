@@ -1206,6 +1206,7 @@ const pagesOf = (
               }),
         },
         ...(page.theirs === undefined ? {} : { theirs: page.theirs }),
+        ...(page.followed === undefined ? {} : { followed: page.followed }),
         page: {
           from: `${folder}/${page.componentName}`,
           component: page.componentName,
@@ -1581,7 +1582,7 @@ const webRequest = (
   operations: readonly Operation[] | undefined,
   schemaLibrary: SchemaLibraryId,
   path: readonly string[],
-): Outcome<Pick<ResourceRequest, "form" | "listTable" | "listPage" | "data">> => {
+): Outcome<Pick<ResourceRequest, "form" | "listTable" | "listPage" | "data" | "web">> => {
   if (web === undefined) return ok({});
 
   // No list of operations is all of them.
@@ -1608,6 +1609,7 @@ const webRequest = (
   }
 
   return ok({
+    web: true,
     ...(stack === undefined
       ? {}
       : {

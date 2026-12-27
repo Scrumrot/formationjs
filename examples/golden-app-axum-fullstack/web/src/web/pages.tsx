@@ -3,8 +3,11 @@
 import { useMemo } from "react";
 import type { MouseEvent, ReactElement } from "react";
 
+import { NoticeDetailsPage } from "../resources/notices/NoticeDetailsPage";
+import { NoticeListPage } from "../resources/notices/NoticeListPage";
 import { TaskDetailsPage } from "../resources/tasks/TaskDetailsPage";
 import { TaskListPage } from "../resources/tasks/TaskListPage";
+import { createNoticeClient } from "../resources/notices/client";
 import { createTaskClient } from "../resources/tasks/client";
 
 // Every page of the app, one for each resource in formation.config.json that
@@ -138,6 +141,39 @@ const TaskRecordPage = ({ api, id, navigation }: RecordPageProps): ReactElement 
   return <TaskDetailsPage client={client} id={id} back={navigation?.linkTo("/tasks")} />;
 };
 
+const NoticePage = ({ api, navigation }: PageProps): ReactElement => {
+  // Made when the API it calls changes and not on every render: a new client
+  // is a reason for the page to load again.
+  const client = useMemo(
+    () => createNoticeClient({ url: `${api.url}/notices`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+
+  return (
+    <NoticeListPage
+      client={client}
+      // Given somewhere to go, View goes to the record's own page, which has
+      // an address. Without, the record is opened over the list.
+      onView={
+        navigation === undefined
+          ? undefined
+          : (record) => navigation.go(`/notices/${encodeURIComponent(String(record.id))}`)
+      }
+    />
+  );
+};
+
+const NoticeRecordPage = ({ api, id, navigation }: RecordPageProps): ReactElement => {
+  // Made when the API it calls changes and not on every render: a new client
+  // is a reason for the page to load again.
+  const client = useMemo(
+    () => createNoticeClient({ url: `${api.url}/notices`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+
+  return <NoticeDetailsPage client={client} id={id} back={navigation?.linkTo("/notices")} />;
+};
+
 /** In the order formation.config.json lists its resources, which is the navigation's order. */
 export const pages: readonly AppPage[] = [
   {
@@ -148,6 +184,16 @@ export const pages: readonly AppPage[] = [
     record: {
       shownTo: () => true,
       Page: TaskRecordPage,
+    },
+  },
+  {
+    path: "/notices",
+    title: "Notices",
+    shownTo: () => true,
+    Page: NoticePage,
+    record: {
+      shownTo: () => true,
+      Page: NoticeRecordPage,
     },
   },
 ];

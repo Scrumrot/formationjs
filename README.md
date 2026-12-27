@@ -1014,9 +1014,13 @@ What does not hold, and what it means for an app:
   library ever hands back what it held without making a request: the read settles, and
   does not ask again without end. So code of your own that awaits one finishes, and has
   to read `unreachable` as "no answer", and not only as "no network".
-- A file of the list (`listCsv`) and a followed list (`follow`) are not asked through
-  the cache: one is a file to save and the other a stream. A followed list works as it
-  did, and does not yet feed the cache.
+- A file of the list (`listCsv`) is not asked through the cache: it is a file to save.
+- A followed list (`"follow": true`) tells the cache and puts nothing in it. Each record
+  that comes marks every answer held as stale, and nothing is asked again for it, so no
+  list moves under whoever is reading it: its page says how many are new and asks when it
+  is told to. `use<Name>Heard(client)` in `queries.ts` is the client that does that, and
+  `use<Name>Follow` uses it, so a screen of your own that follows a list is drawn under
+  `DataProvider` as well.
 - A record is not written into the cache from what a write was answered. A caller may
   create what they may not then read, so the routes are asked.
 - A version an edit saves against is asked of the routes as the form opens, and is never
@@ -2935,6 +2939,47 @@ followed, so `sync` gives the three lines that pass it (`project/follow-unclosed
 are there. Without them a stop waits for the streams and then cuts them, and the client goes
 on from its place.
 
+In a project with a `web` section, a followed list gets a React hook that does the calling
+again (from 0.8.0): `use<Name>Follow`, in a module of that name in the resource's folder,
+beside a Rust API too. Do not write the loop above in a component. A conversation is this
+much:
+
+```tsx
+import { useMessageFollow } from "./resources/messages/useMessageFollow";
+
+const [messages, setMessages] = useState<readonly MessageWire[]>([]);
+const following = useMessageFollow({
+  client, // made once: a new client begins anew
+  from: "start", // all there are and then each new one; left out, only the new ones
+  filter: { threadId },
+  onRecord: (message) => setMessages((before) => [...before, message]),
+});
+```
+
+- **Each record comes once**, oldest first, also after a connection was lost and made again.
+  Another `client`, `filter`, `from` or `viewer` begins anew, and what you keep of the last
+  one is yours to empty: give the component a `key` of the thread and the viewer.
+- **It holds one connection**, for as long as the component is drawn and somebody can see the
+  tab. In a hidden tab it lets go, and goes on from its place when the tab is looked at. A
+  component that leaves, which is what signing out does to a page, ends it.
+- **It says how it stands**, as a union: `starting`, `following`, `hidden`, `off` (with
+  `enabled: false`), `waiting` with `because` and `failures` (it tries again by itself: as
+  long after as a full service says, and otherwise after 1, 2, 4 and up to 30 seconds), and
+  `ended` with `because` and `again()`. `ended` is a refusal the routes would repeat
+  (`unauthenticated`, `forbidden`, `invalid`), an answer that is not theirs, or `onRecord`
+  having thrown.
+- **With `from` left out** it asks for the newest 20 records first, to know where now is, and
+  not for the whole list.
+
+The generated list page uses it (from 0.8.0). A line over the table says how many records are
+new since the page last asked, "2 new", and a screen reader reads it out when it is
+idle. Refresh, beside it, asks for the list as the page is asking for it: the same filters,
+order and place. Nothing is put among the rows by itself, so no row moves under a pointer.
+What was made or imported on the page itself is not counted. The list is followed as it is
+narrowed, by every filter the page has. A page that cannot follow says so after a second
+failure, and Refresh tries again where it had given up. A page of a list that is not
+followed is written as it was.
+
 A Rust API (`"api": "axum"`) follows a list as well: the same bytes, the same limits, and
 the same questions asked again at every turn, as the caller. It keeps to its turns. No
 write wakes a list there yet, so a new record is sent within about two seconds,
@@ -3079,6 +3124,8 @@ const orders = createOrderClient({ url: "/orders" });
 
 - **It loads its own rows**, a page of them at a time (`pageSize`, 25 unless told), with
   Previous and Next and a line that says where the rows in view are in the whole list.
+- **It says what is new**, where the list is followed (`"follow": true` in a project, from
+  0.8.0): a line over the table, "2 new", and a button that asks again.
 - **It narrows the list.** Over the table is a control for each field the routes can
   narrow a list by that someone would type or pick a value for: a box for a short piece of
   text or a whole number, and a menu for a choice and for true or false. Nothing is asked

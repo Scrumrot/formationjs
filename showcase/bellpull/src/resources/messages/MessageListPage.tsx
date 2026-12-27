@@ -25,7 +25,7 @@ export type MessageListPageProps = Readonly<{
   onView?: ((record: MessageWire) => void) | undefined;
 }>;
 
-/** Messages, as a page: the list, a page of it at a time, narrowed by the controls over it, put in order by a press of a column's heading, one record opened to be read on its own. Everything it does is in `useMessageListPage`; this is what it looks like. */
+/** Messages, as a page: the list, a page of it at a time, narrowed by the controls over it, put in order by a press of a column's heading, one record opened to be read on its own. A line over it says how many are new since the list was last asked for. Everything it does is in `useMessageListPage`; this is what it looks like. */
 export const MessageListPage = ({ client, pageSize = 25, onView }: MessageListPageProps) => {
   const page = useMessageListPage({ client, pageSize });
 
@@ -122,6 +122,14 @@ export const MessageListPage = ({ client, pageSize = 25, onView }: MessageListPa
           {page.problem}
         </Alert>
       ) : null}
+      <Stack direction="row" spacing={2} sx={{ alignItems: "center", justifyContent: "flex-end" }}>
+        <Typography variant="body2" aria-live="polite" aria-atomic="true">
+          {page.news.said}
+        </Typography>
+        <Button size="small" onClick={page.news.again}>
+          Refresh
+        </Button>
+      </Stack>
       <MessageListTable
         rows={page.rows}
         emptyLabel={

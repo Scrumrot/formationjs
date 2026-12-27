@@ -239,6 +239,37 @@ targets.forEach(({ state, ui }) => {
   execFileSync(process.execPath, [cli, "sync", "--force"], { cwd: folder, stdio: "inherit" });
 });
 
+// And a list that is followed ("follow"), with its pages asking the client
+// themselves and with them reading through a cache. `follow.test.tsx` draws the
+// hook that follows it over a client that answers as it is told to, and the
+// page over the same: every way a connection can end, and what the page says
+// of what came. Under every target, since the line it is said in is each kit's
+// own markup.
+targets.forEach(({ state, ui }) =>
+  [
+    { name: "followed", data: {} },
+    { name: "followed-cached", data: { data: "tanstack-query" } },
+  ].forEach(({ name, data }) => {
+    const folder = `src/generated/${state}-${ui.replace("@", "")}/${name}`;
+    const config = {
+      server: { api: "hono", client: "fetch", auth: "oidc", out: "resources", app: "app.ts" },
+      web: { state, ui, list: "page", app: "web/pages.tsx", ...data },
+      resources: [
+        {
+          schema: "../../../../schemas/notice.json",
+          access: { read: "signed-in", write: "signed-in" },
+          follow: true,
+        },
+      ],
+    };
+
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(`${folder}/formation.config.json`, `${JSON.stringify(config, null, 2)}\n`);
+    execFileSync(process.execPath, [prettier, "--write", `${folder}/formation.config.json`]);
+    execFileSync(process.execPath, [cli, "sync", "--force"], { cwd: folder, stdio: "inherit" });
+  }),
+);
+
 // A page is written to match what its resource can do, so it is not one file
 // but several, and the run above writes only the fullest of them. These are
 // the others, each a resource that lacks something: the page for it has no

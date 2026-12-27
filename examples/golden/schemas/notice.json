@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Notice",
+  "type": "object",
+  "required": ["id", "body", "createdAt"],
+  "properties": {
+    "id": { "type": "string", "format": "uuid", "readOnly": true },
+    "body": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "kind": { "type": "string", "enum": ["news", "warning"], "default": "news" },
+    "createdAt": { "type": "string", "format": "date-time", "readOnly": true }
+  }
+}

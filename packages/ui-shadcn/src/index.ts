@@ -1913,11 +1913,46 @@ const importOutcome = (site: ImportSite): ElementNode => {
   );
 };
 
+/**
+ * What is new, over the table. A line that is always there and always as high
+ * as its button, so that nothing under it moves when it has something to say.
+ * Read out when a screen reader is idle, as a status is, and not called one:
+ * the test a project was created with asks a page for its one status, which is
+ * the pager's, and that test is the project's own.
+ */
+const newsLine = (site: NonNullable<ListPageSite["news"]>): ElementNode =>
+  element(
+    "div",
+    [staticProp("className", "flex items-center justify-end gap-2")],
+    [
+      element(
+        "p",
+        [
+          staticProp("className", "text-sm"),
+          staticProp("aria-live", "polite"),
+          staticProp("aria-atomic", "true"),
+        ],
+        [exprNode(site.said)],
+      ),
+      element(
+        "Button",
+        [
+          staticProp("type", "button"),
+          staticProp("variant", "outline"),
+          staticProp("size", "sm"),
+          eventProp("click", site.again),
+        ],
+        [text(site.label)],
+      ),
+    ],
+  );
+
 const listPage: UiAdapter["listPage"] = ({
   title,
   id,
   problem,
   reload,
+  news,
   create,
   export: exported,
   import: taken,
@@ -1994,6 +2029,7 @@ const listPage: UiAdapter["listPage"] = ({
       ...(filters === undefined ? [] : [filterBar(id, filters)]),
       problemBanner(problem, reload),
       ...(taken === undefined ? [] : [importOutcome(taken)]),
+      ...(news === undefined ? [] : [newsLine(news)]),
       records,
       element(
         "div",

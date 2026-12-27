@@ -267,7 +267,12 @@ export type GeneratedListPage = Readonly<{
    * whose records point at this resource, which hands that page this one's
    * client.
    */
-  queries?: Readonly<{ module: string; through: string }>;
+  queries?: Readonly<{
+    module: string;
+    through: string;
+    /** The hook that tells the cache what is followed, where the list is. */
+    heard?: string;
+  }>;
   /**
    * What the page is able to do, which is less than was asked where a part it
    * needs was not there. As the state says it, and typed as the state's own:
@@ -290,6 +295,13 @@ export type GeneratedListPage = Readonly<{
 export type ListPageSource = Pick<ListPageInput, "name" | "title" | "noun" | "table"> &
   Pick<ListPageStateInput, "key" | "client" | "uncounted" | "exported" | "imported"> &
   Readonly<{
+    /**
+     * Where the resource's list is followed: the hook that follows it, which
+     * the caller writes beside the page (`emitFollow`) since a screen of the
+     * project's own is built on it too, and the client's method, which the
+     * module of a cache's hooks tells the cache of.
+     */
+    followed?: NonNullable<ListPageStateInput["followed"]> & Readonly<{ call: ListPageCall }>;
     // `given` as the state is told of it, by its names. That it is there is
     // all the markup needs to know.
     form?: Omit<NonNullable<ListPageInput["form"]>, "given"> &
@@ -647,6 +659,7 @@ export const listPageFrom = (
             // one through the cache too.
             ...(source.client.calls.read === undefined ? {} : { read: source.client.calls.read }),
             writes: source.data.writes,
+            ...(source.followed === undefined ? {} : { follow: source.followed.call }),
           },
         });
 
@@ -696,6 +709,15 @@ export const listPageFrom = (
           },
         }),
     ...(source.sort === undefined ? {} : { sort: source.sort }),
+    ...(source.followed === undefined
+      ? {}
+      : {
+          followed: {
+            from: source.followed.from,
+            hook: source.followed.hook,
+            following: source.followed.following,
+          },
+        }),
     ...(source.uncounted === undefined ? {} : { uncounted: source.uncounted }),
     ...(source.exported === undefined ? {} : { exported: source.exported }),
     ...(source.imported === undefined ? {} : { imported: source.imported }),
@@ -801,7 +823,13 @@ export const listPageFrom = (
       ...(copyIn === undefined ? {} : { copyIn }),
       ...(queries === undefined
         ? {}
-        : { queries: { module: queries.binding.module, through: queries.binding.through } }),
+        : {
+            queries: {
+              module: queries.binding.module,
+              through: queries.binding.through,
+              ...(queries.binding.heard === undefined ? {} : { heard: queries.binding.heard }),
+            },
+          }),
       can: state.binding.can,
       related: state.binding.related !== undefined,
     },

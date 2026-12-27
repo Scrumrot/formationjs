@@ -144,6 +144,14 @@ const theirs =
   (record: T): boolean =>
     viewer.kind !== "signed-in" || viewer.subject === "" || holds(record, viewer.subject);
 
+/**
+ * Who is looking, as a page's key: one that follows its list is drawn anew
+ * for somebody else. Its connection was opened as the last one, and the
+ * service goes on telling that one what they may see.
+ */
+const whose = (viewer: Viewer): string =>
+  JSON.stringify(viewer.kind === "signed-in" ? [viewer.subject, viewer.roles] : null);
+
 /** Who each thing the Threads page does is open to, as formation.config.json has it. */
 const THREAD_OPEN_TO = {
   list: "signed-in",
@@ -203,7 +211,7 @@ const MESSAGE_OPEN_TO = {
   create: "signed-in",
 } as const satisfies Readonly<Record<string, Grant>>;
 
-const MessagePage = ({ api, navigation }: PageProps): ReactElement => {
+const MessagePage = ({ api, viewer, navigation }: PageProps): ReactElement => {
   // Made when the API it calls changes and not on every render: a new client
   // is a reason for the page to load again.
   const client = useMemo(
@@ -213,6 +221,7 @@ const MessagePage = ({ api, navigation }: PageProps): ReactElement => {
 
   return (
     <MessageListPage
+      key={whose(viewer)}
       client={client}
       // Given somewhere to go, View goes to the record's own page, which has
       // an address. Without, the record is opened over the list.
@@ -243,7 +252,7 @@ const QUESTION_OPEN_TO = {
   create: ["agent"],
 } as const satisfies Readonly<Record<string, Grant>>;
 
-const QuestionPage = ({ api, navigation }: PageProps): ReactElement => {
+const QuestionPage = ({ api, viewer, navigation }: PageProps): ReactElement => {
   // Made when the API it calls changes and not on every render: a new client
   // is a reason for the page to load again.
   const client = useMemo(
@@ -253,6 +262,7 @@ const QuestionPage = ({ api, navigation }: PageProps): ReactElement => {
 
   return (
     <QuestionListPage
+      key={whose(viewer)}
       client={client}
       // Given somewhere to go, View goes to the record's own page, which has
       // an address. Without, the record is opened over the list.
@@ -361,7 +371,7 @@ const SPEND_DECISION_OPEN_TO = {
   create: ["person"],
 } as const satisfies Readonly<Record<string, Grant>>;
 
-const SpendDecisionPage = ({ api, navigation }: PageProps): ReactElement => {
+const SpendDecisionPage = ({ api, viewer, navigation }: PageProps): ReactElement => {
   // Made when the API it calls changes and not on every render: a new client
   // is a reason for the page to load again.
   const client = useMemo(
@@ -371,6 +381,7 @@ const SpendDecisionPage = ({ api, navigation }: PageProps): ReactElement => {
 
   return (
     <SpendDecisionListPage
+      key={whose(viewer)}
       client={client}
       // Given somewhere to go, View goes to the record's own page, which has
       // an address. Without, the record is opened over the list.
@@ -407,7 +418,7 @@ const LATE_ORDER_CHOICE_OPEN_TO = {
   create: ["person"],
 } as const satisfies Readonly<Record<string, Grant>>;
 
-const LateOrderChoicePage = ({ api, navigation }: PageProps): ReactElement => {
+const LateOrderChoicePage = ({ api, viewer, navigation }: PageProps): ReactElement => {
   // Made when the API it calls changes and not on every render: a new client
   // is a reason for the page to load again.
   const client = useMemo(
@@ -417,6 +428,7 @@ const LateOrderChoicePage = ({ api, navigation }: PageProps): ReactElement => {
 
   return (
     <LateOrderChoiceListPage
+      key={whose(viewer)}
       client={client}
       // Given somewhere to go, View goes to the record's own page, which has
       // an address. Without, the record is opened over the list.
@@ -454,7 +466,7 @@ const INVOICE_READING_OPEN_TO = {
   create: "signed-in",
 } as const satisfies Readonly<Record<string, Grant>>;
 
-const InvoiceReadingPage = ({ api, navigation }: PageProps): ReactElement => {
+const InvoiceReadingPage = ({ api, viewer, navigation }: PageProps): ReactElement => {
   // Made when the API it calls changes and not on every render: a new client
   // is a reason for the page to load again.
   const client = useMemo(
@@ -464,6 +476,7 @@ const InvoiceReadingPage = ({ api, navigation }: PageProps): ReactElement => {
 
   return (
     <InvoiceReadingListPage
+      key={whose(viewer)}
       client={client}
       // Given somewhere to go, View goes to the record's own page, which has
       // an address. Without, the record is opened over the list.

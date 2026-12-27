@@ -30,6 +30,7 @@ import {
   ELSEWHERE,
   FRAME,
   LEFT_THERE,
+  NOTICE,
   WHO_IN_DARK,
   certifiedFaults,
   checkBrowserFault,
@@ -37,6 +38,7 @@ import {
   inBrowser,
   lookFaults,
   makeFault,
+  withNoticesFollowed,
 } from "./in-browser.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -130,10 +132,17 @@ const apps = [
     // one a person had to remember to take. This is the run that signs nobody
     // in, of the app that asks nobody who they are. What it notices that no
     // other test of the project does is held by `browserFaults`.
+    //
+    // And one of its lists is followed (see `addFollowed`): a notice, whose
+    // page says how many are new since it asked, and asks again when it is told
+    // to. Here, beside the app on Axum that has the same, because what a page
+    // says of a record somebody else stored is a claim about a page, a service
+    // and what stands between the two, and only this run has all three.
     directory: "examples/golden-app-fullstack",
     name: "@formationjs/example-golden-app-fullstack",
     options: ["--template", "fullstack", "--tests", "playwright"],
     browser: true,
+    follows: true,
   },
   {
     // The same app drawn with the other kit: shadcn/ui, whose components are
@@ -549,6 +558,7 @@ const addPurchases = (directory, formation) =>
 const ADDED = {
   moves: ["expenses"],
   purchases: ["suppliers", "purchases"],
+  follows: ["notices"],
 };
 
 /**
@@ -562,6 +572,24 @@ const MOVING = {
     records: { read: "all", write: "claimants" },
     moves: { approved: ["approver"], rejected: ["approver"] },
   },
+};
+
+/**
+ * Adds the notice, with its list followed and the entry point told to close what
+ * is open when the process stops, as `sync` says to.
+ */
+const addFollowed = (directory, formation) => {
+  const path = join(directory, "schemas", "notice.json");
+  const server = join(directory, "src", "server.ts");
+  const config = join(directory, "formation.config.json");
+
+  writeFileSync(path, `${JSON.stringify(NOTICE, null, 2)}\n`);
+  formation("add", "schemas/notice.json");
+  rewriteJson(config, withNoticesFollowed);
+  closesStreams(server);
+  // Committed, so held to the repository's format check, as the expense is.
+  execFileSync(process.execPath, [prettier, "--write", path, config, server]);
+  formation("sync");
 };
 
 /**
@@ -3128,7 +3156,10 @@ const chosen = (directory) =>
 
 apps
   .filter((app) => chosen(app.directory))
-  .forEach(({ directory, name, options, reads, graph, tools, moves, purchases, browser }) => {
+  .forEach((app) => {
+    const { directory, name, options, reads, graph, tools, moves, purchases, follows, browser } =
+      app;
+
     // The apps a table is added to after their create. Their committed
     // migrations then hold that table, and a create over them would take the
     // project for one that has dropped it: a migration that drops the table,
@@ -3144,6 +3175,7 @@ apps
     const added = [
       ...(moves === true ? ADDED.moves : []),
       ...(purchases === true ? ADDED.purchases : []),
+      ...(follows === true ? ADDED.follows : []),
     ];
 
     if (added.length > 0) {
@@ -3177,6 +3209,15 @@ apps
 
     if (purchases === true) {
       addPurchases(join(root, directory), (...args) =>
+        execFileSync(process.execPath, [cli, ...args], {
+          cwd: join(root, directory),
+          stdio: "inherit",
+        }),
+      );
+    }
+
+    if (follows === true) {
+      addFollowed(join(root, directory), (...args) =>
         execFileSync(process.execPath, [cli, ...args], {
           cwd: join(root, directory),
           stdio: "inherit",

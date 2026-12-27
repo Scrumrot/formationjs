@@ -15,6 +15,31 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../", import.meta.url));
 
 export const FRAME = "src/web/App.tsx";
+
+/**
+ * A resource whose list is followed, for the example of each language whose run
+ * in a browser holds what the page says of one (`lookFaults`): no template
+ * starts a project with a followed list. Stamped with the moment it was made,
+ * which is what a list has to be in order of to be followed.
+ */
+export const NOTICE = {
+  title: "Notice",
+  type: "object",
+  required: ["title", "createdAt"],
+  properties: {
+    title: { type: "string", minLength: 1, maxLength: 120 },
+    body: { type: "string", maxLength: 2000 },
+    createdAt: { type: "string", format: "date-time", readOnly: true },
+  },
+};
+
+/** A project's config, with the list of those followed. */
+export const withNoticesFollowed = (config) => ({
+  ...config,
+  resources: config.resources.map((resource) =>
+    resource.schema === "schemas/notice.json" ? { ...resource, follow: true } : resource,
+  ),
+});
 const PAGE = "src/resources/tasks/useTaskListPage.ts";
 
 /**
@@ -198,6 +223,17 @@ export const lookFaults = [
     to: '            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" />\n',
     look: "light",
     said: "controls with no name",
+  },
+  {
+    // The connection is there and what comes on it is read, and nobody is told.
+    // The project's other tests draw each page over a service nobody else
+    // writes to.
+    name: "a record somebody else stored that the page never says is new",
+    file: "src/resources/notices/useNoticeFollow.ts",
+    from: "            latest.current.onRecord(event.record);\n",
+    to: "",
+    look: "light",
+    said: "what somebody else stored is said to be new",
   },
 ];
 
