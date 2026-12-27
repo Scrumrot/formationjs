@@ -78,7 +78,11 @@ const COLLECTION: &str = r##"{
         "in": "query",
         "description": "Only the notes that hold exactly this value.",
         "schema": {
-          "type": "string"
+          "type": "string",
+          "enum": [
+            "hall",
+            "yard"
+          ]
         }
       },
       {

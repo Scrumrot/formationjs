@@ -243,6 +243,19 @@ const WITHHELD = pages.filter((page) => !page.shownTo(ROLELESS));
  */
 const SIGNS_IN_WITHIN = { timeout: 10_000 } as const;
 
+/**
+ * The names in the navigation that are pages formation generated. An app may have
+ * pages of its own beside them (`src/web/App.tsx`), and those are not these
+ * cases' to count.
+ */
+const generatedAmong = (
+  tabs: readonly HTMLElement[],
+  generated: readonly Readonly<{ title: string }>[],
+): readonly (string | null)[] =>
+  tabs
+    .map((tab) => tab.textContent)
+    .filter((title) => generated.some((page) => page.title === title));
+
 // For as long as the service asks who is calling. A project whose config stops
 // asking (`"auth": "none"`) has a service with nothing to say about who a
 // token's holder is, and so nothing here to sign in to.
@@ -774,7 +787,7 @@ describe.runIf(authentication !== undefined)("signing in", () => {
       ).toEqual({ kind: "identified", subject: SOMEBODY, roles: [] });
       // And the app goes by that answer: the pages open to somebody who is
       // signed in and holds no role, each of them and no other.
-      expect(screen.queryAllByRole("tab").map((tab) => tab.textContent)).toEqual(
+      expect(generatedAmong(screen.queryAllByRole("tab"), pages)).toEqual(
         pages.filter((page) => page.shownTo(ROLELESS)).map((page) => page.title),
       );
     },

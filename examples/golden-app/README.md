@@ -175,7 +175,7 @@ npm run migrate
 ```
 
 While `npm run dev` is running on the embedded database, leave the second line out: it
-applies the migration itself (see [When a schema changes](#when-a-schema-changes)).
+applies the migration itself, unless the migration deletes data (see [When a schema changes](#when-a-schema-changes)).
 
 That adds it to `formation.config.json`, generates `src/resources/customers/`, mounts it in
 `src/app.ts`, and writes a migration that creates its table.
@@ -257,15 +257,25 @@ of what was applied to it (one restored without its `formation_migrations` table
 which only `npm run migrate` migrates.
 
 `npm run dev` with no `DATABASE_URL` is the exception. It applies what is pending to the
-embedded database in `.data/`, whatever that holds, and starts again when a file arrives
-in `migrations/` or changes, so the API is back by itself after `npm run sync` or
-`formation add`. Do not run `npm run migrate` beside it: a database in a folder is one
-process's at a time. What is applied includes a migration that deletes data, and the server
-names each file before it applies it. Read each one all the same, before you commit it.
-One you correct after it was applied is not applied again: delete `.data/` and the next
-start makes the database afresh. A migration that fails stops the API with what Postgres
-said, and saving a corrected file starts it again. With `DATABASE_URL` set, `npm run dev`
-changes nothing that `npm start` would not.
+embedded database in `.data/`, and starts again when a file arrives in `migrations/` or
+changes, so the API is back by itself after `npm run sync` or `formation add`. It names
+each file before it applies it. Read each one all the same, before you commit it. One you
+correct after it was applied is not applied again: delete `.data/` and the next start makes
+the database afresh. A migration that fails stops the API with the file, the line and what
+Postgres said, and saving a corrected file starts it again.
+
+**A migration that deletes data waits for you**, there too. With one pending that says so
+(`DESTROYS DATA`), `npm run dev` applies nothing, says which file it is and what would go,
+and lets the database go. If you renamed the field, put the file's own statements for that
+in the place of the add and the drop, take out its `DESTROYS DATA` lines and save it: it is
+then applied, and the data kept. If the data is to go, run `npm run migrate` in another
+terminal. Either way the API is back by itself. At any other time do not run `npm run
+migrate` beside `npm run dev` on the embedded database: a database in a folder is one
+process's at a time.
+
+With `DATABASE_URL` set, `npm run dev` changes nothing that `npm start` would not. With
+migrations pending it waits, where `npm start` ends: run `npm run migrate` with the same
+`DATABASE_URL`, and the API is back by itself.
 
 A database that has had migrations `migrations/` does not hold is one a later version of
 this project migrated. The server says which they are and starts: that is what going back
@@ -298,7 +308,8 @@ finish: a connection that goes to Postgres itself, or a pooler in session mode.
 A run that something other than a migration stopped says so in one line and exits 1: the
 connection lost, the session ended from the other side, or a statement stopped by a
 limit on how long it may wait for a lock or run (`lock_timeout`, `statement_timeout`). A
-migration that fails is reported with everything Postgres said of it.
+migration that fails is reported by the name of its file and the line, with everything
+Postgres said of it.
 
 ## Who is calling
 

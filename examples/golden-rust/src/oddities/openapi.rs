@@ -106,7 +106,12 @@ const COLLECTION: &str = r##"{
         "in": "query",
         "description": "Only the oddities that hold exactly this value.",
         "schema": {
-          "type": "string"
+          "type": "string",
+          "enum": [
+            "in-progress",
+            "in_progress",
+            "done"
+          ]
         }
       },
       {
@@ -163,7 +168,11 @@ const COLLECTION: &str = r##"{
         "in": "query",
         "description": "Only the oddities that hold exactly this value.",
         "schema": {
-          "type": "string"
+          "type": "string",
+          "enum": [
+            "fast",
+            "slow"
+          ]
         }
       },
       {
@@ -195,7 +204,13 @@ const COLLECTION: &str = r##"{
         "in": "query",
         "description": "Only the oddities that hold exactly this value.",
         "schema": {
-          "type": "string"
+          "type": "string",
+          "enum": [
+            "می\u200cخواهم",
+            "रक्\u200dत",
+            "대기",
+            "co\u00adoperate"
+          ]
         }
       },
       {
@@ -203,7 +218,15 @@ const COLLECTION: &str = r##"{
         "in": "query",
         "description": "Only the oddities that hold exactly this value.",
         "schema": {
-          "type": "string"
+          "type": "string",
+          "enum": [
+            "می\u200cخواهم",
+            "रक्\u200dत",
+            "대기",
+            "co\u00adoperate",
+            "❤\ufe0f",
+            "\t"
+          ]
         }
       },
       {

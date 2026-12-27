@@ -196,7 +196,7 @@ export const expenseOpenApi = (mount = "/expenses") => {
               name: "status",
               in: "query",
               description: "Only the expenses that hold exactly this value.",
-              schema: { type: "string" },
+              schema: { type: "string", enum: ["draft", "submitted", "approved", "rejected"] },
             },
             {
               name: "amount.from",

@@ -378,7 +378,11 @@ export const TOOLS: readonly Tool[] = [
         ],
         [
           "state",
-          { type: "string", description: "Only the receipts that hold exactly this value." },
+          {
+            type: "string",
+            enum: ["open", "settled"],
+            description: "Only the receipts that hold exactly this value.",
+          },
         ],
         [
           "paidOn.from",

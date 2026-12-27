@@ -1059,6 +1059,29 @@ describe("the key decides how a URL is read", () => {
     expect(source).toContain("encodeURIComponent(String(result.record.slug))");
   });
 
+  it("names the choices to whoever sent none of them, wherever a choice is, and has nothing to say it with elsewhere", () => {
+    const choices = (message?: string): FieldShape => ({
+      kind: "enum",
+      options: ["low", "high"].map((value) => ({ value, label: value })),
+      ...(message === undefined ? {} : { message: { text: message, authored: true } }),
+    });
+    const list: FieldShape = { kind: "array", of: choices() };
+
+    [choices(), list].forEach((shape) => {
+      const source = handlers([field("priority", shape)]);
+
+      expect(source).toContain("message: optionSaid(issue),");
+      expect(source).toContain('issue.message === "Select an option"');
+    });
+    // The schema's own sentence is its author's, and is left as it is.
+    [text, choices("Pick a size")].forEach((shape) => {
+      const source = handlers([field("priority", shape)]);
+
+      expect(source).toContain("message: issue.message,");
+      expect(source).not.toContain("optionSaid");
+    });
+  });
+
   it("does not rewrite the body for a key the server mints", () => {
     const source = handlers([field("total", text)]);
 

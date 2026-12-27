@@ -207,7 +207,7 @@ export const claimOpenApi = (mount = "/claims") => {
               name: "status",
               in: "query",
               description: "Only the claims that hold exactly this value.",
-              schema: { type: "string" },
+              schema: { type: "string", enum: ["draft", "submitted", "approved", "rejected"] },
             },
             {
               name: "amount.from",

@@ -219,7 +219,7 @@ export const productOpenApi = (mount = "/products") => {
               name: "status",
               in: "query",
               description: "Only the products that hold exactly this value.",
-              schema: { type: "string" },
+              schema: { type: "string", enum: ["draft", "live", "retired"] },
             },
             {
               name: "price.from",

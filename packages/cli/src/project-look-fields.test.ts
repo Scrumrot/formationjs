@@ -16,6 +16,7 @@ import {
   placesOf,
   ascending,
   TWO_SECTIONS,
+  unplaced,
 } from "./project-look.test-kit.js";
 
 // A form that is given its fields, a section's columns, and what a layout
@@ -45,7 +46,7 @@ describe("a form that is given fields, and a record whose details are chosen", (
       expect(form).toContain("useSupplierForm(given, startsAgain)");
       expect(form).toContain("  startsAgain?: boolean;");
       // It has a place, and is not one that no section named.
-      expect(said(result, "info").filter(([code]) => code === "project/layout-unplaced")).toEqual([
+      expect(unplaced(result, "form")).toEqual([
         [
           "project/layout-unplaced",
           "resources.1.layout.form",
@@ -339,6 +340,86 @@ describe("a layout that names what it cannot place", () => {
       ["project/config-invalid", "resources.1.layout.form.1.fields"],
     ]);
   });
+});
+
+// A field added to the schema after the layout was written is in none of its
+// lists. In the form it is drawn all the same. In the table and in the record it
+// is not, and somebody who was told nothing looks for it in the service.
+describe("a field that a choice of columns or of details leaves out", () => {
+  it("is said once for each of the two, by the fields a client sends and not the server's own", () =>
+    inProject(async ({ synced }) => {
+      const result = sound(
+        await synced(
+          laidOut({
+            list: ["name", "taxId", "status", "rating", "email", "notes"],
+            details: ["name", "address"],
+          }),
+        ),
+      );
+
+      // Neither the key nor `createdAt`, which nobody added, and nothing of
+      // `contacts` under the table, which could have no column for it.
+      expect(unplaced(result, "list")).toEqual([
+        [
+          "project/layout-unplaced",
+          "resources.1.layout.list",
+          'Supplier\'s table has no column for a field that its layout does not name: "address". Name it in "list" to show it.',
+        ],
+      ]);
+      expect(unplaced(result, "details")).toEqual([
+        [
+          "project/layout-unplaced",
+          "resources.1.layout.details",
+          'A record of Supplier is shown without fields that its layout does not name: "taxId", "status", "rating", "email", "notes", "contacts". Name each in "details" to show them.',
+        ],
+      ]);
+      expect(said(result, "warning")).toEqual([]);
+    }));
+
+  it("is not said of a field the form is given, which the layout names already", () =>
+    inProject(async ({ synced }) => {
+      const result = sound(
+        await synced(laidOut({ given: ["taxId", "address"], list: ["name"], details: ["name"] })),
+      );
+
+      expect(unplaced(result, "list").map(([, , message]) => message)).toEqual([
+        'Supplier\'s table has no column for fields that its layout does not name: "status", "rating", "email", "notes". Name each in "list" to show them.',
+      ]);
+      expect(unplaced(result, "details").map(([, , message]) => message)).toEqual([
+        'A record of Supplier is shown without fields that its layout does not name: "status", "rating", "email", "notes", "contacts". Name each in "details" to show them.',
+      ]);
+    }));
+
+  it("is nothing to say where there is none, or where there is no choice", () =>
+    inProject(async ({ synced }) => {
+      const every = ["name", "taxId", "status", "rating", "email", "notes", "address"];
+      const whole = sound(await synced(laidOut({ list: every, details: [...every, "contacts"] })));
+      const none = sound(await synced(laidOut(undefined)));
+
+      expect([...unplaced(whole, "list"), ...unplaced(whole, "details")]).toEqual([]);
+      expect([...unplaced(none, "list"), ...unplaced(none, "details")]).toEqual([]);
+    }));
+});
+
+describe("a layout that names a field by the name it had", () => {
+  it("is told the error before what is only a consequence of it", () =>
+    inProject(async ({ synced }) => {
+      // `taxId` as it was before a rename. The form is then not given the field
+      // it has, and has one no section names.
+      const result = await synced(
+        laidOut({ form: [{ fields: ["name", "email"] }], given: ["taxNumber"] }),
+      );
+
+      expect(result.ok).toBe(false);
+      expect(
+        result.diagnostics
+          .map(({ code, path }) => [code, (path ?? []).join(".")])
+          .filter(([, path]) => path?.includes(".layout.")),
+      ).toEqual([
+        ["project/config-invalid", "resources.1.layout.given.0"],
+        ["project/layout-unplaced", "resources.1.layout.form"],
+      ]);
+    }));
 });
 
 describe("a layout for something that is not written", () => {

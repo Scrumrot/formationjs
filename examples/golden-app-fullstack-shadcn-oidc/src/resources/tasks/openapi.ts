@@ -216,7 +216,7 @@ export const taskOpenApi = (mount = "/tasks") => {
               name: "priority",
               in: "query",
               description: "Only the tasks that hold exactly this value.",
-              schema: { type: "string" },
+              schema: { type: "string", enum: ["low", "normal", "high"] },
             },
             {
               name: "dueOn.from",

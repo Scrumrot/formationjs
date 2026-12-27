@@ -11,6 +11,7 @@ import type {
   NoticeSort,
   NoticeRepository,
   NoticeRevision,
+  NoticeReferrer,
 } from "./repository";
 
 /**
@@ -38,6 +39,7 @@ export type NoticeProblem =
   | Readonly<{ error: "invalid"; issues: readonly NoticeRowIssue[]; total: number }>
   | Readonly<{ error: "not_found" }>
   | Readonly<{ error: "conflict" }>
+  | Readonly<{ error: "referenced"; by: NoticeReferrer }>
   | Readonly<{ error: "changed" }>
   | Readonly<{ error: "too_many" }>
   | Readonly<{ error: "busy" }>;
@@ -268,6 +270,9 @@ export type Following = Readonly<{
  * over that record as it was, and answers 412 where someone has written to
  * it since, with nothing written. A 409 is a record written to every time
  * this was about to write: the request can be sent again as it is.
+ *
+ * A remove of a record that another points at is a 409 that says what points
+ * at it (`referenced`): it is still there.
  *
  * A list takes the request's URL, or its path and query, as the framework has
  * it, and reads the query itself: every framework parses one differently, and
@@ -2525,6 +2530,10 @@ const answering = (
         return NOT_FOUND;
       case "contended":
         return CONTENDED;
+      case "referenced":
+        // Still there: something holds its key. What does is said, so that whoever
+        // asked knows what to remove or point elsewhere first.
+        return { status: 409, body: { error: "referenced", by: removal.by } };
     }
   },
 });

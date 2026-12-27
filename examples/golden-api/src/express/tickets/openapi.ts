@@ -208,7 +208,7 @@ export const ticketOpenApi = (mount = "/tickets") => {
               name: "priority",
               in: "query",
               description: "Only the tickets that hold exactly this value.",
-              schema: { type: "string" },
+              schema: { type: "string", enum: ["low", "normal", "urgent"] },
             },
             {
               name: "email",

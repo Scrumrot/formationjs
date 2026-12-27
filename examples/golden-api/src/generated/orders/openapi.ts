@@ -209,7 +209,7 @@ export const orderOpenApi = (mount = "/orders") => {
               name: "currency",
               in: "query",
               description: "Only the orders that hold exactly this value.",
-              schema: { type: "string" },
+              schema: { type: "string", enum: ["USD", "EUR", "GBP"] },
             },
             {
               name: "express",

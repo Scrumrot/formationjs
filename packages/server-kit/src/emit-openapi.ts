@@ -1,5 +1,6 @@
 import { jsonText, splitWords, tsString, startingWithArticle, article } from "@formationjs/core";
 import type {
+  FilterField,
   FilterKind,
   KeyType,
   NewRecordPlace,
@@ -16,6 +17,7 @@ import {
   containsFields,
   cursorOrders,
   filterFields,
+  inputFields,
   newRecordPlace,
   rangeFields,
   sortFields,
@@ -198,6 +200,20 @@ const FILTER_SCHEMAS: Readonly<Record<FilterKind, Json>> = {
   integer: { type: "integer" },
   // In either case: a uuid is the number it spells, and is compared as one.
   uuid: { type: "string", format: "uuid" },
+};
+
+/**
+ * How a parameter that narrows a list is described: by its kind, and a choice
+ * among words with the words, as the record's own schema has them.
+ */
+const filterSchema = (resource: Resource, { name, kind }: FilterField): Json => {
+  const shape = inputFields(resource).find(
+    (field) => field.path[field.path.length - 1] === name,
+  )?.shape;
+
+  return shape?.kind === "enum"
+    ? { type: "string", enum: shape.options.map((option) => option.value) }
+    : FILTER_SCHEMAS[kind];
 };
 
 // Exhaustive on purpose: a new kind of range has to say how an end of one is
@@ -726,11 +742,11 @@ export const listParameters = (
   },
   // From the list the handlers read their filters from, so a parameter
   // described here is one the routes answer.
-  ...filterFields(resource).map(({ name, kind }) => ({
-    name,
+  ...filterFields(resource).map((filter) => ({
+    name: filter.name,
     in: "query",
     description: `Only the ${pluralNoun(resource)} that hold exactly this value.`,
-    schema: FILTER_SCHEMAS[kind],
+    schema: filterSchema(resource, filter),
   })),
   // And from the list they read their ranges from, the two ends of each
   // side by side. Either may be sent without the other.

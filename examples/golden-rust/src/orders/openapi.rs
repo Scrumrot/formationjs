@@ -80,7 +80,12 @@ const COLLECTION: &str = r##"{
         "in": "query",
         "description": "Only the orders that hold exactly this value.",
         "schema": {
-          "type": "string"
+          "type": "string",
+          "enum": [
+            "USD",
+            "EUR",
+            "GBP"
+          ]
         }
       },
       {

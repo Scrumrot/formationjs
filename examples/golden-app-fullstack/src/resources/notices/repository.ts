@@ -109,6 +109,12 @@ export type NoticeUpdateResult =
   Readonly<{ kind: "updated"; record: Notice }> | Readonly<{ kind: "missing" }>;
 
 /**
+ * What can point at a notice: a resource, and its field that holds the key. While
+ * one does, the record is not removed, and the remove ends `referenced`.
+ */
+export type NoticeReferrer = Readonly<{ resource: "Reply"; field: "noticeId" }>;
+
+/**
  * What a revise is handed to decide with: a function from the record as it is
  * held to what to write in its place, or to why nothing is written. It can be
  * asked more than once, so it must decide from what it is shown and nothing
@@ -147,7 +153,8 @@ export type NoticeRemoval<Refusal> =
   | Readonly<{ kind: "removed" }>
   | Readonly<{ kind: "refused"; refusal: Refusal }>
   | Readonly<{ kind: "missing" }>
-  | Readonly<{ kind: "contended" }>;
+  | Readonly<{ kind: "contended" }>
+  | Readonly<{ kind: "referenced"; by: NoticeReferrer }>;
 
 /**
  * When a record was stamped, as a number to order by. One with no stamp sorts
@@ -324,6 +331,9 @@ const holds =
  * `remove` removes the record with that key. Handed `parting`, it asks it first,
  * about the record as it is held, and removes that record and no other.
  *
+ * A notice that another record points at is not removed: the remove ends
+ * `referenced`, with what points.
+ *
  * `follow` is the list in its own order, from a place in it and with no total:
  * what somebody following the list is asked for again and again. It reads what is
  * stored each time it is called, and is handed nothing from the time before.
@@ -346,12 +356,30 @@ export type NoticeRepository = Readonly<{
 }>;
 
 /**
+ * The in-memory repository, and what the app's other ones ask of it. A database
+ * holds one table to another by a foreign key. Here each repository asks the
+ * next, and the app's `memoryRepositories` is what puts the questions to them.
+ */
+export type MemoryNoticeRepository = NoticeRepository &
+  Readonly<{
+    /** Whether there is a notice with this key. */
+    has: (key: NoticeKey) => boolean;
+  }>;
+
+/**
  * Notices held in memory: for tests, and for running the routes before a
  * database is chosen. Nothing here survives a restart.
  */
 export const createMemoryNoticeRepository = (
-  options: Readonly<{ seed?: readonly Notice[] }> = {},
-): NoticeRepository => {
+  options: Readonly<{
+    seed?: readonly Notice[];
+    /**
+     * What among the other resources' records holds a key, asked before the
+     * record with it is removed. Left out, nothing is asked.
+     */
+    pointedAt?: (key: NoticeKey) => NoticeReferrer | undefined;
+  }> = {},
+): MemoryNoticeRepository => {
   // The one mutable thing in this module, on purpose: this map is the storage.
   const records = new Map<NoticeKey, Notice>(
     (options.seed ?? [])
@@ -362,6 +390,10 @@ export const createMemoryNoticeRepository = (
 
   // How many times a revise or a remove asks before it gives up.
   const ATTEMPTS = 5;
+
+  // What a database's foreign keys ask of a remove: that no record holds the
+  // key of the one that goes. Answers the first thing found that does.
+  const referrer = (id: NoticeKey): NoticeReferrer | undefined => options.pointedAt?.(id);
 
   /**
    * The record a create stores, made and not stored. Whatever can fail in making
@@ -469,6 +501,12 @@ export const createMemoryNoticeRepository = (
             return left > 1 ? attempt(left - 1) : { kind: "contended" };
         }
 
+        // Asked last, as a database asks: a remove that was refused for another
+        // reason is answered with that one.
+        const by = referrer(id);
+
+        if (by !== undefined) return { kind: "referenced", by };
+
         records.delete(id);
         return { kind: "removed" };
       };
@@ -487,5 +525,8 @@ export const createMemoryNoticeRepository = (
     },
   };
 
-  return repository;
+  return {
+    ...repository,
+    has: (key) => records.has(key.toLowerCase()),
+  };
 };

@@ -178,7 +178,7 @@ export const noteOpenApi = (mount = "/notes") => {
               name: "room",
               in: "query",
               description: "Only the notes that hold exactly this value.",
-              schema: { type: "string" },
+              schema: { type: "string", enum: ["hall", "yard"] },
             },
             {
               name: "createdAt.from",

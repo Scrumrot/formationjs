@@ -6,6 +6,7 @@ import type {
   NoticeParting,
   NoticeRemoval,
   NoticeRepository,
+  NoticeReferrer,
   NoticeRevision,
   NoticeSort,
 } from "./repository";
@@ -119,6 +120,52 @@ const REMOVE = `delete from "notices" where "id" = $1 returning "id"`;
 const REMOVE_HELD = `delete from "notices" where "id" = $1 and xmin::text = $2 returning "id"`;
 const READ = `select ${COLUMNS} from "notices" where "id" = $1`;
 
+/**
+ * The name of the foreign key that refused a statement, or nothing where what
+ * was thrown is anything else. A database says which with a code and the
+ * key's name, and node-postgres and PGlite both throw an error that carries
+ * the two. `23503` is a key that no row has. A row that is still pointed at is
+ * `23001` from Postgres 18, and `23503` before it.
+ */
+const refusedBy = (thrown: unknown): string | undefined => {
+  const said =
+    typeof thrown === "object" && thrown !== null
+      ? (thrown as Readonly<Record<string, unknown>>)
+      : {};
+  const constraint = said["constraint"];
+
+  return (said["code"] === "23503" || said["code"] === "23001") && typeof constraint === "string"
+    ? constraint
+    : undefined;
+};
+
+// The foreign keys that point at this table, by name, and what each is the
+// key of. A field's key has one of two names, by whether another field of
+// its table folds to the same column: both are here.
+const HELD_BY: readonly (readonly [string, NoticeReferrer])[] = [
+  ["replies_notice_id_fkey", { resource: "Reply", field: "noticeId" }],
+  ["replies_notice_id_4eabb1e4_fkey", { resource: "Reply", field: "noticeId" }],
+];
+
+/**
+ * Runs a remove, and answers with what points at the record where a foreign
+ * key refused it: the row is still there. Anything else thrown is thrown on.
+ */
+const releasing = async <Result>(
+  remove: () => Promise<Result>,
+): Promise<Result | Readonly<{ kind: "referenced"; by: NoticeReferrer }>> => {
+  try {
+    return await remove();
+  } catch (thrown) {
+    const refused = refusedBy(thrown);
+    const by = HELD_BY.find(([name]) => name === refused)?.[1];
+
+    if (by === undefined) throw thrown;
+
+    return { kind: "referenced", by };
+  }
+};
+
 // How many times a revise or a remove asks before it gives up: see the repository type.
 const ATTEMPTS = 5;
 
@@ -215,33 +262,34 @@ export const createPostgresNoticeRepository = (client: SqlClient): NoticeReposit
 
       return attempt(ATTEMPTS);
     },
-    remove: async <Refusal>(id: NoticeKey, parting?: NoticeParting<Refusal>) => {
-      // With nothing to ask, one statement: it finds the row or it does not.
-      if (parting === undefined)
-        return (await rows(REMOVE, [id])).length > 0 ? { kind: "removed" } : { kind: "missing" };
+    remove: async <Refusal>(id: NoticeKey, parting?: NoticeParting<Refusal>) =>
+      releasing<NoticeRemoval<Refusal>>(async () => {
+        // With nothing to ask, one statement: it finds the row or it does not.
+        if (parting === undefined)
+          return (await rows(REMOVE, [id])).length > 0 ? { kind: "removed" } : { kind: "missing" };
 
-      const attempt = async (left: number): Promise<NoticeRemoval<Refusal>> => {
-        const [held] = await rows(HELD, [id]);
+        const attempt = async (left: number): Promise<NoticeRemoval<Refusal>> => {
+          const [held] = await rows(HELD, [id]);
 
-        if (held === undefined) return { kind: "missing" };
+          if (held === undefined) return { kind: "missing" };
 
-        const parted = await parting(toRecord(held));
+          const parted = await parting(toRecord(held));
 
-        if (parted.kind === "refuse") return { kind: "refused", refusal: parted.refusal };
+          if (parted.kind === "refuse") return { kind: "refused", refusal: parted.refusal };
 
-        // Removed only if it is still the row `parting` was shown: the delete asks for
-        // the version that was read, and finds no row when another write came between.
-        const [gone] = await rows(REMOVE_HELD, [id, held["xmin"]]);
+          // Removed only if it is still the row `parting` was shown: the delete asks for
+          // the version that was read, and finds no row when another write came between.
+          const [gone] = await rows(REMOVE_HELD, [id, held["xmin"]]);
 
-        if (gone !== undefined) return { kind: "removed" };
+          if (gone !== undefined) return { kind: "removed" };
 
-        // The row changed or went while `parting` was deciding. It is asked again,
-        // about what is held now; a row that went is then missing.
-        return left > 1 ? attempt(left - 1) : { kind: "contended" };
-      };
+          // The row changed or went while `parting` was deciding. It is asked again,
+          // about what is held now; a row that went is then missing.
+          return left > 1 ? attempt(left - 1) : { kind: "contended" };
+        };
 
-      return attempt(ATTEMPTS);
-    },
+        return attempt(ATTEMPTS);
+      }),
     follow: async ({ limit, after, filter = {} }) => {
       const narrowed = [
         filter.title ?? null,

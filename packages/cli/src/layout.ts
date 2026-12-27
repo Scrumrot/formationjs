@@ -153,7 +153,40 @@ export const givenFieldsOf = (
 };
 
 /**
- * The table's columns, or what is wrong with the choice of them.
+ * What is said of the fields a choice of columns or of details leaves out, as
+ * it is of a field no section of a form names. The choice stands and nothing is
+ * wrong with it. But a field added to the schema later is in none of the lists
+ * written before it, and one that went missing without a word is looked for in
+ * the wrong place: in the service, in the database, in the sync that wrote it.
+ *
+ * Only of the fields a client sends (`sent`), less those the form is given. The
+ * key and the stamps are there from the first sync, and a field that is given is
+ * named in the layout already: each is left out on purpose.
+ */
+const leftOut = (
+  shown: readonly string[],
+  chosen: readonly string[],
+  sent: readonly FieldNode[],
+  said: (one: boolean, names: string) => string,
+  path: readonly string[],
+): readonly Diagnostic[] => {
+  const names = sent.map(nameOf).filter((name) => shown.includes(name) && !chosen.includes(name));
+
+  return names.length === 0
+    ? []
+    : [
+        {
+          severity: "info",
+          code: "project/layout-unplaced",
+          message: said(names.length === 1, listed(names)),
+          path,
+        },
+      ];
+};
+
+/**
+ * The table's columns, or what is wrong with the choice of them. `sent` are
+ * the fields a client sends, for what is said of one left out (`leftOut`).
  *
  * A column is a field with a line of text to show, or a group that is always
  * there and has one (`columnFields`). A list, or a group that may be absent,
@@ -161,6 +194,7 @@ export const givenFieldsOf = (
  */
 export const listColumnsOf = (
   columns: readonly string[],
+  sent: readonly FieldNode[],
   all: readonly FieldNode[],
   resource: string,
   at: readonly string[],
@@ -183,17 +217,30 @@ export const listColumnsOf = (
         ],
   );
 
-  return problems.length > 0 ? failed(problems) : ok(columns);
+  return problems.length > 0
+    ? failed(problems)
+    : ok(
+        columns,
+        leftOut(
+          shown,
+          columns,
+          sent,
+          (one, names) =>
+            `${resource}'s table has no column for ${one ? "a field" : "fields"} that its layout does not name: ${names}. Name ${one ? "it" : "each"} in "list" to show ${one ? "it" : "them"}.`,
+          [...at, "list"],
+        ),
+      );
 };
 
 /**
  * The fields a record read on its own shows, or what is wrong with the
  * choice of them. It shows what a table cannot (a list, a group that may be
  * absent), so what is refused is what it has no way to draw either: a
- * secret, a union, a file.
+ * secret, a union, a file. `sent` is as `listColumnsOf` has it.
  */
 export const detailsShownOf = (
   details: readonly string[],
+  sent: readonly FieldNode[],
   all: readonly FieldNode[],
   resource: string,
   at: readonly string[],
@@ -218,7 +265,19 @@ export const detailsShownOf = (
         ],
   );
 
-  return problems.length > 0 ? failed(problems) : ok(details);
+  return problems.length > 0
+    ? failed(problems)
+    : ok(
+        details,
+        leftOut(
+          shown,
+          details,
+          sent,
+          (one, names) =>
+            `A record of ${resource} is shown without ${one ? "a field" : "fields"} that its layout does not name: ${names}. Name ${one ? "it" : "each"} in "details" to show ${one ? "it" : "them"}.`,
+          [...at, "details"],
+        ),
+      );
 };
 
 const FORM_NEEDS =

@@ -126,7 +126,7 @@ fn order_input(
             ("EUR", OrderCurrency::Eur),
             ("GBP", OrderCurrency::Gbp),
         ],
-        "Select an option",
+        "Must be one of: USD, EUR, GBP",
     );
     let priority = optional(fields.get("priority"), |value| {
         numbered(
@@ -134,7 +134,7 @@ fn order_input(
             &under(path, "priority"),
             issues,
             &[(1.0, 1), (2.0, 2), (3.0, 3)],
-            "Select an option",
+            "Must be one of: 1, 2, 3",
         )
     });
     let placed_at = date_time(

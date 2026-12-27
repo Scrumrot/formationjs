@@ -5,9 +5,12 @@ import type { MouseEvent, ReactElement } from "react";
 
 import { NoticeDetailsPage } from "../resources/notices/NoticeDetailsPage";
 import { NoticeListPage } from "../resources/notices/NoticeListPage";
+import { ReplyDetailsPage } from "../resources/replies/ReplyDetailsPage";
+import { ReplyListPage } from "../resources/replies/ReplyListPage";
 import { TaskDetailsPage } from "../resources/tasks/TaskDetailsPage";
 import { TaskListPage } from "../resources/tasks/TaskListPage";
 import { createNoticeClient } from "../resources/notices/client";
+import { createReplyClient } from "../resources/replies/client";
 import { createTaskClient } from "../resources/tasks/client";
 
 // Every page of the app, one for each resource in formation.config.json that
@@ -174,6 +177,77 @@ const NoticeRecordPage = ({ api, id, navigation }: RecordPageProps): ReactElemen
   return <NoticeDetailsPage client={client} id={id} back={navigation?.linkTo("/notices")} />;
 };
 
+const ReplyPage = ({ api, navigation }: PageProps): ReactElement => {
+  // Made when the API it calls changes and not on every render: a new client
+  // is a reason for the page to load again.
+  const client = useMemo(
+    () => createReplyClient({ url: `${api.url}/replies`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+  // The notices its records point at, asked by a client of their own.
+  const noticeClient = useMemo(
+    () => createNoticeClient({ url: `${api.url}/notices`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+
+  return (
+    <ReplyListPage
+      client={client}
+      // The other resources its records point at: each record is shown by
+      // what it is called, and linked to where the app can go to it.
+      related={{
+        noticeId: {
+          client: noticeClient,
+          linkTo:
+            navigation === undefined
+              ? undefined
+              : (key) => navigation.linkTo(`/notices/${encodeURIComponent(String(key))}`),
+        },
+      }}
+      // Given somewhere to go, View goes to the record's own page, which has
+      // an address. Without, the record is opened over the list.
+      onView={
+        navigation === undefined
+          ? undefined
+          : (record) => navigation.go(`/replies/${encodeURIComponent(String(record.id))}`)
+      }
+    />
+  );
+};
+
+const ReplyRecordPage = ({ api, id, navigation }: RecordPageProps): ReactElement => {
+  // Made when the API it calls changes and not on every render: a new client
+  // is a reason for the page to load again.
+  const client = useMemo(
+    () => createReplyClient({ url: `${api.url}/replies`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+  // The notices its records point at, asked by a client of their own.
+  const noticeClient = useMemo(
+    () => createNoticeClient({ url: `${api.url}/notices`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+
+  return (
+    <ReplyDetailsPage
+      client={client}
+      id={id}
+      back={navigation?.linkTo("/replies")}
+      // The other resources its records point at: each record is shown by
+      // what it is called, and linked to where the app can go to it.
+      related={{
+        noticeId: {
+          client: noticeClient,
+          linkTo:
+            navigation === undefined
+              ? undefined
+              : (key) => navigation.linkTo(`/notices/${encodeURIComponent(String(key))}`),
+        },
+      }}
+    />
+  );
+};
+
 /** In the order formation.config.json lists its resources, which is the navigation's order. */
 export const pages: readonly AppPage[] = [
   {
@@ -194,6 +268,16 @@ export const pages: readonly AppPage[] = [
     record: {
       shownTo: () => true,
       Page: NoticeRecordPage,
+    },
+  },
+  {
+    path: "/replies",
+    title: "Replies",
+    shownTo: () => true,
+    Page: ReplyPage,
+    record: {
+      shownTo: () => true,
+      Page: ReplyRecordPage,
     },
   },
 ];

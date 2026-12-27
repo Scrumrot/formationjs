@@ -26,6 +26,12 @@
     {
       "schema": "schemas/notice.json",
       "follow": true
+    },
+    {
+      "schema": "schemas/reply.json",
+      "layout": {
+        "given": ["noticeId"]
+      }
     }
   ]
 }

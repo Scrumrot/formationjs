@@ -112,7 +112,7 @@ fn task_input(value: Option<&Value>, path: &str, issues: &mut Vec<TaskIssue>) ->
                 ("normal", TaskPriority::Normal),
                 ("high", TaskPriority::High),
             ],
-            "Select an option",
+            "Must be one of: low, normal, high",
         )
         .map(Some)
     });

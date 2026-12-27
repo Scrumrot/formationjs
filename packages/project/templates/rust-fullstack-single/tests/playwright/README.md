@@ -31,7 +31,10 @@ run off the screen sideways and text has to stand out from what it is on by at l
 1 (`web/test/browser/look.ts` says what that cannot see). In a list, the buttons of a
 row have to be in sight without scrolling sideways. A resource you add is
 gone through too, where the app publishes an example to make its record from. One with
-none has its list opened and no more, and the run names it as a test left out.
+none has its list opened and no more, and the run names it as a test left out. Where a form
+is given a field (`layout.given` in `formation.config.json`), its page has no New button: the
+record is made at the service and then read, changed and removed on the page, and the run
+names making one with New as a test left out.
 
 The service publishes its examples and its rules in Rust, which the run cannot import. So
 it asks formation, which reads them out of `formation.config.json` and the schemas, and a

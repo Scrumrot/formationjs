@@ -964,11 +964,21 @@ const NOT_JSON: OrderAnswer = { status: 400, body: { error: "malformed" } };
 const OVER_LIMIT: OrderAnswer = { status: 413, body: { error: "too_large" } };
 const OUT_OF_TIME: OrderAnswer = { status: 408, body: { error: "timed_out" } };
 
+/**
+ * What is wrong with a value, as whoever sent it needs it. The schema's own
+ * sentence for a wrong choice is a form's, read under the choices: here they are
+ * named.
+ */
+const optionSaid = (issue: z.core.$ZodIssue): string =>
+  issue.code === "invalid_value" && issue.message === "Select an option"
+    ? `Must be ${issue.values.length === 1 ? "" : "one of: "}${issue.values.map(String).join(", ")}`
+    : issue.message;
+
 const invalid = (error: z.ZodError): OrderAnswer =>
   rejected(
     error.issues.map((issue) => ({
       path: issue.path.map(String).join("."),
-      message: issue.message,
+      message: optionSaid(issue),
     })),
   );
 
@@ -1746,7 +1756,7 @@ const answering = (repository: OrderRepository): OrderHandlers => ({
             issues: parsed.error.issues.map((issue) => ({
               row: row.row,
               path: issue.path.map(String).join("."),
-              message: issue.message,
+              message: optionSaid(issue),
             })),
           };
 

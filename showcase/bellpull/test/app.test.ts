@@ -7,6 +7,7 @@ import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
+import { setTimeout as pause } from "node:timers/promises";
 
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 
@@ -44,6 +45,7 @@ import {
   STATEMENT_STOPPED,
   TRY_LOCK_MIGRATIONS,
   UNLOCK_MIGRATIONS,
+  WAIT_FOR_MIGRATIONS,
   WAITING_TO_MIGRATE,
   applyingNotice,
   auditExtension,
@@ -51,14 +53,19 @@ import {
   closedWithin,
   databasePasswordFrom,
   databaseUrlIsEmpty,
+  destroyingAmong,
+  destroyingNotice,
   inALine,
   migrate,
+  migratedByHand,
   migratesEmbedded,
   migrationStatus,
   openConfiguredDatabase,
   openDatabase,
+  sayMigrated,
   setUp,
   unknownNotice,
+  waitsForMigrations,
 } from "../src/database";
 import { listen } from "../src/listen";
 import type { Listening } from "../src/listen";
@@ -4582,7 +4589,7 @@ describe("a run that something else stopped", () => {
     },
   );
 
-  it("is not one line when it is a migration that failed, or anything else", () => {
+  it("is not one line when it is anything else", () => {
     expect(inALine(postgresSaid('relation "x" does not exist', "42P01", "ERROR"))).toBeUndefined();
     expect(inALine(new Error("Cannot read the migrations directory"))).toBeUndefined();
     expect(inALine("a string")).toBeUndefined();
@@ -4802,6 +4809,42 @@ describe("migrations", () => {
         misnamed: [],
       });
     }));
+});
+
+// Whoever wrote the migration is who reads this, and what they need is the file
+// and the line. The driver's own error names neither, and its stack is of files
+// nobody here wrote.
+describe("a migration that Postgres refuses", () => {
+  const failureOf = (running: Promise<unknown>): Promise<unknown> =>
+    running.then(
+      () => undefined,
+      (cause: unknown) => cause,
+    );
+
+  it("is said by the name of its file and the line, with what was applied before it", () =>
+    inDirectory(
+      {
+        "0001_notes.sql": "create table notes (id text);\n",
+        "0002_wrong.sql": "-- What it is for.\n\nselect 1;\nselect no_such_function();\n",
+        "0003_after.sql": "create table after_it (id text);\n",
+      },
+      async (database, directory) => {
+        expect(inALine(await failureOf(migrate(database, directory)))?.split("\n")).toEqual([
+          "0002_wrong.sql failed, line 4: function no_such_function() does not exist",
+          expect.stringContaining("No function matches"),
+          "Nothing of that file was kept. Correct it, and it is run again from its first statement. Applied before it: 0001_notes.sql.",
+        ]);
+      },
+    ));
+
+  it("is given the line of its own file where the ledger is made in front of it", () =>
+    inDirectory(
+      { "0001_wrong.sql": "\nselect no_such_function();\n" },
+      async (database, directory) =>
+        expect(inALine(await failureOf(migrate(database, directory)))).toMatch(
+          /^0001_wrong\.sql failed, line 2: .*\n(.*\n)?Nothing of that file was kept\. .* statement\.$/,
+        ),
+    ));
 });
 
 // Two migrators at once is something the embedded Postgres cannot show: it is
@@ -5024,8 +5067,8 @@ describe("one migrator at a time", () => {
         const told = vi.fn<(line: string) => void>();
         const failed = await failureOf(migrate(stranding(database), directory, told));
 
-        expect(String(failed)).toContain("no_such_function");
-        expect(inALine(failed)).toBeUndefined();
+        expect(inALine(failed)).toContain("0001_wrong.sql failed");
+        expect(inALine(failed)).toContain("no_such_function");
         expect(told.mock.calls).toEqual([[LOCK_NOT_LET_GO]]);
       },
     ));
@@ -5158,6 +5201,121 @@ describe("a start that migrates the embedded database", () => {
     // develop with. What is deployed is started by `start`, or as the image is.
     expect(asking.map(([name]) => name).filter((name) => !name.startsWith("dev"))).toEqual([]);
   });
+});
+
+// What `npm run dev` does with a migration it does not apply. One that deletes
+// data waits until somebody has read it, on the embedded database too: a field
+// that was renamed is written as a drop and an add, with the rename beside them,
+// and applied at once it would have lost what the field held before anybody could
+// choose.
+describe("a start that waits for a migration", () => {
+  const RENAMED = [
+    "-- DESTROYS DATA:",
+    '--   the column "body" of "notes"',
+    "--",
+    "-- Read what is below before applying this.",
+    '-- If it was "body" that was renamed:',
+    '--   alter table "notes" rename column "body" to "text";',
+    "",
+    'alter table "notes" drop column "body";',
+    "",
+  ].join("\n");
+
+  it("is for each migration that says it deletes data, whatever ends its lines, and for no other", () =>
+    inDirectory(
+      {
+        "0001_notes.sql":
+          "-- What one that deletes data has at the start of a line is DESTROYS DATA:\nselect 1;\n",
+        "0002_renamed.sql": RENAMED,
+        "0003_windows.sql": RENAMED.replaceAll("\n", "\r\n"),
+        "0004_bare.sql": "-- DESTROYS DATA:\ndrop table x;\n",
+      },
+      async (_database, directory) => {
+        const names = ["0001_notes.sql", "0002_renamed.sql", "0003_windows.sql", "0004_bare.sql"];
+        const what = ['the column "body" of "notes"'];
+
+        expect(await destroyingAmong(directory, names)).toEqual([
+          { name: "0002_renamed.sql", what, rename: true },
+          { name: "0003_windows.sql", what, rename: true },
+          { name: "0004_bare.sql", what: [], rename: false },
+        ]);
+        // Only what is asked about: one applied long ago is nobody's to read now.
+        expect(await destroyingAmong(directory, ["0001_notes.sql"])).toEqual([]);
+      },
+    ));
+
+  it("says what would go, what is held up beside it, how to apply it, and how to make it the rename", () => {
+    const renamed = { name: "0002_renamed.sql", what: ["the column a", "the table b"] };
+    const said = destroyingNotice([{ ...renamed, rename: true }], [renamed.name, "0003_more.sql"]);
+
+    expect(said[0]).toBe("Not applied: 0002_renamed.sql, which deletes the column a, the table b.");
+    expect(said[1]).toContain("0003_more.sql");
+    expect(said[2]).toContain("npm run migrate");
+    expect(said[3]).toContain('"If it was"');
+    expect(destroyingNotice([{ ...renamed, rename: false }], [renamed.name])).toEqual([
+      said[0],
+      said[2],
+    ]);
+  });
+
+  it("is what a script to develop with asks for, and no other script", () => {
+    const { scripts } = JSON.parse(readFileSync("package.json", "utf8")) as Readonly<{
+      scripts: Readonly<Record<string, string>>;
+    }>;
+    const asking = Object.entries(scripts).filter(([, script]) =>
+      script.includes(WAIT_FOR_MIGRATIONS),
+    );
+
+    // What is deployed ends instead, and says so, for whatever started it to see.
+    expect(asking.map(([name]) => name).filter((name) => !name.startsWith("dev"))).toEqual([]);
+    expect(waitsForMigrations(["node", "src/server.ts", WAIT_FOR_MIGRATIONS])).toBe(true);
+    expect(waitsForMigrations(["node", "dist/server.js", "--migrate-embedded"])).toBe(false);
+  });
+
+  it("goes on once somebody has migrated the database it asks, and has let that go", () =>
+    inDirectory({ "0001_notes.sql": "select 1;\n" }, async (database, directory) => {
+      const close = vi.fn<() => Promise<void>>(() => Promise.resolve());
+      const went = vi.fn<() => void>();
+      const told = vi.fn<() => void>();
+      const waiting = migratedByHand({ ...database, close }, directory, told).then(went);
+
+      expect(told).toHaveBeenCalledOnce();
+      await pause(700);
+      expect(went).not.toHaveBeenCalled();
+
+      await migrate(database, directory);
+      await waiting;
+
+      expect(close).toHaveBeenCalledOnce();
+    }));
+
+  it("lets an embedded database in a folder go at once, for whoever migrates it, and goes on when they say so", () =>
+    inDirectory({ "0001_notes.sql": "select 1;\n" }, async (_database, directory) => {
+      const embedded = { url: undefined, dataDir: join(directory, "data") };
+      const told = vi.fn<() => void>();
+      const went = vi.fn<() => void>();
+      const held = await openDatabase(embedded);
+
+      // Somebody migrated it before too, which is not what is waited for.
+      await sayMigrated(held);
+
+      const close = vi.fn<() => Promise<void>>(held.close);
+      const waiting = migratedByHand({ ...held, close }, directory, told).then(went);
+
+      await vi.waitFor(() => expect(told).toHaveBeenCalledOnce(), 10_000);
+      // Let go before anybody is told to begin: a folder is one process's at a time.
+      expect(close.mock.settledResults).toEqual([{ type: "fulfilled", value: undefined }]);
+
+      const theirs = await openDatabase(embedded);
+
+      expect(await migrate(theirs, directory)).toEqual(["0001_notes.sql"]);
+      await theirs.close();
+      expect(went).not.toHaveBeenCalled();
+      await sayMigrated(theirs);
+      await waiting;
+
+      expect(went).toHaveBeenCalledOnce();
+    }));
 });
 
 // The extension that records statements (`auditExtension`, in

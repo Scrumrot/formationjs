@@ -191,7 +191,7 @@ export const lateOrderChoiceOpenApi = (mount = "/late-order-choices") => {
               name: "choice",
               in: "query",
               description: "Only the late order choices that hold exactly this value.",
-              schema: { type: "string" },
+              schema: { type: "string", enum: ["hold", "split", "reroute", "refund"] },
             },
             {
               name: "tellCustomer",

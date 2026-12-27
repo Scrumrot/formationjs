@@ -16,6 +16,8 @@ export type {
   NoticeRevision,
   NoticeParting,
   NoticeRemoval,
+  NoticeReferrer,
+  MemoryNoticeRepository,
   NoticeRepository,
 } from "./repository";
 export { createNoticeHandlers } from "./handlers";

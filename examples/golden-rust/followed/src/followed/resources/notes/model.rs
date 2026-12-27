@@ -77,7 +77,7 @@ fn note_input(value: Option<&Value>, path: &str, issues: &mut Vec<NoteIssue>) ->
             &under(path, "room"),
             issues,
             &[("hall", NoteRoom::Hall), ("yard", NoteRoom::Yard)],
-            "Select an option",
+            "Must be one of: hall, yard",
         )
     });
 

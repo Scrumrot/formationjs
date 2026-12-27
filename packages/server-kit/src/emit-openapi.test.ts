@@ -295,6 +295,31 @@ describe("the paths follow the operations", () => {
   });
 });
 
+describe("a filter, described", () => {
+  it("lists the words of a field of choices, and is its kind for any other", () => {
+    const choices: FieldShape = {
+      kind: "enum",
+      options: ["low", "high"].map((value) => ({ value, label: value })),
+    };
+    const resource = resourceOf([
+      field("title", text),
+      field("priority", choices),
+      field("done", { kind: "boolean" }),
+    ]);
+    const { collection } = describeResource(resource, serverNames(resource), undefined, {
+      reviseConflicts: false,
+    });
+    const { get } = JSON.parse(JSON.stringify(collection)) as Readonly<{
+      get: Readonly<{ parameters: readonly Readonly<{ name: string; schema: unknown }>[] }>;
+    }>;
+    const schemas = Object.fromEntries(get.parameters.map(({ name, schema }) => [name, schema]));
+
+    expect(schemas["priority"]).toEqual({ type: "string", enum: ["low", "high"] });
+    expect(schemas["title"]).toEqual({ type: "string" });
+    expect(schemas["done"]).toEqual({ type: "boolean" });
+  });
+});
+
 describe("the ends of a range, described", () => {
   type Parameter = Readonly<{ name: string; in: string; description?: string; schema: unknown }>;
 

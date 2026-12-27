@@ -4,7 +4,7 @@ import { expect } from "@playwright/test";
 import { pages } from "../../src/web/pages";
 import { resources } from "../../src/web/resource-map";
 import type { Body } from "./form";
-import { LEFT_OUT, fillForm, namesOf, schemaOf, typedIn } from "./form";
+import { LEFT_OUT, fillForm, namesOf, schemaOf, typedIn, wordsOf } from "./form";
 import { buttonsInSight, isBare, lightness, looksRight } from "./look";
 import { configured } from "./project";
 // All that is published, beside the names below: `moves` is there only
@@ -20,6 +20,12 @@ import { opens, test } from "./session";
 // names a resource. The pages, what a record is made of and which values are
 // refused are all what the app publishes of itself, so a resource you add is
 // gone through too. What yours *means* is a test to write beside these.
+//
+// A form that is handed a field ("given" under "layout", in
+// formation.config.json) is a form for a screen of your own, which knows what
+// to hand it, and the resource's own page has no New button. A record of such
+// a resource is then made by the service, what can be done with it on its page
+// is done, and what only that button starts is passed over, by name.
 //
 // Each test runs in light, in dark and at a phone's width (`projects`, in
 // `playwright.config.ts`), and every page it stops at is measured
@@ -77,6 +83,12 @@ const isFollowed = (path: string): boolean =>
   Object.values<Readonly<{ path: string; followed: boolean }>>(resources).some(
     (resource) => resource.path === path && resource.followed,
   );
+
+/** The fields the form of the resource at a path is handed, and has no control for. */
+const handedAt = (path: string): readonly string[] =>
+  Object.values<Readonly<{ path: string; given: readonly string[] }>>(resources).find(
+    (resource) => resource.path === path,
+  )?.given ?? [];
 
 /** Text as a pattern that finds that text. */
 const escaped = (text: string): string => text.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
@@ -198,8 +210,21 @@ paged.forEach(({ page: { path, title, record }, example, stated }) => {
     // A record whose key is in its example can be made once, and again only
     // when it has been removed.
     const once = key in (example.bodies.create as Body) && !operations.includes("delete");
+    const handed = handedAt(path);
+    // A state is handed too, by the page itself, which knows the word a record
+    // starts as: with nothing else handed the page has its New button.
+    const others = handed.filter((field) => field !== stated?.field);
+    const hasNew = others.length === 0;
 
-    test("makes a record, reads it, changes it and removes it", async ({ page, service }, info) => {
+    if (!hasNew) {
+      test.skip(`makes a record with New: its page has no such button, since its form is handed ${others.join(", ")} ("given", in formation.config.json)`, () => {});
+    }
+
+    const goesThrough = hasNew
+      ? "makes a record, reads it, changes it and removes it"
+      : "reads a record the service made, changes it and removes it";
+
+    test(goesThrough, async ({ page, service }, info) => {
       test.skip(
         once && info.project.name !== info.config.projects[0]?.name,
         "its example can be made once, and no record of it can be removed",
@@ -209,9 +234,18 @@ paged.forEach(({ page: { path, title, record }, example, stated }) => {
       const main = page.getByRole("main");
       const dialog = page.getByRole("dialog");
 
-      await opened(page, path);
+      /** One made by the service, and there when the page is opened. */
+      const madeElsewhere = async () => {
+        const stored = await service.ask("POST", resource, bodies.create);
 
-      const { id, words } = await test.step("makes one", async () => {
+        expect(stored.status, "a record made by the service").toBe(201);
+        await opened(page, path);
+
+        return { id: String(stored.body[key]), words: wordsOf(bodies.create) };
+      };
+
+      const madeHere = async () => {
+        await opened(page, path);
         await main.getByRole("button", { name: /^new\b/i }).click();
         await expect(dialog).toBeVisible();
         await looksRight(page, `${path}, its form`);
@@ -230,7 +264,11 @@ paged.forEach(({ page: { path, title, record }, example, stated }) => {
         });
 
         return { id: String(answer.body[key]), words };
-      });
+      };
+
+      const { id, words } = await (hasNew
+        ? test.step("makes one", madeHere)
+        : test.step("finds one the service made", madeElsewhere));
 
       /** The buttons of the record's row are called for it: "Edit 42". */
       const button = (verb: string) =>
@@ -327,7 +365,7 @@ paged.forEach(({ page: { path, title, record }, example, stated }) => {
           await button("Edit").click();
           await expect(dialog).toBeVisible();
 
-          const asked = typed(bodies.replace, [stated?.field, key]);
+          const asked = typed(bodies.replace, [stated?.field, key, ...handed]);
           const changed = await fillForm(page, dialog, resource, asked);
           const answer = await answerTo(page, resource, ["PUT", "PATCH"], () =>
             dialog.getByRole("button", { name: /^save$/i }).click(),
@@ -405,17 +443,37 @@ paged.forEach(({ page: { path, title, record }, example, stated }) => {
       });
     }
 
-    test("refuses a value the schema does, beside its field", async ({ page, service }) => {
+    // The form is also what changes a record, so where nothing makes one it is
+    // opened on one that is there. With neither there is no form to refuse with.
+    if (!hasNew && !operations.includes("update")) {
+      test.skip("refuses a value the schema does, beside its field: no button of its page opens its form", () => {});
+      return;
+    }
+
+    test("refuses a value the schema does, beside its field", async ({ page, service }, info) => {
+      test.skip(
+        !hasNew && once && info.project.name !== info.config.projects[0]?.name,
+        "its example can be made once, and no record of it can be removed",
+      );
+
       const bodies = await ready(service, example);
       const dialog = page.getByRole("dialog");
+      const main = page.getByRole("main");
 
-      await opened(page, path);
-      await page
-        .getByRole("main")
-        .getByRole("button", { name: /^new\b/i })
-        .click();
-      await expect(dialog).toBeVisible();
-      await fillForm(page, dialog, resource, typed(bodies.create, [stated?.field]));
+      if (hasNew) {
+        await opened(page, path);
+        await main.getByRole("button", { name: /^new\b/i }).click();
+        await expect(dialog).toBeVisible();
+        await fillForm(page, dialog, resource, typed(bodies.create, [stated?.field]));
+      } else {
+        expect((await service.ask("POST", resource, bodies.create)).status).toBe(201);
+        await opened(page, path);
+        await main
+          .getByRole("button", { name: /^Edit / })
+          .first()
+          .click();
+        await expect(dialog).toBeVisible();
+      }
 
       // The first a person could type. The rest (a word that is none of a
       // list's, a date that is none) have a control that does not let them.
@@ -434,6 +492,7 @@ paged.forEach(({ page: { path, title, record }, example, stated }) => {
         // refuses only where it says so, and that is a case of its own.
         return held !== undefined ||
           field === stated?.field ||
+          handed.includes(field) ||
           (value === undefined && typeof example === "string") ||
           (value !== undefined && typeof value !== typeof example) ||
           (await typedIn(dialog, field, bodies.create)) === undefined
@@ -461,7 +520,7 @@ paged.forEach(({ page: { path, title, record }, example, stated }) => {
       const hint = await described();
 
       await control.fill(found.typed);
-      await dialog.getByRole("button", { name: /^create$/i }).click();
+      await dialog.getByRole("button", { name: hasNew ? /^create$/i : /^save$/i }).click();
 
       await expect(control, `"${found.field}", ${found.that}`).toHaveAttribute(
         "aria-invalid",

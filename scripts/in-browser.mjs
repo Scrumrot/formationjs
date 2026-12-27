@@ -40,6 +40,35 @@ export const withNoticesFollowed = (config) => ({
     resource.schema === "schemas/notice.json" ? { ...resource, follow: true } : resource,
   ),
 });
+
+/**
+ * A resource whose form is handed a field, as a thread's message is: it is
+ * written on a screen of the app's own, and its own page has no New button. The
+ * run in a browser has to go through it all the same, by a record the service
+ * makes, and pass over what only that button starts. It once pressed the
+ * button that was not there, and waited out a minute for each of six tests.
+ */
+export const REPLY = {
+  title: "Reply",
+  type: "object",
+  required: ["noticeId", "body", "createdAt"],
+  properties: {
+    noticeId: { type: "string", format: "uuid", "x-formation-references": "Notice" },
+    body: { type: "string", minLength: 1, maxLength: 500 },
+    createdAt: { type: "string", format: "date-time", readOnly: true },
+  },
+};
+
+/** A project's config, with the form of those handed the notice they are to. */
+export const withRepliesHanded = (config) => ({
+  ...config,
+  resources: config.resources.map((resource) =>
+    resource.schema === "schemas/reply.json"
+      ? { ...resource, layout: { given: ["noticeId"] } }
+      : resource,
+  ),
+});
+
 const PAGE = "src/resources/tasks/useTaskListPage.ts";
 
 /**

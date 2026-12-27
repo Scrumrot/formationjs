@@ -280,7 +280,11 @@ export const TOOLS: readonly Tool[] = [
         ["done", { type: "boolean", description: "Only the tasks that hold exactly this value." }],
         [
           "priority",
-          { type: "string", description: "Only the tasks that hold exactly this value." },
+          {
+            type: "string",
+            enum: ["low", "normal", "high"],
+            description: "Only the tasks that hold exactly this value.",
+          },
         ],
         [
           "dueOn.from",
@@ -448,7 +452,11 @@ export const TOOLS: readonly Tool[] = [
         ],
         [
           "status",
-          { type: "string", description: "Only the expenses that hold exactly this value." },
+          {
+            type: "string",
+            enum: ["draft", "submitted", "approved", "rejected"],
+            description: "Only the expenses that hold exactly this value.",
+          },
         ],
         [
           "amount.from",

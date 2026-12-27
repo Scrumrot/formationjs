@@ -273,7 +273,11 @@ export const TOOLS: readonly Tool[] = [
         ],
         [
           "status",
-          { type: "string", description: "Only the claims that hold exactly this value." },
+          {
+            type: "string",
+            enum: ["draft", "submitted", "approved", "rejected"],
+            description: "Only the claims that hold exactly this value.",
+          },
         ],
         [
           "amount.from",
@@ -387,7 +391,11 @@ export const TOOLS: readonly Tool[] = [
         ],
         [
           "state",
-          { type: "string", description: "Only the permits that hold exactly this value." },
+          {
+            type: "string",
+            enum: ["requested", "granted", "revoked"],
+            description: "Only the permits that hold exactly this value.",
+          },
         ],
         [
           "code.contains",

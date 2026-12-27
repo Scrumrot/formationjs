@@ -3613,6 +3613,87 @@ async fn two_migrators_started_together_both_succeed_and_each_migration_is_appli
     outside.close().await;
 }
 
+// Whoever wrote the migration is who reads this, and what they need is the
+// file and the line. The driver's own error names neither.
+#[tokio::test]
+async fn a_migration_the_database_refuses_is_named_with_its_line_and_what_went_before_it() {
+    let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+        // The sentence is asked for without one, in src/database.rs. What needs
+        // a server is that its answer is what is read.
+        eprintln!("TEST_DATABASE_URL is not set: a migration that fails was not tested");
+        return;
+    };
+    let schema = format!("test_refused_{}", std::process::id());
+    let outside = PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&url)
+        .await
+        .expect("a database at TEST_DATABASE_URL");
+
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "drop schema if exists \"{schema}\" cascade; create schema \"{schema}\""
+    )))
+    .execute(&outside)
+    .await
+    .expect("a schema of its own");
+
+    let options = PgConnectOptions::from_str(&url)
+        .expect("a URL")
+        .options([("search_path", schema.as_str())]);
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .expect("a pool in that schema");
+    let directory = std::env::temp_dir().join(&schema);
+
+    std::fs::create_dir_all(&directory).expect("a folder of migrations");
+    // The first of a new database has the ledger made in front of it, in the
+    // same statement list, and Postgres counts that. The line is the file's.
+    std::fs::write(
+        directory.join("0001_notes.sql"),
+        "-- A word misspelt.\ncreat table notes (id text);\n",
+    )
+    .expect("one that cannot be read");
+
+    let unread = database::migrate(&pool, directory.to_str().expect("a path"), &|_| {})
+        .await
+        .expect_err("a migration that is not SQL")
+        .to_string();
+
+    std::fs::write(directory.join("0001_notes.sql"), "create table notes (id text);\n")
+        .expect("a sound migration");
+    std::fs::write(
+        directory.join("0002_note.sql"),
+        "-- One table too few letters.\n\nalter table note add said text;\n",
+    )
+    .expect("one that is not");
+
+    let failed = database::migrate(&pool, directory.to_str().expect("a path"), &|_| {})
+        .await
+        .expect_err("a migration of a table that is not there")
+        .to_string();
+
+    std::fs::remove_dir_all(&directory).expect("the folder to go");
+    pool.close().await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "drop schema \"{schema}\" cascade"
+    )))
+    .execute(&outside)
+    .await
+    .expect("the schema to be dropped");
+    outside.close().await;
+
+    assert_eq!(
+        unread,
+        "0001_notes.sql failed, line 2: syntax error at or near \"creat\"\nNothing of that file was kept. Correct it, and it is run again from its first statement."
+    );
+    assert_eq!(
+        failed,
+        "0002_note.sql failed: relation \"note\" does not exist\nNothing of that file was kept. Correct it, and it is run again from its first statement. Applied before it: 0001_notes.sql."
+    );
+}
+
 // The extension that records statements (`audit_extension`, in
 // src/database.rs), which a migration run makes before its migrations where
 // the server has pgAudit loaded. The Postgres a test is pointed at is one

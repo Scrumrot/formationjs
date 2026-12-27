@@ -31,6 +31,7 @@ import {
   FRAME,
   LEFT_THERE,
   NOTICE,
+  REPLY,
   WHO_IN_DARK,
   certifiedFaults,
   checkBrowserFault,
@@ -39,6 +40,7 @@ import {
   lookFaults,
   makeFault,
   withNoticesFollowed,
+  withRepliesHanded,
 } from "./in-browser.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -558,7 +560,7 @@ const addPurchases = (directory, formation) =>
 const ADDED = {
   moves: ["expenses"],
   purchases: ["suppliers", "purchases"],
-  follows: ["notices"],
+  follows: ["notices", "replies"],
 };
 
 /**
@@ -576,19 +578,24 @@ const MOVING = {
 
 /**
  * Adds the notice, with its list followed and the entry point told to close what
- * is open when the process stops, as `sync` says to.
+ * is open when the process stops, as `sync` says to. And the reply, whose form
+ * is handed the notice it is to.
  */
 const addFollowed = (directory, formation) => {
   const path = join(directory, "schemas", "notice.json");
+  const reply = join(directory, "schemas", "reply.json");
   const server = join(directory, "src", "server.ts");
   const config = join(directory, "formation.config.json");
 
   writeFileSync(path, `${JSON.stringify(NOTICE, null, 2)}\n`);
   formation("add", "schemas/notice.json");
+  writeFileSync(reply, `${JSON.stringify(REPLY, null, 2)}\n`);
+  formation("add", "schemas/reply.json");
   rewriteJson(config, withNoticesFollowed);
+  rewriteJson(config, withRepliesHanded);
   closesStreams(server);
   // Committed, so held to the repository's format check, as the expense is.
-  execFileSync(process.execPath, [prettier, "--write", path, config, server]);
+  execFileSync(process.execPath, [prettier, "--write", path, reply, config, server]);
   formation("sync");
 };
 
@@ -740,13 +747,18 @@ const closesStreams = (path) => {
   writeFileSync(path, added);
 };
 
-/** Puts the test of an answer cut off on its way beside the tests of an app that has something in between. */
+/**
+ * Puts the tests of what is in between beside the tests of an app that has something
+ * there: an answer cut off on its way, and a service that is away while a page asks.
+ */
 const addBrokenAnswers = (directory) => {
   if (!existsSync(join(directory, "vite.config.ts"))) return;
 
-  copyFileSync(
-    join(root, "scripts", "broken-answer-in-app.ts"),
-    join(directory, "test", "broken-answer.test.ts"),
+  ["broken-answer", "away"].forEach((name) =>
+    copyFileSync(
+      join(root, "scripts", `${name}-in-app.ts`),
+      join(directory, "test", `${name}.test.ts`),
+    ),
   );
 };
 
@@ -849,7 +861,53 @@ const answeringTools = (directory) => {
   copyFileSync(join(root, "scripts", "mcp-in-app.ts"), join(directory, "test", "mcp.test.ts"));
 };
 
+/**
+ * A page of the app's own, put in the way the created project's README says to: the
+ * code is the README's, taken out of it, so that what a person copies is what is held
+ * to compile. The project's tests are run with it there, first in the navigation.
+ */
+const addOwnPage = (directory) => {
+  const readme = readFileSync(join(directory, "README.md"), "utf8");
+  const section = readme.split("\n### A page of your own\n")[1]?.split(/\n##+ /)[0] ?? "";
+  const [page, imports, list, ...more] = [...section.matchAll(/```tsx\n([\s\S]*?)```/g)].map(
+    ([, code]) => code,
+  );
+  const app = join(directory, "src", "web", "App.tsx");
+  const written = readFileSync(app, "utf8");
+  const importing = 'import { authentication, pages } from "./pages";\n';
+  const firstOfItsOwn = 'const TITLE = "';
+
+  if (list === undefined || more.length > 0) {
+    throw new Error(
+      "The README's section on a page of one's own no longer has its three pieces of code.",
+    );
+  }
+  if ([importing, firstOfItsOwn].some((text) => written.split(text).length !== 2)) {
+    throw new Error("src/web/App.tsx no longer has the lines the README says to change.");
+  }
+
+  writeFileSync(join(directory, "src", "web", "FirstPage.tsx"), page);
+  writeFileSync(
+    app,
+    written
+      .replace(importing, () => imports)
+      .replace(firstOfItsOwn, () => `${list}\n${firstOfItsOwn}`),
+  );
+};
+
 const variants = [
+  {
+    // What the README says of a page of one's own, done. Under both kits, whose
+    // `App.tsx` is not one file, and in the app that asks who is calling, where the
+    // tests of its frame count pages too.
+    name: "a-page-of-its-own",
+    in: (directory) => [FULL_STACK, KIT, CERTIFIED].includes(directory),
+    steps: (project) => {
+      addOwnPage(project.copy);
+      project.typecheck();
+      project.test();
+    },
+  },
   {
     // A resource with a state, a list and a number, in the app whose tests
     // open a browser. What was created has one resource, and its form has
@@ -2034,6 +2092,41 @@ const pageFaults = [
     from: "              if (!answer.complete) response.destroy();\n",
     to: "              if (!answer.complete) response.uncork();\n",
   },
+  {
+    // And by `scripts/away-in-app.ts`, as the next two are. The page that is open
+    // when a schema changes asks while the service is starting, is refused, and
+    // says the server is broken until somebody loads it again.
+    name: "a request passed on while the service is away, and refused",
+    file: "vite.config.ts",
+    from: "          await waitedFor(Date.now() + PATIENCE);\n",
+    to: "          await waitedFor(Date.now() - PATIENCE);\n",
+  },
+  {
+    // Held is not refused, and a page that waits shows nothing: with only half of
+    // the app started, or a service stopped on an error, it loads for half a
+    // minute and nothing anywhere says why.
+    name: "a request held while the service stays away, with nothing said of why",
+    file: "vite.config.ts",
+    from: "  if (until - Date.now() <= PATIENCE - SILENCE) sayAway();\n",
+    to: "  if (until - Date.now() <= SILENCE - PATIENCE) sayAway();\n",
+  },
+  {
+    // A renamed field is written as a drop and an add. Applied before anybody has
+    // read it, what the field held is gone.
+    name: "a migration that deletes data, applied by npm run dev with nobody asked",
+    file: "src/server.ts",
+    from: "  if (destroying.length > 0) {\n",
+    to: "  if (destroying.length > pending.length) {\n",
+  },
+  {
+    // `tsx watch` starts the service again when a file changes, and running the
+    // migrations changes none: the page that is open waits for a service that
+    // nobody told.
+    name: "a service that waits for a migration, and is not told that it was run",
+    file: "src/migrate.ts",
+    from: "if (!process.exitCode) await sayMigrated(database);\n",
+    to: "if (process.exitCode === undefined) await sayMigrated(database);\n",
+  },
 ];
 
 /**
@@ -2165,6 +2258,17 @@ const browserFaults = [
     to: "",
     look: "light",
     said: "moves it to submitted",
+  },
+  {
+    // The replies, whose form is handed the notice they are to: a page with no New
+    // button, that the run has to go through by a record the service made. Nothing
+    // else opens a form there. Saved, and the form left standing over the list.
+    name: "a change saved on a page with no New, and its form not shut",
+    file: "src/resources/replies/useReplyListPage.ts",
+    from: "held.editing.opening === opening ? { ...held.editing, open: false } : held.editing,\n        asked",
+    to: "held.editing.opening === opening ? { ...held.editing, open: true } : held.editing,\n        asked",
+    look: "light",
+    said: "reads a record the service made, changes it and removes it",
   },
 ];
 
@@ -2412,6 +2516,7 @@ const SIGNED_AND_MOVED = [
  * and these projects have: left out here, it would be holding nothing.
  */
 const HAS_TO_ASK = {
+  "examples/golden-app-fullstack": ["reads a record the service made, changes it and removes it"],
   "examples/golden-app-fullstack-oidc": SIGNED_AND_MOVED,
   "examples/golden-app-fullstack-express": SIGNED_AND_MOVED,
   "examples/golden-app-fullstack-shadcn-oidc": [

@@ -209,7 +209,7 @@ export const invoiceReadingOpenApi = (mount = "/invoice-readings") => {
               name: "currency",
               in: "query",
               description: "Only the invoice readings that hold exactly this value.",
-              schema: { type: "string" },
+              schema: { type: "string", enum: ["EUR", "GBP", "USD"] },
             },
             {
               name: "issuedOn.from",

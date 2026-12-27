@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "migrations": ["0001_create_tasks.sql", "0002_create_notices.sql"],
+  "migrations": ["0001_create_tasks.sql", "0002_create_notices.sql", "0003_create_replies.sql"],
   "tables": [
     {
       "name": "notices",
@@ -52,6 +52,68 @@
           "primaryKey": false,
           "identity": false,
           "checks": []
+        }
+      ]
+    },
+    {
+      "name": "replies",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "gen_random_uuid()",
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "notice_id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "body",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "replies_body_min_length",
+              "expression": "char_length(\"body\") >= 1"
+            },
+            {
+              "name": "replies_body_max_length",
+              "expression": "char_length(\"body\") <= 500"
+            }
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "default": "now()",
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "replies_notice_id_fkey",
+          "column": "notice_id",
+          "table": "notices",
+          "key": "id"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "replies_notice_id_idx",
+          "column": "notice_id"
         }
       ]
     },

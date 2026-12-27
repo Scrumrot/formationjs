@@ -1,8 +1,10 @@
+import { connect } from "node:net";
+import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { createLogger, defineConfig } from "vite";
 
 // How the web app is served while it is worked on, and built.
 //
@@ -26,7 +28,63 @@ import { defineConfig } from "vite";
 // would be the service's own, the two would differ, and a write from a
 // browser that sends no `Sec-Fetch-Site` would be refused.
 
-const SERVICE = `http://localhost:${process.env["PORT"] ?? 3000}`;
+const PORT = Number(process.env["PORT"] ?? 3000);
+const SERVICE = `http://localhost:${PORT}`;
+
+// The service is away for a second or two whenever it is started again, which
+// is every time its code changes or a migration arrives. The pages are redrawn
+// at that same moment and ask at once, and each asks once. So a request that
+// finds no service here is held until there is one, and only then passed on:
+// passed on at once it is refused, and the page that was open says the server
+// is broken until somebody has it load again.
+//
+// It is held before a byte of it is read and whatever its method is. Nothing
+// is sent twice: a request that is held has reached nobody. One the service
+// took and then dropped is not asked again, since it may have been carried out.
+
+/**
+ * How long a request waits for a service that is not there, in milliseconds.
+ * Then it is refused, and that is the answer. Longer than a start takes: with a
+ * `DATABASE_URL` the service comes back once somebody has typed `npm run
+ * migrate`, and the page is still waiting for it then.
+ */
+const PATIENCE = 30_000;
+
+/** Whether anything takes connections where the service is. */
+const isThere = (): Promise<boolean> =>
+  new Promise((resolve) => {
+    const trying = connect(PORT, "localhost");
+
+    trying.once("connect", () => {
+      trying.destroy();
+      resolve(true);
+    });
+    trying.once("error", () => resolve(false));
+  });
+
+/**
+ * How long a request is held before this server says why, in milliseconds. A
+ * start is over by then. What is still away was never started, or has stopped
+ * on an error, or waits for `npm run migrate`, and a page that only waits says
+ * none of that.
+ */
+const SILENCE = 3_000;
+
+const logger = createLogger("warn", { allowClearScreen: false });
+
+/** Said once for each run of this server, however many requests are held and however often. */
+const sayAway = (): void =>
+  logger.warnOnce(
+    `Nothing answers at ${SERVICE}. What a page asks is held until the service is there, for up to ${PATIENCE / 1000} seconds each time. What the service last printed says why it is away.`,
+  );
+
+/** Resolves when the service is there, or at `until` whether it is or not. */
+const waitedFor = async (until: number): Promise<void> => {
+  if ((await isThere()) || Date.now() >= until) return;
+  if (until - Date.now() <= PATIENCE - SILENCE) sayAway();
+  await pause(50);
+  return waitedFor(until);
+};
 
 // Who is looking, while developing.
 //
@@ -92,6 +150,12 @@ export default defineConfig({
       "/api": {
         target: SERVICE,
         rewrite: (path) => path.replace(/^\/api/, ""),
+        // Asked before each request is passed on: see `PATIENCE`. One whose
+        // browser has given up meanwhile goes no further, a write least of all.
+        bypass: async (request) => {
+          await waitedFor(Date.now() + PATIENCE);
+          return request.socket.destroyed ? false : undefined;
+        },
         // Written over whatever the browser sent under the same names, as a
         // proxy that can be believed does.
         headers: asTheProxy,

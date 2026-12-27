@@ -267,7 +267,7 @@ fn oddity_input(
             ("in_progress", "in_progress"),
             ("done", "done"),
         ],
-        "Select an option",
+        "Must be one of: in-progress, in_progress, done",
     )
     .map(String::from);
     let path_ = text(
@@ -338,7 +338,7 @@ fn oddity_input(
         &under(path, "level"),
         issues,
         &[(0.5, 0.5), (1.0, 1.0), (1.5, 1.5)],
-        "Select an option",
+        "Must be one of: 0.5, 1, 1.5",
     );
     let mixed = optional(fields.get("mixed"), |value| {
         listed(
@@ -346,7 +346,7 @@ fn oddity_input(
             &under(path, "mixed"),
             issues,
             &[Value::from("auto"), Value::from(1_i64), Value::from(2.5)],
-            "Select an option",
+            "Must be one of: auto, 1, 2.5",
         )
     });
     let codes = list(
@@ -363,7 +363,7 @@ fn oddity_input(
                 path,
                 issues,
                 &[("a", OddityCode::A), ("b", OddityCode::B)],
-                "Select an option",
+                "Must be one of: a, b",
             )
         },
     );
@@ -444,7 +444,7 @@ fn oddity_input(
             &under(path, "mode"),
             issues,
             &[("fast", OddityMode::Fast), ("slow", OddityMode::Slow)],
-            "Select an option",
+            "Must be one of: fast, slow",
         )
         .map(Some)
     });
@@ -488,7 +488,7 @@ fn oddity_input(
                 ("대기", OddityWish::대기),
                 ("co\u{ad}operate", OddityWish::CoOperate),
             ],
-            "Select an option",
+            "Must be one of: می\u{200c}خواهم, रक्\u{200d}त, 대기, co\u{ad}operate",
         )
     });
     let sign = optional(fields.get("sign"), |value| {
@@ -504,7 +504,7 @@ fn oddity_input(
                 ("❤\u{fe0f}", "❤\u{fe0f}"),
                 ("\t", "\t"),
             ],
-            "Select an option",
+            "Must be one of: می\u{200c}خواهم, रक्\u{200d}त, 대기, co\u{ad}operate, ❤\u{fe0f}, \t",
         )
         .map(String::from)
     });

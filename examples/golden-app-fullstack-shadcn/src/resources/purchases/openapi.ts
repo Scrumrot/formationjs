@@ -227,7 +227,7 @@ export const purchaseOpenApi = (mount = "/purchases") => {
               name: "category",
               in: "query",
               description: "Only the purchases that hold exactly this value.",
-              schema: { type: "string" },
+              schema: { type: "string", enum: ["hardware", "software", "services"] },
             },
             {
               name: "urgent",
@@ -245,7 +245,7 @@ export const purchaseOpenApi = (mount = "/purchases") => {
               name: "status",
               in: "query",
               description: "Only the purchases that hold exactly this value.",
-              schema: { type: "string" },
+              schema: { type: "string", enum: ["draft", "submitted", "approved", "rejected"] },
             },
             {
               name: "quantity.from",

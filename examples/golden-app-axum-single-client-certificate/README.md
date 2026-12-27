@@ -282,9 +282,9 @@ no place in a folder of Rust, so it is given one of its own. `web/src/web/pages.
 regenerated on every sync and lists a page for each resource that can be listed, in the
 config's order. `web/src/web/App.tsx` is yours: it draws the bar and a navigation tab for
 each page, and shows the page the address names. A page you write yourself goes in
-`App.tsx`, beside the generated ones, not in `pages.tsx`. For such a page
-`web/src/web/resource-map.tsx`, generated with it, holds each resource's form, details and
-client by name.
+`App.tsx`, beside the generated ones, not in `pages.tsx` ("A page of your own", below).
+For such a page `web/src/web/resource-map.tsx`, generated with it, holds each resource's
+form, details and client by name.
 
 **What it looks like is in the config as well.** `"theme"` under `"web"` is a few
 tokens, each of which may be left out: `mode` (`light`, `dark` or `system`), `primary` and
@@ -425,7 +425,10 @@ run off the screen sideways and text has to stand out from what it is on by at l
 1 (`web/test/browser/look.ts` says what that cannot see). In a list, the buttons of a
 row have to be in sight without scrolling sideways. A resource you add is
 gone through too, where the app publishes an example to make its record from. One with
-none has its list opened and no more, and the run names it as a test left out.
+none has its list opened and no more, and the run names it as a test left out. Where a form
+is given a field (`layout.given` in `formation.config.json`), its page has no New button: the
+record is made at the service and then read, changed and removed on the page, and the run
+names making one with New as a test left out.
 
 The service publishes its examples and its rules in Rust, which the run cannot import. So
 it asks formation, which reads them out of `formation.config.json` and the schemas, and a
@@ -447,6 +450,82 @@ It is a script of its own and not part of `npm test`, and `.github/workflows/ci.
 not run it. To have it there, add `npx playwright install --with-deps chromium` and
 `npm run test:e2e` after the tests of its `web` job, which has built the service by then,
 both run in `web/`.
+
+### A page of your own
+
+A page that is no resource's list, such as the tasks that come first, is a file beside
+the generated ones and a line in `App.tsx`. Nothing generated is edited, so a sync leaves
+both as they are. The page is handed what a generated page is: how to reach the API, and
+who is looking. Write it as `FirstPage.tsx`, beside `web/src/web/App.tsx`:
+
+```tsx
+import { useEffect, useState } from "react";
+
+import { createTaskClient } from "../resources/tasks/client";
+import type { TaskWire } from "../resources/tasks/client";
+import type { PageProps } from "./pages";
+
+export const FirstPage = ({ api }: PageProps) => {
+  const [tasks, setTasks] = useState<readonly TaskWire[]>([]);
+  const [problem, setProblem] = useState<string | undefined>(undefined);
+
+  useEffect(() => {
+    const left = new AbortController();
+
+    void createTaskClient({ url: `${api.url}/tasks`, fetch: api.fetch })
+      .list({ filter: { priority: "high" }, limit: 100 })
+      .then((reply) => {
+        // An answer that comes after the page has gone is nobody's.
+        if (left.signal.aborted) return;
+
+        setTasks(reply.kind === "ok" ? reply.page.items : []);
+        setProblem(reply.kind === "ok" ? undefined : "The tasks could not be loaded.");
+      });
+
+    return () => left.abort();
+  }, [api]);
+
+  return (
+    <>
+      <h1>First</h1>
+      {problem === undefined ? null : <p role="alert">{problem}</p>}
+      <ul>
+        {tasks.map((task) => (
+          <li key={task.id}>{task.title}</li>
+        ))}
+      </ul>
+    </>
+  );
+};
+```
+
+Then give it a place in `web/src/web/App.tsx`, where `pages` is what the navigation and the
+addresses are read from. In place of the line that imports `pages`:
+
+```tsx
+import { FirstPage } from "./FirstPage";
+import { authentication, pages as generated } from "./pages";
+```
+
+and under the imports:
+
+```tsx
+/** The app's own page first, and then one for each resource. */
+const pages: readonly AppPage[] = [
+  { path: "/first", title: "First", shownTo: () => true, Page: FirstPage },
+  ...generated,
+];
+```
+
+The app opens on the first page of that list. `shownTo` says who is shown the page, and
+only that: what the page asks for is refused by the routes, whoever is shown it. In a
+project whose routes ask who is calling, `(viewer) => viewer.kind === "signed-in"` is the
+usual answer. Under a cache (`"data"` in `formation.config.json`), what a page of your own
+fetches this way is not in it: wrap it in `DataProvider` and use the hooks in the
+resource's `queries.ts` to share what the other pages read.
+
+The project's tests hold with it there. They ask about the generated pages, and what
+yours means is for a test of your own.
 
 ## Signing in
 

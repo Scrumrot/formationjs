@@ -20,7 +20,9 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
 
-use sqlx::postgres::{PgConnectOptions, PgDatabaseError, PgPoolOptions, PgSeverity};
+use sqlx::postgres::{
+    PgConnectOptions, PgDatabaseError, PgErrorPosition, PgPoolOptions, PgSeverity,
+};
 use sqlx::{AssertSqlSafe, ConnectOptions, Connection, PgConnection, PgPool, Row};
 
 /// What can go wrong here is the file system's or the database's to explain.
@@ -1015,10 +1017,82 @@ async fn apply(
             "{ledger}{sql}\n;\ninsert into \"{LEDGER}\" (\"name\") values ('{name}');"
         )))
         .execute(&mut *connection)
-        .await?;
+        .await
+        .map_err(|failure| match refused_in(&failure, ledger.chars().count()) {
+            Some(refused) => {
+                DatabaseError::from(migration_failed(name, &sql, &refused, &pending[..index]))
+            }
+            None => failure.into(),
+        })?;
     }
 
     Ok(pending)
+}
+
+/// What the database said of a migration it refused.
+struct Refused {
+    message: String,
+    /// What it had to add: its detail and its hint, where it gave them.
+    further: Vec<String>,
+    /// The character of the file it stopped at, counted from one, where it says.
+    at: Option<usize>,
+}
+
+/// The two things that stop a statement and say nothing against it: a limit on
+/// how long it waits for a lock, and one on how long it runs (or somebody who
+/// cancelled it).
+const STOPPED: [&str; 2] = ["55P03", "57014"];
+
+/// What a migration was refused with, where it was the file that was refused.
+/// A session that ended, a connection that went and a statement that was
+/// stopped are not the file's doing, and are said as they are. `before` is how
+/// much of the script was put in front of the file, which Postgres counts too.
+fn refused_in(failure: &sqlx::Error, before: usize) -> Option<Refused> {
+    let message = refused_there(failure)?;
+    let said = failure
+        .as_database_error()?
+        .try_downcast_ref::<PgDatabaseError>()?;
+
+    (!STOPPED.contains(&said.code())).then(|| Refused {
+        message,
+        further: [said.detail(), said.hint()]
+            .into_iter()
+            .flatten()
+            .map(str::to_string)
+            .collect(),
+        at: match said.position() {
+            Some(PgErrorPosition::Original(at)) => at.checked_sub(before).filter(|at| *at > 0),
+            _ => None,
+        },
+    })
+}
+
+/// The failure of a migration, as whoever ran it needs it: which file and which
+/// line of it, what Postgres said, and what the run had already done. Its words
+/// are the TypeScript service's too.
+fn migration_failed(name: &str, sql: &str, refused: &Refused, done: &[String]) -> String {
+    let line = refused
+        .at
+        .filter(|at| *at <= sql.chars().count())
+        .map(|at| {
+            let above = sql.chars().take(at - 1).filter(|held| *held == '\n').count();
+
+            format!(", line {}", above + 1)
+        })
+        .unwrap_or_default();
+    let applied = if done.is_empty() {
+        String::new()
+    } else {
+        format!(" Applied before it: {}.", done.join(", "))
+    };
+
+    std::iter::once(format!("{name} failed{line}: {}", refused.message))
+        .chain(refused.further.iter().cloned())
+        .chain(std::iter::once(format!(
+            "Nothing of that file was kept. Correct it, and it is run again from its first statement.{applied}"
+        )))
+        .collect::<Vec<String>>()
+        .join("\n")
 }
 
 /// What is said of a `DATABASE_URL` that is there with nothing in it. Its
@@ -1048,10 +1122,10 @@ pub fn url_from(setting: &dyn Fn(&str) -> Option<String>) -> Result<Option<Strin
 mod tests {
     use super::{
         AUDIT_MADE, AUDIT_NOT_LOADED, AUDIT_REFUSED, AuditExtension, DatabaseError,
-        EMPTY_DATABASE_URL, LOCK_MIGRATIONS, LOCK_NOT_LET_GO,
+        EMPTY_DATABASE_URL, LOCK_MIGRATIONS, LOCK_NOT_LET_GO, Refused,
         PASSWORD_FOR_NO_DATABASE, PASSWORD_GIVEN_TWICE, TRY_LOCK_MIGRATIONS, UNLOCK_MIGRATIONS,
         audit_notice, close, connect, connect_reading, ended, is_migration, let_go,
-        misnamed_notice,
+        migration_failed, misnamed_notice,
         password_file_from, password_of, unknown_notice, url_from,
     };
     use sqlx::{ConnectOptions, Connection, PgConnection};
@@ -1614,6 +1688,34 @@ mod tests {
             [format!(
                 "{AUDIT_REFUSED} (permission denied to create extension)"
             )]
+        );
+    }
+
+    #[test]
+    fn a_migration_that_failed_is_named_with_its_line_and_what_was_applied_before_it() {
+        let refused = Refused {
+            message: "relation \"task\" does not exist".to_string(),
+            further: vec!["Perhaps you meant \"tasks\".".to_string()],
+            at: Some(24),
+        };
+
+        assert_eq!(
+            migration_failed(
+                "0003_c.sql",
+                "-- A note, with an é.\n\nalter table \"task\" add x text;\n",
+                &refused,
+                &["0002_b.sql".to_string()],
+            ),
+            "0003_c.sql failed, line 3: relation \"task\" does not exist\nPerhaps you meant \"tasks\".\nNothing of that file was kept. Correct it, and it is run again from its first statement. Applied before it: 0002_b.sql."
+        );
+        assert_eq!(
+            migration_failed(
+                "0001_a.sql",
+                "select 1",
+                &Refused { message: "no".to_string(), further: vec![], at: None },
+                &[],
+            ),
+            "0001_a.sql failed: no\nNothing of that file was kept. Correct it, and it is run again from its first statement."
         );
     }
 

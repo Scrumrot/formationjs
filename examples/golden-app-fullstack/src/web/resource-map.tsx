@@ -5,19 +5,27 @@ import type { ReactElement } from "react";
 
 import type { NoticeFormProps } from "../resources/notices/NoticeForm";
 import type { NoticeWire } from "../resources/notices/client";
+import type { ReplyFormProps } from "../resources/replies/ReplyForm";
+import type { ReplyWire } from "../resources/replies/client";
 import type { TaskFormProps } from "../resources/tasks/TaskForm";
 import type { TaskWire } from "../resources/tasks/client";
 import { NoticeDetails } from "../resources/notices/NoticeDetails";
 import { NoticeDetailsPage } from "../resources/notices/NoticeDetailsPage";
 import { NoticeForm, useNoticeForm } from "../resources/notices/NoticeForm";
 import { NoticeListPage } from "../resources/notices/NoticeListPage";
+import { ReplyDetails } from "../resources/replies/ReplyDetails";
+import { ReplyDetailsPage } from "../resources/replies/ReplyDetailsPage";
+import { ReplyForm, useReplyForm } from "../resources/replies/ReplyForm";
+import { ReplyListPage } from "../resources/replies/ReplyListPage";
 import { TaskDetails } from "../resources/tasks/TaskDetails";
 import { TaskDetailsPage } from "../resources/tasks/TaskDetailsPage";
 import { TaskForm, useTaskForm } from "../resources/tasks/TaskForm";
 import { TaskListPage } from "../resources/tasks/TaskListPage";
 import { createNoticeClient } from "../resources/notices/client";
+import { createReplyClient } from "../resources/replies/client";
 import { createTaskClient } from "../resources/tasks/client";
 import { noticeOutcome } from "../resources/notices/outcome";
+import { replyOutcome } from "../resources/replies/outcome";
 import { taskOutcome } from "../resources/tasks/outcome";
 import type { Api } from "./pages";
 
@@ -100,6 +108,37 @@ const NoticeCreate = ({
   );
 };
 
+const ReplyCreate = ({
+  api,
+  onCreated,
+  said,
+  ...form
+}: Creating<ReplyFormProps, "replies", Parameters<typeof replyOutcome>[1]>): ReactElement => {
+  const client = useMemo(
+    () => createReplyClient({ url: `${api.url}/replies`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+  const { reset } = useReplyForm();
+
+  return (
+    <ReplyForm
+      {...form}
+      onSubmit={async (data, still) => {
+        const reply = await client.create(data);
+
+        if (reply.kind === "created") {
+          // Somebody may have typed on, or be on another thread: what the form
+          // holds by now is only emptied where it is what was just saved.
+          if (still()) reset();
+          onCreated({ resource: "replies", record: reply.record });
+        }
+
+        return replyOutcome(reply, said);
+      }}
+    />
+  );
+};
+
 export const resources = {
   tasks: {
     name: "Task",
@@ -135,17 +174,35 @@ export const resources = {
     ListPage: NoticeListPage,
     RecordPage: NoticeDetailsPage,
   },
+  replies: {
+    name: "Reply",
+    title: "Replies",
+    path: "/replies",
+    key: "id",
+    followed: false,
+    given: ["noticeId"],
+    pointsAt: { noticeId: "notices" },
+    clientFor: (api: Api) => createReplyClient({ url: `${api.url}/replies`, fetch: api.fetch }),
+    Form: ReplyForm,
+    useForm: useReplyForm,
+    outcomeOf: replyOutcome,
+    Create: ReplyCreate,
+    Details: ReplyDetails,
+    ListPage: ReplyListPage,
+    RecordPage: ReplyDetailsPage,
+  },
 } as const;
 
 export type ResourceName = keyof typeof resources;
 
 /** In the order formation.config.json lists them. */
-export const resourceNames: readonly ResourceName[] = ["tasks", "notices"];
+export const resourceNames: readonly ResourceName[] = ["tasks", "notices", "replies"];
 
 /** One record of each resource, as its client hands it back. */
 export type ResourceRecords = Readonly<{
   tasks: TaskWire;
   notices: NoticeWire;
+  replies: ReplyWire;
 }>;
 
 export type RecordOf<Name extends keyof ResourceRecords> = ResourceRecords[Name];
@@ -205,10 +262,11 @@ const DETAILS: {
 } = {
   tasks: TaskDetails,
   notices: NoticeDetails,
+  replies: ReplyDetails,
 };
 
 /** The resources a record of which can be drawn. */
-export type DetailedName = "tasks" | "notices";
+export type DetailedName = "tasks" | "notices" | "replies";
 
 /**
  * A record of whichever resource it is, drawn by that resource's own details.

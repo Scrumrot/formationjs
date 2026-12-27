@@ -230,7 +230,7 @@ export const oddityOpenApi = (mount = "/oddities") => {
               name: "type",
               in: "query",
               description: "Only the oddities that hold exactly this value.",
-              schema: { type: "string" },
+              schema: { type: "string", enum: ["in-progress", "in_progress", "done"] },
             },
             {
               name: "path",
@@ -272,7 +272,7 @@ export const oddityOpenApi = (mount = "/oddities") => {
               name: "mode",
               in: "query",
               description: "Only the oddities that hold exactly this value.",
-              schema: { type: "string" },
+              schema: { type: "string", enum: ["fast", "slow"] },
             },
             {
               name: "retries",
@@ -296,13 +296,19 @@ export const oddityOpenApi = (mount = "/oddities") => {
               name: "wish",
               in: "query",
               description: "Only the oddities that hold exactly this value.",
-              schema: { type: "string" },
+              schema: {
+                type: "string",
+                enum: ["می\u200cخواهم", "रक्\u200dत", "대기", "co\u00adoperate"],
+              },
             },
             {
               name: "sign",
               in: "query",
               description: "Only the oddities that hold exactly this value.",
-              schema: { type: "string" },
+              schema: {
+                type: "string",
+                enum: ["می\u200cخواهم", "रक्\u200dत", "대기", "co\u00adoperate", "❤\ufe0f", "\t"],
+              },
             },
             {
               name: "letters",
