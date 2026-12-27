@@ -61,7 +61,7 @@ Every failed run exits 1 and every successful one 0. The exit code does not say 
 - `files` lists each file as `{ path, content, status }`. `status` is `written`, `unchanged`, `planned` under `--dry-run`, or `removed`: a file an earlier `sync` or `add` generated that the config no longer produces and nobody had edited, deleted (under `--dry-run`: it would be), with empty `content`.
 - `diagnostics` lists `{ severity, code, message, path?, source? }`. It is never noise. Read every entry.
 - `reproduce` (on `generate` and `resource`) is the command line that reproduces the run. For `resource` it repeats a `--schema` that was passed and leaves out one that was read off the file.
-- `next` is what a person types next. On `create`, how to enter and run the project. On `generate` with `--ui shadcn`, the `npx shadcn@latest add …` line for the components the form imports: shadcn/ui is copied into the app, so run it for any the project does not have yet, or the form will not compile.
+- `next` is what a person types next. On `create`, how to enter and run the project; a dry run of it has none (from 0.8.0). On `generate` with `--ui shadcn`, the `npx shadcn@latest add …` line for the components the form imports: shadcn/ui is copied into the app, so run it for any the project does not have yet, or the form will not compile.
 - When `ok` is false, `problem` says what kind of failure it was:
   - `usage`: the command cannot run as given. Fix what the diagnostic names: a flag or its value, the `--name`, the directory, the project's `formation.config.json` or its Prettier setup. For `run/in-progress`, wait for the other run and run again.
   - `input`: the schema could not be turned into what was asked for. Fix the schema, or the option the diagnostic names (`--key`, `--name`, `--plural`).
@@ -93,5 +93,6 @@ Prefer the MCP tools when they are connected: `create_project`, `add_resource` a
 
 - Nothing may leave the directory the server was started in. A schema, an output directory, a project's directory, and every path a project's `formation.config.json` names (`out`, `app`, `migrations`, each `schema`) are refused when they lead outside it, as written or through a link.
 - The server cannot change directory. When it runs above the project, pass the project's `directory` to `add_resource` and `sync_project`: the result of `create_project` has a `directory` field with the value to pass. The `schema` of `add_resource` is then relative to that directory, and so are the file paths in the result.
+- An argument a tool does not have is refused by name, before anything is run or written, with the one likely meant (from 0.8.0; an older server drops it and runs without it). There is no `dryRun`: the dry run is `write: false`.
 - Runs take turns: tool calls made in one turn are queued, not run at once.
 - `changes: true` (from 0.5.0) on a generating tool is `--diff`: a dry run whose result gives each file that would change its `diff`. It costs far less than `contents: true`, and is the way to read what a changed schema would do to a project before `sync_project` does it.

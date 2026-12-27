@@ -611,12 +611,12 @@ describe("a whole project", () => {
         template: "fullstack",
         auth: "oidc",
         tests: "playwright",
-        dryRun: true,
+        write: false,
       });
       const refused = await call(client, "create_project", {
         directory: "other",
         tests: "playwright",
-        dryRun: true,
+        write: false,
       });
 
       expect(created.failed).toBe(false);
@@ -641,12 +641,12 @@ describe("a whole project", () => {
         directory: "shop",
         template: "fullstack",
         ui: "shadcn",
-        dryRun: true,
+        write: false,
       });
       const refused = await call(client, "create_project", {
         directory: "other",
         ui: "shadcn",
-        dryRun: true,
+        write: false,
       });
 
       expect(created.failed).toBe(false);
@@ -677,7 +677,7 @@ describe("a whole project", () => {
       const refused = await call(client, "create_project", {
         directory: "other",
         data: "tanstack-query",
-        dryRun: true,
+        write: false,
       });
       const beside = await call(client, "create_project", {
         directory: "other",
@@ -1445,6 +1445,153 @@ describe("refusing", () => {
     } finally {
       await rm(cwd, { recursive: true, force: true });
     }
+  });
+
+  describe("an argument a tool does not have", () => {
+    /** Every file under a directory with its text, so that "nothing was written" is asked of all of it. */
+    const held = async (cwd: string): Promise<Readonly<Record<string, string>>> =>
+      Object.fromEntries(
+        await Promise.all(
+          (await readdir(cwd, { recursive: true, withFileTypes: true }))
+            .filter((entry) => entry.isFile())
+            .map(async (entry) => {
+              const path = join(entry.parentPath, entry.name);
+
+              return [path, await readFile(path, "utf8")] as const;
+            }),
+        ),
+      );
+    const schema = (title: string): string =>
+      JSON.stringify({ title, type: "object", properties: { text: { type: "string" } } });
+    // A call of each tool that does what the tool is for, and whether that writes.
+    const calls = {
+      describe: { writes: false, args: {} },
+      check_template: { writes: false, args: { template: "./mine" } },
+      generate_form: { writes: true, args: { schema: "note.json", state: "zustand", ui: "mui" } },
+      generate_resource: { writes: true, args: { schema: "note.json", api: "hono" } },
+      create_project: { writes: true, args: { directory: "other", template: "./mine" } },
+      add_resource: { writes: true, args: { directory: "shop", schema: "note.json" } },
+      sync_project: { writes: true, args: { directory: "shop" } },
+    };
+    const inServer = async (body: (client: Client, cwd: string) => Promise<void>) => {
+      const cwd = await mkdtemp(join(tmpdir(), "formation-mcp-arguments-"));
+
+      try {
+        await mkdir(join(cwd, "mine", "base"), { recursive: true });
+        await writeFile(
+          join(cwd, "mine", "formation.template.json"),
+          JSON.stringify({
+            formation: 1,
+            label: "Mine",
+            config: {
+              server: { api: "hono", out: "src/resources", app: "src/app.ts" },
+              resources: [],
+            },
+          }),
+        );
+        await writeFile(
+          join(cwd, "mine", "base", "package.json"),
+          JSON.stringify({ name: "{{name}}", dependencies: { hono: "^4.0.0", zod: "^4.0.0" } }),
+        );
+        await writeFile(join(cwd, "note.json"), schema("Note"));
+
+        const client = await connect(cwd);
+        const made = await call(client, "create_project", {
+          directory: "shop",
+          template: "./mine",
+        });
+
+        expect(made.failed, said(made)).toBe(false);
+        await writeFile(join(cwd, "shop", "note.json"), schema("Note"));
+        // So that a sync has something to write.
+        await rm(join(cwd, "shop", "src", "app.ts"));
+        await body(client, cwd);
+      } finally {
+        await rm(cwd, { recursive: true, force: true });
+      }
+    };
+
+    it("is refused by every tool, by name, with nothing written", () =>
+      inServer(async (client, cwd) => {
+        const { tools } = await client.listTools();
+
+        // A tool added later has to be added here.
+        expect(tools.map(({ name }) => name).sort()).toEqual(Object.keys(calls).sort());
+        expect(tools.map(({ inputSchema }) => inputSchema["additionalProperties"])).toEqual(
+          tools.map(() => false),
+        );
+
+        const before = await held(cwd);
+
+        expect(Object.keys(before).length).toBeGreaterThan(3);
+
+        const answers = await Promise.all(
+          Object.entries(calls).map(async ([name, { args, writes }]) => ({
+            writes,
+            answer: await call(client, name, { ...args, dryRun: true }),
+          })),
+        );
+
+        expect(await held(cwd)).toEqual(before);
+        answers.forEach(({ answer, writes }) => {
+          expect(answer.failed).toBe(true);
+          expect(answer.value).toMatchObject({ ok: false, problem: "usage", files: [] });
+          expect(answer.value.diagnostics?.map(({ code }) => code)).toEqual([
+            "stack/unknown-option",
+          ]);
+          expect(said(answer)).toContain('Unknown argument "dryRun".');
+          expect(said(answer).includes('did you mean "write"?')).toBe(writes);
+        });
+      }));
+
+    // What makes the test above mean something: the same calls without the
+    // argument do write, each of them that is said to and no other.
+    it.each(Object.entries(calls))("is all that stopped %s", (name, { args, writes }) =>
+      inServer(async (client, cwd) => {
+        const before = await held(cwd);
+        const answer = await call(client, name, args);
+
+        expect(answer.failed, said(answer)).toBe(false);
+        expect(Object.keys(await held(cwd)).length > Object.keys(before).length).toBe(writes);
+      }),
+    );
+
+    it.each([
+      ["create_project", { directory: "a", dry_run: true }, 'For "dry_run", did you mean "write"?'],
+      ["sync_project", { diff: true }, 'For "diff", did you mean "changes"?'],
+      ["create_project", { directory: "a", tempalte: "x" }, 'did you mean "template"?'],
+      ["generate_resource", { schema: "note.json", "web-out": "w" }, 'did you mean "webOut"?'],
+      ["generate_resource", { schema: "note.json", export: "x" }, 'did you mean "exportName"?'],
+    ])("is answered with the one %s has that was likely meant: %j", (name, args, hint) =>
+      inServer(async (client) => {
+        expect(said(await call(client, name, args))).toContain(hint);
+      }),
+    );
+
+    it("is answered with what there is where none is close, and lists every one", () =>
+      inServer(async (client) => {
+        const answer = await call(client, "sync_project", { colour: "red", "si\u200bze": 1 });
+
+        expect(said(answer)).toBe(
+          'Unknown arguments "colour", "si\\u200bze". Known here: directory, write, force, contents, changes. Nothing was run and nothing was written.',
+        );
+      }));
+
+    it("is named also where the call is refused for the argument it left out", () =>
+      inServer(async (client) => {
+        const result = await client.callTool({
+          name: "generate_resource",
+          arguments: { shema: "note.json", api: "hono" },
+        });
+
+        expect(result.isError).toBe(true);
+        expect(result.content).toEqual([
+          {
+            type: "text",
+            text: expect.stringMatching(/at schema\n.*"shema"\. .*did you mean "schema"\?/),
+          },
+        ]);
+      }));
   });
 
   it("rejects arguments of the wrong type before any tool runs", async () => {

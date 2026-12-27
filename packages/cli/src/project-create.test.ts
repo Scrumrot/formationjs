@@ -78,6 +78,20 @@ describe("creating a project", () => {
       expect(created.map((result) => result.ok)).toEqual(ranges.map(() => true));
     }));
 
+  it("says what to do next only where there is a project to do it in", () =>
+    inDirectory(async (directory) => {
+      const planned = await Promise.all(
+        ["service", "rust-service"].map((template) =>
+          executeCreate("shop", { ...create, template, dryRun: true }, directory),
+        ),
+      );
+
+      expect(planned.map(({ ok }) => ok)).toEqual([true, true]);
+      expect(planned.map(({ next }) => next)).toEqual([undefined, undefined]);
+      expect(await readdir(directory)).toEqual([]);
+      expect((await executeCreate("shop", create, directory)).next).toContain("cd shop");
+    }));
+
   it("writes the skeleton, the config, the starter resource and the app that mounts it", () =>
     inDirectory(async (directory) => {
       const created = await executeCreate("shop", create, directory);
@@ -137,7 +151,7 @@ describe("creating a project", () => {
       inDirectory(async (directory) => {
         const created = await executeCreate(
           "shop",
-          { ...create, template: "rust-service", auth, dryRun: true },
+          { ...create, template: "rust-service", auth },
           directory,
         );
         const content = (path: string): string =>
@@ -350,7 +364,7 @@ describe("creating a project", () => {
         );
         const open = await executeCreate(
           "open",
-          { ...create, template: "rust-fullstack", dryRun: true },
+          { ...create, template: "rust-fullstack" },
           directory,
         );
         const alone = await executeCreate(

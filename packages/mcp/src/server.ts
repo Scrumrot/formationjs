@@ -18,7 +18,10 @@ import {
   withChanges,
 } from "@formationjs/cli";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+
+import { argumentsOf, refusedArguments } from "./arguments.js";
 
 /**
  * formation's generators as MCP tools.
@@ -298,6 +301,35 @@ const located = {
 export const createServer = (options: ServerOptions = {}): McpServer => {
   const cwd = resolve(options.cwd ?? process.cwd());
   const server = new McpServer({ name: "formation", version: buildProgram().version() ?? "0.0.0" });
+  /**
+   * The one way a tool is registered here, so that none can be without the
+   * check: a call with an argument the tool does not have is refused before
+   * the tool is asked. `command` is the run the refusal is answered as.
+   */
+  const offer = <Shape extends z.ZodRawShape>(
+    name: string,
+    command: RunResult["command"],
+    {
+      inputSchema,
+      ...said
+    }: Readonly<{
+      title: string;
+      description: string;
+      inputSchema: Shape;
+      annotations: ToolAnnotations;
+    }>,
+    execute: (args: z.infer<z.ZodObject<Shape>>) => Promise<ToolAnswer>,
+  ): void => {
+    server.registerTool(name, { ...said, inputSchema: argumentsOf(inputSchema) }, async (args) => {
+      const refused = refusedArguments(command, args, inputSchema);
+
+      return refused === undefined
+        ? // The SDK has held them to that schema by now, and hands them on
+          // untyped, since the schema was put together from the shape.
+          execute(args as z.infer<z.ZodObject<Shape>>)
+        : answer(lean(refused, false), true);
+    });
+  };
   // Every run in this server's directory goes through one queue, whichever
   // project inside it the run is for, and `create` included: the project it
   // makes is a directory inside this one.
@@ -307,19 +339,22 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
   const add = serially(cwd, "add", executeAdd);
   const sync = serially(cwd, "sync", executeSync);
 
-  server.registerTool(
+  offer(
     "describe",
+    "formation",
     {
       title: "Describe formation",
       description:
         "What formation can generate: every command, every flag, the values each flag takes and whether each is available or only planned, and the files a run writes. It also says what each field of a tool result means: a file's status (written, unchanged, planned, removed) and, when a run fails, why (problem: usage, input, blocked, io or bug). Call this once before the first generate, instead of guessing at stacks.",
+      inputSchema: {},
       annotations: { readOnlyHint: true },
     },
     async () => answer(describeProgram(buildProgram()), false),
   );
 
-  server.registerTool(
+  offer(
     "generate_form",
+    "generate",
     {
       title: "Generate a form",
       description:
@@ -383,8 +418,9 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
     },
   );
 
-  server.registerTool(
+  offer(
     "generate_resource",
+    "resource",
     {
       title: "Generate a resource's server side",
       description:
@@ -504,8 +540,9 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
     },
   );
 
-  server.registerTool(
+  offer(
     "create_project",
+    "create",
     {
       title: "Create a project",
       description:
@@ -629,8 +666,9 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
     },
   );
 
-  server.registerTool(
+  offer(
     "check_template",
+    "check-template",
     {
       title: "Check a template",
       description:
@@ -662,8 +700,9 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
     },
   );
 
-  server.registerTool(
+  offer(
     "add_resource",
+    "add",
     {
       title: "Add a resource to the project",
       description:
@@ -758,8 +797,9 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
     },
   );
 
-  server.registerTool(
+  offer(
     "sync_project",
+    "sync",
     {
       title: "Regenerate the project",
       description:

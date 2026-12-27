@@ -4277,23 +4277,29 @@ export const executeCreate = async (
       );
     }
 
+    const run = deliveredRun(
+      {
+        command: "create",
+        name,
+        stack: `${template.label} template, ${label(config, project.value.resources.length)}`,
+      },
+      delivery,
+      [
+        ...project.diagnostics,
+        ...replacedWarning(
+          directory,
+          delivery.kind === "delivered" ? delivery.displaced : [],
+          options.dryRun,
+        ),
+      ],
+    );
+
+    // After a dry run there is no project to do any of it in, and the first
+    // line of it, `cd`, already fails. After a refused one there is none either.
+    if (options.dryRun || !run.ok) return run;
+
     return {
-      ...deliveredRun(
-        {
-          command: "create",
-          name,
-          stack: `${template.label} template, ${label(config, project.value.resources.length)}`,
-        },
-        delivery,
-        [
-          ...project.diagnostics,
-          ...replacedWarning(
-            directory,
-            delivery.kind === "delivered" ? delivery.displaced : [],
-            options.dryRun,
-          ),
-        ],
-      ),
+      ...run,
       // Only what the project can do: a template of somebody's own need not
       // have the script ours have, or be a package at all.
       next: rust

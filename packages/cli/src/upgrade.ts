@@ -42,6 +42,7 @@ import {
   mergeJson,
   stepFor,
   withCliRange,
+  withSettled,
 } from "./upgrade-plan.js";
 import type { Manifest, TemplateRecord } from "./write.js";
 import { fingerprintOf, keyKind, parseManifest } from "./write.js";
@@ -100,6 +101,11 @@ const MANIFEST = `${RECORDS}/manifest.json`;
  * starts from it: after a merge no commit holds that text by itself. One JSON
  * file and not a folder of them, since a test runner looks in folders, hidden
  * ones too, and would run a kept copy of a test.
+ *
+ * Under the path of a copy (`asideOf`) it holds the text that copy was
+ * written with: the template's side of a conflict the project has been shown
+ * and has not settled yet. See `settledIn`. Here and not in the manifest,
+ * since the text itself is what the next merge starts from once it is settled.
  */
 const BASES = `${RECORDS}/merged-from.json`;
 /** Where the template's version of a file that could not be merged is put. */
@@ -178,6 +184,52 @@ const baseOf = async (
     ? committedAs(cwd, key, recorded, log.out.split("\n").filter(Boolean))
     : undefined;
 };
+
+/** Whether the project's git passes a path over. Asked of git, and not read from a `.gitignore`: there may be several, one above the project and one that is only this machine's. */
+const ignores = async (cwd: string, key: string): Promise<boolean> =>
+  (await git(cwd, ["check-ignore", "-q", "--", key])).code === 0;
+
+/**
+ * The conflicts of earlier upgrades the project has settled, each file with
+ * the template's text it was shown.
+ *
+ * What says so is that the copy is gone, which is what the warning asks for
+ * last. The file having changed would not do: to keep what one has is an
+ * answer too. While the copy is there it is said again, whatever else was
+ * done, and so is one with no record of having been shown.
+ *
+ * Gone has to mean deleted. Where git ignores the copies and not the record
+ * of them, a fresh clone has the one without the other, and a conflict
+ * nobody there has seen would pass for settled. So there it never does, and
+ * the run says why (`copiesTold`). Where git ignores both, a clone has
+ * neither, and it is said.
+ *
+ * A file that is not there is left out: with a copy that is gone as well
+ * nothing says which of the two was wanted.
+ */
+const settledIn = async (
+  cwd: string,
+  files: readonly TemplateFile[],
+  kept: Readonly<Record<string, string>>,
+  recordIgnored: boolean,
+): Promise<Readonly<Record<string, string>>> =>
+  Object.fromEntries(
+    (
+      await Promise.all(
+        files.map(async ({ key, existing }) => {
+          const aside = asideOf(key);
+          const shown = kept[aside];
+
+          return shown === undefined ||
+            existing === undefined ||
+            (await textAt(join(cwd, aside))) !== undefined ||
+            (!recordIgnored && (await ignores(cwd, aside)))
+            ? []
+            : [[key, shown] as const];
+        }),
+      )
+    ).flat(),
+  );
 
 type Merged =
   | Readonly<{ kind: "merged"; content: string; kept: readonly string[] }>
@@ -331,6 +383,25 @@ const withRangeAsked = (
         kept: step.kind === "merged" ? step.kept.filter((path) => path !== moved.at.join(".")) : [],
       };
 };
+
+/**
+ * A file somebody made the template's own by hand while settling a conflict,
+ * and that the template changed since: there is nothing of theirs in it, so
+ * the plan takes the new text. To the delivery, which goes by the record on
+ * disk, it is an edited file and would stop the run, so it goes the way a
+ * merge does, and is one: of a side that changed nothing.
+ */
+const asMerge = (step: Settled, settled: Readonly<Record<string, string>>): Settled =>
+  step.kind === "take" && step.existing !== undefined && settled[step.key] !== undefined
+    ? {
+        kind: "merged",
+        key: step.key,
+        next: step.next,
+        existing: step.existing,
+        content: step.next,
+        kept: [],
+      }
+    : step;
 
 /** A problem that stops the run before anything is written. */
 const refused = (message: string): Outcome<never> =>
@@ -672,14 +743,24 @@ const basesTold = (written: boolean, ignored: boolean): readonly Diagnostic[] =>
     : ignored
       ? [
           warning(
-            `${BASES} holds the template's text of each file that was merged, which is what the next upgrade merges from, and this project's git ignores it. Take it out of the .gitignore that names it (a line after that one, "!${BASES}", or "!${RECORDS}/" where the folder is ignored) and commit it.`,
+            `${BASES} holds the template's text of each file that was merged or is in a copy beside it, which is what the next upgrade merges from, and this project's git ignores it. Take it out of the .gitignore that names it (a line after that one, "!${BASES}", or "!${RECORDS}/" where the folder is ignored) and commit it.`,
           ),
         ]
       : [
           info(
-            `${BASES} holds the template's text of each file that was merged, which is what the next upgrade merges from. Commit it with the rest.`,
+            `${BASES} holds the template's text of each file that was merged or is in a copy beside it, which is what the next upgrade merges from. Commit it with the rest.`,
           ),
         ];
+
+/** That a copy cannot be told to have been dealt with, where git ignores the copies alone: see `settledIn`. */
+const copiesTold = (ignored: boolean): readonly Diagnostic[] =>
+  ignored
+    ? [
+        warning(
+          `This project's git ignores ${RECORDS}/upgrade/, where the template's copies are put. A clone then has no copy whether or not anybody read it, so one that is gone does not count as dealt with, and every upgrade says the same again. Take the folder out of the .gitignore that names it.`,
+        ),
+      ]
+    : [];
 
 /**
  * The one thing a template's file can need that an upgrade cannot carry: a
@@ -742,13 +823,26 @@ const kitApart = (config: ProjectConfig, { ui: frame }: TemplateChoices): readon
       ];
 };
 
-const toldOf = (steps: readonly Settled[], again: string): readonly Diagnostic[] => {
+/** What follows from leaving a copy where it is, and from deleting it. */
+const UNTIL_DELETED =
+  "Carry over what is wanted and delete that copy. While it is there every upgrade says this again.";
+
+const toldOf = (
+  steps: readonly Settled[],
+  settled: Readonly<Record<string, string>>,
+  again: string,
+): readonly Diagnostic[] => {
   const merged = steps.flatMap((step) => (step.kind === "merged" ? [step] : []));
   const changed = merged.filter(gave);
   const held = merged.filter((step) => !gave(step) && step.kept.length === 0);
   const deleted = steps.flatMap((step) => (step.kind === "deleted" ? [step.key] : []));
   const released = steps.flatMap((step) => (step.kind === "release" ? [step.key] : []));
   const schemas = steps.flatMap((step) => (step.kind === "schema" ? [step.key] : []));
+  // Once, by the run that puts it on record: from then on it is a file edited
+  // here and nothing more.
+  const dealtWith = steps.flatMap((step) =>
+    step.kind === "keep" && settled[step.key] !== undefined ? [step.key] : [],
+  );
 
   return [
     ...(changed.length === 0
@@ -779,18 +873,25 @@ const toldOf = (steps: readonly Settled[], again: string): readonly Diagnostic[]
       step.kind === "unmerged"
         ? [
             warning(
-              `${step.key} is as it was: ${step.why}. What the template has now is in ${asideOf(step.key)}. Carry over what is wanted and delete that copy.`,
+              `${step.key} is as it was: ${step.why}. What the template has now is in ${asideOf(step.key)}. ${UNTIL_DELETED}`,
             ),
           ]
         : step.kind === "stranger"
           ? [
               warning(
-                `${step.key} is new in the template, and this project has a file of that name already. It is as it was, and the template's is in ${asideOf(step.key)}.`,
+                `${step.key} is new in the template, and this project has a file of that name already. It is as it was, and the template's is in ${asideOf(step.key)}. ${UNTIL_DELETED}`,
               ),
             ]
           : [],
     ),
     ...(steps.some((step) => step.kind === "unmerged" && step.lost === true) ? [info(again)] : []),
+    ...(dealtWith.length === 0
+      ? []
+      : [
+          info(
+            `Settled here since an earlier upgrade: the template's copy was deleted, and the template has not changed the file again. It is as it was, and is not spoken of again until the template changes it:${below(dealtWith)}`,
+          ),
+        ]),
     ...(deleted.length === 0 ? [] : [info(`Deleted here, and not brought back:${below(deleted)}`)]),
     ...(released.length === 0
       ? []
@@ -813,6 +914,7 @@ const toldOf = (steps: readonly Settled[], again: string): readonly Diagnostic[]
 const carried = (
   steps: readonly Settled[],
   kept: Readonly<Record<string, string>>,
+  settled: Readonly<Record<string, string>>,
 ): Readonly<{
   alongside: readonly GeneratedFile[];
   recorded: Readonly<Record<string, string>>;
@@ -824,9 +926,15 @@ const carried = (
       ? [[step.key, kept[step.key] ?? ""] as const]
       : [],
   );
+  // The template's text of each file it was put beside, until it is settled.
+  const shown = steps.flatMap((step) =>
+    step.kind === "unmerged" || step.kind === "stranger"
+      ? [[asideOf(step.key), step.next] as const]
+      : [],
+  );
   const bases = Object.fromEntries(
-    [...still, ...merged.map(({ key, next }) => [key, next] as const)].sort(([left], [right]) =>
-      left < right ? -1 : 1,
+    [...still, ...shown, ...merged.map(({ key, next }) => [key, next] as const)].sort(
+      ([left], [right]) => (left < right ? -1 : 1),
     ),
   );
 
@@ -844,7 +952,16 @@ const carried = (
         ? []
         : [{ path: BASES, content: `${JSON.stringify(bases, null, 2)}\n` }]),
     ],
-    recorded: Object.fromEntries(merged.map(({ key, next }) => [key, fingerprintOf(key, next)])),
+    recorded: Object.fromEntries([
+      ...merged.map(({ key, next }) => [key, fingerprintOf(key, next)] as const),
+      ...steps.flatMap((step) => {
+        const text = settled[step.key];
+
+        return (step.kind === "keep" || step.kind === "unmerged") && text !== undefined
+          ? [[step.key, fingerprintOf(step.key, text)] as const]
+          : [];
+      }),
+    ]),
   };
 };
 
@@ -1070,11 +1187,17 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
     }),
   );
   const basesBefore = await textAt(join(cwd, BASES));
-  const kept = strings(parsed(basesBefore ?? "{}"));
+  const keptBefore = strings(parsed(basesBefore ?? "{}"));
+  const recordIgnored = await ignores(cwd, BASES);
+  const dealtWith = await settledIn(cwd, files, keptBefore, recordIgnored);
+  // From here on a conflict that was settled is a merge that was made: what
+  // both sides start from is what the project was shown.
+  const goingBy = withSettled(manifest, dealtWith);
+  const kept = { ...keptBefore, ...dealtWith };
   const schemas = schemasIn(config.value, cwd);
   const settled = await Promise.all(
     files.flatMap((file) => {
-      const step = stepFor(file, manifest, new Set(schemas.keys()));
+      const step = stepFor(file, goingBy, new Set(schemas.keys()));
 
       return step === undefined
         ? []
@@ -1082,7 +1205,7 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
             settle(step, cwd, {
               kept,
               ...(options.from === undefined ? {} : { from: resolve(cwd, options.from) }),
-            }),
+            }).then((done) => asMerge(done, dealtWith)),
           ];
     }),
   );
@@ -1133,7 +1256,7 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
     };
   }
 
-  const { alongside, recorded } = carried(steps, kept);
+  const { alongside, recorded } = carried(steps, kept, dealtWith);
   const styled = await formatFiles(
     alongside
       .filter(({ path }) => path.endsWith(".json") && !path.startsWith(`${RECORDS}/`))
@@ -1147,10 +1270,13 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
   );
   const bases = alongside.find(({ path }) => path === BASES)?.content;
   const basesHeld = bases !== undefined && Object.keys(strings(parsed(bases))).length > 0;
-  // Asked of git and not read from a `.gitignore`: there may be several, one
-  // above the project and one that is only this machine's.
-  const basesIgnored =
-    basesHeld && (await git(cwd, ["check-ignore", "-q", "--", BASES])).code === 0;
+  const basesIgnored = basesHeld && recordIgnored;
+  const besides = steps.flatMap((step) =>
+    step.kind === "unmerged" || step.kind === "stranger" ? [asideOf(step.key)] : [],
+  );
+  const copiesIgnored =
+    !recordIgnored &&
+    (await Promise.all(besides.map((aside) => ignores(cwd, aside)))).some((passed) => passed);
   // Where a file was left for want of a merge, what it started from is still
   // what the older version wrote, and the record goes on saying which that
   // was: it is the one that can make the text again.
@@ -1195,6 +1321,7 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
   const said = [
     ...toldOf(
       steps,
+      dealtWith,
       againWith(
         manifest,
         { origin, given: source.value.name, changed: isAnother(origin, source.value) },
@@ -1208,6 +1335,7 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
     ...rangeLeft(steps, options.version, options.cli, naming),
     // Every time where git passes it over, and otherwise when it changed.
     ...basesTold(basesHeld && (basesIgnored || bases !== basesBefore), basesIgnored),
+    ...copiesTold(copiesIgnored),
     ...themeLeft(steps, config.value, source.value.template.config),
     ...kitApart(config.value, choices.value),
   ];

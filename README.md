@@ -1962,7 +1962,10 @@ somebody edited, before anything is discarded.
 `upgrade` carries the template as that version has it into the project, and then syncs. A
 file nobody edited is replaced. One edited here and changed there is merged, a
 `package.json` by name and any other by line. Where one line changed on both sides the file
-is left as it was, with the template's version in `.formation/upgrade/` beside it. What
+is left as it was, with the template's version in `.formation/upgrade/` beside it. Carry
+over what is wanted and delete that copy. While the copy is there every upgrade says so
+again. Once it is gone the conflict is settled (from 0.8.0): the run is quiet about the file
+until the template changes it, and the next merge starts from the text you were shown. What
 the project deleted stays deleted, and a file it would merge has to be committed first, so
 that what it did can be read (`git diff`) and undone. Merging needs the text formation
 first wrote. It is looked for in the project's own git history, and where it was never
@@ -1978,8 +1981,9 @@ The run says of each file what became of it (merged with the template's changes,
 as the template has it, left as it was) and names every line of `package.json` it changed,
 with what it was and what it is. The range the project has for `@formationjs/cli` is the
 project's: it stays unless `--cli` says another, and the run says so when that range
-leaves out the version you are upgrading with. What a merged file was merged from is kept
-in `.formation/merged-from.json`, and the next upgrade needs it. Commit it, with
+leaves out the version you are upgrading with. What a merged file was merged from, and
+the text of each copy put beside a file, is kept in `.formation/merged-from.json`, and the
+next upgrade needs it. Commit it, with
 `.formation/manifest.json`.
 
 What a created project is made of is fetched from three places, and each is named once,
@@ -3671,7 +3675,9 @@ Three things make the generators usable without a person in the loop:
   of `create_project` names the value to pass. Nothing leaves the directory the server was
   started in: a schema, an output directory, a project's directory, and every path a
   project's `formation.config.json` names are refused when they lead outside it, as
-  written or through a link. Runs in one server take turns.
+  written or through a link. An argument a tool does not have is refused before the tool
+  does anything, with the ones it has and the one likely meant (from 0.8.0), so a misspelt
+  `write` is never a run that writes. Runs in one server take turns.
 
 ```json
 {
