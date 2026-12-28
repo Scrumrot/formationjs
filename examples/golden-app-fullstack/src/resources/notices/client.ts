@@ -75,9 +75,14 @@ export type NoticeListCsvReply =
  * What following the list tells: a record, with the place to go on from after it;
  * and once a connection, that every record the list had has been told and what
  * follows is new.
+ * Where it was asked for changes (`changes`), also a record that was changed, as it
+ * is now. It can be one that was not told before: one that became the caller's, or
+ * came to answer the filter. So keep records by key, and put this one there.
  */
 export type NoticeFollowEvent =
-  Readonly<{ kind: "record"; record: NoticeWire; after: string }> | Readonly<{ kind: "current" }>;
+  | Readonly<{ kind: "record"; record: NoticeWire; after: string }>
+  | Readonly<{ kind: "changed"; record: NoticeWire; after: string }>
+  | Readonly<{ kind: "current" }>;
 
 /**
  * How following the list ended. `ended` is the service closing the connection in
@@ -167,7 +172,7 @@ export type NoticeClient = Readonly<{
       (
         | Readonly<{
             after?: string;
-            sort?: NoticeSort & Readonly<{ by: "id" | "title" | "createdAt" }>;
+            sort?: NoticeSort & Readonly<{ by: "id" | "title" | "createdAt" | "updatedAt" }>;
           }>
         | Readonly<{ after?: never; sort?: NoticeSort }>
       ),
@@ -182,7 +187,7 @@ export type NoticeClient = Readonly<{
       (
         | Readonly<{
             after?: string;
-            sort?: NoticeSort & Readonly<{ by: "id" | "title" | "createdAt" }>;
+            sort?: NoticeSort & Readonly<{ by: "id" | "title" | "createdAt" | "updatedAt" }>;
           }>
         | Readonly<{ after?: never; sort?: NoticeSort }>
       ),
@@ -195,17 +200,25 @@ export type NoticeClient = Readonly<{
    * One call is one connection, and this resolves when it is over. Passed to
    * `follow` again, the `after` it ended with goes on from there.
    *
-   * New records only. A record that was changed or deleted, or is no longer the
-   * caller's, is not told: read the list again for those. On one connection a
-   * record is told once. After another is made it can be told again, so keep
-   * records by key.
+   * New records only, unless `changes` asks for more. With `true` a record that is
+   * changed is told too, as `changed`, with the record as it is by then: several
+   * changes made at once are told as one. With a time in its place, only what was
+   * made or changed since is told, and not what the list had before: for somebody
+   * who has read the list, and then the `updatedAt` of the last record changed in it.
+   * It is for a first connection, and is refused beside `after`: go on with
+   * `true` and the `after` the first ended with.
+   *
+   * A record that was deleted, is no longer the caller's, or no longer answers the
+   * filter is not told: read the list again for those. On one connection a record
+   * is told once as new, and each change of it once. After another is made either
+   * can be told again, so keep records by key.
    *
    * `onEvent` is waited for before the next is told, and `after` moves on only
    * once it is done. If it throws, the connection is closed and this rejects with
    * what was thrown, which is the only way it does.
    */
   follow: (
-    query: Readonly<{ after?: string; filter?: NoticeFilter }>,
+    query: Readonly<{ after?: string; filter?: NoticeFilter; changes?: true | string }>,
     onEvent: (event: NoticeFollowEvent) => void | Promise<void>,
     signal?: AbortSignal,
   ) => Promise<NoticeFollowReply>;
@@ -481,14 +494,15 @@ const eventIn = (block: string): readonly (NoticeFollowEvent | typeof UNDECODED)
   const kind = valuesOf("event").slice(-1)[0] ?? "message";
   const data = valuesOf("data");
 
-  if (data.length === 0 || (kind !== "message" && kind !== "current")) return [];
+  if (data.length === 0 || (kind !== "message" && kind !== "current" && kind !== "changed"))
+    return [];
   if (kind === "current") return [{ kind }];
 
   const record = parsed(data.join("\n"));
   const after = valuesOf("id").slice(-1)[0] ?? "";
 
   return isObject(record) && after !== ""
-    ? [{ kind: "record", record: typed<NoticeWire>(record), after }]
+    ? [{ kind: kind === "changed" ? kind : "record", record: typed<NoticeWire>(record), after }]
     : [UNDECODED];
 };
 
@@ -597,7 +611,7 @@ const followedIn = (
 
             await onEvent(event);
 
-            return event.kind === "record" ? { ...state, after: event.after } : state;
+            return event.kind === "current" ? state : { ...state, after: event.after };
           }),
         Promise.resolve({ after, unread: false }),
       );
@@ -640,10 +654,11 @@ export const createNoticeClient = (options: NoticeClientOptions): NoticeClient =
       (
         | Readonly<{
             after?: string;
-            sort?: NoticeSort & Readonly<{ by: "id" | "title" | "createdAt" }>;
+            sort?: NoticeSort & Readonly<{ by: "id" | "title" | "createdAt" | "updatedAt" }>;
           }>
         | Readonly<{ after?: never; sort?: NoticeSort }>
-      ),
+      ) &
+      Readonly<{ changes?: true | string }>,
   ): string => {
     // Written by `URLSearchParams`, which encodes a name and a value as a query
     // carries them and never throws: half a surrogate pair becomes U+FFFD, where
@@ -656,6 +671,8 @@ export const createNoticeClient = (options: NoticeClientOptions): NoticeClient =
       ...(query.limit === undefined ? [] : [pair("limit", query.limit)]),
       ...(query.offset === undefined ? [] : [pair("offset", query.offset)]),
       ...(query.after === undefined ? [] : [pair("after", query.after)]),
+      // Asked by `follow` alone. A page has no such thing to ask.
+      ...(query.changes === undefined ? [] : [pair("changes", query.changes)]),
       ...Object.entries(query.filter ?? {}).flatMap(([name, value]) =>
         value === undefined ? [] : [pair(name, value)],
       ),

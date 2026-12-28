@@ -1,7 +1,7 @@
 {
   "title": "Notice",
   "type": "object",
-  "required": ["title", "createdAt"],
+  "required": ["title", "createdAt", "updatedAt"],
   "properties": {
     "title": {
       "type": "string",
@@ -13,6 +13,11 @@
       "maxLength": 2000
     },
     "createdAt": {
+      "type": "string",
+      "format": "date-time",
+      "readOnly": true
+    },
+    "updatedAt": {
       "type": "string",
       "format": "date-time",
       "readOnly": true

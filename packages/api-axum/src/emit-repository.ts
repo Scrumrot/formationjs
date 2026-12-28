@@ -1688,7 +1688,7 @@ export const emitRepository = (resource: Resource, names: RustNames, plan: Model
     `pub trait ${names.repository}: Send + Sync + 'static {`,
     ...resource.operations.flatMap((operation) =>
       operation === "list" && followed(resource)
-        ? [...members.list, ...followTraitMember(names)]
+        ? [...members.list, ...followTraitMember(resource, names)]
         : members[operation],
     ),
     "}",

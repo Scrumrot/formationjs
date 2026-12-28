@@ -22,6 +22,8 @@ export type NoticeFilter = Readonly<{
   body?: string;
   "createdAt.from"?: string;
   "createdAt.to"?: string;
+  "updatedAt.from"?: string;
+  "updatedAt.to"?: string;
   "title.contains"?: string;
   "body.contains"?: string;
 }>;
@@ -33,7 +35,7 @@ export type NoticeFilter = Readonly<{
  * whichever way the rest are going.
  */
 export type NoticeSort = Readonly<{
-  by: "id" | "title" | "body" | "createdAt";
+  by: "id" | "title" | "body" | "createdAt" | "updatedAt";
   descending?: boolean;
 }>;
 
@@ -51,7 +53,7 @@ export type NoticeSort = Readonly<{
  * order puts it after the place reached, and not where it puts it before.
  */
 export type NoticePlace = Readonly<
-  Pick<Notice, "id"> & Partial<Pick<Notice, "createdAt" | "title" | "body">>
+  Pick<Notice, "id"> & Partial<Pick<Notice, "createdAt" | "title" | "body" | "updatedAt">>
 >;
 
 /**
@@ -222,6 +224,7 @@ const SORT_KEYS: Readonly<
   title: (record) => record.title,
   body: (record) => record.body ?? undefined,
   createdAt: (record) => momentOf(record.createdAt),
+  updatedAt: (record) => momentOf(record.updatedAt),
 };
 
 /** Two of those, smallest first. */
@@ -315,6 +318,11 @@ const holds =
       momentOf(filter["createdAt.from"]),
       momentOf(filter["createdAt.to"]),
     ) &&
+    within(
+      momentOf(record.updatedAt),
+      momentOf(filter["updatedAt.from"]),
+      momentOf(filter["updatedAt.to"]),
+    ) &&
     contains(record.title, filter["title.contains"]) &&
     contains(record.body, filter["body.contains"]);
 
@@ -337,6 +345,11 @@ const holds =
  * `follow` is the list in its own order, from a place in it and with no total:
  * what somebody following the list is asked for again and again. It reads what is
  * stored each time it is called, and is handed nothing from the time before.
+ *
+ * `changed` is the same records in the order they were last changed in, by
+ * `updatedAt`, from a place in that order: what somebody who follows the list and
+ * asked to be told of changes is asked for as well. By the same rules as
+ * `follow`, or a follower would be told of a record the list does not give them.
  */
 export type NoticeRepository = Readonly<{
   list: (query: NoticeListQuery) => Promise<NoticePage>;
@@ -353,6 +366,7 @@ export type NoticeRepository = Readonly<{
     parting?: NoticeParting<Refusal>,
   ) => Promise<NoticeRemoval<Refusal>>;
   follow: (query: Omit<NoticeListQuery, "offset" | "sort">) => Promise<readonly Notice[]>;
+  changed: (query: Omit<NoticeListQuery, "offset" | "sort">) => Promise<readonly Notice[]>;
 }>;
 
 /**
@@ -407,6 +421,7 @@ export const createMemoryNoticeRepository = (
       ...input,
       id: crypto.randomUUID(),
       createdAt: now.toISOString(),
+      updatedAt: now.toISOString(),
     };
   };
 
@@ -453,10 +468,12 @@ export const createMemoryNoticeRepository = (
 
       if (existing === undefined) return { kind: "missing" };
 
+      const now = new Date();
       const record: Notice = {
         ...input,
         id,
         createdAt: existing.createdAt,
+        updatedAt: now.toISOString(),
       };
 
       records.set(id, record);
@@ -521,6 +538,17 @@ export const createMemoryNoticeRepository = (
         .filter(holds(filter))
         .filter((record) => from === undefined || inOrder(from, record) < 0)
         .sort(inOrder)
+        .slice(0, limit);
+    },
+    changed: async ({ limit, after, filter = {} }) => {
+      // And again in the order the list has when it is sorted by that stamp.
+      const inTurn = sortedBy({ by: "updatedAt" });
+      const from = after === undefined ? undefined : { ...after, id: after.id.toLowerCase() };
+
+      return [...records.values()]
+        .filter(holds(filter))
+        .filter((record) => from === undefined || inTurn(from, record) < 0)
+        .sort(inTurn)
         .slice(0, limit);
     },
   };

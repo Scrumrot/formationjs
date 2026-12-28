@@ -37,6 +37,9 @@ export type NoticeListPageOptions = Readonly<{
   may: NoticeListPageMay;
 }>;
 
+/** A notice as it was at one moment: its key, and when it had last been changed. */
+type Version = Readonly<{ key: string; at: string }>;
+
 /** What has been told of the list since it was last asked for. */
 type News = Readonly<{
   /** Which following this is of. Another begins anew, from what there is then. */
@@ -44,32 +47,60 @@ type News = Readonly<{
   /** What the list was narrowed to when these were told. */
   about: string;
   /**
-   * Each notice that was told, by its key. `asked` once the list has been
-   * asked for since: its answer has them, wherever in the list they are.
+   * Each notice that was told, once however often it was, as it was told last.
+   * `asked` once the list has been asked for since: its answer has them, wherever in
+   * the list they are.
    */
-  told: readonly Readonly<{ key: string; asked: boolean }>[];
-  /** The ones made on this page, which are no news to whoever made them. */
-  mine: readonly string[];
+  told: readonly (Version & Readonly<{ changed: boolean; asked: boolean }>)[];
+  /** The ones written on this page, which are no news to whoever wrote them. */
+  mine: readonly Version[];
 }>;
 
 const NO_NEWS: News = { turn: 0, about: "", told: [], mine: [] };
 
-/** Another notice is told. */
-const withTold = (news: News, about: string, key: string): News =>
-  news.mine.includes(key)
+const versionOf = (record: NoticeWire): Version => ({
+  key: String(record.id),
+  at: String(record.updatedAt),
+});
+
+const isSame = (one: Version, other: Version): boolean =>
+  one.key === other.key && one.at === other.at;
+
+/** Another notice is told, as new or as changed. */
+const withTold = (news: News, about: string, record: NoticeWire, changed: boolean): News => {
+  const version = versionOf(record);
+  const told = news.about === about ? news.told : [];
+  const before = told.find((one) => one.key === version.key && !one.asked);
+
+  return news.mine.some((one) => isSame(one, version))
     ? news
     : {
         ...news,
         about,
-        told: [...(news.about === about ? news.told : []), { key, asked: false }],
+        told: [
+          ...told.filter((one) => one.key !== version.key),
+          {
+            ...version,
+            // New until the list has been asked for, whatever becomes of it before then.
+            // And one that was made here is changed, if somebody has written to it since.
+            changed:
+              before?.changed ?? (changed || news.mine.some((one) => one.key === version.key)),
+            asked: false,
+          },
+        ],
       };
+};
 
-/** One was made on this page, which may be told before the answer to that is here. */
-const withMine = (news: News, key: string): News => ({
-  ...news,
-  told: news.told.filter((one) => one.key !== key),
-  mine: [...news.mine, key],
-});
+/** One was written on this page, which may be told before the answer to that is here. */
+const withMine = (news: News, record: NoticeWire): News => {
+  const version = versionOf(record);
+
+  return {
+    ...news,
+    told: news.told.filter((one) => !isSame(one, version)),
+    mine: [...news.mine, version],
+  };
+};
 
 /** The list is asked for. */
 const whileAsked = (news: News): News => ({
@@ -92,15 +123,47 @@ const onceAnswered = (news: News, listed: boolean): News => ({
 const anew = (news: News): News => ({ ...news, turn: news.turn + 1, told: [] });
 
 /**
- * What the line over the table says. How many are new, and that nobody is
- * counting where that is so: a page that says nothing is otherwise taken to
- * say that there is nothing. Not for a first failure, which is most often a
- * service that is starting again and is over in a second. Short enough, with a
- * count before it, for one line of a phone: a second line would move the table.
+ * How many are new and how many were changed, less what the rows in view have
+ * already: a notice is told a moment after it is stored, and a list asked for in that
+ * moment has it. One that is in view and was changed after it was told as new is a
+ * change, to whoever looks at that row.
  */
-const newsOf = (fresh: number, following: NoticeFollowing): string =>
+const countsOf = (
+  news: News,
+  about: string,
+  rows: readonly NoticeWire[],
+): Readonly<{ fresh: number; changed: number }> => {
+  const inView = new Map(rows.map((row) => [versionOf(row).key, versionOf(row).at]));
+  const unseen = (news.about === about ? news.told : []).filter(({ key, at }) => {
+    const shown = inView.get(key);
+
+    return shown === undefined || Date.parse(shown) < Date.parse(at);
+  });
+  const changed = unseen.filter((one) => one.changed || inView.has(one.key)).length;
+
+  return { fresh: unseen.length - changed, changed };
+};
+
+/**
+ * What the line over the table says. How many are new and how many were changed, and
+ * that nobody is counting where that is so: a page that says nothing is otherwise
+ * taken to say that there is nothing. Not for a first failure, which is most often a
+ * service that is starting again and is over in a second. Short enough, with the
+ * counts before it, for one line of a phone: a second line would move the table.
+ */
+const newsOf = (
+  { fresh, changed }: Readonly<{ fresh: number; changed: number }>,
+  following: NoticeFollowing,
+): string =>
   [
-    ...(fresh === 0 ? [] : [`${fresh} new`]),
+    ...(fresh + changed === 0
+      ? []
+      : [
+          [
+            ...(fresh === 0 ? [] : [`${fresh} new`]),
+            ...(changed === 0 ? [] : [`${changed} changed`]),
+          ].join(", "),
+        ]),
     ...(following.kind === "waiting" && following.failures > 1
       ? ["Cannot check for new ones"]
       : following.kind === "ended"
@@ -135,7 +198,13 @@ const SAID: Readonly<Record<Refused, string>> = {
  * exactly a value, and then the two ends of each range of a field, the least
  * a record may hold and then the most.
  */
-const NARROWED = ["title", "createdAt.from", "createdAt.to"] as const;
+const NARROWED = [
+  "title",
+  "createdAt.from",
+  "createdAt.to",
+  "updatedAt.from",
+  "updatedAt.to",
+] as const;
 
 type Narrowed = (typeof NARROWED)[number];
 
@@ -145,7 +214,13 @@ type Narrowed = (typeof NARROWED)[number];
  */
 type Narrowing = Readonly<Record<Narrowed, string>>;
 
-const UNNARROWED: Narrowing = { title: "", "createdAt.from": "", "createdAt.to": "" };
+const UNNARROWED: Narrowing = {
+  title: "",
+  "createdAt.from": "",
+  "createdAt.to": "",
+  "updatedAt.from": "",
+  "updatedAt.to": "",
+};
 
 /**
  * A day a calendar has, as `YYYY-MM-DD`: the 30th of February is not one. It
@@ -257,6 +332,16 @@ const READ: Readonly<Record<Narrowed, (held: string) => NoticeFilter>> = {
 
     return at === undefined ? {} : { "createdAt.to": at };
   },
+  "updatedAt.from": (held) => {
+    const at = instantOf(held, "from");
+
+    return at === undefined ? {} : { "updatedAt.from": at };
+  },
+  "updatedAt.to": (held) => {
+    const at = instantOf(held, "to");
+
+    return at === undefined ? {} : { "updatedAt.to": at };
+  },
 };
 
 /** What the controls hold, as the list is asked for it: one that holds nothing narrows nothing. */
@@ -305,6 +390,8 @@ const DAY: Rule = {
 const RULES: Readonly<Partial<Record<Narrowed, Rule>>> = {
   "createdAt.from": DAY,
   "createdAt.to": DAY,
+  "updatedAt.from": DAY,
+  "updatedAt.to": DAY,
 };
 
 /**
@@ -559,14 +646,10 @@ export const useNoticeListPage = ({ client, pageSize, may }: NoticeListPageOptio
     client,
     filter: filterOf(asked.narrowed),
     turn: news.turn,
-    onRecord: (record) => setNews((held) => withTold(held, about, String(record.id))),
+    onRecord: (record) => setNews((held) => withTold(held, about, record, false)),
+    onChanged: (record) => setNews((held) => withTold(held, about, record, true)),
   });
-  // Less the ones in view: a record is told a moment after it is stored, and a
-  // list asked for in that moment has it already.
-  const fresh =
-    news.about === about
-      ? news.told.filter(({ key }) => !view.rows.some((row) => String(row.id) === key))
-      : [];
+  const counts = countsOf(news, about, view.rows);
   const change = (changes: Partial<View>): void => setView((held) => ({ ...held, ...changes }));
   /** Asks for another page of the list the page is showing (`shown`). */
   const ask = (offset: number): void =>
@@ -821,12 +904,10 @@ export const useNoticeListPage = ({ client, pageSize, may }: NoticeListPageOptio
         : await client.update(record.id, data, version);
 
     if (reply.kind === "created" || reply.kind === "replaced") {
-      // Their own, which they know of: it is not news when it is told.
-      if (reply.kind === "created") {
-        const { record: made } = reply;
+      // Their own, made or changed, which they know of: it is not news when it is told.
+      const { record: written } = reply;
 
-        setNews((held) => withMine(held, String(made.id)));
-      }
+      setNews((held) => withMine(held, written));
 
       // The page in view is fetched again: the record may be on it. And the
       // dialog is shut, where it is still the opening this save was made in.
@@ -978,6 +1059,16 @@ export const useNoticeListPage = ({ client, pageSize, may }: NoticeListPageOptio
         setValue: (value: string): void => hold("createdAt.to", value),
         error: wrongIn(view.narrowing, "createdAt.to"),
       },
+      "updatedAt.from": {
+        value: view.narrowing["updatedAt.from"],
+        setValue: (value: string): void => hold("updatedAt.from", value),
+        error: wrongIn(view.narrowing, "updatedAt.from"),
+      },
+      "updatedAt.to": {
+        value: view.narrowing["updatedAt.to"],
+        setValue: (value: string): void => hold("updatedAt.to", value),
+        error: wrongIn(view.narrowing, "updatedAt.to"),
+      },
     },
     narrow,
     // `undefined` while no control holds anything and the list is not narrowed:
@@ -1025,7 +1116,7 @@ export const useNoticeListPage = ({ client, pageSize, may }: NoticeListPageOptio
      */
     news: {
       /** In words, for the line over the table. Empty while there is nothing to say. */
-      said: newsOf(fresh.length, following),
+      said: newsOf(counts, following),
       /**
        * The list, asked for as the page is asking for it now. And followed
        * again, where that had ended.

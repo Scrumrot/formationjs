@@ -544,6 +544,33 @@ paged.forEach(({ page: { path, title, record }, example, stated }) => {
         await main.getByRole("button", { name: "Refresh", exact: true }).click();
         await expect(row).toBeVisible();
         await expect(line).toHaveCount(0);
+
+        // And one that somebody else changes, where the page asks to be told of those:
+        // it does of a list whose records say when they were last changed.
+        if (
+          !operations.includes("update") ||
+          !new URL(followed.url()).searchParams.has("changes")
+        ) {
+          return;
+        }
+
+        const changed = await service.ask(
+          "PUT",
+          `${resource}/${encodeURIComponent(String(stored.body[key]))}`,
+          bodies.create,
+        );
+        const told = main.locator('[aria-live="polite"]').filter({ hasText: /^1 changed$/ });
+
+        expect(changed.status, "a record changed by somebody else").toBe(200);
+        await expect(told, "what somebody else changed is said to be changed").toBeVisible({
+          timeout: 10_000,
+        });
+        // Off Refresh, which was pressed: see the same after Apply, above.
+        await page.mouse.move(0, 0);
+        await looksRight(page, `${path}, with one that was changed`);
+        await main.getByRole("button", { name: "Refresh", exact: true }).click();
+        await expect(told).toHaveCount(0);
+        await expect(row).toBeVisible();
       });
     }
 

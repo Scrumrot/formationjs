@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
+import type { ChangedFactory } from "../../../laws/changed-stories";
 import type { Factory } from "../../../laws/stories";
 
 // The Rust handlers of a followed list, as something a story can be told to.
@@ -24,10 +25,10 @@ export const storiesBuilt = (): boolean => existsSync(STORIES);
 
 /** A line the program wrote: a question of its own, or what a command came to. */
 type Line = Readonly<{
-  ask?: "now" | "wait" | "follow";
+  ask?: "now" | "wait" | "follow" | "changed";
   milliseconds?: number;
   limit?: number;
-  after?: Readonly<{ id: string; createdAt?: string }> | null;
+  after?: Readonly<{ id: string; createdAt?: string; updatedAt?: string }> | null;
   answered?: Readonly<{ status: number; first?: string; error?: string }>;
   sent?: string;
   over?: true;
@@ -37,6 +38,8 @@ type Line = Readonly<{
 export type Program = Readonly<{
   /** What makes the Rust handlers, for a story. */
   create: Factory;
+  /** The same for a story whose records are changed as well: the list of gauges. */
+  createChanged: ChangedFactory;
   /** Ends the program. */
   stop: () => void;
 }>;
@@ -55,7 +58,19 @@ export const storiesProgram = (binary: string = STORIES): Program => {
   // Never aborted: a hang-up is a command here, and the program drops the connection.
   const { signal } = new AbortController();
 
-  const create: Factory = (repository, following) => {
+  /** A statement of a story's, as the program asks for one. */
+  type Statement = (
+    asked: Readonly<{
+      limit: number;
+      after?: Readonly<{ id: string; createdAt?: string; updatedAt?: string }>;
+    }>,
+  ) => Promise<readonly unknown[]>;
+
+  const handlersOf = (
+    list: string | undefined,
+    statements: Readonly<{ follow: Statement; changed?: Statement }>,
+    following: Parameters<Factory>[1],
+  ): ReturnType<Factory> => {
     /** Answers the program's questions until it says what the command came to. */
     const settled = async (): Promise<Line> => {
       const read = await lines.next();
@@ -85,8 +100,9 @@ export const storiesProgram = (binary: string = STORIES): Program => {
           });
           break;
         case "follow":
+        case "changed":
           write({
-            records: await repository.follow({
+            records: await statements[line.ask]?.({
               limit: line.limit ?? 0,
               ...(line.after === null || line.after === undefined ? {} : { after: line.after }),
             }),
@@ -97,7 +113,7 @@ export const storiesProgram = (binary: string = STORIES): Program => {
       return settled();
     };
     const told = (
-      command: Readonly<{ do: string; query?: string; room?: number }>,
+      command: Readonly<{ do: string; list?: string; query?: string; room?: number }>,
     ): Promise<Line> => {
       write(command);
 
@@ -112,6 +128,7 @@ export const storiesProgram = (binary: string = STORIES): Program => {
         const room = following.room?.(0, 0);
         const { answered } = await told({
           do: "follow",
+          ...(list === undefined ? {} : { list }),
           query: url.split("?")[1] ?? "",
           ...(room === undefined ? {} : { room }),
         });
@@ -147,7 +164,8 @@ export const storiesProgram = (binary: string = STORIES): Program => {
   };
 
   return {
-    create,
+    create: (repository, following) => handlersOf(undefined, repository, following),
+    createChanged: (repository, following) => handlersOf("gauges", repository, following),
     stop: () => {
       child.stdin.end();
       child.kill();

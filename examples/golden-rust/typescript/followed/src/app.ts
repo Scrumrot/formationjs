@@ -27,6 +27,23 @@ import {
   createSightingRoutes,
   sightingOpenApi,
 } from "./sightings";
+import type { DraftRepository } from "./drafts";
+import {
+  createMemoryDraftRepository,
+  createPostgresDraftRepository,
+  createDraftRoutes,
+  draftOpenApi,
+  draftExample,
+  draftRefused,
+  draftInputSchema,
+} from "./drafts";
+import type { GaugeRepository } from "./gauges";
+import {
+  createMemoryGaugeRepository,
+  createPostgresGaugeRepository,
+  createGaugeRoutes,
+  gaugeOpenApi,
+} from "./gauges";
 import type { SqlClient } from "./notes";
 
 /** One repository per resource: everything the app asks of storage. */
@@ -34,6 +51,8 @@ export type Repositories = Readonly<{
   notes: NoteRepository;
   readings: ReadingRepository;
   sightings: SightingRepository;
+  drafts: DraftRepository;
+  gauges: GaugeRepository;
 }>;
 
 /** Storage that lives in memory: for tests, and for a first run with no database. */
@@ -41,6 +60,8 @@ export const memoryRepositories = (): Repositories => ({
   notes: createMemoryNoteRepository(),
   readings: createMemoryReadingRepository(),
   sightings: createMemorySightingRepository(),
+  drafts: createMemoryDraftRepository(),
+  gauges: createMemoryGaugeRepository(),
 });
 
 /** Storage in Postgres, through any client with a `query` method. */
@@ -48,12 +69,14 @@ export const postgresRepositories = (client: SqlClient): Repositories => ({
   notes: createPostgresNoteRepository(client),
   readings: createPostgresReadingRepository(client),
   sightings: createPostgresSightingRepository(client),
+  drafts: createPostgresDraftRepository(client),
+  gauges: createPostgresGaugeRepository(client),
 });
 
 export type { SqlClient };
 
 /** The path each resource is mounted under, in the order they are mounted. */
-export const resources = ["notes", "readings", "sightings"] as const;
+export const resources = ["notes", "readings", "sightings", "drafts", "gauges"] as const;
 
 /**
  * The resources that can be listed: a GET at such a resource's own path
@@ -61,7 +84,13 @@ export const resources = ["notes", "readings", "sightings"] as const;
  * like the rest and is not in here, so whatever walks every collection (a
  * test of the whole app, an index page) reads this list, not `resources`.
  */
-export const listable: readonly (typeof resources)[number][] = ["notes", "readings", "sightings"];
+export const listable: readonly (typeof resources)[number][] = [
+  "notes",
+  "readings",
+  "sightings",
+  "drafts",
+  "gauges",
+];
 
 /**
  * What it takes to write to a resource, for a test that knows none of them.
@@ -107,6 +136,14 @@ export const examples: readonly ResourceExample[] = [
     bodies: noteExample,
     refused: noteRefused,
     accepted: (body) => noteInputSchema.parseAsync(body),
+  },
+  {
+    resource: "drafts",
+    key: "id",
+    operations: ["list", "create", "update"],
+    bodies: draftExample,
+    refused: draftRefused,
+    accepted: (body) => draftInputSchema.parseAsync(body),
   },
 ];
 
@@ -195,6 +232,14 @@ export const grants: Readonly<
     list: "anyone",
   },
   sightings: {
+    list: "anyone",
+  },
+  drafts: {
+    list: ["reader"],
+    create: "signed-in",
+    update: "signed-in",
+  },
+  gauges: {
     list: "anyone",
   },
 };
@@ -465,6 +510,8 @@ export const openApi = (info: ApiInfo) => {
     noteOpenApi("/notes"),
     readingOpenApi("/readings"),
     sightingOpenApi("/sightings"),
+    draftOpenApi("/drafts"),
+    gaugeOpenApi("/gauges"),
   ];
 
   return {
@@ -679,6 +726,8 @@ export const createApp = (
   app.route("/notes", createNoteRoutes(repositories.notes, identify, audit, attended));
   app.route("/readings", createReadingRoutes(repositories.readings, audit, attended));
   app.route("/sightings", createSightingRoutes(repositories.sightings, audit, attended));
+  app.route("/drafts", createDraftRoutes(repositories.drafts, identify, audit, attended));
+  app.route("/gauges", createGaugeRoutes(repositories.gauges, audit, attended));
 
   return app;
 };

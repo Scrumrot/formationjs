@@ -118,7 +118,9 @@ execFileSync(process.execPath, [cli, "sync", "--force"], {
 // And a project whose lists can be followed (followed/): one that asks who is
 // calling and puts what it sends on record, one anybody may follow that is
 // keyed by a number, and the record the stories of a followed list are told
-// about (laws/stories.ts). Its modules are a folder down (src/followed), so
+// about (laws/stories.ts). Two more say when they were last changed, and so tell their
+// followers of that as well: a draft, which is written over HTTP, and a gauge, which the
+// stories are told about (laws/changed-stories.ts). Its modules are a folder down (src/followed), so
 // that the crate has them beside the linked project and not in its place
 // (src/lib.rs). The crate asks it what a story does not reach
 // (tests/following.rs) and runs its handlers for the stories

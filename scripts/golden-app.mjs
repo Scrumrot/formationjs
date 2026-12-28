@@ -426,10 +426,12 @@ const draft = `${JSON.stringify(
   {
     title: "Draft",
     type: "object",
-    required: ["text", "readers"],
+    required: ["text", "readers", "createdAt", "updatedAt"],
     properties: {
       text: { type: "string", minLength: 1 },
       readers: { type: "array", items: { type: "string" }, maxItems: 20 },
+      createdAt: { type: "string", format: "date-time", readOnly: true },
+      updatedAt: { type: "string", format: "date-time", readOnly: true },
     },
   },
   null,
@@ -648,6 +650,10 @@ const addMoving = (directory, formation) => {
  * says no more than that, so it keeps to its turn: a message is not every
  * caller's, and a write that ended a wait would show in when the next thing
  * comes. `askingForTheWake` is the same project having asked for that anyway.
+ *
+ * The drafts are followed too. A draft says when it was last changed, which a message
+ * does not, so that list tells of changes as well, by a second statement that has to be
+ * kept to the rule as the first is.
  */
 const MESSAGING = {
   "schemas/thread.json": {
@@ -660,7 +666,10 @@ const MESSAGING = {
     follow: true,
   },
   "schemas/note.json": { records: { read: "all", update: "author", delete: "editors" } },
-  "schemas/draft.json": { records: { read: "readers", update: "readers", delete: "all" } },
+  "schemas/draft.json": {
+    records: { read: "readers", update: "readers", delete: "all" },
+    follow: true,
+  },
   "schemas/shelf.json": { records: { read: "all", update: "owner", delete: "keepers" } },
 };
 
@@ -2034,6 +2043,85 @@ const followFaults = [
     file: MESSAGES_CLIENT,
     from: "wait(FOLLOW_SILENCE, heard.signal).then(",
     to: "wait(FOLLOW_SILENCE, heard.signal).then(() => new Promise<never>(() => undefined)).then(",
+  },
+];
+
+// And four in telling what was changed, of the drafts. It is a second reading of one
+// list, so it can be given what the first is refused, and either can tell what the
+// other did. The last is the wake a list that is not everybody's has not: planted by
+// hand, since there is nothing in such a list to change into one.
+const DRAFTS_HANDLERS = "src/resources/drafts/handlers.ts";
+const DRAFT_CHANGES = "tells what was changed of a draft that is the caller's, and of no other";
+
+const changeFaults = [
+  {
+    name: "a change sent to a caller the record is kept from",
+    file: "src/resources/drafts/repository.ts",
+    from: [
+      "    changed: async (subject, { limit, after, filter = {} }) => {",
+      "      // And again in the order the list has when it is sorted by that stamp.",
+      '      const inTurn = sortedBy({ by: "updatedAt" });',
+      "      const from = after === undefined ? undefined : { ...after, id: after.id.toLowerCase() };",
+      "",
+      "      return [...records.values()]",
+      "        .filter((record) => shown(subject, record))",
+    ].join("\n"),
+    to: [
+      "    changed: async (_subject, { limit, after, filter = {} }) => {",
+      '      const inTurn = sortedBy({ by: "updatedAt" });',
+      "      const from = after === undefined ? undefined : { ...after, id: after.id.toLowerCase() };",
+      "",
+      "      return [...records.values()]",
+    ].join("\n"),
+    caught: [DRAFT_CHANGES],
+  },
+  {
+    name: "a change that is never told",
+    file: DRAFTS_HANDLERS,
+    from: "changeOf(record) !== stampOf(record) &&",
+    to: "changeOf(record) < stampOf(record) &&",
+    caught: [DRAFT_CHANGES],
+  },
+  {
+    name: "a creation told a second time, as a change",
+    file: DRAFTS_HANDLERS,
+    from: "changeOf(record) !== stampOf(record) &&",
+    to: "",
+    caught: ["tells a draft that was made once, as new"],
+  },
+  {
+    // What a review found: the second statement waits for a place at the gate, and a
+    // draft may be taken from the caller in that time.
+    name: "a new draft held back until what was changed has been asked for",
+    file: DRAFTS_HANDLERS,
+    from: "(reached.changed === undefined || reached.began !== undefined || reached.owed === true)",
+    to: "(reached.changed === undefined || reached.began !== undefined || reached.rest !== undefined)",
+    and: [
+      {
+        from: "        : changed(reached, of, subject);\n",
+        to: '        : changed(reached, of, subject).then((then) => ({ ...then, text: `${first?.text ?? ""}${then.text}`, fresh: (first?.fresh ?? 0) + then.fresh }));\n',
+      },
+    ],
+    caught: [
+      "sends a new draft before it asks for what was changed, by when it may be kept from the caller",
+    ],
+  },
+  {
+    name: "a list that keeps to its turn, woken by a change that is somebody else's",
+    file: DRAFTS_HANDLERS,
+    from: "                await wait(FOLLOW_TURN, stop.signal);\n",
+    to: "                await Promise.race([wait(FOLLOW_TURN, stop.signal), new Promise<void>((go) => WRITTEN.add(go))]);\n",
+    and: [
+      {
+        from: "const FOLLOW_TURN = 2_000;\n",
+        to: "const FOLLOW_TURN = 2_000;\nconst WRITTEN = new Set<() => void>();\n",
+      },
+      {
+        from: '    case "revised":\n',
+        to: '    case "revised":\n      WRITTEN.forEach((go) => go());\n',
+      },
+    ],
+    caught: [DRAFT_CHANGES],
   },
 ];
 
@@ -3698,6 +3786,15 @@ BY_FRAMEWORK.filter(chosen).forEach((directory) =>
       // A fault in what a write does to a wait is in a list that a write wakes.
       if (fault.woken === true) askingForTheWake(copy, formation);
     },
+  ),
+);
+// And in the same one, the faults in telling what was changed: see the note over
+// `changeFaults`. Numbered from seven hundred.
+(chosen(IDENTIFYING) ? changeFaults : []).forEach((fault, position) =>
+  checkFault(IDENTIFYING, fault, 700 + position, (copy) =>
+    addMessaging(copy, (...args) =>
+      execFileSync(process.execPath, [cli, ...args], { cwd: copy, stdio: "inherit" }),
+    ),
   ),
 );
 // And in the app that answers GraphQL on Hono, as it was created: see the

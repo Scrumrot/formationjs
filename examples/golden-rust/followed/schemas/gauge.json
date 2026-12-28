@@ -1,0 +1,21 @@
+{
+  "title": "Gauge",
+  "description": "The record the stories of a followed list with changes in them are told about (laws/changed-stories.ts): a sighting that is also written again.",
+  "type": "object",
+  "required": ["celsius", "createdAt", "updatedAt"],
+  "properties": {
+    "celsius": {
+      "type": "number"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time",
+      "readOnly": true
+    },
+    "updatedAt": {
+      "type": "string",
+      "format": "date-time",
+      "readOnly": true
+    }
+  }
+}

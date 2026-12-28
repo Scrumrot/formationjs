@@ -12,6 +12,7 @@ import type {
   SortKind,
 } from "@formationjs/resource";
 import {
+  changeField,
   containsFields,
   fieldName,
   filterFields,
@@ -1539,21 +1540,29 @@ const PLACE_BOUND: readonly string[] = [
  * in its own order, bound as the list binds it, and no `COUNT` beside it. No
  * statement of its own, so whatever says which rows a caller is given says it
  * of a follower in the same clause.
+ *
+ * And `changed`, where the list can tell of a change (`changeField`): the
+ * statement the list runs when it is sorted by that stamp, bound the same way.
  */
 const followMethod = (resource: Resource, server: ServerBinding): readonly string[] => {
   const asks = asksWho(server.kept).list;
   const filtered = narrowsList(resource);
+  const change = changeField(resource)?.name;
+  const reading = (name: string, statement: string): readonly string[] => [
+    `${name}: async (${asks ? "subject, " : ""}{ limit, after${filtered ? ", filter = {}" : ""} }) => {`,
+    ...(filtered ? [narrowedLine(resource)] : []),
+    "const from = after === undefined ? null : JSON.stringify(after);",
+    `const items = await rows(${statement}, [${filtered ? "...narrowed, " : ""}limit, 0, from${server.kept?.read === undefined ? "" : ", subject"}]);`,
+    "",
+    "return items.map(toRecord);",
+    "},",
+  ];
 
   return resource.followed !== true
     ? []
     : [
-        `follow: async (${asks ? "subject, " : ""}{ limit, after${filtered ? ", filter = {}" : ""} }) => {`,
-        ...(filtered ? [narrowedLine(resource)] : []),
-        "const from = after === undefined ? null : JSON.stringify(after);",
-        `const items = await rows(LIST, [${filtered ? "...narrowed, " : ""}limit, 0, from${server.kept?.read === undefined ? "" : ", subject"}]);`,
-        "",
-        "return items.map(toRecord);",
-        "},",
+        ...reading("follow", "LIST"),
+        ...(change === undefined ? [] : reading("changed", `${access("SORTED", change)}[0]`)),
       ];
 };
 

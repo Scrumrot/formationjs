@@ -6,9 +6,9 @@ import { noticeSchema } from "./schema";
 
 /**
  * What a client sends to create or replace a notice.
- * The schema without the fields the server owns: `createdAt`.
+ * The schema without the fields the server owns: `createdAt`, `updatedAt`.
  */
-export const noticeInputSchema = noticeSchema.omit({ createdAt: true });
+export const noticeInputSchema = noticeSchema.omit({ createdAt: true, updatedAt: true });
 
 export type NoticeInput = z.output<typeof noticeInputSchema>;
 

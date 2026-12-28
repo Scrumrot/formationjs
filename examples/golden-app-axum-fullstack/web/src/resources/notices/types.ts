@@ -22,6 +22,8 @@ export type NoticeFilter = Readonly<{
   body?: string;
   "createdAt.from"?: string;
   "createdAt.to"?: string;
+  "updatedAt.from"?: string;
+  "updatedAt.to"?: string;
   "title.contains"?: string;
   "body.contains"?: string;
 }>;
@@ -33,7 +35,7 @@ export type NoticeFilter = Readonly<{
  * whichever way the rest are going.
  */
 export type NoticeSort = Readonly<{
-  by: "id" | "title" | "body" | "createdAt";
+  by: "id" | "title" | "body" | "createdAt" | "updatedAt";
   descending?: boolean;
 }>;
 

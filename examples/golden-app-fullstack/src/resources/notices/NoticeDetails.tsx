@@ -37,6 +37,12 @@ export const NoticeDetails = ({ record }: NoticeDetailsProps) => {
             ? record.createdAt
             : momentFormat.format(Date.parse(record.createdAt))}
         </dd>
+        <dt>Updated At</dt>
+        <dd>
+          {Number.isNaN(Date.parse(record.updatedAt))
+            ? record.updatedAt
+            : momentFormat.format(Date.parse(record.updatedAt))}
+        </dd>
       </Box>
     </Stack>
   );

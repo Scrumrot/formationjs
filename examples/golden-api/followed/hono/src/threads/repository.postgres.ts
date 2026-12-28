@@ -122,6 +122,8 @@ const HELD_BY: readonly (readonly [string, ThreadReferrer])[] = [
   ["messages_thread_id_d822d5a4_fkey", { resource: "Message", field: "threadId" }],
   ["alerts_thread_id_fkey", { resource: "Alert", field: "threadId" }],
   ["alerts_thread_id_d822d5a4_fkey", { resource: "Alert", field: "threadId" }],
+  ["remarks_thread_id_fkey", { resource: "Remark", field: "threadId" }],
+  ["remarks_thread_id_d822d5a4_fkey", { resource: "Remark", field: "threadId" }],
 ];
 
 /**

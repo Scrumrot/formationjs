@@ -122,6 +122,8 @@ export type QueriesInput = Readonly<{
     writes: readonly ListPageCall[];
     /** The method that follows the list, where the resource's list is followed. */
     follow?: ListPageCall;
+    /** Whether that one can tell of a record that was changed too. */
+    changes?: true;
   }>;
 }>;
 
@@ -741,7 +743,7 @@ ${writes.map((call) => `      ${call.name}: telling(cache, client.${call.name}),
     `
 /**
  * The client, with what is followed through it told to the cache: each record
- * that comes marks what the cache holds as no longer current.
+ * that comes${when(input.client.changes === true, ", new or changed,")} marks what the cache holds as no longer current.
  *
  * Marked, and not written into what is held. A page of a list is a place in it,
  * an order, a filter and a total, all of them the routes' to work out, and the
@@ -766,7 +768,7 @@ ${when(refuses, `      ${list.name}: (question) => ${heard(`client.${list.name}(
           .${follow?.name ?? ""}(
             query,
             (event) => {
-              if (event.kind === "record") {
+              if (${input.client.changes === true ? 'event.kind !== "current"' : 'event.kind === "record"'}) {
                 void cache.invalidateQueries({ queryKey: EVERY, refetchType: "none" });
               }
 

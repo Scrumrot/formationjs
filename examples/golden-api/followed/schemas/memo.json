@@ -1,0 +1,27 @@
+{
+  "title": "Memo",
+  "description": "What somebody wrote down for themselves. Nobody else is given it, nor told that it was changed.",
+  "type": "object",
+  "required": ["text", "owner", "createdAt", "updatedAt"],
+  "properties": {
+    "text": {
+      "type": "string",
+      "minLength": 1
+    },
+    "owner": {
+      "type": "string",
+      "readOnly": true,
+      "x-formation-caller": "creator"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time",
+      "readOnly": true
+    },
+    "updatedAt": {
+      "type": "string",
+      "format": "date-time",
+      "readOnly": true
+    }
+  }
+}

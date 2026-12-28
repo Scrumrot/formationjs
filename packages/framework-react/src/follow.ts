@@ -33,6 +33,12 @@ export type FollowInput = Readonly<{
    * member of the client's filter that asks for the records made since.
    */
   stamp: Readonly<{ name: string; from: string }>;
+  /**
+   * The field that says when a record was last changed, where the routes can tell a
+   * change by one: the hook then takes `onChanged`. Absent, the hook is written
+   * without it, to the letter.
+   */
+  change?: string;
   /** How long a record may take to become visible and still be told, in milliseconds. The routes' number. */
   late: number;
   client: Readonly<{
@@ -112,7 +118,10 @@ const typeImports = (input: FollowInput): string => {
 
 /** The module, its path relative to the resource's folder. Unformatted. */
 export const emitFollow = (input: FollowInput): GeneratedFile => {
-  const { name, noun, plural, stamp, data } = input;
+  const { name, noun, plural, stamp, change, data } = input;
+  // A text for a list that can tell of a change, and the one for every other.
+  const either = (changing: string, plain: string): string =>
+    change === undefined ? plain : changing;
   const { hook, module, following } = followBinding(name);
   const { type: clientType, record, list, follow } = input.client;
   const options = `${name}FollowOptions`;
@@ -140,8 +149,21 @@ ${typeImports(input)}${when(data !== undefined, `\nimport { ${data?.hook ?? ""} 
 //     onRecord: (record) => setHeld((before) => [...before, record]),
 //   });
 //
-// New ${plural} are all it tells. One that was changed or deleted is not told,
-// and neither is one the caller is no longer given: ask the list for those.
+${either(
+  `// New ${plural} are all it tells, unless it is given \`onChanged\` too. Then one that
+// was changed is told as well, as it is by now:
+//
+//     onChanged: (record) =>
+//       setHeld((before) => [...before.filter((one) => ${at("one", input.key)} !== ${at("record", input.key)}), record]),
+//
+// It may be one that was not told before: one that became the caller's, or came to
+// answer the filter. So put it where its key is, and add it where there is none.
+//
+// One that was deleted is not told, and neither is one the caller is no longer given
+// or that no longer answers the filter: ask the list for those.`,
+  `// New ${plural} are all it tells. One that was changed or deleted is not told,
+// and neither is one the caller is no longer given: ask the list for those.`,
+)}
 
 /** Why there is no connection just now, where another will be made. */
 export type ${name}FollowInterrupted = "cut" | "busy" | ${quoted(UNREACHABLE)} | ${quoted(UNEXPECTED)};
@@ -149,7 +171,7 @@ export type ${name}FollowInterrupted = "cut" | "busy" | ${quoted(UNREACHABLE)} |
 /**
  * Why it is over: what the routes answered, which they would answer again.
  * \`unexpected\` is an answer that is not these routes' own. \`failed\` is
- * \`onRecord\` having thrown.
+ * \`onRecord\`${either(" or `onChanged`", "")} having thrown.
  */
 export type ${name}FollowEnded = ${[...refusals, UNEXPECTED, "failed"].map(quoted).join(" | ")};
 
@@ -185,7 +207,17 @@ export type ${options} = Readonly<{
    * connection was lost and made again: that is seen to here. What it returns
    * is not waited for.
    */
-  onRecord: (record: ${record}) => void;
+  onRecord: (record: ${record}) => void;${either(
+    `
+  /**
+   * Called with each ${noun} that is changed, as it is by then: once a change, and
+   * once for several made in one moment. Only where this is given are changes asked
+   * for, which is a second question to the database each turn. Given or not is part
+   * of what is followed: the one after the other begins anew.
+   */
+  onChanged?: ((record: ${record}) => void) | undefined;`,
+    "",
+  )}
   /** Only the ${plural} the list is narrowed to. Another filter begins anew. */
   filter?: ${input.filter.type} | undefined;
   /**
@@ -219,14 +251,33 @@ type Place = Readonly<{
   filter: ${input.filter.type} | undefined;
   /** The place the next connection goes on from. */
   after: string | undefined;
+${either(
+  `  /**
+   * The moment the first connection begins at, where changes are asked for and only
+   * what is made or changed from now on is to be told. The list had what is older.
+   */
+  since: string | undefined;
   /**
+   * The keys of what is not to be told, or not again, each with when that one had last
+   * been changed. A connection that goes on from a place begins a little before it, so
+   * some come twice, and one that was changed since is the only one that is news.
+   */
+  told: ReadonlyMap<string, string>;`,
+  `  /**
    * The keys of what is not to be told, or not again. A connection that goes
    * on from a place begins a little before it, so some come twice.
    */
-  told: ReadonlySet<string>;
+  told: ReadonlySet<string>;`,
+)}
 }>;
 
-const keyOf = (record: ${record}): string => String(${at("record", input.key)});
+const keyOf = (record: ${record}): string => String(${at("record", input.key)});${either(
+    `
+
+/** When one was last changed, which is what tells one version of it from another. */
+const versionOf = (record: ${record}): string => String(${at("record", change ?? "")});`,
+    "",
+  )}
 
 /** How many of the newest ${plural} are asked for, to know what there is already. */
 const NEWEST = ${NEWEST};
@@ -247,8 +298,15 @@ const LATE = ${input.late.toLocaleString("en-US").replaceAll(",", "_")};
  * By the service's own stamps and not by this computer's clock, which may say
  * another time.
  */
-const sinceOf = (newest: readonly ${record}[], asked: string | undefined): string | undefined => {
-  const stamps = newest.map((record) => Date.parse(${at("record", stamp.name)}));
+const sinceOf = (${either(
+    `
+  newest: readonly ${record}[],
+  stampOf: (record: ${record}) => string,
+  asked: string | undefined,
+`,
+    `newest: readonly ${record}[], asked: string | undefined`,
+  )}): string | undefined => {
+  const stamps = newest.map((record) => Date.parse(${either("stampOf(record)", at("record", stamp.name))}));
   const last = stamps[0];
   const oldest = stamps[stamps.length - 1];
 
@@ -269,28 +327,60 @@ const sinceOf = (newest: readonly ${record}[], asked: string | undefined): strin
  * A stream with no place begins at the start of the list and sends all of it,
  * which for a list of thousands is a great deal to read past. So for \`now\` the
  * newest are asked for first. An empty list has none, and then every ${noun}
- * there will be is new.
+ * there will be is new.${either(
+   `
+ *
+ * Where changes are asked for, the ones asked for first are those last changed, and
+ * the stream is told to begin at a moment. The filter is left as it was given: one
+ * that said since when would say it of when a ${noun} was made, and keep back every
+ * change to an older one.`,
+   "",
+ )}
  */
 const beginning = async (
   client: ${clientType},
   from: "now" | "start",
-  filter: ${input.filter.type} | undefined,
+  filter: ${input.filter.type} | undefined,${either("\n  changes: boolean,", "")}
 ): Promise<Readonly<{ kind: "begun"; place: Place }> | Exclude<ListReply, { kind: ${quoted(list.done)} }>> => {
   if (from === "start") {
-    return { kind: "begun", place: { filter, after: undefined, told: new Set() } };
+    return { kind: "begun", place: { filter, after: undefined, ${either("since: undefined, told: new Map()", "told: new Set()")} } };
   }
 
   const reply = await client.${list.name}({
     limit: NEWEST,
     offset: 0,
-    sort: { by: ${quoted(stamp.name)}, descending: true },
+    sort: { by: ${either(`changes ? ${quoted(change ?? "")} : ${quoted(stamp.name)}`, quoted(stamp.name))}, descending: true },
     ...(filter === undefined ? {} : { filter }),
   });
 
   if (reply.kind !== ${quoted(list.done)}) return reply;
 
   const newest = reply.page.items;
-  const since = sinceOf(newest, filter?.[${quoted(stamp.from)}]);
+${either(
+  `  const told = new Map(newest.map((record) => [keyOf(record), versionOf(record)] as const));
+
+  if (changes) {
+    const since = sinceOf(newest, versionOf, undefined);
+
+    return { kind: "begun", place: { filter, after: undefined, since, told } };
+  }
+
+  const since = sinceOf(
+    newest,
+    (record) => ${at("record", stamp.name)},
+    filter?.[${quoted(stamp.from)}],
+  );
+
+  return {
+    kind: "begun",
+    place: {
+      filter: since === undefined ? filter : { ...filter, ${quoted(stamp.from)}: since },
+      after: undefined,
+      since: undefined,
+      told,
+    },
+  };`,
+  `  const since = sinceOf(newest, filter?.[${quoted(stamp.from)}]);
 
   return {
     kind: "begun",
@@ -299,7 +389,8 @@ const beginning = async (
       after: undefined,
       told: new Set(newest.map(keyOf)),
     },
-  };
+  };`,
+)}
 };
 
 /** The least wait after a failure, and the most, in milliseconds. */
@@ -405,7 +496,7 @@ ${when(
 )} */
 export const ${hook} = ({
   client,
-  onRecord,
+  onRecord,${either("\n  onChanged,", "")}
   filter,
   from = "now",
   viewer,
@@ -414,23 +505,27 @@ export const ${hook} = ({
   wait = pause,
 }: ${options}): ${following} => {
 ${when(data !== undefined, `  const heardClient = ${data?.hook ?? ""}(client);\n`)}  // As text, so that a filter made on every render is the same one.
-  const narrowed = JSON.stringify(filter ?? {});
+  const narrowed = JSON.stringify(filter ?? {});${either(
+    `
+  const changes = onChanged !== undefined;`,
+    "",
+  )}
   // What is followed, and how far it has got: another for anything that makes
   // it another list. It outlives a connection and a tab that is hidden. It is
   // written to as records come, and nothing that is drawn is read from it.
   const list = useMemo<{ place: Place | undefined }>(
     () => ({ place: undefined }),
-    [client, viewer, narrowed, from, turn],
+    [client, viewer, narrowed, from, turn${either(", changes", "")}],
   );
   const [stood, setStood] = useState<Readonly<{ of: unknown; now: ${following} }>>();
   const [tries, setTries] = useState(0);
   const hidden = useHidden();
   // Whoever draws this hands over a new function each time, which is no reason
   // to begin again.
-  const latest = useRef({ onRecord, wait });
+  const latest = useRef({ onRecord, ${either("onChanged, ", "")}wait });
 
   useEffect(() => {
-    latest.current = { onRecord, wait };
+    latest.current = { onRecord, ${either("onChanged, ", "")}wait };
   });
 
   useEffect(() => {
@@ -447,7 +542,7 @@ ${when(data !== undefined, `  const heardClient = ${data?.hook ?? ""}(client);\n
       // developing and lets go of the first at once, and by the next line that
       // one knows: so it never opens a connection.
       const begun = await (list.place === undefined
-        ? beginning(${data === undefined ? "client" : "heardClient"}, from, filter)
+        ? beginning(${data === undefined ? "client" : "heardClient"}, from, filter${either(", changes", "")})
         : { kind: "begun" as const, place: list.place });
 
       // Kept also where this one has been let go of: the earliest time that is
@@ -460,14 +555,21 @@ ${when(data !== undefined, `  const heardClient = ${data?.hook ?? ""}(client);\n
       const heard = { something: false };
       const followed = (place: Place): Promise<Outcome> => {
         // Added to as they come: a copy for each would be a copy of thousands.
-        const told = new Set(place.told);
+        const told = new ${either("Map", "Set")}(place.told);
 
         list.place = { ...place, told };
 
         return ${data === undefined ? "client" : "heardClient"}.${follow.name}(
           {
             ...(place.after === undefined ? {} : { after: place.after }),
-            ...(place.filter === undefined ? {} : { filter: place.filter }),
+            ...(place.filter === undefined ? {} : { filter: place.filter }),${either(
+              `
+            // The moment is for a first connection. A place says it better.
+            ...(changes
+              ? { changes: place.after === undefined ? (place.since ?? true) : (true as const) }
+              : {}),`,
+              "",
+            )}
           },
           (event) => {
             if (signal.aborted) return;
@@ -484,10 +586,34 @@ ${when(data !== undefined, `  const heardClient = ${data?.hook ?? ""}(client);\n
 
             list.place = { ...place, after: event.after, told };
 
-            if (told.has(key)) return;
+${either(
+  `            const version = versionOf(event.record);
+            const before = told.get(key);
+
+            // Known as it is, or known at all where no change is asked for. And one
+            // from before this began: a place goes back a little, which can be so far.
+            if (
+              before === version ||
+              (before !== undefined && !changes) ||
+              (place.since !== undefined && Date.parse(version) < Date.parse(place.since))
+            ) {
+              return;
+            }
+
+            told.set(key, version);
+
+            // A connection begun again tells as new what was told on the last one, and
+            // may tell it as it was changed since.
+            if (event.kind === "changed" || before !== undefined) {
+              latest.current.onChanged?.(event.record);
+            } else {
+              latest.current.onRecord(event.record);
+            }`,
+  `            if (told.has(key)) return;
 
             told.add(key);
-            latest.current.onRecord(event.record);
+            latest.current.onRecord(event.record);`,
+)}
           },
           signal,
         );
@@ -536,12 +662,12 @@ ${when(
     void tried(0).catch((cause: unknown) => {
       if (!signal.aborted) over("failed");
 
-      // Whoever wrote \`onRecord\` is still to hear of it.
+      // Whoever wrote \`onRecord\`${either(" or `onChanged`", "")} is still to hear of it.
       throw cause;
     });
 
     return () => leaving.abort();
-    // Not \`from\`, \`filter\` and the client: another of any is another \`list\`.
+    // Not \`from\`, \`filter\`${either(", `changes`", "")} and the client: another of any is another \`list\`.
   }, [list, enabled, hidden, tries]);
 
   return !enabled

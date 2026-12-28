@@ -39,6 +39,7 @@ pub struct NoticeRange<T> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NoticeRanges {
     pub created_at: NoticeRange<String>,
+    pub updated_at: NoticeRange<String>,
 }
 
 /// The text a list is narrowed to the records that contain it, one for each
@@ -59,11 +60,18 @@ pub enum NoticeSortBy {
     Title,
     Body,
     CreatedAt,
+    UpdatedAt,
 }
 
 impl NoticeSortBy {
     /// Every one of them, in the order the schema has its fields in.
-    pub const ALL: [Self; 4] = [Self::Id, Self::Title, Self::Body, Self::CreatedAt];
+    pub const ALL: [Self; 5] = [
+        Self::Id,
+        Self::Title,
+        Self::Body,
+        Self::CreatedAt,
+        Self::UpdatedAt,
+    ];
 
     /// The field's name in a record as it is sent, which is the name `sort` asks
     /// for it by.
@@ -73,6 +81,7 @@ impl NoticeSortBy {
             Self::Title => "title",
             Self::Body => "body",
             Self::CreatedAt => "createdAt",
+            Self::UpdatedAt => "updatedAt",
         }
     }
 }
@@ -211,6 +220,14 @@ pub trait NoticeRepository: Send + Sync + 'static {
         &self,
         query: NoticeFollowQuery,
     ) -> impl Future<Output = Result<Vec<Notice>, NoticeStorageError>> + Send;
+    /// The same records in the order they were last changed in, by `updatedAt`,
+    /// from a place in that order: what somebody who follows and asked to be told
+    /// of changes is asked for as well. The records `list` answers with that
+    /// `sort`, and no others.
+    fn changed(
+        &self,
+        query: NoticeFollowQuery,
+    ) -> impl Future<Output = Result<Vec<Notice>, NoticeStorageError>> + Send;
     fn read(
         &self,
         key: NoticeKey,
@@ -337,6 +354,13 @@ fn holds(
             ranges.created_at.from.as_deref().map(|from| (false, from)),
             ranges.created_at.to.as_deref().map(|to| (false, to)),
         )
+        && within(
+            held.get("updatedAt")
+                .filter(|value| !value.is_null())
+                .map(moment),
+            ranges.updated_at.from.as_deref().map(|from| (false, from)),
+            ranges.updated_at.to.as_deref().map(|to| (false, to)),
+        )
         && found_in(
             held.get("title").and_then(Value::as_str),
             contains.title.as_deref(),
@@ -387,7 +411,7 @@ fn compared(by: NoticeSortBy, left: &Value, right: &Value) -> Ordering {
         // the order of the code points. Never by a language's alphabet.
         NoticeSortBy::Title | NoticeSortBy::Body => left.as_str().cmp(&right.as_str()),
         // A point in time, to the millisecond: see `moment`.
-        NoticeSortBy::CreatedAt => moment(left).cmp(&moment(right)),
+        NoticeSortBy::CreatedAt | NoticeSortBy::UpdatedAt => moment(left).cmp(&moment(right)),
     }
 }
 
@@ -563,6 +587,25 @@ impl NoticeRepository for MemoryNoticeRepository {
             .items)
     }
 
+    async fn changed(&self, query: NoticeFollowQuery) -> Result<Vec<Notice>, NoticeStorageError> {
+        // The list again, as it answers whoever sorts it by when each was last changed.
+        Ok(self
+            .list(NoticeListQuery {
+                limit: query.limit,
+                offset: 0,
+                after: query.after,
+                filter: query.filter,
+                ranges: query.ranges,
+                contains: query.contains,
+                sort: Some(NoticeSort {
+                    by: NoticeSortBy::UpdatedAt,
+                    descending: false,
+                }),
+            })
+            .await?
+            .items)
+    }
+
     async fn read(&self, key: NoticeKey) -> Result<Option<Notice>, NoticeStorageError> {
         Ok(self.held().records.get(&key).cloned())
     }
@@ -576,6 +619,7 @@ impl NoticeRepository for MemoryNoticeRepository {
             title: input.title,
             body: input.body,
             created_at: now.clone(),
+            updated_at: now.clone(),
         };
 
         held.records.insert(record.id.clone(), record.clone());
@@ -594,6 +638,7 @@ impl NoticeRepository for MemoryNoticeRepository {
                 title: input.title,
                 body: input.body,
                 created_at: now.clone(),
+                updated_at: now.clone(),
             };
 
             held.records.insert(record.id.clone(), record);
@@ -611,11 +656,13 @@ impl NoticeRepository for MemoryNoticeRepository {
         let Some(existing) = held.records.get(&key) else {
             return Ok(None);
         };
+        let now = now();
         let record = Notice {
             id: key,
             title: input.title,
             body: input.body,
             created_at: existing.created_at.clone(),
+            updated_at: now.clone(),
         };
 
         held.records.insert(record.id.clone(), record.clone());
@@ -637,11 +684,13 @@ impl NoticeRepository for MemoryNoticeRepository {
             Ok(input) => input,
             Err(refusal) => return Ok(NoticeRevised::Refused(refusal)),
         };
+        let now = now();
         let record = Notice {
             id: key,
             title: input.title,
             body: input.body,
             created_at: existing.created_at.clone(),
+            updated_at: now.clone(),
         };
 
         held.records.insert(record.id.clone(), record.clone());

@@ -659,7 +659,12 @@ export const listPageFrom = (
             // one through the cache too.
             ...(source.client.calls.read === undefined ? {} : { read: source.client.calls.read }),
             writes: source.data.writes,
-            ...(source.followed === undefined ? {} : { follow: source.followed.call }),
+            ...(source.followed === undefined
+              ? {}
+              : {
+                  follow: source.followed.call,
+                  ...(source.followed.change === undefined ? {} : { changes: true as const }),
+                }),
           },
         });
 
@@ -717,6 +722,7 @@ export const listPageFrom = (
             from: source.followed.from,
             hook: source.followed.hook,
             following: source.followed.following,
+            ...(source.followed.change === undefined ? {} : { change: source.followed.change }),
           },
         }),
     ...(source.uncounted === undefined ? {} : { uncounted: source.uncounted }),

@@ -15,7 +15,7 @@ use time::OffsetDateTime;
 use time::macros::format_description;
 
 /// The resources this app serves, each under a path of its own name.
-pub const RESOURCES: [&str; 3] = ["notes", "readings", "sightings"];
+pub const RESOURCES: [&str; 5] = ["notes", "readings", "sightings", "drafts", "gauges"];
 
 /// A resource's generated example, with what a test needs to know in order to
 /// take it through every operation the resource has.
@@ -38,18 +38,32 @@ pub struct ResourceExample {
 /// Every resource's example. A project's tests walk this, so a resource added
 /// to the project is written to and read back by them the day it is added.
 pub fn examples() -> Vec<ResourceExample> {
-    vec![{
-        let example = crate::followed::resources::notes::example::note_example();
+    vec![
+        {
+            let example = crate::followed::resources::notes::example::note_example();
 
-        ResourceExample {
-            resource: "notes",
-            key: "id",
-            operations: &["list", "create"],
-            create: example.create,
-            replace: example.replace,
-            refused: example.refused,
-        }
-    }]
+            ResourceExample {
+                resource: "notes",
+                key: "id",
+                operations: &["list", "create"],
+                create: example.create,
+                replace: example.replace,
+                refused: example.refused,
+            }
+        },
+        {
+            let example = crate::followed::resources::drafts::example::draft_example();
+
+            ResourceExample {
+                resource: "drafts",
+                key: "id",
+                operations: &["list", "create", "update"],
+                create: example.create,
+                replace: example.replace,
+                refused: example.refused,
+            }
+        },
+    ]
 }
 
 /// A record an example needs made first: the field of both its bodies that
@@ -173,6 +187,15 @@ pub const GRANTS: &[(&str, &[(&str, Grant)])] = &[
     ),
     ("readings", &[("list", Grant::Anyone)]),
     ("sightings", &[("list", Grant::Anyone)]),
+    (
+        "drafts",
+        &[
+            ("list", Grant::Roles(&["reader"])),
+            ("create", Grant::SignedIn),
+            ("update", Grant::SignedIn),
+        ],
+    ),
+    ("gauges", &[("list", Grant::Anyone)]),
 ];
 
 /// Every role those rules name, each once. A test that should be let through
@@ -924,10 +947,12 @@ fn read(text: &str) -> Value {
 /// is in the order it was written in where `serde_json` has its
 /// `preserve_order` feature, as this project's `Cargo.toml` asks.
 pub fn open_api(title: &str, version: &str) -> Value {
-    let parts: [Value; 3] = [
+    let parts: [Value; 5] = [
         crate::followed::resources::notes::openapi::note_open_api("/notes"),
         crate::followed::resources::readings::openapi::reading_open_api("/readings"),
         crate::followed::resources::sightings::openapi::sighting_open_api("/sightings"),
+        crate::followed::resources::drafts::openapi::draft_open_api("/drafts"),
+        crate::followed::resources::gauges::openapi::gauge_open_api("/gauges"),
     ];
     // One half of every part, as the one object the document has for it.
     let gathered = |half: &str| -> Map<String, Value> {
@@ -1001,7 +1026,7 @@ pub fn memory_app_following<A: Audit, I: Identify>(
             crate::followed::resources::notes::routes::note_routes(
                 crate::followed::resources::notes::repository::MemoryNoteRepository::new(),
                 audit.clone(),
-                identify,
+                identify.clone(),
                 following.clone(),
             ),
         )
@@ -1017,6 +1042,23 @@ pub fn memory_app_following<A: Audit, I: Identify>(
             "/sightings",
             crate::followed::resources::sightings::routes::sighting_routes(
                 crate::followed::resources::sightings::repository::MemorySightingRepository::new(),
+                audit.clone(),
+                following.clone(),
+            ),
+        )
+        .nest(
+            "/drafts",
+            crate::followed::resources::drafts::routes::draft_routes(
+                crate::followed::resources::drafts::repository::MemoryDraftRepository::new(),
+                audit.clone(),
+                identify,
+                following.clone(),
+            ),
+        )
+        .nest(
+            "/gauges",
+            crate::followed::resources::gauges::routes::gauge_routes(
+                crate::followed::resources::gauges::repository::MemoryGaugeRepository::new(),
                 audit,
                 following,
             ),
@@ -1058,7 +1100,7 @@ pub fn postgres_app_following<A: Audit, I: Identify>(
                     pool.clone(),
                 ),
                 audit.clone(),
-                identify,
+                identify.clone(),
                 following.clone(),
             ),
         )
@@ -1076,8 +1118,27 @@ pub fn postgres_app_following<A: Audit, I: Identify>(
             "/sightings",
             crate::followed::resources::sightings::routes::sighting_routes(
                 crate::followed::resources::sightings::postgres::PostgresSightingRepository::new(
-                    pool,
+                    pool.clone(),
                 ),
+                audit.clone(),
+                following.clone(),
+            ),
+        )
+        .nest(
+            "/drafts",
+            crate::followed::resources::drafts::routes::draft_routes(
+                crate::followed::resources::drafts::postgres::PostgresDraftRepository::new(
+                    pool.clone(),
+                ),
+                audit.clone(),
+                identify,
+                following.clone(),
+            ),
+        )
+        .nest(
+            "/gauges",
+            crate::followed::resources::gauges::routes::gauge_routes(
+                crate::followed::resources::gauges::postgres::PostgresGaugeRepository::new(pool),
                 audit,
                 following,
             ),

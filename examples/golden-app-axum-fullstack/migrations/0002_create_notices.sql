@@ -10,5 +10,6 @@ create table "notices" (
     constraint "notices_title_max_length" check (char_length("title") <= 120),
   "body" text
     constraint "notices_body_max_length" check (char_length("body") <= 2000),
-  "created_at" timestamptz not null default now()
+  "created_at" timestamptz not null default now(),
+  "updated_at" timestamptz not null default now()
 );

@@ -52,6 +52,15 @@
           "primaryKey": false,
           "identity": false,
           "checks": []
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "default": "now()",
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
         }
       ]
     },

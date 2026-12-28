@@ -106,6 +106,13 @@ the moment differs, which is what the word says and
 `laws/following.test.ts`'s to bound. Two writes that overlap need two connections, so that case runs only with
 `GOLDEN_DATABASE_URL` set; it works in a schema of its own, `golden_followed`, and drops it.
 
+**And each record that was changed, to who asks and may have it**
+(`src/followed-changes.test.ts`). Four more lists of the same projects carry an `updatedAt`. A
+remark is kept by the thread it points at, a memo by whose it is, a circular by who is listed
+on it, and a bulletin (`open`) is everybody's. For each kind of rule, on each framework, a
+change to a record that is not the caller's is seen to send them nothing. Its case with two
+writes that overlap works in the schema `golden_followed_changes`.
+
 **GraphQL answers what the routes answer, and no more than a request may ask**
 (`src/graphql.test.ts`, `src/graphql-walk.test.ts`). Three projects with `"graphql": "graph"`
 are synced by `pnpm generate` and asked over real connections. `linked/` is open and keeps

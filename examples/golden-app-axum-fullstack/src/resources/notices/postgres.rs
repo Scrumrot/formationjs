@@ -32,27 +32,28 @@ macro_rules! listed {
   'id', "id",
   'title', "title",
   'body', "body",
-  'createdAt', to_char("created_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+  'createdAt', to_char("created_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+  'updatedAt', to_char("updated_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
 )
 from "notices"
-where ($1::text is null or "title" = $1) and ($2::text is null or "body" = $2) and ($3::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $3::timestamptz)) and ($4::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $4::timestamptz)) and ($5::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($5::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($6::text is null or strpos(translate("body", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($6::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and
+where ($1::text is null or "title" = $1) and ($2::text is null or "body" = $2) and ($3::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $3::timestamptz)) and ($4::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $4::timestamptz)) and ($5::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($8::text is null or strpos(translate("body", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and
   "#,
             $after,
             "\norder by ",
             $order,
             r#"
-limit $7 offset $8"#
+limit $9 offset $10"#
         )
     };
 }
 
 // The list in its own order, which is the one it is in when none is asked for.
 const LIST: &str = listed!(
-    r#"($9::jsonb is null or (date_trunc('milliseconds', "created_at") > date_trunc('milliseconds', ($9::jsonb->>'createdAt')::timestamptz) or (date_trunc('milliseconds', "created_at") = date_trunc('milliseconds', ($9::jsonb->>'createdAt')::timestamptz) and "id" > ($9::jsonb->>'id')::uuid)))"#,
+    r#"($11::jsonb is null or (date_trunc('milliseconds', "created_at") > date_trunc('milliseconds', ($11::jsonb->>'createdAt')::timestamptz) or (date_trunc('milliseconds', "created_at") = date_trunc('milliseconds', ($11::jsonb->>'createdAt')::timestamptz) and "id" > ($11::jsonb->>'id')::uuid)))"#,
     r#"date_trunc('milliseconds', "created_at"), "id""#
 );
 
-const COUNT: &str = r#"select count(*) from "notices" where ($1::text is null or "title" = $1) and ($2::text is null or "body" = $2) and ($3::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $3::timestamptz)) and ($4::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $4::timestamptz)) and ($5::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($5::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($6::text is null or strpos(translate("body", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($6::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)"#;
+const COUNT: &str = r#"select count(*) from "notices" where ($1::text is null or "title" = $1) and ($2::text is null or "body" = $2) and ($3::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $3::timestamptz)) and ($4::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $4::timestamptz)) and ($5::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($8::text is null or strpos(translate("body", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)"#;
 
 /// The statement a list runs: its own, or the one for the order that was asked
 /// for. Each order it can be asked for is here, smallest first and then largest
@@ -66,36 +67,44 @@ fn listing(sort: Option<NoticeSort>) -> &'static str {
 
     match (by, descending) {
         (NoticeSortBy::Id, false) => listed!(
-            r#"($9::jsonb is null or "id" > ($9::jsonb->>'id')::uuid)"#,
+            r#"($11::jsonb is null or "id" > ($11::jsonb->>'id')::uuid)"#,
             r#""id""#
         ),
         (NoticeSortBy::Id, true) => listed!(
-            r#"($9::jsonb is null or "id" < ($9::jsonb->>'id')::uuid)"#,
+            r#"($11::jsonb is null or "id" < ($11::jsonb->>'id')::uuid)"#,
             r#""id" desc"#
         ),
         (NoticeSortBy::Title, false) => listed!(
-            r#"($9::jsonb is null or ("title" collate "C" > ($9::jsonb->>'title')::text collate "C" or ("title" collate "C" = ($9::jsonb->>'title')::text collate "C" and "id" > ($9::jsonb->>'id')::uuid)))"#,
+            r#"($11::jsonb is null or ("title" collate "C" > ($11::jsonb->>'title')::text collate "C" or ("title" collate "C" = ($11::jsonb->>'title')::text collate "C" and "id" > ($11::jsonb->>'id')::uuid)))"#,
             r#""title" collate "C", "id""#
         ),
         (NoticeSortBy::Title, true) => listed!(
-            r#"($9::jsonb is null or ("title" collate "C" < ($9::jsonb->>'title')::text collate "C" or ("title" collate "C" = ($9::jsonb->>'title')::text collate "C" and "id" > ($9::jsonb->>'id')::uuid)))"#,
+            r#"($11::jsonb is null or ("title" collate "C" < ($11::jsonb->>'title')::text collate "C" or ("title" collate "C" = ($11::jsonb->>'title')::text collate "C" and "id" > ($11::jsonb->>'id')::uuid)))"#,
             r#""title" collate "C" desc, "id""#
         ),
         (NoticeSortBy::Body, false) => listed!(
-            r#"($9::jsonb is null or ("body" collate "C" > ($9::jsonb->>'body')::text collate "C" or ("body" collate "C" is null and ($9::jsonb->>'body')::text collate "C" is not null) or ("body" collate "C" is not distinct from ($9::jsonb->>'body')::text collate "C" and "id" > ($9::jsonb->>'id')::uuid)))"#,
+            r#"($11::jsonb is null or ("body" collate "C" > ($11::jsonb->>'body')::text collate "C" or ("body" collate "C" is null and ($11::jsonb->>'body')::text collate "C" is not null) or ("body" collate "C" is not distinct from ($11::jsonb->>'body')::text collate "C" and "id" > ($11::jsonb->>'id')::uuid)))"#,
             r#""body" collate "C" nulls last, "id""#
         ),
         (NoticeSortBy::Body, true) => listed!(
-            r#"($9::jsonb is null or ("body" collate "C" < ($9::jsonb->>'body')::text collate "C" or ("body" collate "C" is null and ($9::jsonb->>'body')::text collate "C" is not null) or ("body" collate "C" is not distinct from ($9::jsonb->>'body')::text collate "C" and "id" > ($9::jsonb->>'id')::uuid)))"#,
+            r#"($11::jsonb is null or ("body" collate "C" < ($11::jsonb->>'body')::text collate "C" or ("body" collate "C" is null and ($11::jsonb->>'body')::text collate "C" is not null) or ("body" collate "C" is not distinct from ($11::jsonb->>'body')::text collate "C" and "id" > ($11::jsonb->>'id')::uuid)))"#,
             r#""body" collate "C" desc nulls last, "id""#
         ),
         (NoticeSortBy::CreatedAt, false) => listed!(
-            r#"($9::jsonb is null or (date_trunc('milliseconds', "created_at") > date_trunc('milliseconds', ($9::jsonb->>'createdAt')::timestamptz) or (date_trunc('milliseconds', "created_at") = date_trunc('milliseconds', ($9::jsonb->>'createdAt')::timestamptz) and "id" > ($9::jsonb->>'id')::uuid)))"#,
+            r#"($11::jsonb is null or (date_trunc('milliseconds', "created_at") > date_trunc('milliseconds', ($11::jsonb->>'createdAt')::timestamptz) or (date_trunc('milliseconds', "created_at") = date_trunc('milliseconds', ($11::jsonb->>'createdAt')::timestamptz) and "id" > ($11::jsonb->>'id')::uuid)))"#,
             r#"date_trunc('milliseconds', "created_at"), "id""#
         ),
         (NoticeSortBy::CreatedAt, true) => listed!(
-            r#"($9::jsonb is null or (date_trunc('milliseconds', "created_at") < date_trunc('milliseconds', ($9::jsonb->>'createdAt')::timestamptz) or (date_trunc('milliseconds', "created_at") = date_trunc('milliseconds', ($9::jsonb->>'createdAt')::timestamptz) and "id" > ($9::jsonb->>'id')::uuid)))"#,
+            r#"($11::jsonb is null or (date_trunc('milliseconds', "created_at") < date_trunc('milliseconds', ($11::jsonb->>'createdAt')::timestamptz) or (date_trunc('milliseconds', "created_at") = date_trunc('milliseconds', ($11::jsonb->>'createdAt')::timestamptz) and "id" > ($11::jsonb->>'id')::uuid)))"#,
             r#"date_trunc('milliseconds', "created_at") desc, "id""#
+        ),
+        (NoticeSortBy::UpdatedAt, false) => listed!(
+            r#"($11::jsonb is null or (date_trunc('milliseconds', "updated_at") > date_trunc('milliseconds', ($11::jsonb->>'updatedAt')::timestamptz) or (date_trunc('milliseconds', "updated_at") = date_trunc('milliseconds', ($11::jsonb->>'updatedAt')::timestamptz) and "id" > ($11::jsonb->>'id')::uuid)))"#,
+            r#"date_trunc('milliseconds', "updated_at"), "id""#
+        ),
+        (NoticeSortBy::UpdatedAt, true) => listed!(
+            r#"($11::jsonb is null or (date_trunc('milliseconds', "updated_at") < date_trunc('milliseconds', ($11::jsonb->>'updatedAt')::timestamptz) or (date_trunc('milliseconds', "updated_at") = date_trunc('milliseconds', ($11::jsonb->>'updatedAt')::timestamptz) and "id" > ($11::jsonb->>'id')::uuid)))"#,
+            r#"date_trunc('milliseconds', "updated_at") desc, "id""#
         ),
     }
 }
@@ -104,7 +113,8 @@ const READ: &str = r#"select jsonb_build_object(
   'id', "id",
   'title', "title",
   'body', "body",
-  'createdAt', to_char("created_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+  'createdAt', to_char("created_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+  'updatedAt', to_char("updated_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
 )
 from "notices"
 where "id" = $1::uuid"#;
@@ -121,7 +131,8 @@ select jsonb_build_object(
   'id', "id",
   'title', "title",
   'body', "body",
-  'createdAt', to_char("created_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+  'createdAt', to_char("created_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+  'updatedAt', to_char("updated_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
 )
 from "row""#;
 
@@ -134,7 +145,8 @@ const UPDATE: &str = r#"with "row" as (
   update "notices"
   set
     "title" = ($2->>'title')::text,
-    "body" = ($2->>'body')::text
+    "body" = ($2->>'body')::text,
+    "updated_at" = now()
   where "id" = $1::uuid
   returning *
 )
@@ -142,7 +154,8 @@ select jsonb_build_object(
   'id', "id",
   'title', "title",
   'body', "body",
-  'createdAt', to_char("created_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+  'createdAt', to_char("created_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+  'updatedAt', to_char("updated_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
 )
 from "row""#;
 
@@ -150,7 +163,8 @@ const HELD: &str = r#"select jsonb_build_object(
   'id', "id",
   'title', "title",
   'body', "body",
-  'createdAt', to_char("created_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+  'createdAt', to_char("created_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+  'updatedAt', to_char("updated_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
 )
 from "notices"
 where "id" = $1::uuid
@@ -197,6 +211,8 @@ impl NoticeRepository for PostgresNoticeRepository {
             .bind(query.filter.body.as_deref())
             .bind(query.ranges.created_at.from.as_deref())
             .bind(query.ranges.created_at.to.as_deref())
+            .bind(query.ranges.updated_at.from.as_deref())
+            .bind(query.ranges.updated_at.to.as_deref())
             .bind(query.contains.title.as_deref())
             .bind(query.contains.body.as_deref())
             .bind(i64::try_from(query.limit).unwrap_or(i64::MAX))
@@ -209,6 +225,8 @@ impl NoticeRepository for PostgresNoticeRepository {
             .bind(query.filter.body.as_deref())
             .bind(query.ranges.created_at.from.as_deref())
             .bind(query.ranges.created_at.to.as_deref())
+            .bind(query.ranges.updated_at.from.as_deref())
+            .bind(query.ranges.updated_at.to.as_deref())
             .bind(query.contains.title.as_deref())
             .bind(query.contains.body.as_deref())
             .fetch_one(&self.pool)
@@ -236,6 +254,8 @@ impl NoticeRepository for PostgresNoticeRepository {
             .bind(query.filter.body.as_deref())
             .bind(query.ranges.created_at.from.as_deref())
             .bind(query.ranges.created_at.to.as_deref())
+            .bind(query.ranges.updated_at.from.as_deref())
+            .bind(query.ranges.updated_at.to.as_deref())
             .bind(query.contains.title.as_deref())
             .bind(query.contains.body.as_deref())
             .bind(i64::try_from(query.limit).unwrap_or(i64::MAX))
@@ -243,6 +263,35 @@ impl NoticeRepository for PostgresNoticeRepository {
             .bind(from)
             .fetch_all(&self.pool)
             .await?;
+
+        Ok(items.into_iter().map(|Json(record)| record).collect())
+    }
+
+    async fn changed(&self, query: NoticeFollowQuery) -> Result<Vec<Notice>, NoticeStorageError> {
+        // And the one the list runs when it is sorted by when each was last changed.
+        let from = query.after.map(|place| {
+            let mut held = place.held;
+
+            held.insert("id".to_string(), serde_json::Value::from(place.key));
+            Json(held)
+        });
+        let items: Vec<Json<Notice>> = sqlx::query_scalar(listing(Some(NoticeSort {
+            by: NoticeSortBy::UpdatedAt,
+            descending: false,
+        })))
+        .bind(query.filter.title.as_deref())
+        .bind(query.filter.body.as_deref())
+        .bind(query.ranges.created_at.from.as_deref())
+        .bind(query.ranges.created_at.to.as_deref())
+        .bind(query.ranges.updated_at.from.as_deref())
+        .bind(query.ranges.updated_at.to.as_deref())
+        .bind(query.contains.title.as_deref())
+        .bind(query.contains.body.as_deref())
+        .bind(i64::try_from(query.limit).unwrap_or(i64::MAX))
+        .bind(0_i64)
+        .bind(from)
+        .fetch_all(&self.pool)
+        .await?;
 
         Ok(items.into_iter().map(|Json(record)| record).collect())
     }

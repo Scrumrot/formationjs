@@ -173,7 +173,7 @@ export const noticeOpenApi = (mount = "/notices") => {
               name: "after",
               in: "query",
               description:
-                "Where to read on from: the `next` a page of this list answered, handed back as it came. The notices returned are the ones that follow that place in the order the list is in. Read this way to its end, a list shows once every one of the notices that was there when the reading began and is still there. One written meanwhile may be shown or not. With no `sort` a new one is usually after the place reached, so to watch a list for new ones read on with no `sort` from an earlier `next` and drop what was already seen. A cursor is good for the order it was made under (the same `sort`, or none), and is refused with `offset`. Refused under a `sort` by `body`: no page in that order gives a cursor, and it is read on by `offset`. The `id` of an event of a followed list is such a place too, and with `text/event-stream` either is taken: following goes on from 30 seconds before it, so a few notices are sent again.",
+                "Where to read on from: the `next` a page of this list answered, handed back as it came. The notices returned are the ones that follow that place in the order the list is in. Read this way to its end, a list shows once every one of the notices that was there when the reading began and is still there. One written meanwhile may be shown or not. With no `sort` a new one is usually after the place reached, so to watch a list for new ones read on with no `sort` from an earlier `next` and drop what was already seen. A cursor is good for the order it was made under (the same `sort`, or none), and is refused with `offset`. Refused under a `sort` by `body`: no page in that order gives a cursor, and it is read on by `offset`. The `id` of an event of a followed list is such a place too, and with `text/event-stream` either is taken: following goes on from 30 seconds before it, so a few notices are sent again. The `id` of an event of a stream that was asked for changes is two such places with a dot between, and is for following alone: a page refuses it.",
               schema: { type: "string" },
             },
             {
@@ -183,7 +183,18 @@ export const noticeOpenApi = (mount = "/notices") => {
                 "What to put the notices in order of: a field's name for the smallest first, and with a `-` before it for the largest first. Those that are equal in it come in the order of their keys, and one that holds nothing in it comes last either way. Left out, the list is in its own order. By `body` the list has no cursor, since a cursor holds the value and text with no maximum length, or one over 256 characters, would make it too long to send back: such a list is read on by `offset`.",
               schema: {
                 type: "string",
-                enum: ["id", "-id", "title", "-title", "body", "-body", "createdAt", "-createdAt"],
+                enum: [
+                  "id",
+                  "-id",
+                  "title",
+                  "-title",
+                  "body",
+                  "-body",
+                  "createdAt",
+                  "-createdAt",
+                  "updatedAt",
+                  "-updatedAt",
+                ],
               },
             },
             {
@@ -213,6 +224,20 @@ export const noticeOpenApi = (mount = "/notices") => {
               schema: { type: "string", format: "date-time" },
             },
             {
+              name: "updatedAt.from",
+              in: "query",
+              description:
+                "Only the notices that hold at least this in `updatedAt`, this value included. One that holds nothing there is left out. A date and time in UTC, ending in Z, compared to the millisecond.",
+              schema: { type: "string", format: "date-time" },
+            },
+            {
+              name: "updatedAt.to",
+              in: "query",
+              description:
+                "Only the notices that hold at most this in `updatedAt`, this value included. One that holds nothing there is left out. A date and time in UTC, ending in Z, compared to the millisecond.",
+              schema: { type: "string", format: "date-time" },
+            },
+            {
               name: "title.contains",
               in: "query",
               description:
@@ -225,6 +250,18 @@ export const noticeOpenApi = (mount = "/notices") => {
               description:
                 "Only the notices whose `body` contains this text, anywhere in it. The letters A to Z match in either case, and nothing else is folded or normalised (an accented letter does not match its capital), and no character is a pattern. One that holds nothing there is left out, and empty text matches every one that holds some.",
               schema: { type: "string", maxLength: 200 },
+            },
+            {
+              name: "changes",
+              in: "query",
+              description:
+                "Only where `Accept` names `text/event-stream`; a page refuses it. Asks to be told of the notices that are changed as well as of the new ones. `true` follows from the start of the list, or from `after`. A date and time in UTC in its place leaves out what the list had before: only what was made or changed since is sent, by `updatedAt`. That is for whoever has read the list already, and is refused with `after`.",
+              schema: {
+                anyOf: [
+                  { type: "string", enum: ["true"] },
+                  { type: "string", format: "date-time" },
+                ],
+              },
             },
           ],
           responses: {
@@ -248,7 +285,7 @@ export const noticeOpenApi = (mount = "/notices") => {
                   schema: {
                     type: "string",
                     description:
-                      "Server-sent events, in UTF-8. One with no `event` is one of the notices: its `data` is that one as JSON (`Notice`), and its `id` is what to send as `after` to go on from there. One whose `event` is `current` comes once, when every one the list had has been sent. Lines that start with a colon are comments, sent so that the connection is seen to be alive. New notices only: nothing says that one was changed or deleted. On one connection each is sent once, and one that took more than 30 seconds to be stored can be missed. The connection is closed after 15 minutes at the most. The filters apply, and `sort`, `offset`, `limit` are refused.",
+                      "Server-sent events, in UTF-8. One with no `event` is one of the notices: its `data` is that one as JSON (`Notice`), and its `id` is what to send as `after` to go on from there. One whose `event` is `current` comes once, when every one the list had has been sent. Lines that start with a colon are comments, sent so that the connection is seen to be alive. Asked for with `changes`, and not without: one whose `event` is `changed` is one of the notices that was changed, with the same `data` and `id`, as it is by then. It may be one that was not sent before, so keep them by key. Nothing says that one was deleted, or is no longer among those the caller is given. On one connection each is sent once as new, and each change of it once, and one that took more than 30 seconds to be stored can be missed. The connection is closed after 15 minutes at the most. The filters apply, and `sort`, `offset`, `limit` are refused.",
                   },
                 },
               },

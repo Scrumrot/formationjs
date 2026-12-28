@@ -1,6 +1,15 @@
 import { tsString } from "@formationjs/core";
 import type { Audited, Resource, SortField } from "@formationjs/resource";
-import { narrowsList, ownOrderFields, supports } from "@formationjs/resource";
+import {
+  AFTER_PARAMETER,
+  CHANGES_ALL,
+  CHANGES_PARAMETER,
+  FILTER_MESSAGES,
+  changeField,
+  narrowsList,
+  ownOrderFields,
+  supports,
+} from "@formationjs/resource";
 
 import type { Guard } from "./adapters.js";
 import type { ServerNames } from "./names.js";
@@ -104,6 +113,27 @@ import type { Kept } from "./records.js";
  * pure function, held to its promise by `laws/following.test.ts` over clocks
  * that disagree and writes that finish late.
  *
+ * A follower can ask to be told of changes as well, where the records say when
+ * they were last changed (`changeField`). A change is then found as a new record
+ * is, by the same function over a second statement: the same list, for the same
+ * caller, in the order its records were last changed in. Two things follow from
+ * its being a second order and not a second kind of news.
+ *
+ * - **It is asked for.** A turn that is asked for both is two statements where it
+ *   was one, and the events have a name that a client written before there were
+ *   any passes over. So a request that does not say the word is answered to the
+ *   byte as it was.
+ * - **Each order knows of the other.** A record that is new is not also changed,
+ *   and one that was changed before it was told as new is told once. So the turn
+ *   in one order notes what it told of the other (`notedIn`), and a record that
+ *   the first has yet to tell is left to it. What the two remember is counted
+ *   together, in the room one had.
+ *
+ * What is not told is a record that is gone from the list the caller is given: no
+ * statement finds one that is not there, whether it was deleted, stopped being
+ * theirs, or no longer answers the filter. A tombstone kept for followers would
+ * say to somebody that a record they were never given had been there.
+ *
  * Everything a framework sends is made here, headers and bytes alike, so the
  * three TypeScript bindings cannot differ in it.
  */
@@ -113,6 +143,15 @@ export const EVENTS_MEDIA_TYPE = "text/event-stream";
 
 /** Whether a resource's list can be followed. */
 export const follows = (resource: Resource): boolean => resource.followed === true;
+
+/** Whether a followed list can tell of a change, to whoever asks for it. */
+export const tellsChanges = (resource: Resource): boolean => changeField(resource) !== undefined;
+
+/** What a request is told of `changes` where it is neither of the two things that may be said. */
+export const CHANGES_UNREADABLE = `Must be "${CHANGES_ALL}", or a date and time in UTC to begin at, as 2030-01-21T09:30:00Z`;
+
+/** And where it is a moment to begin at, beside a place to go on from. */
+export const CHANGES_PLACED = `Cannot be a time to begin at beside "${AFTER_PARAMETER}", which says where to go on from: send "${CHANGES_ALL}" with it`;
 
 /**
  * Whether a list keeps a record from somebody who may list it: the rule for
@@ -135,9 +174,10 @@ export const hides = (kept: Kept | undefined): boolean => kept?.read !== undefin
  *
  * Its own routes have to make records, or nothing here could say there is a
  * new one. A resource that is only read is filled by somebody else, and its
- * followers wait out their turns. A create and a file of them, and neither an
- * update nor a delete: a follower is sent new records only, so there would be
- * nothing to look for.
+ * followers wait out their turns. A create and a file of them. An update where
+ * the list can tell of one, and then only the connections that asked to be told
+ * look for it (`tellsOf`). Never a delete: nothing is sent of one, so there would
+ * be nothing to look for.
  *
  * And the list has to hide nothing, or to have asked by name
  * (`"wake": "shows-writes"`). A look made for a write is made for every
@@ -151,9 +191,18 @@ export const hides = (kept: Kept | undefined): boolean => kept?.read !== undefin
  */
 export const tells = (resource: Resource, kept: Kept | undefined): boolean =>
   follows(resource) &&
-  supports(resource, "create") &&
+  (supports(resource, "create") || (tellsChanges(resource) && supports(resource, "update"))) &&
   resource.wake !== "never" &&
   (resource.wake === "shows-writes" || !hides(kept));
+
+/** Which writes of a list that has a wake end a wait: each is what its handlers call when one was made. */
+export const tellsOf = (
+  resource: Resource,
+  kept: Kept | undefined,
+): Readonly<{ made: boolean; changed: boolean }> => ({
+  made: tells(resource, kept) && supports(resource, "create"),
+  changed: tells(resource, kept) && tellsChanges(resource) && supports(resource, "update"),
+});
 
 /**
  * Whether a list was given a wake that it would not have had: it hides
@@ -193,7 +242,8 @@ export const wakeShowsWrites = (resource: Resource, kept: Kept | undefined): boo
  *   past the heap Node has there (`docs/product.md` has the figures). A
  *   connection that finds no room left rests as one past `sent` does, and has
  *   never less room than one page, so that each of them still moves on: so up
- *   to two pages a connection are remembered past this number. Connections
+ *   to two pages a connection are remembered past this number, and up to four
+ *   where it asked for changes, which are a second reading. Connections
  *   with no name, which a list open to anybody has, may hold half of it
  *   between them and no more. A review filled all of it from an open list
  *   with some thirty connections that read a little and stopped, and each
@@ -585,6 +635,250 @@ export const asksForEvents = (csvMediaType: string): readonly string[] => [
 /** Declared in the module, so no resource that is followed may have the name (`FOLLOWED_NAMES`). */
 const FOLLOWED_TURN = "FollowedTurn";
 
+/** A field of something that may not be there: `after?.createdAt`. */
+const optional = (object: string, name: string): string =>
+  name === access("x", name).slice(2) ? `${object}?.${name}` : `${object}?.[${tsString(name)}]`;
+
+/** The smallest key there is, as a place that is only a moment has one: every record of that moment comes after it. */
+const LEAST_KEY: Readonly<Record<Resource["key"]["type"], string>> = {
+  uuid: tsString("00000000-0000-0000-0000-000000000000"),
+  integer: "Number.MIN_SAFE_INTEGER",
+  string: tsString(""),
+};
+
+/** Two keys in the order the list has them, by the kind of key. A uuid is text in lower case here. */
+const KEYS_COMPARED: Readonly<
+  Record<Resource["key"]["type"], (left: string, right: string) => string>
+> = {
+  uuid: (left, right) =>
+    `(${left} < ${right}.toLowerCase() ? -1 : ${left} > ${right}.toLowerCase() ? 1 : 0)`,
+  integer: (left, right) => `(${left} - ${right})`,
+  string: (left, right) => `byCodePoint(${left}, ${right})`,
+};
+
+/**
+ * What a list that can tell of a change has besides `turnOf`: a statement of
+ * each of its two orders, told through that one function, and where a request
+ * asks to begin in both.
+ *
+ * What makes this right is said where it is done, in the text. In short: `done`
+ * of an order is the moment before which nothing is left to tell in it. A record
+ * read in the order they were made is told as it is by then, so the change that
+ * made it so is not left to tell, and is noted. While the whole list is read for
+ * the first time that is so of every change there was when the reading began, so
+ * the other order need not start before then, less what a write may take. And a
+ * record the first order has yet to tell will be told by it as it is by then, so
+ * the other passes it over.
+ */
+const bothOrders = (resource: Resource, names: ServerNames, change: string): readonly string[] => {
+  const stamp = firstStamp(resource).name;
+  const key = resource.key.name;
+  const stamps = [
+    stamp,
+    ...ownOrderFields(resource)
+      .slice(1)
+      .map(({ name }) => name),
+  ];
+
+  return [
+    "/**",
+    " * The place to go on from after an event, for a connection that is told of",
+    " * changes: a place in each of the two orders, as two cursors with a dot between.",
+    " */",
+    `const goingOn = (record: ${names.recordType}, made: number, changed: number): string =>`,
+    `  \`\${cursorOf(undefined, movedTo(record, made))}.\${cursorOf({ by: ${tsString(change)} }, changedTo(record, changed))}\`;`,
+    "",
+    "/**",
+    " * What a statement in the order records were made leaves to tell in the order they",
+    " * were changed. Each record it tells is told as it is by now, so where that is a",
+    " * change it is noted here, and is not told a second time as one.",
+    " *",
+    " * `opened` is when a connection that reads the whole list began to. Whatever was",
+    " * changed before then, less the longest a write may take, is told by that reading,",
+    " * so there is nothing before it left to tell. The database's clock is taken to be",
+    " * ahead by as much as the records read say it is, as in `turnOf`.",
+    " */",
+    "const notedIn = (",
+    "changed: Followed,",
+    "state: Followed,",
+    `records: readonly ${names.recordType}[],`,
+    "clock: Readonly<{ answered: number; opened: number | undefined }>,",
+    "): Followed => {",
+    `const read = records.map((record) => ({ key: String(${access("record", key)}), made: stampOf(record), stamp: changeOf(record) }));`,
+    "const lead = read",
+    ".map(({ stamp }) => stamp - clock.answered)",
+    ".filter((ahead) => ahead <= 0)",
+    ".reduce((most, ahead) => Math.max(most, ahead), changed.lead);",
+    "const done = clock.opened === undefined ? changed.done : Math.max(changed.done, Math.floor(clock.opened + lead) - FOLLOW_LATE);",
+    "const [first] = records;",
+    "const start = done > changed.done && first !== undefined ? changedTo(changePlaceOf(first), done - 1) : changed.start;",
+    "",
+    "return {",
+    "...changed,",
+    "from: start,",
+    "start,",
+    "done,",
+    "lead,",
+    "sent: new Map([",
+    "...[...changed.sent].filter(([, stamp]) => stamp >= done),",
+    "...read",
+    ".filter(({ key, made, stamp }) => made >= state.done && state.sent.get(key) !== made && stamp !== made && stamp >= done)",
+    ".map(({ key, stamp }) => [key, stamp] as const),",
+    "]),",
+    "};",
+    "};",
+    "",
+    "/**",
+    " * What a statement in the order records were made comes to: each new record, as a",
+    " * list that tells of no change sends it. Where this connection asked for changes",
+    " * the place that goes with it is one in both orders.",
+    " */",
+    "const madeTurn = (",
+    "state: Followed,",
+    `records: readonly ${names.recordType}[],`,
+    "clock: Readonly<{ asked: number; answered: number; opened: number | undefined }>,",
+    "room: number,",
+    `): ${FOLLOWED_TURN} => {`,
+    "const changed = state.changed === undefined ? undefined : notedIn(state.changed, state, records, clock);",
+    "const turn = turnOf(state, records, clock, room, {",
+    "stampOf,",
+    "placeOf,",
+    "movedTo,",
+    "tells: () => true,",
+    "said: (record, made) =>",
+    "`id: ${changed === undefined ? cursorOf(undefined, movedTo(record, made)) : goingOn(record, made, changed.done - 1 + FOLLOW_LATE)}\\ndata: ${JSON.stringify(record)}\\n\\n`,",
+    "current: `event: current\\ndata: {}\\n\\n`,",
+    "beside: { was: state.changed?.sent.size ?? 0, is: changed?.sent.size ?? 0 },",
+    "});",
+    "",
+    'return { ...turn, state: { ...turn.state, changed, owed: changed !== undefined && (turn.text !== "" || turn.state.rest !== undefined) } };',
+    "};",
+    "",
+    "/** Whether what was changed is read next, and not what is new: its pass goes on, or it is owed one. */",
+    "const isChangesNext = (state: Followed): boolean =>",
+    "state.began === undefined && (state.changed?.began !== undefined || state.owed === true);",
+    "",
+    ...(resource.key.type === "string"
+      ? [
+          "/** Text in the order of its code points, which is the order the list has its keys in. */",
+          "const byCodePoint = (left: string, right: string): number => {",
+          "const [a, b] = [[...left], [...right]];",
+          "const at = a.findIndex((character, index) => character !== b[index]);",
+          "",
+          "return at === -1 ? a.length - b.length : (a[at]?.codePointAt(0) ?? 0) - (b[at]?.codePointAt(0) ?? -1);",
+          "};",
+          "",
+        ]
+      : []),
+    "/**",
+    " * Whether a record is at a place in the list's own order or before it, so that a",
+    " * statement that goes on from there does not find it. A stamp a record may lack",
+    " * comes last where it is not there, as in the list.",
+    " */",
+    `const isReached = (record: ${names.recordType}, place: ${names.placeType}): boolean => {`,
+    `const moment = (value: ${names.recordType}[${stamps.map((name) => tsString(name)).join(" | ")}] | null | undefined): number => (value === null || value === undefined ? Number.MAX_VALUE : new Date(value).getTime());`,
+    "",
+    "return (",
+    [
+      ...stamps.map(
+        (name) => `moment(${access("record", name)}) - moment(${access("place", name)})`,
+      ),
+      KEYS_COMPARED[resource.key.type](access("record", key), access("place", key)),
+    ].join(" || "),
+    ") <= 0;",
+    "};",
+    "",
+    "/** The place of a record in the order the list was last changed in. */",
+    `const changePlaceOf = (record: ${names.recordType}): ${names.placeType} => ({`,
+    `${keyText(key)}: ${access("record", key)},`,
+    `${keyText(change)}: ${access("record", change)},`,
+    "});",
+    "",
+    "/**",
+    " * What a statement in the order records were last changed in comes to: each change",
+    " * this connection was not told of, as the record is by now.",
+    " *",
+    " * Not a record that is as it was made: that is no change. And not one that is still",
+    " * to be told as new, which it will be, as it is by then: made since the last pass",
+    " * over the new ones, or by a write that has only just become visible. It was told as",
+    " * new where it is before all that is left to tell of those, or remembered as sent, or",
+    " * where the next pass over them begins after it.",
+    " */",
+    "const changedTurn = (",
+    "state: Followed,",
+    "changed: Followed,",
+    `records: readonly ${names.recordType}[],`,
+    "clock: Readonly<{ asked: number; answered: number }>,",
+    "room: number,",
+    `): ${FOLLOWED_TURN} => {`,
+    "const turn = turnOf(changed, records, clock, room, {",
+    "stampOf: changeOf,",
+    "placeOf: changePlaceOf,",
+    "movedTo: changedTo,",
+    "tells: (record, key) => changeOf(record) !== stampOf(record) && (stampOf(record) < state.done || state.sent.has(key) || (state.start !== undefined && isReached(record, state.start))),",
+    "said: (record, stamp) => `event: changed\\nid: ${goingOn(record, state.done - 1 + FOLLOW_LATE, stamp)}\\ndata: ${JSON.stringify(record)}\\n\\n`,",
+    'current: "",',
+    "beside: { was: state.sent.size, is: state.sent.size },",
+    "});",
+    "",
+    "return { ...turn, state: { ...state, changed: turn.state, owed: state.owed === true && turn.state.began !== undefined } };",
+    "};",
+    "",
+    "/**",
+    " * Where a request to follow asks to begin, in each of the two orders: `changed` only",
+    ` * where it asked to be told of changes, by \`${CHANGES_PARAMETER}\`. That is \`${CHANGES_ALL}\`, or a moment to begin`,
+    " * at in both, for somebody who has the list already and wants what comes after it.",
+    " *",
+    " * A place an event gave holds one in each, with a dot between. One that holds only",
+    " * the first (a page's `next`, or an event of a stream that told no changes) says",
+    " * when the record it was made of was made, and the changes since then are told.",
+    " */",
+    "const beginningOf = (",
+    "query: URLSearchParams,",
+    `): Readonly<{ after?: ${names.placeType} | undefined; changed?: Readonly<{ after?: ${names.placeType} | undefined }>; issues: readonly ${names.issueType}[] }> => {`,
+    `const values = query.getAll(${tsString(CHANGES_PARAMETER)});`,
+    `const places = query.getAll(${tsString(AFTER_PARAMETER)});`,
+    'const [given = ""] = places;',
+    'const dot = places.length === 1 ? given.indexOf(".") : -1;',
+    "const one = (text: string): URLSearchParams => {",
+    "const alone = new URLSearchParams(query);",
+    "",
+    `alone.set(${tsString(AFTER_PARAMETER)}, text);`,
+    "",
+    "return alone;",
+    "};",
+    "const made = afterOf(dot === -1 ? query : one(given.slice(0, dot)), undefined);",
+    `const changed = dot === -1 || made.issues.length > 0 ? undefined : afterOf(one(given.slice(dot + 1)), { by: ${tsString(change)} });`,
+    `const [asked] = values;`,
+    `const since = asked === undefined || asked === ${tsString(CHANGES_ALL)} ? undefined : ${access("PLACED", change)}(asked);`,
+    `const wrong = values.length > 1 ? ${tsString(FILTER_MESSAGES.repeated)} : asked === undefined || asked === ${tsString(CHANGES_ALL)} ? undefined : since === undefined ? ${tsString(CHANGES_UNREADABLE)} : places.length > 0 ? ${tsString(CHANGES_PLACED)} : undefined;`,
+    `const issues = [...(wrong === undefined ? [] : [{ path: ${tsString(CHANGES_PARAMETER)}, message: wrong }]), ...made.issues, ...(changed?.issues ?? [])];`,
+    "// A moment as a place in both orders. `followedFrom` begins as long before a place",
+    "// as a write may take, so it is put that much after: from this moment, and no",
+    "// sooner. No key is smaller than the one it has.",
+    "const placed = since === undefined ? undefined : new Date(since as string | Date).getTime() + FOLLOW_LATE;",
+    `const least = { ${keyText(key)}: ${LEAST_KEY[resource.key.type]} };`,
+    `const madeAt = ${optional("made.after", stamp)};`,
+    "",
+    "return {",
+    "after: placed === undefined ? made.after : movedTo(least, placed),",
+    "...(asked === undefined",
+    "? {}",
+    ": {",
+    "changed: {",
+    "after:",
+    "placed !== undefined",
+    "? changedTo(least, placed)",
+    ": (changed?.after ?? (madeAt === undefined || madeAt === null ? undefined : changedTo(least, new Date(madeAt).getTime()))),",
+    "},",
+    "}),",
+    "issues,",
+    "};",
+    "};",
+    "",
+  ];
+};
+
 /** The turn: the state a connection has, and the pure function that moves it on. */
 const turning = (
   resource: Resource,
@@ -594,10 +888,15 @@ const turning = (
   const stamp = firstStamp(resource).name;
   const key = resource.key.name;
   const others = ownOrderFields(resource).slice(1);
-  const at = (milliseconds: string): string => {
+  const change = changeField(resource)?.name;
+  // A line of the function that moves a connection on, as a list has it that can
+  // tell of a change, and as every other has it.
+  const either = (changing: readonly string[], plain: readonly string[]): readonly string[] =>
+    change === undefined ? plain : changing;
+  const at = (milliseconds: string, name: string = stamp): string => {
     const moment = `new Date(Math.max(${milliseconds}, FIRST_MOMENT))`;
 
-    return heldAsDate(resource, stamp) ? moment : `${moment}.toISOString()`;
+    return heldAsDate(resource, name) ? moment : `${moment}.toISOString()`;
   };
 
   return [
@@ -632,6 +931,18 @@ const turning = (
     " * that has ended. `lead` is how far the database's clock is ahead of this one's, at",
     " * the least. `sent` is the records already sent that a pass will come to again,",
     " * each with its stamp. `rest` is a moment before which nothing is asked.",
+    ...either(
+      [
+        " *",
+        " * That is of the list in the order its records were made. `changed` is the same of",
+        " * the order they were last changed in, where the connection asked to be told of",
+        " * changes, and has no `changed` of its own. `owed` is whether that order is read",
+        " * before this one is again: either this one found something, which was sent before",
+        " * the other was read, or it stopped because the two remember all they may, and only",
+        " * a reading of the other lets go of what was noted for it.",
+      ],
+      [],
+    ),
     " */",
     "type Followed = Readonly<{",
     `from: ${names.placeType} | undefined;`,
@@ -642,6 +953,7 @@ const turning = (
     "lead: number;",
     "sent: ReadonlyMap<string, number>;",
     "current: boolean;",
+    ...either(["changed?: Followed | undefined;", "owed?: boolean;"], []),
     "}>;",
     "",
     "/** What one statement came to: the text to send, how many records are in it, and where the connection is then. */",
@@ -655,6 +967,19 @@ const turning = (
     `${keyText(stamp)}: ${at("milliseconds")},`,
     "});",
     "",
+    ...(change === undefined
+      ? []
+      : [
+          "/** When a record was last changed, as `stampOf` says when it was made. */",
+          `const changeOf = (record: Pick<${names.recordType}, ${tsString(change)}>): number => new Date(${access("record", change)}).getTime();`,
+          "",
+          "/** The same place in the order the list was last changed in, at another moment. */",
+          `const changedTo = <T extends ${names.placeType}>(place: T, milliseconds: number): T & Pick<${names.recordType}, ${tsString(change)}> => ({`,
+          "...place,",
+          `${keyText(change)}: ${at("milliseconds", change)},`,
+          "});",
+          "",
+        ]),
     "/** The place of a record in the list's own order: its key, and when it was made. */",
     `const placeOf = (record: ${names.recordType}): ${names.placeType} => ({`,
     `${keyText(key)}: ${access("record", key)},`,
@@ -673,10 +998,20 @@ const turning = (
     " * allows for (`turnOf`), so going on from one repeats only what this connection",
     " * would have read again itself.",
     " */",
-    `const followedFrom = (after: ${names.placeType} | undefined): Followed => {`,
-    `const placed = after?.${stamp === access("x", stamp).slice(2) ? stamp : `[${tsString(stamp)}]`};`,
-    `const done = placed === undefined || placed === null ? Number.NEGATIVE_INFINITY : stampOf({ ${keyText(stamp)}: placed }) - FOLLOW_LATE;`,
-    `const from = after === undefined || placed === undefined || placed === null ? after : movedTo(after, done);`,
+    ...either(
+      [
+        `const followedFrom = (after: ${names.placeType} | undefined, order: "made" | "changed" = "made"): Followed => {`,
+        `const placed = order === "made" ? ${optional("after", stamp)} : ${optional("after", change ?? "")};`,
+        "const done = placed === undefined || placed === null ? Number.NEGATIVE_INFINITY : new Date(placed).getTime() - FOLLOW_LATE;",
+        `const from = after === undefined || placed === undefined || placed === null ? after : order === "made" ? movedTo(after, done) : changedTo(after, done);`,
+      ],
+      [
+        `const followedFrom = (after: ${names.placeType} | undefined): Followed => {`,
+        `const placed = ${optional("after", stamp)};`,
+        `const done = placed === undefined || placed === null ? Number.NEGATIVE_INFINITY : stampOf({ ${keyText(stamp)}: placed }) - FOLLOW_LATE;`,
+        `const from = after === undefined || placed === undefined || placed === null ? after : movedTo(after, done);`,
+      ],
+    ),
     "",
     "return {",
     "from,",
@@ -726,22 +1061,56 @@ const turning = (
     " *",
     " * The place sent with a record is one `followedFrom` can go on from: `FOLLOW_LATE`",
     " * after the record's own where that is settled, and after the floor where it is not.",
+    ...either(
+      [
+        " *",
+        " * `order` is which of the two orders this is a statement of: when a record is",
+        " * stamped in it, which of the records are its to tell, how one is told with the",
+        " * place that goes with it, and what is said once it has caught up. `beside` is how",
+        " * many records the connection remembers of the other order, before this statement",
+        " * and after it. They count in the same room. So this order can have to stop for",
+        " * what it noted of the other, before it has read as far as the floor, and then",
+        " * the next pass goes on from no further than it got.",
+      ],
+      [],
+    ),
     " */",
     "const turnOf = (",
     "state: Followed,",
     `records: readonly ${names.recordType}[],`,
     "clock: Readonly<{ asked: number; answered: number }>,",
     "room: number,",
+    ...either(
+      [
+        "order: Readonly<{",
+        `stampOf: (record: ${names.recordType}) => number;`,
+        `placeOf: (record: ${names.recordType}) => ${names.placeType};`,
+        `movedTo: (place: ${names.placeType}, milliseconds: number) => ${names.placeType};`,
+        `tells: (record: ${names.recordType}, key: string) => boolean;`,
+        `said: (record: ${names.recordType}, milliseconds: number) => string;`,
+        "current: string;",
+        "beside: Readonly<{ was: number; is: number }>;",
+        "}>,",
+      ],
+      [],
+    ),
     `): ${FOLLOWED_TURN} => {`,
     "const full = records.length >= FOLLOW_PAGE;",
     "const began = state.began ?? clock.asked;",
-    `const read = records.map((record) => ({ record, key: String(${access("record", key)}), stamp: stampOf(record) }));`,
+    `const read = records.map((record) => ({ record, key: String(${access("record", key)}), stamp: ${change === undefined ? "" : "order."}stampOf(record) }));`,
     "const lead = read",
     ".map(({ stamp }) => stamp - clock.answered)",
     ".filter((ahead) => ahead <= 0)",
     ".reduce((most, ahead) => Math.max(most, ahead), state.lead);",
     "const floor = Math.max(state.done, Math.floor(began + lead) - FOLLOW_LATE);",
-    "const fresh = read.filter(({ key, stamp }) => stamp >= state.done && state.sent.get(key) !== stamp);",
+    ...either(
+      [
+        "const fresh = read.filter(({ record, key, stamp }) => stamp >= state.done && state.sent.get(key) !== stamp && order.tells(record, key));",
+      ],
+      [
+        "const fresh = read.filter(({ key, stamp }) => stamp >= state.done && state.sent.get(key) !== stamp);",
+      ],
+    ),
     "const here = new Set(read.map(({ key }) => key));",
     "const sent = new Map([",
     "// One that is settled is still kept until the pass has come to it: it is ahead,",
@@ -750,12 +1119,29 @@ const turning = (
     "...fresh.filter(({ stamp }) => stamp >= floor).map(({ key, stamp }) => [key, stamp] as const),",
     "]);",
     "const most = Math.min(Math.max(room, FOLLOW_PAGE), FOLLOW_SENT);",
-    "const laden = sent.size > (full ? Math.max(most, state.sent.size) : most);",
-    "const last = records[records.length - 1];",
-    "const reached = last === undefined ? state.from : placeOf(last);",
-    "// Where the next pass starts: just before the floor, or where this one did when the",
-    "// floor has not moved. A record it finds before the floor is passed over.",
-    `const start = floor > state.done && reached !== undefined ? movedTo(reached, floor - 1) : state.start;`,
+    ...either(
+      [
+        "const laden = sent.size + order.beside.is > (full ? Math.max(most, state.sent.size + order.beside.was) : most);",
+        "const last = read[read.length - 1];",
+        "const reached = last === undefined ? state.from : order.placeOf(last.record);",
+        "// A pass can have to stop before it has come to the floor. All it read is settled",
+        "// then, and the next goes on from the very record it stopped at: there can be more",
+        "// of that moment than anybody could remember.",
+        "const short = full && last !== undefined && last.stamp < floor;",
+        "const done = short ? Math.max(state.done, last.stamp) : floor;",
+        "// Where the next pass starts otherwise: just before the floor, or where this one did",
+        "// when the floor has not moved. A record it finds before the floor is passed over.",
+        "const start = short ? reached : done > state.done && reached !== undefined ? order.movedTo(reached, done - 1) : state.start;",
+      ],
+      [
+        "const laden = sent.size > (full ? Math.max(most, state.sent.size) : most);",
+        "const last = records[records.length - 1];",
+        "const reached = last === undefined ? state.from : placeOf(last);",
+        "// Where the next pass starts: just before the floor, or where this one did when the",
+        "// floor has not moved. A record it finds before the floor is passed over.",
+        `const start = floor > state.done && reached !== undefined ? movedTo(reached, floor - 1) : state.start;`,
+      ],
+    ),
     "const current = state.current || !full;",
     "",
     "return {",
@@ -767,23 +1153,32 @@ const turning = (
     "start,",
     "began: undefined,",
     "rest: laden ? clock.answered + FOLLOW_LATE + FOLLOW_TURN : undefined,",
-    "done: floor,",
+    ...either(["done,"], ["done: floor,"]),
     "lead,",
-    "sent: new Map([...sent].filter(([, stamp]) => stamp >= floor)),",
+    `sent: new Map([...sent].filter(([, stamp]) => stamp >= ${change === undefined ? "floor" : "done"})),`,
     "current,",
     "},",
     "text: [",
-    "...fresh.map(({ record, stamp }) => {",
-    "const place = cursorOf(undefined, movedTo(record, (stamp < floor ? stamp : floor - 1) + FOLLOW_LATE));",
-    "",
-    "return `id: ${place}\\ndata: ${JSON.stringify(record)}\\n\\n`;",
-    "}),",
-    "...(current && !state.current ? [`event: current\\ndata: {}\\n\\n`] : []),",
+    ...either(
+      [
+        "...fresh.map(({ record, stamp }) => order.said(record, (stamp < floor ? stamp : floor - 1) + FOLLOW_LATE)),",
+        "...(current && !state.current ? [order.current] : []),",
+      ],
+      [
+        "...fresh.map(({ record, stamp }) => {",
+        "const place = cursorOf(undefined, movedTo(record, (stamp < floor ? stamp : floor - 1) + FOLLOW_LATE));",
+        "",
+        "return `id: ${place}\\ndata: ${JSON.stringify(record)}\\n\\n`;",
+        "}),",
+        "...(current && !state.current ? [`event: current\\ndata: {}\\n\\n`] : []),",
+      ],
+    ),
     '].join(""),',
     "fresh: fresh.length,",
     "};",
     "};",
     "",
+    ...(change === undefined ? [] : bothOrders(resource, names, change)),
   ];
 };
 
@@ -900,6 +1295,86 @@ const early = (looked: string, guarded: boolean): readonly string[] => [
 ];
 
 /**
+ * One turn of a connection that may have asked to be told of changes: a
+ * statement in the order the records were made, and then one in the order they
+ * were changed.
+ *
+ * The first alone where nobody asked, where it found something to send, and where
+ * it came back full: then the pass goes on with the next statement, and what was
+ * changed waits until it is over. The second alone while a pass of its own goes on,
+ * and where it is owed one. So the two are asked in one turn only where the first
+ * found nothing: nothing that was read ever waits for a second statement.
+ */
+const twoStatements = (
+  resource: Resource,
+  { asked, told, filtered }: Readonly<{ asked: boolean; told: boolean; filtered: boolean }>,
+): readonly string[] => {
+  const parameters = [
+    ...(asked ? ["subject: string"] : []),
+    ...(told ? ["over?: () => boolean"] : []),
+  ];
+  const statement = (method: string): string =>
+    `stop.signal.aborted${told ? " || over?.() === true" : ""} ? [] : repository.${method}(${asked ? "subject, " : ""}{ limit: FOLLOW_PAGE, ...(from === undefined ? {} : { after: from })${filtered ? ", filter" : ""} }),`;
+  // Read before the gate and not after it, in both.
+  const asking = (method: string): readonly string[] => [
+    "const asked = now();",
+    "const records = await gate(async () =>",
+    statement(method),
+    ...(told ? ["over && (() => stop.signal.aborted || over()),"] : []),
+    ");",
+    "",
+  ];
+
+  return [
+    "// Until when neither order is read, whichever of the two had to stop.",
+    "const resting = (): number => Math.max(held.state.rest ?? Number.NEGATIVE_INFINITY, held.state.changed?.rest ?? Number.NEGATIVE_INFINITY);",
+    "// When a connection that reads the whole list began to. Every change there was by",
+    "// then is told by that reading, and not after it (`notedIn`).",
+    "const opened = begin.after === undefined ? now() : undefined;",
+    "// One statement of what is new, for whoever is calling, with what it comes to. The",
+    "// clock is read before the gate and not after it: whatever is there by now, a",
+    "// statement that has yet to be sent will find.",
+    "//",
+    ...(told
+      ? [
+          "// Not asked where nobody needs the answer by the time there is room: whoever it",
+          "// was for has hung up, or it was a look and its turn has come (`over`). A look",
+          "// waits behind every turn that waits, of this list and of any other, and is let",
+          "// go by the gate once it is over.",
+        ]
+      : ["// Not asked where whoever it was for has hung up by the time there is room."]),
+    `const made = async (${["state: Followed", ...parameters].join(", ")}): Promise<${FOLLOWED_TURN}> => {`,
+    "const { from } = state;",
+    ...asking("follow"),
+    "return madeTurn(state, records, { asked, answered: now(), opened }, remembers(mine.count));",
+    "};",
+    "// And one of what was changed, asked in the same way.",
+    `const changed = async (${["state: Followed", "of: Followed", ...parameters].join(", ")}): Promise<${FOLLOWED_TURN}> => {`,
+    "const { from } = of;",
+    ...asking("changed"),
+    "return changedTurn(state, of, records, { asked, answered: now() }, remembers(mine.count));",
+    "};",
+    `const turn = async (${parameters.join(", ")}): Promise<${FOLLOWED_TURN}> => {`,
+    "const { state } = held;",
+    `const first = isChangesNext(state) ? undefined : await made(${["state", ...(asked ? ["subject"] : []), ...(told ? ["over"] : [])].join(", ")});`,
+    "const reached = first?.state ?? state;",
+    "",
+    "// What it found is sent before what was changed is asked for. That statement waits",
+    "// at the gate for as long as the process is busy, and nobody who was taken off a",
+    "// record in that time may still be sent it: whoever is calling is asked again before",
+    "// a batch is sent, and whose each record is by then is not. So nothing that holds a",
+    "// record waits here for a second place. What was changed is owed, and read next.",
+    "// The same in the middle of a pass over what is new, and having to rest after one.",
+    "if (first !== undefined && (reached.changed === undefined || reached.began !== undefined || reached.owed === true)) return first;",
+    "",
+    "const { changed: of } = reached;",
+    "",
+    `return of === undefined ? { state: reached, text: "", fresh: 0 } : changed(${["reached", "of", ...(asked ? ["subject"] : []), ...(told ? ["over"] : [])].join(", ")});`,
+    "};",
+  ];
+};
+
+/**
  * The handler. `reads` is whether a list is put on record (`onRecord` of
  * `list`): each batch then is, before it is sent. It makes its own entries and
  * does not go through `recorded`, which reads one off an answer: here the
@@ -917,12 +1392,32 @@ const following = (
   const asked = asksWho(kept).list;
   const filtered = narrowsList(resource);
   const told = tells(resource, kept);
+  const changing = tellsChanges(resource);
+  const wakes = tellsOf(resource, kept);
+  // The sets a connection may be in that is told of a write, with whether it is in it.
+  const hearing = [
+    ...(wakes.made ? [{ hearers: "hearers", asked: "" }] : []),
+    ...(wakes.changed
+      ? [{ hearers: "changeHearers", asked: "if (begin.changed !== undefined) " }]
+      : []),
+  ];
   const caller = guarded ? "caller, " : "";
   // What a look comes to. Who it was for goes with it where the entry says so.
   const seen = `${FOLLOWED_TURN}${guarded && reads ? ` & Readonly<{ caller: ${CALLER_TYPE} }>` : ""}`;
   const looked = guarded ? `(${seen}) | undefined` : seen;
   const refused = (answer: string): string =>
     reads ? `return refused(${caller}${answer});` : `return ${answer};`;
+  // Where a connection begins, how much it remembers, and whether it is in the middle
+  // of no pass: of one order, or of two where it can be told of changes.
+  const began = changing
+    ? `{ ...followedFrom(begin.after), changed: begin.changed === undefined ? undefined : followedFrom(begin.changed.after, "changed") }`
+    : "followedFrom(after)";
+  const remembered = changing
+    ? "held.state.sent.size + (held.state.changed?.sent.size ?? 0)"
+    : "held.state.sent.size";
+  const between = changing
+    ? "now() < resting() || (held.state.began === undefined && !isChangesNext(held.state))"
+    : "held.state.began === undefined";
 
   return [
     "/**",
@@ -954,6 +1449,21 @@ const following = (
           " * the way every turn does. Where that finds nothing for its caller it sends",
           " * nothing, so that nobody is told of a record that is not theirs. That something",
           " * was written can still show in the time their own next record takes (`untilTurn`).",
+          ...(wakes.changed
+            ? [
+                " * `changeHearers` is the same for a record that was changed, of the connections",
+                " * that asked to be told of one: nobody else looks for it.",
+              ]
+            : []),
+        ]
+      : []),
+    ...(changing
+      ? [
+          " *",
+          ` * Asked for changes (\`${CHANGES_PARAMETER}\`), a turn is two statements: what is new, and then what`,
+          " * was changed, each let through the gate for itself. Where the first finds something",
+          " * it is sent alone, and the second follows at once as a batch of its own, with its",
+          " * own asking who is calling: no record that was read waits for another statement.",
         ]
       : []),
     ...(reads
@@ -965,7 +1475,7 @@ const following = (
         ]
       : []),
     " */",
-    `const followed = (repository: ${names.repositoryType}, ${reads ? `audit: ${AUDIT_TYPE} | undefined, ` : ""}given: ${FOLLOWING_TYPE}${told ? ", hearers: Set<() => void>" : ""}): ${names.handlersType}["follow"] => {`,
+    `const followed = (repository: ${names.repositoryType}, ${reads ? `audit: ${AUDIT_TYPE} | undefined, ` : ""}given: ${FOLLOWING_TYPE}${hearing.map(({ hearers }) => `, ${hearers}: Set<() => void>`).join("")}): ${names.handlersType}["follow"] => {`,
     "const { leaving, wait = pause, now = elapsed } = given;",
     `const gate = given.gate ?? atMost(${FOLLOW.atOnce});`,
     "const room = given.room ?? roomFor(FOLLOW_REMEMBERED);",
@@ -1020,17 +1530,27 @@ const following = (
         ]
       : []),
     "const query = new URLSearchParams(`&${queryOf(url)}`);",
+    ...(changing
+      ? [
+          "const begin = beginningOf(query);",
+          "// What is left narrows the list, or is nothing it knows.",
+          "const narrowing = new URLSearchParams(query);",
+          "",
+          `narrowing.delete(${tsString(CHANGES_PARAMETER)});`,
+          "",
+        ]
+      : []),
     filtered
-      ? "const { filter, issues: unread } = narrowed(query);"
-      : "const unread = unanswerable(query);",
-    "const { after, issues: unplaced } = afterOf(query, undefined);",
+      ? `const { filter, issues: unread } = narrowed(${changing ? "narrowing" : "query"});`
+      : `const unread = unanswerable(${changing ? "narrowing" : "query"});`,
+    ...(changing ? [] : ["const { after, issues: unplaced } = afterOf(query, undefined);"]),
     "const issues = [",
     "...unread,",
     "// What says which page of a list, or in what order. This is no page of it.",
     `...[${UNFOLLOWED_PARAMETERS.map((name) => tsString(name)).join(", ")}]`,
     ".filter((name) => query.has(name))",
     `.map((path) => ({ path, message: ${tsString(NOT_FOLLOWED)} })),`,
-    "...unplaced,",
+    changing ? "...begin.issues," : "...unplaced,",
     "];",
     "",
     `if (issues.length > 0) ${refused("rejected(issues)")}`,
@@ -1076,7 +1596,7 @@ const following = (
       ? [
           "// Where this connection has got to, moved on by what is sent and by nothing else;",
           "// and the wait for its next turn, which goes on whatever is sent before it.",
-          "const held: { state: Followed; beat?: Readonly<{ since: number; over: Promise<void> }> | undefined } = { state: followedFrom(after) };",
+          `const held: { state: Followed; beat?: Readonly<{ since: number; over: Promise<void> }> | undefined } = { state: ${began} };`,
           "// Whether something was written since this connection last looked, and what to do",
           "// on hearing of it. From before the first statement, so that nothing falls between.",
           "const hint = { told: false, hear: (): void => undefined };",
@@ -1085,41 +1605,48 @@ const following = (
           "hint.hear();",
           "};",
           "",
-          "hearers.add(heard);",
-          `stop.signal.addEventListener("abort", () => hearers.delete(heard));`,
+          ...hearing.map(({ hearers, asked: whether }) => `${whether}${hearers}.add(heard);`),
+          ...hearing.map(
+            ({ hearers }) =>
+              `stop.signal.addEventListener("abort", () => ${hearers}.delete(heard));`,
+          ),
           "",
         ]
       : [
           "// Where this connection has got to. Moved on by what is sent, and by nothing else.",
-          "const held = { state: followedFrom(after) };",
+          `const held${changing ? ": { state: Followed }" : ""} = { state: ${began} };`,
           "",
         ]),
     // Only a look can be over before it is asked, so only a list that has them is asked.
     // `over` is given by a look and by nothing else, which is how the gate knows one.
-    `const turn = async (${[...(asked ? ["subject: string"] : []), ...(told ? ["over?: () => boolean"] : [])].join(", ")}): Promise<${FOLLOWED_TURN}> => {`,
-    "const { state } = held;",
-    "const { from } = state;",
-    "// Read before the gate and not after it: whatever is there by now, a statement",
-    "// that has yet to be sent will find.",
-    "const asked = now();",
-    "",
-    ...(told
-      ? [
-          "// Not asked where nobody needs the answer by the time there is room: whoever it",
-          "// was for has hung up, or it was a look and its turn has come (`over`). A look",
-          "// waits behind every turn that waits, of this list and of any other, and is let",
-          "// go by the gate once it is over.",
-        ]
-      : ["// Not asked where whoever it was for has hung up by the time there is room."]),
-    "const records = await gate(async () =>",
-    `stop.signal.aborted${told ? " || over?.() === true" : ""} ? [] : repository.follow(${asked ? "subject, " : ""}{ limit: FOLLOW_PAGE, ...(from === undefined ? {} : { after: from })${filtered ? ", filter" : ""} }),`,
-    // What the gate asks while the look waits: a look is over when its turn has come,
-    // and when whoever it was for has hung up.
-    ...(told ? ["over && (() => stop.signal.aborted || over()),"] : []),
-    ");",
-    "",
-    "return turnOf(state, records, { asked, answered: now() }, remembers(mine.count));",
-    "};",
+    ...(changing
+      ? twoStatements(resource, { asked, told, filtered })
+      : [
+          `const turn = async (${[...(asked ? ["subject: string"] : []), ...(told ? ["over?: () => boolean"] : [])].join(", ")}): Promise<${FOLLOWED_TURN}> => {`,
+          "const { state } = held;",
+          "const { from } = state;",
+          "// Read before the gate and not after it: whatever is there by now, a statement",
+          "// that has yet to be sent will find.",
+          "const asked = now();",
+          "",
+          ...(told
+            ? [
+                "// Not asked where nobody needs the answer by the time there is room: whoever it",
+                "// was for has hung up, or it was a look and its turn has come (`over`). A look",
+                "// waits behind every turn that waits, of this list and of any other, and is let",
+                "// go by the gate once it is over.",
+              ]
+            : ["// Not asked where whoever it was for has hung up by the time there is room."]),
+          "const records = await gate(async () =>",
+          `stop.signal.aborted${told ? " || over?.() === true" : ""} ? [] : repository.follow(${asked ? "subject, " : ""}{ limit: FOLLOW_PAGE, ...(from === undefined ? {} : { after: from })${filtered ? ", filter" : ""} }),`,
+          // What the gate asks while the look waits: a look is over when its turn has come,
+          // and when whoever it was for has hung up.
+          ...(told ? ["over && (() => stop.signal.aborted || over()),"] : []),
+          ");",
+          "",
+          "return turnOf(state, records, { asked, answered: now() }, remembers(mine.count));",
+          "};",
+        ]),
     "const letGo = (failure: unknown): never => {",
     "stop.abort();",
     "",
@@ -1174,14 +1701,14 @@ const following = (
           "",
           "if (sure !== undefined) {",
           "held.state = first.state;",
-          "remembers(held.state.sent.size);",
+          `remembers(${remembered});`,
           "}",
         ]
       : [
           ...(reads ? ["", "await recorded(200, first.fresh).catch(letGo);"] : []),
           "",
           "held.state = first.state;",
-          "remembers(held.state.sent.size);",
+          `remembers(${remembered});`,
         ]),
     "",
     ...(guarded
@@ -1203,7 +1730,16 @@ const following = (
           " */",
         ]),
     `const look = async (${told ? "over?: () => boolean" : ""}): Promise<${looked}> => {`,
-    ...(told ? ["hint.told = false;", ""] : []),
+    ...(told
+      ? changing
+        ? [
+            "// Not by a look that reads only what was changed: a record made since the last one",
+            "// is not looked for by it, and the hearing of that would be lost until the turn.",
+            "if (!isChangesNext(held.state)) hint.told = false;",
+            "",
+          ]
+        : ["hint.told = false;", ""]
+      : []),
     ...(guarded
       ? [
           "const caller = await who();",
@@ -1214,8 +1750,8 @@ const following = (
           "",
         ]
       : []),
-    "const { rest } = held.state;",
-    `const found = rest !== undefined && now() < rest ? { state: held.state, text: "", fresh: 0 } : await turn(${[...(asked ? ["subject"] : []), ...(told ? ["over"] : [])].join(", ")});`,
+    ...(changing ? [] : ["const { rest } = held.state;"]),
+    `const found = ${changing ? "now() < resting()" : "rest !== undefined && now() < rest"} ? { state: held.state, text: "", fresh: 0 } : await turn(${[...(asked ? ["subject"] : []), ...(told ? ["over"] : [])].join(", ")});`,
     "",
     ...(guarded
       ? [
@@ -1262,9 +1798,12 @@ const following = (
     "pull: async (controller) => {",
     "try {",
     "// Not in the middle of a pass: there is more to read already.",
+    ...(changing
+      ? ["// Nor where what was changed is still to be read, unless the connection has to rest."]
+      : []),
     ...(told
-      ? ["const early = held.state.began === undefined ? await untilTurn() : undefined;"]
-      : ["if (held.state.began === undefined) await wait(FOLLOW_TURN, stop.signal);"]),
+      ? [`const early = ${between} ? await untilTurn() : undefined;`]
+      : [`if (${between}) await wait(FOLLOW_TURN, stop.signal);`]),
     "",
     "if (stop.signal.aborted) return;",
     "",
@@ -1280,7 +1819,7 @@ const following = (
       : []),
     "",
     "held.state = seen.state;",
-    "remembers(held.state.sent.size);",
+    `remembers(${remembered});`,
     "",
     "// Something every turn, so that whatever is between the two can tell a list",
     "// with nothing new from a connection that is gone.",

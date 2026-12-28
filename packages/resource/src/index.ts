@@ -71,6 +71,8 @@ export type {
 export {
   AFTER_PARAMETER,
   CALLER_SUBJECT_MAX,
+  CHANGES_ALL,
+  CHANGES_PARAMETER,
   CONTAINS,
   CONTAINS_MAX,
   CURSOR_MESSAGES,
@@ -87,6 +89,7 @@ export {
   SORT_PARAMETER,
   WAKES,
   newRecordPlace,
+  changeField,
   containsFields,
   cursorOrders,
   defaultedFields,

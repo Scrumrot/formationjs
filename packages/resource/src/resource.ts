@@ -2297,6 +2297,47 @@ export const ownOrderFields = (resource: Resource): readonly SortField[] =>
     : [];
 
 /**
+ * The word a request to follow a list asks for changes with, beside the list's
+ * filters, and what it says to have them from where the stream begins. Its other
+ * value is a moment to begin at.
+ *
+ * Not one of `LIST_PARAMETERS`: a page of a list has no such parameter, and a
+ * field of this name went on being a filter of every list the day following came
+ * to tell changes. A followed list that is narrowed by it tells none
+ * (`changeField`).
+ */
+export const CHANGES_PARAMETER = "changes";
+export const CHANGES_ALL = "true";
+
+/**
+ * The stamp that says when a record was last changed, of a followed list that can
+ * tell its followers of a change; nothing where it cannot.
+ *
+ * A change is found as a new record is: by a statement that asks what comes after
+ * a place, here in the order the records were last changed in. So there has to be
+ * a stamp the server moves with every write, on every record, and a point in time:
+ * by a day a record changed twice in one is in the same place, and one with no
+ * stamp comes last for good. A list has to be sorted by it already, since that is
+ * the statement that is asked. And the word a request asks with has to be free: a
+ * list narrowed by a field called `changes` reads it as that filter, as it always
+ * has.
+ */
+export const changeField = (resource: Resource): SortField | undefined => {
+  const names = managedWith(resource, "updated-at").map(({ name }) => name);
+  const narrows = [
+    ...filterFields(resource).map(({ name }) => name),
+    ...rangeFields(resource).flatMap(({ from, to }) => [from, to]),
+    ...containsFields(resource).map(({ parameter }) => parameter),
+  ];
+
+  return resource.followed !== true || narrows.includes(CHANGES_PARAMETER)
+    ? undefined
+    : sortFields(resource).find(
+        ({ name, kind, blank }) => names.includes(name) && kind === "instant" && !blank,
+      );
+};
+
+/**
  * Where a record just made lands in a list's own order: last, anywhere among
  * the records of its day, or anywhere at all. It is what says how a list is
  * watched for new records, and every sentence that tells a reader how asks

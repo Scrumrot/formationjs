@@ -30,6 +30,13 @@ const NOTICE = {
   },
 };
 
+/** The same, saying when it was last changed: what a follower can be told of as well. */
+const CHANGING = {
+  ...NOTICE,
+  required: [...NOTICE.required, "updatedAt"],
+  properties: { ...NOTICE.properties, updatedAt: NOTICE.properties.createdAt },
+};
+
 type Files = Readonly<Record<string, string>>;
 
 /**
@@ -40,6 +47,7 @@ const written = async (
   notice: Readonly<Record<string, unknown>>,
   web: Readonly<Record<string, unknown>> | undefined,
   auth: "none" | "oidc" = "none",
+  schema: Readonly<Record<string, unknown>> = NOTICE,
 ): Promise<Files> => {
   const directory = await mkdtemp(join(tmpdir(), "formation-project-follow-"));
   const root = join(directory, "app");
@@ -61,7 +69,7 @@ const written = async (
       resources: readonly Readonly<Record<string, unknown>>[];
     }>;
 
-    await writeFile(join(root, "schemas", "notice.json"), JSON.stringify(NOTICE), "utf8");
+    await writeFile(join(root, "schemas", "notice.json"), JSON.stringify(schema), "utf8");
     await writeFile(
       path,
       JSON.stringify({
@@ -115,9 +123,39 @@ describe("a project whose list is followed", () => {
     expect(files[PAGES]).not.toContain("whose(viewer)");
   });
 
-  it("uses every helper its page state declares, where the page makes none too", async () => {
-    const reading = await written({ ...FOLLOWED, operations: ["list", "read"] }, DRAWN);
-    const writing = await written(FOLLOWED, DRAWN);
+  // A list that cannot tell a change is written nothing of one, in any of its files.
+  it("is told of changes only where its records say when they were last changed", async () => {
+    const [plain, changing] = [
+      await written(FOLLOWED, DRAWN),
+      await written(FOLLOWED, DRAWN, "none", CHANGING),
+    ];
+    const ofTheNotice = (files: Files): string =>
+      Object.entries(files)
+        .filter(([path]) => path.startsWith(FOLDER))
+        .map(([, text]) => text)
+        .join("\n");
+
+    expect(changing[HOOK]).toContain("onChanged?:");
+    expect(changing[STATE]).toContain("onChanged:");
+    expect(changing[`${FOLDER}/client.ts`]).toContain("changes?: true | string");
+    expect(changing[`${FOLDER}/handlers.ts`]).toContain("event: changed");
+    expect(ofTheNotice(plain)).toContain("useNoticeFollow");
+    expect(ofTheNotice(plain)).not.toMatch(
+      /onChanged|changes\?:|event: changed|repository\.changed/,
+    );
+  });
+
+  it.each([
+    { of: "new ones alone", schema: NOTICE },
+    { of: "changed ones too", schema: CHANGING },
+  ])("uses every helper its page state declares, told of $of", async ({ schema }) => {
+    const reading = await written(
+      { ...FOLLOWED, operations: ["list", "read"] },
+      DRAWN,
+      "none",
+      schema,
+    );
+    const writing = await written(FOLLOWED, DRAWN, "none", schema);
     // One nothing uses does not compile in a project made from a template.
     const unused = (text: string): readonly string[] =>
       [...text.matchAll(/^const (\w+) = \(/gm)]

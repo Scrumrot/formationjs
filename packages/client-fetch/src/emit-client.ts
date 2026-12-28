@@ -1,6 +1,7 @@
 import type { KeyType, NewRecordPlace, Operation, Resource } from "@formationjs/resource";
 import {
   AFTER_PARAMETER,
+  CHANGES_PARAMETER,
   SORT_DESCENDING,
   SORT_PARAMETER,
   narrowsList,
@@ -26,11 +27,13 @@ import {
 import { tsString, article } from "@formationjs/core";
 
 import {
+  CHANGES_ASKED,
   followMember,
   followMethod,
   followOption,
   followReaders,
   followTypes,
+  followsChanges,
   followsList,
 } from "./follow.js";
 import { countsItself, remoteMethods, remoteReaders } from "./remote.js";
@@ -490,11 +493,15 @@ const replyTypes = (
           })
         : []),
       ...(followsList(input)
-        ? followTypes(followNames(names), [
-            ...refusals(input.server, "list").map((reply) => reply.type),
-            // Whether or not the list is narrowed: `after` can be no place of it.
-            issuesReply(input.server).type,
-          ])
+        ? followTypes(
+            followNames(names),
+            [
+              ...refusals(input.server, "list").map((reply) => reply.type),
+              // Whether or not the list is narrowed: `after` can be no place of it.
+              issuesReply(input.server).type,
+            ],
+            followsChanges(input),
+          )
         : []),
     ],
     read: union(names.replies.read, replies.read),
@@ -674,6 +681,7 @@ const members = (
               followNames(names),
               narrows(input) ? server.names.filterType : undefined,
               tells(input.resource, server.kept),
+              input.resource,
             ),
           ]
         : []),
@@ -1068,7 +1076,7 @@ const readers = (input: ClientAdapterInput, names: ClientNames): readonly Helper
       "};",
       "",
     ]),
-    ...(followsList(input) ? followReaders(followNames(names)) : []),
+    ...(followsList(input) ? followReaders(followNames(names), followsChanges(input)) : []),
   ];
 };
 
@@ -1514,7 +1522,7 @@ export const emitClient = (input: ClientAdapterInput): string => {
           " * The address a list is asked at, with what pages, narrows and orders it as",
           " * its query: one for `list` and `listCsv`, so that the two ask for one list.",
           " */",
-          `const listed = (query: ${listQuery(input)}): string => {`,
+          `const listed = (query: ${listQuery(input)}${followsChanges(input) ? ` & Readonly<{ ${CHANGES_ASKED} }>` : ""}): string => {`,
           // One way for every list, narrowed or not: the name of a field to sort by
           // is text a schema chose, and has to be encoded like any other.
           "// Written by `URLSearchParams`, which encodes a name and a value as a query",
@@ -1530,6 +1538,12 @@ export const emitClient = (input: ClientAdapterInput): string => {
           ...(cursored(input)
             ? [
                 `...(query.after === undefined ? [] : [pair(${tsString(AFTER_PARAMETER)}, query.after)]),`,
+              ]
+            : []),
+          ...(followsChanges(input)
+            ? [
+                "// Asked by `follow` alone. A page has no such thing to ask.",
+                `...(query.${CHANGES_PARAMETER} === undefined ? [] : [pair(${tsString(CHANGES_PARAMETER)}, query.${CHANGES_PARAMETER})]),`,
               ]
             : []),
           ...(narrows(input)

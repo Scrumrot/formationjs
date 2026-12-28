@@ -2,12 +2,21 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { cp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { generateResource } from "@formationjs/cli";
 import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import type { ChangedFactory, ChangedStory, HeardChanges } from "../../../laws/changed-stories";
+import {
+  CHANGED_SCHEMA,
+  NAMED_CHANGES,
+  anyChangedStory,
+  keptChanges,
+  toldChanges,
+  wrongIn,
+} from "../../../laws/changed-stories";
 import { holds } from "../../../laws/kit";
 import type { Factory, Heard, Story } from "../../../laws/stories";
 import {
@@ -17,6 +26,7 @@ import {
   breaks,
   foundBy,
   missing,
+  runnable,
   told,
   twice,
   typescriptFactory,
@@ -44,27 +54,39 @@ import { storiesBuilt, storiesProgram } from "./stories";
 const here = (path: string): string => fileURLToPath(new URL(path, import.meta.url));
 
 const folder = mkdtempSync(join(tmpdir(), "formation-golden-rust-following-"));
-const made = {} as { typescript: Factory; rust: Program };
+const made = {} as { typescript: Factory; changed: ChangedFactory; rust: Program };
 
-beforeAll(async () => {
-  const schemaPath = join(folder, "reading.json");
+/** The TypeScript of a resource a law is stated over: listed, followed, and nothing else. */
+const listed = async (name: string, schema: unknown) => {
+  const schemaPath = join(folder, `${name}.json`);
+  const outDir = join(folder, name);
 
-  mkdirSync(join(folder, "out"));
-  writeFileSync(schemaPath, JSON.stringify(SCHEMA));
+  mkdirSync(outDir);
+  writeFileSync(schemaPath, JSON.stringify(schema));
 
-  // The resource the law is stated over: listed, followed, and nothing else.
   const outcome = await generateResource({
     schemaPath,
     schemaLibrary: "json-schema",
     server: { api: "hono", database: "postgres", client: "fetch" },
     operations: ["list"],
     follow: true,
-    outDir: join(folder, "out"),
+    outDir,
   });
 
   if (outcome.kind === "failed") throw new Error(JSON.stringify(outcome.diagnostics));
 
-  made.typescript = await typescriptFactory(outcome.value.files, folder);
+  return outcome.value.files;
+};
+
+beforeAll(async () => {
+  made.typescript = await typescriptFactory(await listed("reading", SCHEMA), folder);
+
+  const path = join(folder, "gauges.mjs");
+
+  writeFileSync(path, runnable(await listed("gauge", CHANGED_SCHEMA)));
+  made.changed = (
+    (await import(pathToFileURL(path).href)) as { createGaugeHandlers: ChangedFactory }
+  ).createGaugeHandlers;
 
   if (storiesBuilt()) made.rust = storiesProgram();
 });
@@ -96,14 +118,22 @@ describe("the stories of a followed list, told to the Rust handlers", () => {
     expect(storiesBuilt()).toBe(true);
   });
 
-  it("is told of the record the law is stated over", () => {
-    const { required, properties } = JSON.parse(
-      readFileSync(here("../followed/schemas/sighting.json"), "utf8"),
-    ) as { required: unknown; properties: unknown };
+  it("is told of the records the laws are stated over", () => {
+    const written = (name: string) => {
+      const { required, properties } = JSON.parse(
+        readFileSync(here(`../followed/schemas/${name}.json`), "utf8"),
+      ) as { required: unknown; properties: unknown };
 
-    expect({ required, properties }).toEqual({
+      return { required, properties };
+    };
+
+    expect(written("sighting")).toEqual({
       required: SCHEMA.required,
       properties: SCHEMA.properties,
+    });
+    expect(written("gauge")).toEqual({
+      required: CHANGED_SCHEMA.required,
+      properties: CHANGED_SCHEMA.properties,
     });
   });
 
@@ -124,6 +154,33 @@ describe("the stories of a followed list, told to the Rust handlers", () => {
     );
 
     also?.(heard);
+  });
+});
+
+/** A story with changes in it, told to both: the promises kept, and the TypeScript handlers' bytes. */
+const changesToldToBoth = async (story: ChangedStory): Promise<readonly HeardChanges[]> => {
+  const rust = await keptChanges(made.rust.createChanged, story);
+
+  expect(rust).toEqual(await toldChanges(made.changed, story));
+
+  return rust;
+};
+
+// What was changed is a second statement, told through the same turn, so there is a
+// second way for the two to differ (laws/changes.test.ts).
+describe("the stories of a followed list with changes in them, told to the Rust handlers", () => {
+  it("tells what is new and what was changed in the bytes the TypeScript handlers do, at the same moments", async () => {
+    await holds(
+      anyChangedStory,
+      async (story) => {
+        await changesToldToBoth(story);
+      },
+      120,
+    );
+  });
+
+  it.each(NAMED_CHANGES)("$name", async ({ story, also }) => {
+    also?.(await changesToldToBoth(story));
   });
 });
 
@@ -185,8 +242,13 @@ const plain = (text: string): string => {
     .filter((part) => part !== ":")
     .join("\n\n")
     .replace(
-      /^id: ([0-9a-f]+)$/gm,
-      (_all, hex: string) => `id: ${Buffer.from(hex, "hex").toString("utf8")}`,
+      // One place, or one in each of two orders with a dot between.
+      /^id: ([0-9a-f.]+)$/gm,
+      (_all, place: string) =>
+        `id: ${place
+          .split(".")
+          .map((hex) => Buffer.from(hex, "hex").toString("utf8"))
+          .join(" . ")}`,
     )
     // A record with its members in the order of their names. The order they are
     // written in is each repository's own, in a page as much as here, and the
@@ -262,6 +324,83 @@ const followedThrough = async (ask: Ask) => {
   return { kind: kind(answer), head: plain(head), turn: plain(`${head}${turn}`) };
 };
 
+/** A draft written, with what it says: made at `/drafts`, or changed where it is. */
+const drafted = async (ask: Ask, method: string, path: string, body: unknown): Promise<string> => {
+  const answer = await ask(path, {
+    method,
+    headers: { "content-type": "application/json", ...as("wren") },
+    body: JSON.stringify(body),
+  });
+
+  expect(answer.ok).toBe(true);
+
+  return ((await answer.json()) as { id: string }).id;
+};
+
+const AN_HOUR_ON = encodeURIComponent(new Date(Date.now() + 3_600_000).toISOString());
+
+/** A list followed by somebody who asked to be told of changes, through a PATCH, a create and a PUT. */
+const changedThrough = async (ask: Ask) => {
+  const first = await drafted(ask, "POST", "/drafts", { text: "at first" });
+  const answer = await ask("/drafts?changes=true", { headers: { ...EVENTS, ...ANN } });
+  const reader = (answer.body ?? new ReadableStream<Uint8Array>()).getReader();
+  const until = (said: string) => (text: string) => text.includes(said) && text.endsWith("\n\n");
+  const head = await readUntil(reader, until("event: current"));
+
+  await drafted(ask, "PATCH", `/drafts/${first}`, { text: "patched" });
+
+  const patched = await readUntil(reader, until('"patched"'));
+
+  await drafted(ask, "POST", "/drafts", { text: "another" });
+
+  const another = await readUntil(reader, until('"another"'));
+
+  await drafted(ask, "PUT", `/drafts/${first}`, { text: "replaced" });
+
+  const replaced = await readUntil(reader, until('"replaced"'));
+
+  await reader.cancel();
+
+  // Taken up again from the last place, which is one in each order: nothing before
+  // it is lost, and what comes a second time comes as what it is.
+  const [last = ""] = (replaced.match(/^id: .+$/gm) ?? []).slice(-1);
+  const again = await ask(`/drafts?changes=true&after=${last.slice(4)}`, {
+    headers: { ...EVENTS, ...ANN },
+  });
+  const onward = (again.body ?? new ReadableStream<Uint8Array>()).getReader();
+  const caught = await readUntil(onward, until("event: current"));
+
+  await onward.cancel();
+
+  // And begun at a moment that is still to come: nothing of what is there.
+  const since = await ask(`/drafts?changes=${AN_HOUR_ON}`, { headers: { ...EVENTS, ...ANN } });
+  const later = (since.body ?? new ReadableStream<Uint8Array>()).getReader();
+  const none = await readUntil(later, until("event: current"));
+
+  await later.cancel();
+
+  return {
+    kind: kind(answer),
+    told: plain(`${head}${patched}${another}${replaced}`),
+    again: plain(caught),
+    // The reading of changes that follows at once finds nothing, and says so. That can
+    // come in the same read, or after it.
+    none: plain(none),
+  };
+};
+
+/** What asks for changes and is refused for how it asks. */
+const ASKED_WRONGLY = [
+  "/drafts?changes=maybe",
+  "/drafts?changes=true&changes=true",
+  "/drafts?changes=2026-02-30T00:00:00Z",
+  "/drafts?changes=2026-02-03T00:00:00Z&after=zz",
+  "/drafts?changes=true&after=zz.zz",
+  "/drafts?changes=true&after=5b5d.zz",
+  "/drafts?changes=true&after=zz&after=zz",
+  "/drafts?changes=true&colour=red&sort=createdAt",
+];
+
 /** What a request that is not answered with events is answered: its kind, and its body. */
 const answered = async (ask: Ask, path: string, init: RequestInit) => {
   const answer = await ask(path, init);
@@ -300,6 +439,27 @@ describe.skipIf(!isBuilt())("a followed list, as the Rust service answers it", (
     expect(ours).toEqual(theirs);
   });
 
+  it("tells of what was changed with the events the Hono service does", async () => {
+    const [ours, theirs] = [await changedThrough(await rust()), await changedThrough(hono())];
+
+    expect(ours.kind.status).toBe(200);
+    expect(ours.told.match(/^(event: .+|data: .+)$/gm)).toEqual([
+      'data: {"createdAt":"<moment>","id":"<key 1>","text":"at first","updatedAt":"<moment>"}',
+      "event: current",
+      "data: {}",
+      "event: changed",
+      'data: {"createdAt":"<moment>","id":"<key 1>","text":"patched","updatedAt":"<moment>"}',
+      'data: {"createdAt":"<moment>","id":"<key 2>","text":"another","updatedAt":"<moment>"}',
+      "event: changed",
+      'data: {"createdAt":"<moment>","id":"<key 1>","text":"replaced","updatedAt":"<moment>"}',
+    ]);
+    // Each place is one in the order they were made and one in the order they were changed.
+    expect(ours.told.match(/^id: \[.+\] \. \["updatedAt",.+\]$/gm)).toHaveLength(4);
+    expect(ours.again).toContain('"replaced"');
+    expect(ours.none).toBe(": open\n\nevent: current\ndata: {}\n\n");
+    expect(ours).toEqual(theirs);
+  });
+
   it("refuses what the Hono service refuses, in its words", async () => {
     const asks: readonly (readonly [string, RequestInit])[] = [
       ["/notes", { headers: EVENTS }],
@@ -308,6 +468,12 @@ describe.skipIf(!isBuilt())("a followed list, as the Rust service answers it", (
       ["/notes?limit=5&offset=1", { headers: { ...EVENTS, ...ANN } }],
       ["/notes?after=zz", { headers: { ...EVENTS, ...ANN } }],
       ["/notes?colour=red", { headers: { ...EVENTS, ...ANN } }],
+      // Changes asked of a list that cannot tell of any, and asked wrongly.
+      ...["/notes?changes=true", ...ASKED_WRONGLY].map(
+        (path) => [path, { headers: { ...EVENTS, ...ANN } }] as const,
+      ),
+      // And of a page, which has none.
+      ["/drafts?changes=true", { headers: ANN }],
       // Not a request to follow: a HEAD, and a client that takes anything.
       ["/notes", { method: "HEAD", headers: { ...EVENTS, ...ANN } }],
       ["/notes", { headers: { accept: "*/*", ...ANN } }],
@@ -321,7 +487,18 @@ describe.skipIf(!isBuilt())("a followed list, as the Rust service answers it", (
     const [ours, theirs] = [await told(await rust()), await told(hono())];
 
     expect(ours.map((one) => (one as { kind: { status: number } }).kind.status)).toEqual([
-      401, 403, 422, 422, 422, 422, 200, 200, 200,
+      401,
+      403,
+      422,
+      422,
+      422,
+      422,
+      422,
+      ...ASKED_WRONGLY.map(() => 422),
+      422,
+      200,
+      200,
+      200,
     ]);
     expect(ours).toEqual(theirs);
   });
@@ -359,7 +536,16 @@ describe.skipIf(!isBuilt())("a followed list, as the Rust service answers it", (
     const described = async (ask: Ask) =>
       ((await (await ask("/openapi.json")).json()) as { paths: unknown }).paths;
 
-    expect(await described(await rust())).toEqual(await described(hono()));
+    // But for the one answer only the Hono service has: it writes over a record as it
+    // read it and gives up when that changed each time, and the Rust one holds the row.
+    const ours = JSON.stringify(await described(await rust()));
+    const theirs = JSON.stringify(await described(hono()), (name, value: unknown) =>
+      name === "409" ? undefined : value,
+    );
+
+    expect(ours).toContain('"changes"');
+    expect(ours).not.toContain('"409"');
+    expect(JSON.parse(ours)).toEqual(JSON.parse(theirs));
   });
 });
 
@@ -373,6 +559,8 @@ describe.skipIf(!isBuilt())("a followed list, as the Rust service answers it", (
 describe.skipIf(!isBuilt() || DATABASE_URL === undefined)("a followed list, over Postgres", () => {
   const url = DATABASE_URL ?? "";
   const schema = `golden_rust_following_${process.pid}`;
+  // Each service sets up a schema that is not there yet, so a second has one of its own.
+  const changing = `${schema}_changes`;
   const beside = new Client({ connectionString: url });
 
   beforeAll(async () => {
@@ -380,7 +568,7 @@ describe.skipIf(!isBuilt() || DATABASE_URL === undefined)("a followed list, over
   });
 
   afterAll(async () => {
-    await beside.query(`drop schema if exists "${schema}" cascade`);
+    await beside.query(`drop schema if exists "${schema}", "${changing}" cascade`);
     await beside.end();
   });
 
@@ -451,6 +639,42 @@ describe.skipIf(!isBuilt() || DATABASE_URL === undefined)("a followed list, over
     expect(texts.at(-1)).toBe("later");
     expect([...texts].sort()).toEqual(["before", "later", "quick", "slow"]);
   });
+
+  // The same of a change, whose stamp is the moment its transaction began too. By then
+  // the connection has been told of a change that was begun after it.
+  it("tells a change that was begun first and committed last, behind one it has told", async () => {
+    const ask = await rustService({
+      GOLDEN_APP: "followed",
+      GOLDEN_DATABASE_URL: url,
+      GOLDEN_SCHEMA: changing,
+    });
+    const slowly = await drafted(ask, "POST", "/drafts", { text: "one" });
+    const quickly = await drafted(ask, "POST", "/drafts", { text: "two" });
+    const until = (said: string) => (text: string) => text.includes(said) && text.endsWith("\n\n");
+    const answer = await ask("/drafts?changes=true", { headers: { ...EVENTS, ...ANN } });
+    const reader = (answer.body ?? new ReadableStream<Uint8Array>()).getReader();
+    const head = await readUntil(reader, until("event: current"));
+
+    await beside.query("begin");
+    await beside.query(
+      `update "${changing}"."drafts" set "text" = 'slow', "updated_at" = now() where "id" = $1`,
+      [slowly],
+    );
+    await drafted(ask, "PATCH", `/drafts/${quickly}`, { text: "quick" });
+
+    const quick = await readUntil(reader, until('"quick"'));
+
+    expect(quick).not.toContain('"slow"');
+    await beside.query("commit");
+
+    const slow = await readUntil(reader, until('"slow"'));
+
+    await reader.cancel();
+    expect(dataIn(head).map(({ text }) => text)).toEqual(["one", "two"]);
+    // Each once, and as what it is.
+    expect(`${quick}${slow}`.match(/^event: .+$/gm)).toEqual(["event: changed", "event: changed"]);
+    expect(dataIn(`${quick}${slow}`).map(({ text }) => text)).toEqual(["quick", "slow"]);
+  });
 });
 
 // ---- What the tests and the stories are worth --------------------------------
@@ -469,7 +693,9 @@ describe.skipIf(!isBuilt() || DATABASE_URL === undefined)("a followed list, over
 type Found =
   | Readonly<{ by: "the compiler"; saying: string }>
   | Readonly<{ by: "a test"; called: string }>
-  | Readonly<{ by: "a story"; called: string }>;
+  | Readonly<{ by: "a story"; called: string }>
+  /** One with changes in it, and what is then wrong with what was heard. */
+  | Readonly<{ by: "a story of changes"; called: string; says: RegExp }>;
 
 type Fault = Readonly<{
   fault: string;
@@ -480,6 +706,8 @@ type Fault = Readonly<{
   found: Found;
 }>;
 
+const DRAFTS = "resources/drafts/handlers.rs";
+const GAUGES = "resources/gauges/handlers.rs";
 const NOTES = "resources/notes/handlers.rs";
 const READINGS = "resources/readings/handlers.rs";
 const NOTES_ROUTES = "resources/notes/routes.rs";
@@ -748,6 +976,98 @@ const FAULTS: readonly Fault[] = [
     to: "        let live = |_lapses: f64| true;\n",
     found: { by: "a test", called: "does_not_count_a_connection_past_its_life" },
   },
+  // What was changed: a second statement, and so each of these a second time.
+  {
+    fault: "a turn does not ask again whether the caller may list, and there is a change",
+    files: [DRAFTS],
+    from: "        Ok(may_follow(caller).ok())\n",
+    to: "        Ok(Some(Allowed(caller)))\n",
+    found: { by: "a test", called: "tells_no_change_to_whoever_may_no_longer_be_told" },
+  },
+  {
+    fault: "a turn does not ask again who the caller is, and there is a change",
+    files: [DRAFTS],
+    from: "        if whose_is(&caller) != self.whose {\n            return Ok(None);\n        }\n",
+    to: "",
+    found: { by: "a test", called: "tells_no_change_to_whoever_may_no_longer_be_told" },
+  },
+  {
+    fault: "a turn tells a change on the word of who was calling before it looked",
+    files: [DRAFTS],
+    from: "        let caller = if seen.text.is_empty() {\n",
+    to: "        let caller = if true {\n",
+    found: {
+      by: "a test",
+      called: "tells_no_change_to_whoever_may_no_longer_by_the_time_it_has_come",
+    },
+  },
+  {
+    fault: "whoever follows is told of changes, asked for or not",
+    files: [DRAFTS],
+    from: "    let second = asked.map(|_| match placed {",
+    to: '    let second = asked.or(Some("true")).map(|_| match placed {',
+    found: { by: "a test", called: "tells_no_change_to_whoever_did_not_ask" },
+  },
+  {
+    fault: "what was changed is not counted in what is put on record",
+    files: [DRAFTS],
+    from: "        fresh: turn.fresh,\n",
+    to: "        fresh: 0,\n",
+    found: { by: "a test", called: "tells_what_was_changed_once_and_puts_it_on_record" },
+  },
+  {
+    // The second statement waits for a place at the gate, and a record the first one found
+    // may be deleted, or taken from the caller, in that time.
+    fault: "a new record is held back until what was changed has been asked for",
+    files: [DRAFTS],
+    from: "            Some(of) if first.is_none() || (reached.began.is_none() && !reached.owed) => of,\n",
+    to: [
+      "            Some(of) if first.is_some() && reached.began.is_none() && reached.rest.is_none() => {",
+      "                let then = self.changed(reached, of).await?;",
+      "",
+      "                return Ok(match &first {",
+      "                    None => then,",
+      "                    Some(first) => FollowedTurn {",
+      '                        text: format!("{}{}", first.text, then.text),',
+      "                        fresh: first.fresh + then.fresh,",
+      "                        state: then.state,",
+      "                    },",
+      "                });",
+      "            }",
+      "            Some(of) if first.is_none() => of,",
+      "",
+    ].join("\n"),
+    found: { by: "a test", called: "has_sent_a_new_record_before_it_asks_for_what_was_changed" },
+  },
+  {
+    fault: "the changes are asked for without what the list is narrowed to",
+    files: [DRAFTS],
+    from: "            after: of.from.clone(),\n            filter: self.filter.clone(),\n",
+    to: "            after: of.from.clone(),\n            filter: Default::default(),\n",
+    found: { by: "a test", called: "tells_only_the_changes_of_what_the_list_is_narrowed_to" },
+  },
+  {
+    fault: "a change is never told",
+    files: [GAUGES],
+    from: "            stamp_of(&record.updated_at) != made\n",
+    to: "            false && stamp_of(&record.updated_at) != made\n",
+    found: {
+      by: "a story of changes",
+      called: "tells of a record that was changed, once, as it is by then",
+      says: /1 is known as 0 and is 3/,
+    },
+  },
+  {
+    fault: "what was told as new is not noted as told",
+    files: [GAUGES],
+    from: "                    && *stamp >= done\n",
+    to: "                    && false\n",
+    found: {
+      by: "a story of changes",
+      called: "tells as new, and not again, what was changed just before the list was opened",
+      says: /twice/,
+    },
+  },
 ];
 
 /** The followed project as a crate of its own, with the tests and the stories program that ask it. */
@@ -783,6 +1103,14 @@ describe("a fault planted in the generated Rust", () => {
     here("../target/debug"),
     `stories_faulty${process.platform === "win32" ? ".exe" : ""}`,
   );
+  /** The stories program of the crate as it is by now, started. */
+  const built = async (): Promise<Program> => {
+    const ran = await scratch.crate.cargo(["build", "--offline", "--bin", "stories_faulty"]);
+
+    expect(ran.code).toBe(0);
+
+    return storiesProgram(FAULTY);
+  };
 
   beforeAll(async () => {
     scratch.crate = await copied();
@@ -835,17 +1163,27 @@ describe("a fault planted in the generated Rust", () => {
             expect(failed(ran.output, found.called)).toBe(true);
             break;
           }
+          case "a story of changes": {
+            const faulty = await built();
+            const { story } = NAMED_CHANGES.find(({ name }) => name === found.called) ?? {
+              story: undefined,
+            };
+
+            if (story === undefined) throw new Error(`No story is called "${found.called}".`);
+
+            try {
+              expect(
+                wrongIn(story, await toldChanges(faulty.createChanged, story)).join("\n"),
+              ).toMatch(found.says);
+            } finally {
+              faulty.stop();
+            }
+
+            expect(wrongIn(story, await toldChanges(made.rust.createChanged, story))).toEqual([]);
+            break;
+          }
           case "a story": {
-            const built = await scratch.crate.cargo([
-              "build",
-              "--offline",
-              "--bin",
-              "stories_faulty",
-            ]);
-
-            expect(built.code).toBe(0);
-
-            const faulty = storiesProgram(FAULTY);
+            const faulty = await built();
 
             try {
               expect(await breaks(faulty.create, foundBy(found.called))).toBe(true);

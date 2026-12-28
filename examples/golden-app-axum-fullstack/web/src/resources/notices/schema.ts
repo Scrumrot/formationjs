@@ -6,4 +6,5 @@ export const noticeSchema = z.object({
   title: z.string().min(1, "Required").max(120, "Must be at most 120 characters"),
   body: z.string().max(2000, "Must be at most 2000 characters").optional(),
   createdAt: z.iso.datetime("Enter a date and time"),
+  updatedAt: z.iso.datetime("Enter a date and time"),
 });

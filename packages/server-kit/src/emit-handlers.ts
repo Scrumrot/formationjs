@@ -59,6 +59,7 @@ import {
   follows,
   followProblems,
   tells,
+  tellsOf,
 } from "./emit-follow.js";
 import {
   CSV_LIMIT,
@@ -1775,7 +1776,12 @@ const queryHelpers = (resource: Resource, names: ServerNames): readonly string[]
  * request names replaces the one held, whole: merging inside it would need a
  * way to say "remove this", and null there is a value a document can hold.
  */
-const revising = (resource: Resource, names: ServerNames): readonly string[] => {
+const revising = (
+  resource: Resource,
+  names: ServerNames,
+  // Whether whoever follows the list is told that a record was changed (`tellsOf`).
+  changes: boolean,
+): readonly string[] => {
   const sent = inputFields(resource).map(fieldName);
   // What a record holds that no body sets: the server's fields, and a key the
   // schema does not declare.
@@ -1828,10 +1834,18 @@ const revising = (resource: Resource, names: ServerNames): readonly string[] => 
     ");",
     "",
     "/** What a revise came to, as an answer. */",
-    `const revisedAs = (revision: ${names.revisionType}<${names.answerType}>): ${names.answerType} => {`,
+    `const revisedAs = (${changes ? "tellChanged: () => void, " : ""}revision: ${names.revisionType}<${names.answerType}>): ${names.answerType} => {`,
     "// No `default`: a new way for a revise to end has to be answered here.",
     "switch (revision.kind) {",
     `case "revised":`,
+    ...(changes
+      ? [
+          "// Whoever asked to be told of changes looks for it now. That there is one is",
+          "// all they are told, as of a create.",
+          "tellChanged();",
+          "",
+        ]
+      : []),
     "return { status: 200, body: revision.record, etag: versionOf(revision.record) };",
     `case "refused":`,
     "return revision.refusal;",
@@ -2197,7 +2211,11 @@ export const csvHelpers = (resource: Resource, names: ServerNames): readonly str
   ];
 };
 
-const helpers = (resource: Resource, names: ServerNames): readonly string[] => [
+const helpers = (
+  resource: Resource,
+  names: ServerNames,
+  kept: Kept | undefined,
+): readonly string[] => [
   ...(supports(resource, "list")
     ? [
         `const DEFAULT_LIMIT = ${DEFAULT_LIMIT};`,
@@ -2306,7 +2324,7 @@ const helpers = (resource: Resource, names: ServerNames): readonly string[] => [
         "const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>",
         `  typeof value === "object" && value !== null && !Array.isArray(value);`,
         "",
-        ...revising(resource, names),
+        ...revising(resource, names, tellsOf(resource, kept).changed),
       ]
     : []),
 ];
@@ -2751,6 +2769,7 @@ const auditing = (
 ): readonly string[] => {
   const who = guarded ? ["caller"] : [];
   const counts = countsListed(resource, audited);
+  const wakes = tellsOf(resource, kept);
   // Whether a file of records taken in is put on record: as a create is.
   const imports = attempts(resource, audited).includes("create");
   // Each takes how the request arrived last, and hands it on with the rest:
@@ -2801,14 +2820,32 @@ const auditing = (
             ? [
                 "// The connections that hear of a record this process stored: each adds itself when",
                 "// it is opened and takes itself out when it ends. Nothing is handed to them.",
-                "const hearers = new Set<() => void>();",
+                ...(wakes.made ? ["const hearers = new Set<() => void>();"] : []),
+                ...(wakes.changed
+                  ? [
+                      ...(wakes.made
+                        ? [
+                            "// And those that hear of one that was changed: the ones that asked to be told.",
+                          ]
+                        : []),
+                      "const changeHearers = new Set<() => void>();",
+                    ]
+                  : []),
               ]
             : []),
           "const handlers = {",
-          tells(resource, kept)
-            ? "...answering(repository, () => hearers.forEach((hear) => hear())),"
-            : "...answering(repository),",
-          `follow: followed(repository, ${keepsReads(audited) ? "audit, " : ""}following${tells(resource, kept) ? ", hearers" : ""}),`,
+          `...answering(${[
+            "repository",
+            ...(wakes.made ? ["() => hearers.forEach((hear) => hear())"] : []),
+            ...(wakes.changed ? ["() => changeHearers.forEach((hear) => hear())"] : []),
+          ].join(", ")}),`,
+          `follow: followed(${[
+            "repository",
+            ...(keepsReads(audited) ? ["audit"] : []),
+            "following",
+            ...(wakes.made ? ["hearers"] : []),
+            ...(wakes.changed ? ["changeHearers"] : []),
+          ].join(", ")}),`,
           "};",
         ]
       : ["const handlers = answering(repository);"]),
@@ -3723,6 +3760,10 @@ const listedBody = (resource: Resource): readonly string[] => {
   }
 };
 
+/** How a write of a record that was there answers, and tells whoever follows changes where its list has a wake. */
+const revisedCall = (resource: Resource, kept: Kept | undefined): string =>
+  tellsOf(resource, kept).changed ? "return revisedAs(tellChanged," : "return revisedAs(";
+
 const bodies = (
   resource: Resource,
   names: ServerNames,
@@ -3838,7 +3879,7 @@ const bodies = (
     ...(dangles(resource)
       ? [`if (result.kind === "dangling") return astray(result.field);`, ""]
       : []),
-    ...(tells(resource, kept)
+    ...(tellsOf(resource, kept).made
       ? [
           "// Whoever follows the list looks for it now. That there is something is all they",
           "// are told: what they are given comes of their own statement.",
@@ -3891,7 +3932,7 @@ const bodies = (
           "// the repository shows it the record as it is held, and writes over that one",
           "// and no other.",
           "if (ifMatch !== undefined)",
-          "return revisedAs(",
+          revisedCall(resource, kept),
           `await repository.revise(${who(asksWho(kept).revise)}id, async (current) =>`,
           "matches(ifMatch, current)",
           `? { kind: "write", input: parsed.data }`,
@@ -3901,6 +3942,9 @@ const bodies = (
           "",
           "const result = await repository.update(id, parsed.data);",
           "",
+          ...(tellsOf(resource, kept).changed
+            ? [`if (result.kind === "updated") tellChanged();`, ""]
+            : []),
           "// No `default`: a new way for a replace to end has to be answered here.",
           "switch (result.kind) {",
           `case "updated":`,
@@ -3915,7 +3959,7 @@ const bodies = (
           "// the repository shows it the record as it is held, which is where a write is",
           "// asked what only the record can answer, and writes over that one and no",
           "// other. There is no replace that is told a key and shown nothing.",
-          "return revisedAs(",
+          revisedCall(resource, kept),
           `await repository.revise(${who(asksWho(kept).revise)}id, async (current) => {`,
           ...theirs(kept?.update, "writableBy"),
           `if (ifMatch !== undefined && !matches(ifMatch, current)) return { kind: "refuse", refusal: CHANGED };`,
@@ -3937,7 +3981,7 @@ const bodies = (
     ...readBody,
     "// The repository shows this the record as it is held, and writes what it",
     "// makes over that record and no other. It may be asked more than once.",
-    "return revisedAs(",
+    revisedCall(resource, kept),
     `await repository.revise(${who(asksWho(kept).revise)}id, async (current) => {`,
     ...theirs(kept?.update, "writableBy"),
     "// The version first: a body that would be refused for what it holds is not",
@@ -4335,14 +4379,14 @@ export const emitHandlers = (
     "}>;",
     "",
     ...(guard === undefined ? [] : guarding(resource, names, guard, kept)),
-    ...helpers(resource, names),
+    ...helpers(resource, names, kept),
     ...(guard === undefined ? [] : keeping(resource, names, kept)),
     ...moving(resource, names, guard),
     ...(follows(resource) ? followHelpers(resource, names, guard, kept, audited) : []),
     ...(records
       ? [
           "/** What each operation answers, with nothing put on record of it. */",
-          `const answering = (repository: ${names.repositoryType}${tells(resource, kept) ? ", tell: () => void" : ""}): ${follows(resource) ? `Omit<${names.handlersType}, "follow">` : names.handlersType} => ({`,
+          `const answering = (repository: ${names.repositoryType}${tellsOf(resource, kept).made ? ", tell: () => void" : ""}${tellsOf(resource, kept).changed ? ", tellChanged: () => void" : ""}): ${follows(resource) ? `Omit<${names.handlersType}, "follow">` : names.handlersType} => ({`,
           ...resource.operations.flatMap((operation) => body[operation]),
           "});",
           "",

@@ -135,6 +135,43 @@ export const NoticeListPage = ({
             sx={{ width: "11rem" }}
           />
         </Stack>
+        <Stack
+          role="group"
+          aria-label="Updated At"
+          direction="row"
+          spacing={1}
+          useFlexGap
+          sx={{ alignItems: "flex-start", flexWrap: "wrap", rowGap: 2 }}
+        >
+          <TextField
+            size="small"
+            label="Updated At from"
+            type="date"
+            slotProps={{
+              inputLabel: { shrink: true },
+              htmlInput: { min: "0001-01-01", max: "9999-12-31" },
+            }}
+            value={page.narrowing["updatedAt.from"].value}
+            onChange={(event) => page.narrowing["updatedAt.from"].setValue(event.target.value)}
+            error={page.narrowing["updatedAt.from"].error !== undefined}
+            helperText={page.narrowing["updatedAt.from"].error}
+            sx={{ width: "11rem" }}
+          />
+          <TextField
+            size="small"
+            label="Updated At to"
+            type="date"
+            slotProps={{
+              inputLabel: { shrink: true },
+              htmlInput: { min: "0001-01-01", max: "9999-12-31" },
+            }}
+            value={page.narrowing["updatedAt.to"].value}
+            onChange={(event) => page.narrowing["updatedAt.to"].setValue(event.target.value)}
+            error={page.narrowing["updatedAt.to"].error !== undefined}
+            helperText={page.narrowing["updatedAt.to"].error}
+            sx={{ width: "11rem" }}
+          />
+        </Stack>
         <Button type="submit" variant="outlined" sx={{ height: 40 }}>
           Apply
         </Button>

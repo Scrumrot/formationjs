@@ -14,6 +14,7 @@ import {
   CONTAINS,
   RANGE_FROM,
   RANGE_TO,
+  changeField,
   containsFields,
   cursorOrders,
   defaultedFields,
@@ -2061,6 +2062,21 @@ const followMembers = (
 
   const asks = asksWho(kept).list;
   const key = resource.key.name;
+  const change = changeField(resource)?.name;
+  const params = `${asks ? "subject, " : ""}{ limit, after${narrowsList(resource) ? ", filter = {}" : ""} }`;
+  const from =
+    resource.key.type === "uuid"
+      ? `const from = after === undefined ? undefined : { ...after, ${keyText(key)}: ${access("after", key)}.toLowerCase() };`
+      : "const from = after;";
+  // The records past a place in an order, by the name of what compares two in it.
+  const past = (order: string): readonly string[] => [
+    "return [...records.values()]",
+    ...(kept?.read === undefined ? [] : [".filter((record) => shown(subject, record))"]),
+    ...(narrowsList(resource) ? [".filter(holds(filter))"] : []),
+    `.filter((record) => from === undefined || ${order}(from, record) < 0)`,
+    `.sort(${order})`,
+    ".slice(0, limit);",
+  ];
 
   return {
     note: [
@@ -2068,26 +2084,42 @@ const followMembers = (
       " * `follow` is the list in its own order, from a place in it and with no total:",
       " * what somebody following the list is asked for again and again. It reads what is",
       " * stored each time it is called, and is handed nothing from the time before.",
+      ...(change === undefined
+        ? []
+        : [
+            " *",
+            ` * \`changed\` is the same records in the order they were last changed in, by`,
+            ` * \`${inComment(change)}\`, from a place in that order: what somebody who follows the list and`,
+            " * asked to be told of changes is asked for as well. By the same rules as",
+            " * `follow`, or a follower would be told of a record the list does not give them.",
+          ]),
     ],
     member: [
       `follow: (${asks ? "subject: string, " : ""}query: Omit<${names.listQueryType}, "offset" | "sort">) => Promise<readonly ${names.recordType}[]>;`,
+      ...(change === undefined
+        ? []
+        : [
+            `changed: (${asks ? "subject: string, " : ""}query: Omit<${names.listQueryType}, "offset" | "sort">) => Promise<readonly ${names.recordType}[]>;`,
+          ]),
     ],
     body: [
-      `follow: async (${asks ? "subject, " : ""}{ limit, after${narrowsList(resource) ? ", filter = {}" : ""} }) => {`,
+      `follow: async (${params}) => {`,
       "// The list again, by the same three questions: whose, which, and what follows.",
-      ...(resource.key.type === "uuid"
-        ? [
-            `const from = after === undefined ? undefined : { ...after, ${keyText(key)}: ${access("after", key)}.toLowerCase() };`,
-          ]
-        : ["const from = after;"]),
+      from,
       "",
-      "return [...records.values()]",
-      ...(kept?.read === undefined ? [] : [".filter((record) => shown(subject, record))"]),
-      ...(narrowsList(resource) ? [".filter(holds(filter))"] : []),
-      ".filter((record) => from === undefined || inOrder(from, record) < 0)",
-      ".sort(inOrder)",
-      ".slice(0, limit);",
+      ...past("inOrder"),
       "},",
+      ...(change === undefined
+        ? []
+        : [
+            `changed: async (${params}) => {`,
+            "// And again in the order the list has when it is sorted by that stamp.",
+            `const inTurn = sortedBy({ by: ${quote(change)} });`,
+            from,
+            "",
+            ...past("inTurn"),
+            "},",
+          ]),
     ],
   };
 };

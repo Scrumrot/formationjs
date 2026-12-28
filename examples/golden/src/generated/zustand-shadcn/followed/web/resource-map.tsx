@@ -3,13 +3,21 @@
 import { useMemo } from "react";
 import type { ReactElement } from "react";
 
+import type { HandoverFormProps } from "../resources/handovers/HandoverForm";
+import type { HandoverWire } from "../resources/handovers/client";
 import type { NoticeFormProps } from "../resources/notices/NoticeForm";
 import type { NoticeWire } from "../resources/notices/client";
+import { HandoverDetails } from "../resources/handovers/HandoverDetails";
+import { HandoverDetailsPage } from "../resources/handovers/HandoverDetailsPage";
+import { HandoverForm, useHandoverForm } from "../resources/handovers/HandoverForm";
+import { HandoverListPage } from "../resources/handovers/HandoverListPage";
 import { NoticeDetails } from "../resources/notices/NoticeDetails";
 import { NoticeDetailsPage } from "../resources/notices/NoticeDetailsPage";
 import { NoticeForm, useNoticeForm } from "../resources/notices/NoticeForm";
 import { NoticeListPage } from "../resources/notices/NoticeListPage";
+import { createHandoverClient } from "../resources/handovers/client";
 import { createNoticeClient } from "../resources/notices/client";
+import { handoverOutcome } from "../resources/handovers/outcome";
 import { noticeOutcome } from "../resources/notices/outcome";
 import type { Api } from "./pages";
 
@@ -61,6 +69,41 @@ const NoticeCreate = ({
   );
 };
 
+const HandoverCreate = ({
+  api,
+  onCreated,
+  said,
+  ...form
+}: Creating<
+  HandoverFormProps,
+  "handovers",
+  Parameters<typeof handoverOutcome>[1]
+>): ReactElement => {
+  const client = useMemo(
+    () => createHandoverClient({ url: `${api.url}/handovers`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+  const { reset } = useHandoverForm();
+
+  return (
+    <HandoverForm
+      {...form}
+      onSubmit={async (data, still) => {
+        const reply = await client.create(data);
+
+        if (reply.kind === "created") {
+          // Somebody may have typed on, or be on another thread: what the form
+          // holds by now is only emptied where it is what was just saved.
+          if (still()) reset();
+          onCreated({ resource: "handovers", record: reply.record });
+        }
+
+        return handoverOutcome(reply, said);
+      }}
+    />
+  );
+};
+
 export const resources = {
   notices: {
     name: "Notice",
@@ -79,16 +122,35 @@ export const resources = {
     ListPage: NoticeListPage,
     RecordPage: NoticeDetailsPage,
   },
+  handovers: {
+    name: "Handover",
+    title: "Handovers",
+    path: "/handovers",
+    key: "id",
+    followed: true,
+    given: [],
+    pointsAt: {},
+    clientFor: (api: Api) =>
+      createHandoverClient({ url: `${api.url}/handovers`, fetch: api.fetch }),
+    Form: HandoverForm,
+    useForm: useHandoverForm,
+    outcomeOf: handoverOutcome,
+    Create: HandoverCreate,
+    Details: HandoverDetails,
+    ListPage: HandoverListPage,
+    RecordPage: HandoverDetailsPage,
+  },
 } as const;
 
 export type ResourceName = keyof typeof resources;
 
 /** In the order formation.config.json lists them. */
-export const resourceNames: readonly ResourceName[] = ["notices"];
+export const resourceNames: readonly ResourceName[] = ["notices", "handovers"];
 
 /** One record of each resource, as its client hands it back. */
 export type ResourceRecords = Readonly<{
   notices: NoticeWire;
+  handovers: HandoverWire;
 }>;
 
 export type RecordOf<Name extends keyof ResourceRecords> = ResourceRecords[Name];
@@ -147,10 +209,11 @@ const DETAILS: {
   ) => ReactElement;
 } = {
   notices: NoticeDetails,
+  handovers: HandoverDetails,
 };
 
 /** The resources a record of which can be drawn. */
-export type DetailedName = "notices";
+export type DetailedName = "notices" | "handovers";
 
 /**
  * A record of whichever resource it is, drawn by that resource's own details.

@@ -5,11 +5,6 @@ import { Validator } from "@seriousme/openapi-schema-validator";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 
-import {
-  createApp as createExpressApp,
-  memoryRepositories as memoryForExpress,
-} from "../followed/express/src/app";
-import { appRoutes, memoryRepositories as memoryForFastify } from "../followed/fastify/src/app";
 import { createAlertHandlers } from "../followed/hono/src/alerts";
 import {
   createApp,
@@ -17,14 +12,7 @@ import {
   openApi,
   postgresRepositories,
 } from "../followed/hono/src/app";
-import type {
-  Audit,
-  AuditEntry,
-  Caller,
-  Following,
-  Identify,
-  Repositories,
-} from "../followed/hono/src/app";
+import type { AuditEntry, Caller, Following, Repositories } from "../followed/hono/src/app";
 import { createMessageClient, createMessageHandlers } from "../followed/hono/src/messages";
 import type { Message, MessageFollowEvent, SqlClient } from "../followed/hono/src/messages";
 import {
@@ -33,8 +21,26 @@ import {
   createNoticeHandlers,
   createPostgresNoticeRepository,
 } from "../followed/open/src/notices";
+import type { Given, Stream, Listed } from "./followed-app";
+import {
+  EVENTS,
+  time,
+  quiet,
+  ADA,
+  EVE,
+  people,
+  INFO,
+  FRAMEWORKS,
+  streamed,
+  as,
+  followed,
+  post,
+  bodiesIn,
+  placesIn,
+  NOTHING,
+  inTime,
+} from "./followed-app";
 import type { Ask } from "./serving";
-import { listening, registered } from "./serving";
 
 // A list that is followed (followed/, made by `formation sync`): messages in
 // threads, where a caller is given the messages of the threads they are in and
@@ -60,254 +66,6 @@ import { listening, registered } from "./serving";
 // other time, so that a write makes nobody look. An alert is not every caller's
 // either, and its list says `"wake": "shows-writes"` beside it: a write ends the wait
 // of whoever follows. A notice (`open`) is everybody's, and is woken without asking.
-
-const EVENTS = { accept: "text/event-stream" } as const;
-
-type Time = Readonly<{
-  /** Lets the wait before the next turn end, now or as soon as it is begun. */
-  turn: () => void;
-  /** Lets every connection that heard of a new record look for it, before its turn. */
-  wake: () => void;
-  /** Ends the life of every connection that is open. */
-  end: () => void;
-  /** Settles when a wait is given up, which is how a connection ends. */
-  over: Promise<void>;
-  /** What the app is waiting for by now, and what it has been let, for a case that says where it stopped. */
-  held: () => string;
-  following: Following;
-}>;
-
-const time = (now?: () => number): Time => {
-  const turns = { allowed: 0 };
-  const waiting = new Set<Readonly<{ milliseconds: number; go: () => void }>>();
-  const ended = new Set<() => void>();
-  const over = new Promise<void>((resolve) => ended.add(resolve));
-  const isTurn = ({ milliseconds }: Readonly<{ milliseconds: number }>): boolean =>
-    milliseconds >= 1_000 && milliseconds < 60_000;
-  const looks = { allowed: 0 };
-  const isLook = ({ milliseconds }: Readonly<{ milliseconds: number }>): boolean =>
-    milliseconds < 1_000;
-
-  return {
-    turn: () => {
-      const [next] = [...waiting].filter(isTurn);
-
-      if (next === undefined) turns.allowed += 1;
-      else next.go();
-    },
-    wake: () => {
-      const waits = [...waiting].filter(isLook);
-
-      if (waits.length === 0) looks.allowed += 1;
-      else waits.forEach(({ go }) => go());
-    },
-    end: () => [...waiting].filter((one) => !isTurn(one) && !isLook(one)).forEach(({ go }) => go()),
-    over,
-    held: () =>
-      `It waits for [${[...waiting].map(({ milliseconds }) => Math.round(milliseconds)).join(", ")}] milliseconds, and was let ${looks.allowed} looks and ${turns.allowed} turns it has not taken.`,
-    following: {
-      ...(now === undefined ? {} : { now }),
-      wait: (milliseconds, signal) =>
-        new Promise((resolve) => {
-          if (isTurn({ milliseconds }) && turns.allowed > 0) {
-            turns.allowed -= 1;
-
-            return resolve();
-          }
-          if (isLook({ milliseconds }) && looks.allowed > 0) {
-            looks.allowed -= 1;
-
-            return resolve();
-          }
-
-          const one = {
-            milliseconds,
-            go: () => {
-              waiting.delete(one);
-              resolve();
-            },
-          };
-
-          waiting.add(one);
-          signal.addEventListener("abort", () => {
-            one.go();
-            ended.forEach((resolve) => resolve());
-          });
-        }),
-    },
-  };
-};
-
-type Given = Readonly<{
-  audit?: Audit;
-  following: Following;
-}>;
-
-const quiet: Audit = () => undefined;
-
-const ADA: Caller = { kind: "identified", subject: "ada", roles: ["reader"] };
-const EVE: Caller = { kind: "identified", subject: "eve", roles: ["reader"] };
-
-/** Who is known, by the name they send. Changed by a case whose caller changes. */
-const people = () => {
-  const known = new Map<string, Caller>([
-    ["ada", ADA],
-    ["eve", EVE],
-  ]);
-  const identify: Identify = async (header) =>
-    known.get(header("authorization") ?? "") ?? { kind: "anonymous" };
-
-  return { known, identify };
-};
-
-type Framework = Readonly<{
-  name: string;
-  /** The framework's own app's repositories, in memory. */
-  memory: () => Repositories;
-  serve: (repositories: Repositories, given: Given, identify: Identify) => Promise<Ask>;
-}>;
-
-const INFO = { title: "Followed", version: "1.0.0" };
-
-// The three projects are one but for `api`, and so are their repositories, but
-// for a symbol each module makes for itself. So each app is only ever handed what
-// its own module made, and the three are given one type here.
-const FRAMEWORKS: readonly Framework[] = [
-  {
-    name: "on Hono",
-    memory: memoryRepositories,
-    serve: async (repositories, { audit = quiet, following }, identify) => {
-      const app = createApp(repositories, INFO, identify, audit, following);
-
-      return async (path, init) => app.request(path, init);
-    },
-  },
-  {
-    name: "on Express",
-    memory: () => memoryForExpress() as unknown as Repositories,
-    serve: (repositories, { audit = quiet, following }, identify) =>
-      listening(
-        createExpressApp(
-          repositories as unknown as ReturnType<typeof memoryForExpress>,
-          INFO,
-          identify,
-          audit,
-          following,
-        ),
-      ),
-  },
-  {
-    name: "on Fastify",
-    memory: () => memoryForFastify() as unknown as Repositories,
-    serve: (repositories, { audit = quiet, following }, identify) =>
-      registered("", async (app) => {
-        await app.register(
-          appRoutes(
-            repositories as unknown as ReturnType<typeof memoryForFastify>,
-            INFO,
-            identify,
-            audit,
-            following,
-          ),
-        );
-      }),
-  },
-];
-
-type Stream = Readonly<{
-  status: number;
-  headers: Headers;
-  /** What comes next, or `undefined` where the connection was closed in order. */
-  next: () => Promise<string | undefined>;
-  hangUp: () => Promise<void>;
-}>;
-
-const streamed = (answer: Response): Stream => {
-  const reader = answer.body?.getReader();
-  const decoder = new TextDecoder();
-
-  // Before the app is closed, which waits for whoever is still connected.
-  onTestFinished(async () => {
-    await reader?.cancel().catch(() => undefined);
-  });
-
-  return {
-    status: answer.status,
-    headers: answer.headers,
-    next: async () => {
-      const chunk = await reader?.read();
-
-      return chunk === undefined || chunk.done
-        ? undefined
-        : decoder.decode(chunk.value, { stream: true });
-    },
-    hangUp: async () => {
-      await reader?.cancel();
-    },
-  };
-};
-
-const as = (caller: string): Readonly<{ authorization: string }> => ({ authorization: caller });
-
-type Listed = "/messages" | "/alerts";
-
-/** Opens a stream of the messages, or of the alerts, as somebody. */
-const followed = async (
-  ask: Ask,
-  caller: string,
-  query = "",
-  list: Listed = "/messages",
-): Promise<Stream> =>
-  streamed(await ask(`${list}${query}`, { headers: { ...EVENTS, ...as(caller) } }));
-
-const post = async (ask: Ask, caller: string, path: string, body: unknown): Promise<string> => {
-  const answer = await ask(path, {
-    method: "POST",
-    headers: { "content-type": "application/json", ...as(caller) },
-    body: JSON.stringify(body),
-  });
-
-  expect(answer.status).toBe(201);
-
-  return ((await answer.json()) as Readonly<{ id: string }>).id;
-};
-
-/** What the messages in some text say, in the order they came. */
-const bodiesIn = (text: string | undefined): readonly string[] =>
-  [...(text ?? "").matchAll(/^data: (\{.*"body".*\})$/gm)].map(
-    ([, data]) => (JSON.parse(data ?? "") as Message).body,
-  );
-
-const placesIn = (text: string | undefined): readonly string[] =>
-  [...(text ?? "").matchAll(/^id: (.*)$/gm)].map(([, place]) => place ?? "");
-
-const NOTHING = ":\n\n";
-
-/**
- * What is coming, or a failure that says where the case stopped, where nothing
- * came in ten seconds. For a case that has timed out in CI and on no machine
- * where anybody could watch: a timeout names the case, and not which of its
- * steps the app never answered or what it was waiting for instead.
- */
-const inTime = async <Coming>(coming: Promise<Coming>, where: () => string): Promise<Coming> => {
-  const came = new AbortController();
-
-  try {
-    return await Promise.race([
-      coming,
-      new Promise<never>((_, refuse) => {
-        const timer = setTimeout(
-          () => refuse(new Error(`Nothing came in ten seconds. ${where()}`)),
-          10_000,
-        );
-
-        came.signal.addEventListener("abort", () => clearTimeout(timer));
-      }),
-    ]);
-  } finally {
-    came.abort();
-  }
-};
 
 describe.each(FRAMEWORKS)("a list that is followed, $name", ({ name, memory, serve }) => {
   /** An app with a thread of Ada's and one of Eve's, and a way to ask it things. */

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import type { Audit, Caller, Following, Identify, Repositories } from "../src/app";
 import { createApp, memoryRepositories } from "../src/app";
@@ -129,17 +129,23 @@ const started = (
   };
   const caller = { now: READER };
   const identify: Identify = async () => caller.now;
+  const askedChanged = vi.fn(memory.drafts.changed);
   const app = createApp(
-    { ...memory, messages: { ...memory.messages, follow: asked } },
+    {
+      ...memory,
+      messages: { ...memory.messages, follow: asked },
+      drafts: { ...memory.drafts, changed: askedChanged },
+    },
     undefined,
     identify,
     given.audit ?? (() => undefined),
     given_,
   );
   const reached = asking(app);
+  const inProcess = typeof Reflect.get(app, "request") === "function";
   const ask: Ask = async (path, init) => (await reached)(path, init);
-  const open = async (query = "") => {
-    const answer = await ask(`/messages${query}`, {
+  const open = async (query = "", list = "/messages") => {
+    const answer = await ask(`${list}${query}`, {
       headers: { accept: "text/event-stream" },
     });
     const reader = answer.body?.getReader();
@@ -166,6 +172,8 @@ const started = (
     ask,
     memory,
     asked,
+    askedChanged,
+    inProcess,
     caller,
     open,
     /** Lets the next turn be taken, now or when it is come to. */
@@ -627,5 +635,186 @@ describe("a list that is followed", () => {
 
     expect(answer.headers.get("content-type")).toContain("application/json");
     expect(asked).not.toHaveBeenCalled();
+  });
+});
+
+// The drafts say when they were last changed, so whoever follows them can ask to be
+// told of that as well. A draft is for the callers its own list names, and one that is
+// kept from a caller is kept from them in both readings of the list.
+describe("a followed list that is asked for changes", () => {
+  // What stamps a record in memory reads the clock, which is the test's here. A draft
+  // changed in the millisecond it was made in says that it was not changed.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const passes = (milliseconds: number): void => {
+    vi.setSystemTime(Date.now() + milliseconds);
+  };
+
+  /** Two drafts made long ago, one of the caller's and one of a stranger's, and a way to write to either. */
+  const drafting = async () => {
+    // The connection's clock with it. One that stood still would hold a draft made long
+    // ago to be a recent one, and leave its change to the reading of what is new.
+    const app = started({ now: () => Date.now() });
+    const { ask, caller } = app;
+    const as = async (subject: string, method: string, path: string, body: unknown) => {
+      const before = caller.now;
+
+      caller.now = { ...READER, subject };
+
+      const answer = await ask(path, {
+        method,
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+      caller.now = before;
+      expect(answer.ok).toBe(true);
+
+      return ((await answer.json()) as Readonly<{ id: string }>).id;
+    };
+    const make = (subject: string, text: string) =>
+      as(subject, "POST", "/drafts", { text, readers: [subject] });
+    const [mine, theirs] = [await make("a reader", "Mine"), await make("a stranger", "Theirs")];
+
+    // Longer than a write may take, and one made since: a draft made a moment ago is
+    // left to the reading of what is new, whoever it is.
+    passes(60_000);
+    await make("a reader", "Just now");
+
+    return {
+      ...app,
+      as,
+      make,
+      change: async (subject: string, which: "mine" | "theirs", text: string): Promise<void> => {
+        passes(5);
+        await as(subject, "PATCH", `/drafts/${which === "mine" ? mine : theirs}`, { text });
+        await settled();
+      },
+    };
+  };
+  const textsIn = (text: string | undefined): readonly string[] =>
+    [...(text ?? "").matchAll(/"text":"([^"]*)"/g)].map(([, said]) => said ?? "");
+  /**
+   * What is new, and the reading of what was changed that follows it at once and finds
+   * nothing. They are sent one after the other, and over a socket can come in one read.
+   */
+  const alone = async (
+    stream: Readonly<{ next: () => Promise<string | undefined> }>,
+  ): Promise<string> => {
+    const first = (await stream.next()) ?? "";
+    const text = first.endsWith(`\n\n${NOTHING}`) ? first : `${first}${await stream.next()}`;
+
+    expect(text.endsWith(`\n\n${NOTHING}`)).toBe(true);
+
+    return text;
+  };
+
+  it("tells what was changed of a draft that is the caller's, and of no other", async () => {
+    const { open, change, turn, wake, begun, askedChanged } = await drafting();
+    const stream = await open("?changes=true", "/drafts");
+    const heard: (string | undefined)[] = [];
+
+    expect(textsIn(await alone(stream))).toEqual(["Mine", "Just now"]);
+
+    const quiet = stream.next().then((text) => heard.push(text));
+
+    await settled();
+    await change("a stranger", "theirs", "Not for them");
+    // The list keeps to its turn: nobody looks, and nothing is said.
+    expect(await wake()).toBe(0);
+    expect(askedChanged).toHaveBeenCalledTimes(1);
+    expect(heard).toEqual([]);
+    expect(begun()).toBe(1);
+    turn();
+    await quiet;
+    expect(heard).toEqual([NOTHING]);
+
+    // Changed twice before the next look: told once, as it is by then.
+    await change("a reader", "mine", "Mine, once");
+    await change("a reader", "mine", "Mine, twice");
+    turn();
+
+    const told = await stream.next();
+
+    expect(told).toMatch(/^event: changed\nid: \S+\ndata: /);
+    expect(textsIn(told)).toEqual(["Mine, twice"]);
+    turn();
+    expect(await stream.next()).toBe(NOTHING);
+  });
+
+  it("tells a draft that was made once, as new", async () => {
+    const { open, make, turn } = await drafting();
+    const stream = await open("?changes=true", "/drafts");
+
+    await alone(stream);
+    await make("a reader", "Another");
+    turn();
+
+    const told = await alone(stream);
+
+    expect(told).not.toContain("event: changed");
+    expect(textsIn(told)).toEqual(["Another"]);
+    turn();
+    expect(await stream.next()).toBe(NOTHING);
+  });
+
+  // The statement for what was changed waits for a place while the process is busy, and
+  // who a draft is for is not asked again after it. So nothing new is kept for it.
+  it("sends a new draft before it asks for what was changed, by when it may be kept from the caller", async () => {
+    const { open, as, turn, askedChanged, inProcess } = await drafting();
+    const stream = await open("?changes=true", "/drafts");
+    const log: string[] = [];
+    const unhooked = askedChanged.getMockImplementation();
+
+    if (unhooked === undefined) throw new Error("Nothing answers for the changes");
+
+    await stream.next();
+    // For the reading that is owed, or for the turn before the next.
+    turn();
+    expect(await stream.next()).toBe(NOTHING);
+
+    const both = ["a reader", "a stranger"];
+    const id = await as("a stranger", "POST", "/drafts", { text: "For both", readers: both });
+
+    askedChanged.mockImplementationOnce(async (...query) => {
+      log.push("asked for what was changed");
+      await as("a stranger", "PATCH", `/drafts/${id}`, { readers: ["a stranger"] });
+
+      return unhooked(...query);
+    });
+    turn();
+    log.push(...textsIn(await stream.next()));
+    turn();
+    // Nothing more is told. The reading that was owed says so at once and the turn after
+    // it says so again: over a socket the two can come in one read.
+    expect([NOTHING, `${NOTHING}${NOTHING}`]).toContain(await stream.next());
+
+    const inOrder = ["For both", "asked for what was changed"];
+
+    // Read from a socket, when it was sent is not to be seen.
+    expect(inProcess ? log : [...log].sort()).toEqual(inOrder);
+  });
+
+  it("tells no change to whoever did not ask, nor to one who may no longer be told", async () => {
+    const { open, change, turn, caller } = await drafting();
+    const [plain, asking] = [await open("", "/drafts"), await open("?changes=true", "/drafts")];
+
+    await plain.next();
+    await alone(asking);
+    await change("a reader", "mine", "Mine, changed");
+    turn();
+    turn();
+    expect(await plain.next()).toBe(NOTHING);
+    expect(textsIn(await asking.next())).toEqual(["Mine, changed"]);
+    await change("a reader", "mine", "Mine, again");
+    caller.now = { ...READER, subject: "a stranger" };
+    turn();
+    turn();
+    expect(await asking.next()).toBeUndefined();
   });
 });

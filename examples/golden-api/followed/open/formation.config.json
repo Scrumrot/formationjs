@@ -18,6 +18,12 @@
       "key": "number",
       "operations": ["list"],
       "follow": true
+    },
+    {
+      "schema": "../schemas/bulletin.ts",
+      "key": "number",
+      "operations": ["list", "create", "update", "delete"],
+      "follow": true
     }
   ]
 }

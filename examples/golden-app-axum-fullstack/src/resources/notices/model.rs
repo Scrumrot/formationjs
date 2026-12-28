@@ -23,10 +23,12 @@ pub struct Notice {
     pub body: Option<String>,
     #[serde(rename = "createdAt")]
     pub created_at: String,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: String,
 }
 
 /// What a client sends to create or replace a notice.
-/// The schema without the fields the server owns: `createdAt`.
+/// The schema without the fields the server owns: `createdAt`, `updatedAt`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct NoticeInput {
     pub title: String,

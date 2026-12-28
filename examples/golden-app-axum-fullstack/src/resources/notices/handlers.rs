@@ -709,7 +709,7 @@ fn whole_number(raw: Option<&str>, fallback: usize) -> usize {
 const CSV_LIMIT: usize = 10_000;
 
 /// The columns of the CSV: a record's fields, in the order its JSON has them.
-const COLUMNS: &[&str] = &["id", "title", "body", "createdAt"];
+const COLUMNS: &[&str] = &["id", "title", "body", "createdAt", "updatedAt"];
 
 /// Whether a request's `Accept` header asks for the list as CSV: it names
 /// `text/csv`, in any case and whatever parameters it has, with a weight above
@@ -1191,6 +1191,7 @@ fn placed(name: &str, value: &Value) -> Option<Value> {
             .as_str()
             .filter(|text| !text.contains('\0'))
             .map(Value::from),
+        "updatedAt" => value.as_str().and_then(instant).map(Value::from),
         _ => None,
     }
 }
@@ -1295,11 +1296,13 @@ fn after_of(
 ///
 /// One that ends `.contains` is text the field named before it contains, A to
 /// Z in either case and nothing else folded, up to 200 characters of it.
-const FILTERS: [&str; 6] = [
+const FILTERS: [&str; 8] = [
     "title",
     "body",
     "createdAt.from",
     "createdAt.to",
+    "updatedAt.from",
+    "updatedAt.to",
     "title.contains",
     "body.contains",
 ];
@@ -1322,6 +1325,14 @@ fn narrow(
         },
         "createdAt.to" => match instant(value) {
             Some(value) => ranges.created_at.to = Some(value),
+            None => return Some("Must be a date and time in UTC, as 2030-01-21T09:30:00Z"),
+        },
+        "updatedAt.from" => match instant(value) {
+            Some(value) => ranges.updated_at.from = Some(value),
+            None => return Some("Must be a date and time in UTC, as 2030-01-21T09:30:00Z"),
+        },
+        "updatedAt.to" => match instant(value) {
+            Some(value) => ranges.updated_at.to = Some(value),
             None => return Some("Must be a date and time in UTC, as 2030-01-21T09:30:00Z"),
         },
         "title.contains" => {
@@ -1629,7 +1640,7 @@ fn admitted(body: &Value) -> Result<NoticeInput, Vec<NoticeIssue>> {
 }
 
 /// What a record holds that no body sets, and so no revise starts from.
-const OWNED: [&str; 2] = ["id", "createdAt"];
+const OWNED: [&str; 3] = ["id", "createdAt", "updatedAt"];
 
 /// What a revise validates: the record's own fields as it holds them, with the
 /// fields the body names put in their place. A field the body leaves out is
@@ -2127,6 +2138,13 @@ const LAST_MOMENT: f64 = 253_402_300_799_999.0;
 /// that has ended. `lead` is how far the database's clock is ahead of this one's, at
 /// the least. `sent` is the records already sent that a pass will come to again,
 /// each with its stamp. `rest` is a moment before which nothing is asked.
+///
+/// That is of the list in the order its records were made. `changed` is the same of
+/// the order they were last changed in, where the connection asked to be told of
+/// changes, and has no `changed` of its own. `owed` is whether that order is read
+/// before this one is again: either this one found something, which was sent before
+/// the other was read, or it stopped because the two remember all they may, and only
+/// a reading of the other lets go of what was noted for it.
 #[derive(Clone)]
 struct Followed {
     from: Option<NoticePlace>,
@@ -2137,6 +2155,8 @@ struct Followed {
     lead: f64,
     sent: std::collections::HashMap<String, f64>,
     current: bool,
+    changed: Option<Box<Followed>>,
+    owed: bool,
 }
 
 /// What one statement came to: the text to send, and where the connection is then.
@@ -2172,17 +2192,31 @@ fn moment_at(milliseconds: f64) -> String {
         .unwrap_or_default()
 }
 
-/// The same place in the order of the list, at another moment.
-fn moved_to(mut place: NoticePlace, milliseconds: f64) -> NoticePlace {
-    place.held.insert(
-        "createdAt".to_string(),
-        Value::from(moment_at(milliseconds)),
-    );
+/// The order a followed list is read in: its own, or by when each record was last
+/// changed.
+fn order_read(changed: bool) -> Option<NoticeSort> {
+    if changed {
+        Some(NoticeSort {
+            by: NoticeSortBy::UpdatedAt,
+            descending: false,
+        })
+    } else {
+        None
+    }
+}
+
+/// The same place in the order it is of, at another moment.
+fn moved_to(mut place: NoticePlace, changed: bool, milliseconds: f64) -> NoticePlace {
+    let stamp = if changed { "updatedAt" } else { "createdAt" };
+
+    place
+        .held
+        .insert(stamp.to_string(), Value::from(moment_at(milliseconds)));
     place
 }
 
-/// The place of a record in the list's own order: its key, and when it was made.
-fn place_of(record: &Notice) -> NoticePlace {
+/// The place of a record in one of the two orders: its key, and its stamp there.
+fn place_of(record: &Notice, changed: bool) -> NoticePlace {
     let held = match serde_json::to_value(record) {
         Ok(Value::Object(held)) => held,
         _ => serde_json::Map::new(),
@@ -2190,7 +2224,7 @@ fn place_of(record: &Notice) -> NoticePlace {
 
     NoticePlace {
         key: record.id.clone(),
-        held: held_under(None)
+        held: held_under(order_read(changed))
             .into_iter()
             .filter_map(|name| {
                 held.get(name)
@@ -2206,15 +2240,16 @@ fn place_of(record: &Notice) -> NoticePlace {
 /// may have become visible since. How much before is what a place sent with an event
 /// allows for (`turn_of`), so going on from one repeats only what this connection
 /// would have read again itself.
-fn followed_from(after: Option<NoticePlace>) -> Followed {
+fn followed_from(after: Option<NoticePlace>, changed: bool) -> Followed {
+    let stamp = if changed { "updatedAt" } else { "createdAt" };
     let placed = after
         .as_ref()
-        .and_then(|place| place.held.get("createdAt"))
+        .and_then(|place| place.held.get(stamp))
         .and_then(Value::as_str)
         .map(stamp_of);
     let done = placed.map_or(f64::NEG_INFINITY, |stamp| stamp - FOLLOW_LATE);
     let from = match (after, placed) {
-        (Some(place), Some(_)) => Some(moved_to(place, done)),
+        (Some(place), Some(_)) => Some(moved_to(place, changed, done)),
         (after, _) => after,
     };
 
@@ -2227,6 +2262,8 @@ fn followed_from(after: Option<NoticePlace>) -> Followed {
         lead: f64::NEG_INFINITY,
         sent: std::collections::HashMap::new(),
         current: false,
+        changed: None,
+        owed: false,
     }
 }
 
@@ -2266,20 +2303,42 @@ fn followed_from(after: Option<NoticePlace>) -> Followed {
 /// The place sent with a record is one `followed_from` can go on from: `FOLLOW_LATE`
 /// after the record's own where that is settled, and after the floor where it is not.
 ///
+/// `changed` is which of the two orders this is a statement of. `tells` says which of
+/// the records are its to tell, and `said` how one is told, with the place that goes
+/// with it. `clock` is `asked` and `answered`. `room` is the room there is, and beside
+/// it how many records the connection remembers of the other order, before this
+/// statement and after it. They count in the same room. So this order can have to
+/// stop for what it noted of the other, before it has read as far as the floor, and
+/// then the next pass goes on from no further than it got.
+///
 /// It is the `turnOf` of the TypeScript output, line for line, and is held to it:
 /// the two are told the same stories and send the same bytes.
 fn turn_of(
     state: &Followed,
     records: &[Notice],
-    asked: f64,
-    answered: f64,
-    room: usize,
+    clock: (f64, f64),
+    room: (usize, usize, usize),
+    changed: bool,
+    tells: impl Fn(&Notice, &str) -> bool,
+    said: impl Fn(&Notice, f64) -> String,
 ) -> FollowedTurn {
+    let (asked, answered) = clock;
+    let (room, was, is) = room;
     let full = records.len() >= FOLLOW_PAGE;
     let began = state.began.unwrap_or(asked);
     let read: Vec<(&Notice, String, f64)> = records
         .iter()
-        .map(|record| (record, record.id.clone(), stamp_of(&record.created_at)))
+        .map(|record| {
+            (
+                record,
+                record.id.clone(),
+                stamp_of(if changed {
+                    &record.updated_at
+                } else {
+                    &record.created_at
+                }),
+            )
+        })
         .collect();
     let lead = read
         .iter()
@@ -2289,7 +2348,9 @@ fn turn_of(
     let floor = state.done.max((began + lead).floor() - FOLLOW_LATE);
     let fresh: Vec<&(&Notice, String, f64)> = read
         .iter()
-        .filter(|(_, key, stamp)| *stamp >= state.done && state.sent.get(key) != Some(stamp))
+        .filter(|(record, key, stamp)| {
+            *stamp >= state.done && state.sent.get(key) != Some(stamp) && tells(record, key)
+        })
         .collect();
     let here: std::collections::HashSet<&str> =
         read.iter().map(|(_, key, _)| key.as_str()).collect();
@@ -2310,37 +2371,45 @@ fn turn_of(
     );
 
     let most = room.clamp(FOLLOW_PAGE, FOLLOW_SENT);
-    let laden = sent.len()
+    let laden = sent.len() + is
         > if full {
-            most.max(state.sent.len())
+            most.max(state.sent.len() + was)
         } else {
             most
         };
-    let reached = records.last().map(place_of).or_else(|| state.from.clone());
-    // Where the next pass starts: just before the floor, or where this one did when the
-    // floor has not moved. A record it finds before the floor is passed over.
+    let reached = records
+        .last()
+        .map(|record| place_of(record, changed))
+        .or_else(|| state.from.clone());
+    // A pass can have to stop before it has come to the floor. All it read is settled
+    // then, and the next goes on from the very record it stopped at: there can be more
+    // of that moment than anybody could remember.
+    let short = read
+        .last()
+        .map(|(_, _, stamp)| *stamp)
+        .filter(|stamp| full && *stamp < floor);
+    let done = short.map_or(floor, |stamp| state.done.max(stamp));
+    // Where the next pass starts otherwise: just before the floor, or where this one did
+    // when the floor has not moved. A record it finds before the floor is passed over.
     let start = match &reached {
-        Some(reached) if floor > state.done => Some(moved_to(reached.clone(), floor - 1.0)),
+        _ if short.is_some() => reached.clone(),
+        Some(reached) if done > state.done => Some(moved_to(reached.clone(), changed, done - 1.0)),
         _ => state.start.clone(),
     };
     let current = state.current || !full;
     let text: String = fresh
         .iter()
         .map(|(record, _, stamp)| {
-            let placed = Notice {
-                created_at: moment_at(
-                    (if *stamp < floor { *stamp } else { floor - 1.0 }) + FOLLOW_LATE,
-                ),
-                ..Notice::clone(record)
-            };
-
-            format!(
-                "id: {}\ndata: {}\n\n",
-                cursor_of(None, &placed).unwrap_or_default(),
-                json_text(&serde_json::to_value(record).unwrap_or_default())
+            said(
+                record,
+                (if *stamp < floor { *stamp } else { floor - 1.0 }) + FOLLOW_LATE,
             )
         })
-        .chain((current && !state.current).then(|| "event: current\ndata: {}\n\n".to_string()))
+        // Said of the new ones alone, which are what the list had.
+        .chain(
+            (current && !state.current && !changed)
+                .then(|| "event: current\ndata: {}\n\n".to_string()),
+        )
         .collect();
 
     FollowedTurn {
@@ -2354,6 +2423,8 @@ fn turn_of(
                 lead,
                 sent,
                 current: state.current,
+                changed: None,
+                owed: false,
             }
         } else {
             Followed {
@@ -2361,17 +2432,360 @@ fn turn_of(
                 start,
                 began: None,
                 rest: laden.then_some(answered + FOLLOW_LATE + FOLLOW_TURN),
-                done: floor,
+                done,
                 lead,
                 sent: sent
                     .into_iter()
-                    .filter(|(_, stamp)| *stamp >= floor)
+                    .filter(|(_, stamp)| *stamp >= done)
                     .collect(),
                 current,
+                changed: None,
+                owed: false,
             }
         },
         text,
     }
+}
+
+/// The place to go on from after an event, for a connection that is told of
+/// changes: a place in each of the two orders, as two cursors with a dot between.
+fn going_on(record: &Notice, made: f64, changed: f64) -> String {
+    let placed = Notice {
+        created_at: moment_at(made),
+        updated_at: moment_at(changed),
+        ..record.clone()
+    };
+
+    format!(
+        "{}.{}",
+        cursor_of(None, &placed).unwrap_or_default(),
+        cursor_of(order_read(true), &placed).unwrap_or_default()
+    )
+}
+
+/// What a statement in the order records were made leaves to tell in the order they
+/// were changed. Each record it tells is told as it is by now, so where that is a
+/// change it is noted here, and is not told a second time as one.
+///
+/// `opened` is when a connection that reads the whole list began to. Whatever was
+/// changed before then, less the longest a write may take, is told by that reading,
+/// so there is nothing before it left to tell. The database's clock is taken to be
+/// ahead by as much as the records read say it is, as in `turn_of`.
+fn noted_in(
+    changed: &Followed,
+    state: &Followed,
+    records: &[Notice],
+    answered: f64,
+    opened: Option<f64>,
+) -> Followed {
+    let read: Vec<(String, f64, f64)> = records
+        .iter()
+        .map(|record| {
+            (
+                record.id.clone(),
+                stamp_of(&record.created_at),
+                stamp_of(&record.updated_at),
+            )
+        })
+        .collect();
+    let lead = read
+        .iter()
+        .map(|(_, _, stamp)| stamp - answered)
+        .filter(|ahead| *ahead <= 0.0)
+        .fold(changed.lead, f64::max);
+    let done = opened.map_or(changed.done, |opened| {
+        changed.done.max((opened + lead).floor() - FOLLOW_LATE)
+    });
+    let start = match records.first() {
+        Some(first) if done > changed.done => {
+            Some(moved_to(place_of(first, true), true, done - 1.0))
+        }
+        _ => changed.start.clone(),
+    };
+    let mut sent: std::collections::HashMap<String, f64> = changed
+        .sent
+        .iter()
+        .filter(|(_, stamp)| **stamp >= done)
+        .map(|(key, stamp)| (key.clone(), *stamp))
+        .collect();
+
+    sent.extend(
+        read.into_iter()
+            .filter(|(key, made, stamp)| {
+                *made >= state.done
+                    && state.sent.get(key) != Some(made)
+                    && stamp != made
+                    && *stamp >= done
+            })
+            .map(|(key, _, stamp)| (key, stamp)),
+    );
+
+    Followed {
+        from: start.clone(),
+        start,
+        done,
+        lead,
+        sent,
+        ..changed.clone()
+    }
+}
+
+/// What a statement in the order records were made comes to: each new record, as a
+/// list that tells of no change sends it. Where this connection asked for changes
+/// the place that goes with it is one in both orders. `clock` is when it was asked
+/// and answered, and when the connection began to read the whole list, if it did.
+fn made_turn(
+    state: &Followed,
+    records: &[Notice],
+    clock: (f64, f64, Option<f64>),
+    room: usize,
+) -> FollowedTurn {
+    let (asked, answered, opened) = clock;
+    let changed = state
+        .changed
+        .as_ref()
+        .map(|changed| noted_in(changed, state, records, answered, opened));
+    let beside = |changed: Option<&Followed>| changed.map_or(0, |changed| changed.sent.len());
+    let turn = turn_of(
+        state,
+        records,
+        (asked, answered),
+        (
+            room,
+            beside(state.changed.as_deref()),
+            beside(changed.as_ref()),
+        ),
+        false,
+        |_, _| true,
+        |record, made| {
+            let place = match &changed {
+                None => cursor_of(
+                    None,
+                    &Notice {
+                        created_at: moment_at(made),
+                        ..record.clone()
+                    },
+                )
+                .unwrap_or_default(),
+                Some(changed) => going_on(record, made, changed.done - 1.0 + FOLLOW_LATE),
+            };
+
+            format!(
+                "id: {place}\ndata: {}\n\n",
+                json_text(&serde_json::to_value(record).unwrap_or_default())
+            )
+        },
+    );
+
+    FollowedTurn {
+        state: Followed {
+            owed: changed.is_some() && (!turn.text.is_empty() || turn.state.rest.is_some()),
+            changed: changed.map(Box::new),
+            ..turn.state
+        },
+        ..turn
+    }
+}
+
+/// Whether what was changed is read next, and not what is new: its pass goes on, or
+/// it is owed one.
+fn is_changes_next(state: &Followed) -> bool {
+    state.began.is_none()
+        && (state.owed
+            || state
+                .changed
+                .as_ref()
+                .is_some_and(|changed| changed.began.is_some()))
+}
+
+/// How many records a connection remembers, of both orders.
+fn remembered_in(state: &Followed) -> usize {
+    state.sent.len()
+        + state
+            .changed
+            .as_ref()
+            .map_or(0, |changed| changed.sent.len())
+}
+
+/// Whether a record is at a place in the list's own order or before it, so that a
+/// statement that goes on from there does not find it. A stamp a record may lack
+/// comes last where it is not there, as in the list.
+fn is_reached(record: &Notice, place: &NoticePlace) -> bool {
+    let held = place_of(record, false).held;
+    // A stamp as text is in the order of time: every record spells one the same way.
+    let stamps = held_under(None).into_iter().map(|name| {
+        let (ours, theirs) = (
+            held.get(name).and_then(Value::as_str),
+            place.held.get(name).and_then(Value::as_str),
+        );
+
+        (ours.is_none(), ours).cmp(&(theirs.is_none(), theirs))
+    });
+
+    stamps
+        .chain([record.id.cmp(&place.key.to_ascii_lowercase())])
+        .find(|order| order.is_ne())
+        .is_none_or(std::cmp::Ordering::is_lt)
+}
+
+/// What a statement in the order records were last changed in comes to: each change
+/// this connection was not told of, as the record is by now.
+///
+/// Not a record that is as it was made: that is no change. And not one that is still
+/// to be told as new, which it will be, as it is by then: made since the last pass
+/// over the new ones, or by a write that has only just become visible. It was told as
+/// new where it is before all that is left to tell of those, or remembered as sent, or
+/// where the next pass over them begins after it.
+fn changed_turn(
+    state: &Followed,
+    changed: &Followed,
+    records: &[Notice],
+    clock: (f64, f64),
+    room: usize,
+) -> FollowedTurn {
+    let turn = turn_of(
+        changed,
+        records,
+        clock,
+        (room, state.sent.len(), state.sent.len()),
+        true,
+        |record, key| {
+            let made = stamp_of(&record.created_at);
+
+            stamp_of(&record.updated_at) != made
+                && (made < state.done
+                    || state.sent.contains_key(key)
+                    || state
+                        .start
+                        .as_ref()
+                        .is_some_and(|start| is_reached(record, start)))
+        },
+        |record, stamp| {
+            format!(
+                "event: changed\nid: {}\ndata: {}\n\n",
+                going_on(record, state.done - 1.0 + FOLLOW_LATE, stamp),
+                json_text(&serde_json::to_value(record).unwrap_or_default())
+            )
+        },
+    );
+
+    FollowedTurn {
+        state: Followed {
+            owed: state.owed && turn.state.began.is_some(),
+            changed: Some(Box::new(turn.state)),
+            ..state.clone()
+        },
+        text: turn.text,
+    }
+}
+
+/// Where a request to follow asks to begin, in each of the two orders, with what is
+/// wrong with the asking: the second only where it asked to be told of changes, by
+/// `changes`. That is `true`, or a moment to begin at in both, for somebody who has
+/// the list already and wants what comes after it.
+///
+/// A place an event gave holds one in each, with a dot between. One that holds only
+/// the first (a page's `next`, or an event of a stream that told no changes) says
+/// when the record it was made of was made, and the changes since then are told.
+#[allow(clippy::type_complexity)]
+fn beginning_of(
+    query: &[(String, String)],
+) -> (
+    Option<NoticePlace>,
+    Option<Option<NoticePlace>>,
+    Vec<NoticeIssue>,
+) {
+    let given = |name: &str| -> Vec<&str> {
+        query
+            .iter()
+            .filter(|(given, _)| given == name)
+            .map(|(_, value)| value.as_str())
+            .collect()
+    };
+    let (values, places) = (given("changes"), given("after"));
+    // The same query with one of the two places in it.
+    let one = |text: &str| -> Vec<(String, String)> {
+        query
+            .iter()
+            .filter(|(name, _)| name != "after")
+            .cloned()
+            .chain([("after".to_string(), text.to_string())])
+            .collect()
+    };
+    let (made, changed) = match places[..] {
+        [place] => match place.split_once('.') {
+            None => (after_of(query, None), Ok(None)),
+            Some((made, changed)) => {
+                let made = after_of(&one(made), None);
+                let changed = if made.is_ok() {
+                    after_of(&one(changed), order_read(true))
+                } else {
+                    Ok(None)
+                };
+
+                (made, changed)
+            }
+        },
+        _ => (after_of(query, None), Ok(None)),
+    };
+    let asked = values.first().copied();
+    let since = asked.filter(|asked| *asked != "true");
+    let begins = since.and_then(instant);
+    let wrong = if values.len() > 1 {
+        Some("Given more than once")
+    } else if since.is_some() && begins.is_none() {
+        Some("Must be \"true\", or a date and time in UTC to begin at, as 2030-01-21T09:30:00Z")
+    } else if since.is_some() && !places.is_empty() {
+        Some(
+            "Cannot be a time to begin at beside \"after\", which says where to go on from: send \"true\" with it",
+        )
+    } else {
+        None
+    };
+    let mut issues: Vec<NoticeIssue> = wrong
+        .into_iter()
+        .map(|message| NoticeIssue {
+            path: "changes".to_string(),
+            message: message.to_string(),
+        })
+        .collect();
+    let mut place = |read: Result<Option<NoticePlace>, NoticeIssue>| {
+        read.unwrap_or_else(|unplaced| {
+            issues.push(unplaced);
+            None
+        })
+    };
+    let (made, changed) = (place(made), place(changed));
+    // No key is smaller than the one this place has: every record of its moment comes
+    // after it.
+    let least = |changed: bool, milliseconds: f64| {
+        moved_to(
+            NoticePlace {
+                key: "00000000-0000-0000-0000-000000000000".to_string(),
+                held: serde_json::Map::new(),
+            },
+            changed,
+            milliseconds,
+        )
+    };
+    // A moment as a place in both orders. `followed_from` begins as long before a place
+    // as a write may take, so it is put that much after: from this moment, and no sooner.
+    let placed = begins.map(|text| stamp_of(&text) + FOLLOW_LATE);
+    let since_made = made
+        .as_ref()
+        .and_then(|place| place.held.get("createdAt"))
+        .and_then(Value::as_str)
+        .map(stamp_of);
+    let second = asked.map(|_| match placed {
+        Some(placed) => Some(least(true, placed)),
+        None => changed.or_else(|| since_made.map(|made| least(true, made))),
+    });
+    let first = match placed {
+        Some(placed) => Some(least(false, placed)),
+        None => made,
+    };
+
+    (first, second, issues)
 }
 
 // How many may follow this list in one process. And
@@ -2542,6 +2956,8 @@ struct NoticeTurns<R> {
     filter: NoticeFilter,
     ranges: NoticeRanges,
     contains: NoticeContains,
+    // When it began to read the whole list, where it did (`noted_in`).
+    opened: Option<f64>,
     // Moved on by what is sent, and by nothing else.
     state: Followed,
     // Held for as long as this is, and given up with it, with what it remembers.
@@ -2553,18 +2969,61 @@ impl<R: NoticeRepository> NoticeTurns<R> {
     /// sent. This is the one place the repository is asked for a follower's
     /// records.
     async fn look(&self) -> Result<FollowedTurn, NoticeStorageError> {
-        // Resting: nothing is asked until the clock has moved on.
-        if self
-            .state
-            .rest
-            .is_some_and(|rest| self.following.now() < rest)
-        {
+        // Resting: nothing is asked until the clock has moved on, whichever of the two
+        // orders had to stop.
+        if self.following.now() < self.resting() {
             return Ok(FollowedTurn {
                 state: self.state.clone(),
                 text: String::new(),
             });
         }
 
+        self.found().await
+    }
+
+    /// What a look finds. The new ones alone where nobody asked for changes, where there
+    /// are any, and where a page of them came back full: then the pass goes on with the
+    /// next statement, and what was changed waits until it is over. The changes alone
+    /// while a pass of their own goes on, and where they are owed one. So the two are
+    /// asked in one turn only where the first found nothing.
+    async fn found(&self) -> Result<FollowedTurn, NoticeStorageError> {
+        let state = &self.state;
+        let first = if is_changes_next(state) {
+            None
+        } else {
+            Some(self.made().await?)
+        };
+        let reached = first.as_ref().map_or(state, |first| &first.state);
+        let of = match &reached.changed {
+            // What it found is sent before what was changed is asked for. That statement waits
+            // at the gate for as long as the process is busy, and nobody who was taken off a
+            // record in that time, or whose record was deleted in it, may still be sent it. So
+            // nothing that holds a record waits here for a second place. What was changed is
+            // owed, and read next. The same in the middle of a pass over what is new, and
+            // having to rest after one.
+            Some(of) if first.is_none() || (reached.began.is_none() && !reached.owed) => of,
+            _ => {
+                return Ok(first.unwrap_or_else(|| FollowedTurn {
+                    state: state.clone(),
+                    text: String::new(),
+                }));
+            }
+        };
+
+        self.changed(reached, of).await
+    }
+
+    /// Until when neither order is read, whichever of the two had to stop.
+    fn resting(&self) -> f64 {
+        [Some(&self.state), self.state.changed.as_deref()]
+            .into_iter()
+            .flatten()
+            .filter_map(|state| state.rest)
+            .fold(f64::NEG_INFINITY, f64::max)
+    }
+
+    /// One statement of what is new, with what it comes to.
+    async fn made(&self) -> Result<FollowedTurn, NoticeStorageError> {
         let repository = self.repository.clone();
         let query = NoticeFollowQuery {
             limit: FOLLOW_PAGE,
@@ -2579,31 +3038,63 @@ impl<R: NoticeRepository> NoticeTurns<R> {
         let records = self
             .following
             .through(async move { repository.follow(query).await })
-            .await;
+            .await?;
 
-        records.map(|records| {
-            turn_of(
-                &self.state,
-                &records,
-                asked,
-                self.following.now(),
-                self.place.room(),
-            )
-        })
+        Ok(made_turn(
+            &self.state,
+            &records,
+            (asked, self.following.now(), self.opened),
+            self.place.room(),
+        ))
+    }
+
+    /// And one of what was changed, asked in the same way.
+    async fn changed(
+        &self,
+        state: &Followed,
+        of: &Followed,
+    ) -> Result<FollowedTurn, NoticeStorageError> {
+        let repository = self.repository.clone();
+        let query = NoticeFollowQuery {
+            limit: FOLLOW_PAGE,
+            after: of.from.clone(),
+            filter: self.filter.clone(),
+            ranges: self.ranges.clone(),
+            contains: self.contains.clone(),
+        };
+        // Read before the gate and not after it: whatever is there by now, a statement
+        // that has yet to be sent will find.
+        let asked = self.following.now();
+        let records = self
+            .following
+            .through(async move { repository.changed(query).await })
+            .await?;
+
+        Ok(changed_turn(
+            state,
+            of,
+            &records,
+            (asked, self.following.now()),
+            self.place.room(),
+        ))
     }
 
     /// One turn: the wait for it, the look, and what to send. `None` where the
     /// connection is to be closed in order.
     async fn turn(&mut self) -> Result<Option<String>, NoticeStorageError> {
         // Not in the middle of a pass: there is more to read already.
-        if self.state.began.is_none() {
+        // Nor where what was changed is still to be read, unless the connection has to rest.
+        let between = self.following.now() < self.resting()
+            || (self.state.began.is_none() && !is_changes_next(&self.state));
+
+        if between {
             self.following.wait(FOLLOW_TURN).await;
         }
 
         let seen = self.look().await?;
 
         self.state = seen.state;
-        self.place.remembers(self.state.sent.len());
+        self.place.remembers(remembered_in(&self.state));
 
         // Something every turn, so that whatever is between the two can tell a list
         // with nothing new from a connection that is gone.
@@ -2686,7 +3177,14 @@ pub async fn follow<R: NoticeRepository>(
     repository: std::sync::Arc<R>,
     query: &[(String, String)],
 ) -> Result<NoticeFollowed<NoticeEvents<R>>, NoticeStorageError> {
-    let (filter, ranges, contains, mut issues) = narrowed(query);
+    let (after, changes, unbegun) = beginning_of(query);
+    // What is left narrows the list, or is nothing it knows.
+    let narrowing: Vec<(String, String)> = query
+        .iter()
+        .filter(|(name, _)| name != "changes")
+        .cloned()
+        .collect();
+    let (filter, ranges, contains, mut issues) = narrowed(&narrowing);
 
     // What says which page of a list, or in what order. This is no page of it.
     issues.extend(
@@ -2699,10 +3197,7 @@ pub async fn follow<R: NoticeRepository>(
             }),
     );
 
-    let after = after_of(query, None).unwrap_or_else(|unplaced| {
-        issues.push(unplaced);
-        None
-    });
+    issues.extend(unbegun);
 
     if !issues.is_empty() {
         return Ok(NoticeFollowed::Answered(NoticeAnswer::Refused(
@@ -2723,19 +3218,26 @@ pub async fn follow<R: NoticeRepository>(
             });
         }
     };
+    // Every change there was by now is told by the reading of the whole list, where that
+    // is what this begins with, and not after it.
+    let opened = after.is_none().then(|| following.now());
     let mut turns = NoticeTurns {
         following,
         repository,
         filter,
         ranges,
         contains,
-        state: followed_from(after),
+        opened,
+        state: Followed {
+            changed: changes.map(|after| Box::new(followed_from(after, true))),
+            ..followed_from(after, false)
+        },
         place,
     };
     let first = turns.look().await?;
 
     turns.state = first.state;
-    turns.place.remembers(turns.state.sent.len());
+    turns.place.remembers(remembered_in(&turns.state));
 
     // Less up to a minute, so that connections opened together do not all come back
     // together.

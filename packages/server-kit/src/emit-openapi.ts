@@ -10,10 +10,13 @@ import type {
 } from "@formationjs/resource";
 import {
   AFTER_PARAMETER,
+  CHANGES_ALL,
+  CHANGES_PARAMETER,
   CONTAINS_MAX,
   CURSOR_TEXT_MAX,
   SORT_DESCENDING,
   SORT_PARAMETER,
+  changeField,
   containsFields,
   cursorOrders,
   filterFields,
@@ -637,8 +640,15 @@ const followedNotes = (
   resource: Resource,
   names: ServerNames,
   guard: Guard | undefined,
-): Readonly<{ answer: string; after: string; content: PathItem; refusals: PathItem }> => {
+): Readonly<{
+  answer: string;
+  after: string;
+  parameters: ReturnType<typeof listParameters>;
+  content: PathItem;
+  refusals: PathItem;
+}> => {
   const plural = pluralNoun(resource);
+  const change = changeField(resource)?.name;
   const later = {
     headers: {
       "Retry-After": {
@@ -651,12 +661,29 @@ const followedNotes = (
   return follows(resource)
     ? {
         answer: ` Or, where \`Accept\` names \`${EVENTS_MEDIA_TYPE}\`, the list followed: the ${plural} it has, oldest first, and then each new one, on a connection that stays open.`,
-        after: ` The \`id\` of an event of a followed list is such a place too, and with \`${EVENTS_MEDIA_TYPE}\` either is taken: following goes on from ${FOLLOW.late / 1000} seconds before it, so a few ${plural} are sent again.`,
+        after: ` The \`id\` of an event of a followed list is such a place too, and with \`${EVENTS_MEDIA_TYPE}\` either is taken: following goes on from ${FOLLOW.late / 1000} seconds before it, so a few ${plural} are sent again.${change === undefined ? "" : ` The \`id\` of an event of a stream that was asked for changes is two such places with a dot between, and is for following alone: a page refuses it.`}`,
+        // Of the stream alone. A tool that lists asks for pages, and is not offered it.
+        parameters:
+          change === undefined
+            ? []
+            : [
+                {
+                  name: CHANGES_PARAMETER,
+                  in: "query",
+                  description: `Only where \`Accept\` names \`${EVENTS_MEDIA_TYPE}\`; a page refuses it. Asks to be told of the ${plural} that are changed as well as of the new ones. \`${CHANGES_ALL}\` follows from the start of the list, or from \`${AFTER_PARAMETER}\`. A date and time in UTC in its place leaves out what the list had before: only what was made or changed since is sent, by \`${change}\`. That is for whoever has read the list already, and is refused with \`${AFTER_PARAMETER}\`.`,
+                  schema: {
+                    anyOf: [
+                      { type: "string", enum: [CHANGES_ALL] },
+                      { type: "string", format: "date-time" },
+                    ],
+                  },
+                },
+              ],
         content: {
           [EVENTS_MEDIA_TYPE]: {
             schema: {
               type: "string",
-              description: `Server-sent events, in UTF-8. One with no \`event\` is one of the ${plural}: its \`data\` is that one as JSON (\`${names.recordType}\`), and its \`id\` is what to send as \`${AFTER_PARAMETER}\` to go on from there. One whose \`event\` is \`current\` comes once, when every one the list had has been sent. Lines that start with a colon are comments, sent so that the connection is seen to be alive. New ${plural} only: nothing says that one was changed or deleted. On one connection each is sent once, and one that took more than ${FOLLOW.late / 1000} seconds to be stored can be missed. The connection is closed after ${FOLLOW.life / 60_000} minutes at the most. The filters apply, and ${UNFOLLOWED_PARAMETERS.map((name) => `\`${name}\``).join(", ")} are refused.`,
+              description: `Server-sent events, in UTF-8. One with no \`event\` is one of the ${plural}: its \`data\` is that one as JSON (\`${names.recordType}\`), and its \`id\` is what to send as \`${AFTER_PARAMETER}\` to go on from there. One whose \`event\` is \`current\` comes once, when every one the list had has been sent. Lines that start with a colon are comments, sent so that the connection is seen to be alive. ${change === undefined ? `New ${plural} only: nothing says that one was changed or deleted. On one connection each is sent once,` : `Asked for with \`${CHANGES_PARAMETER}\`, and not without: one whose \`event\` is \`changed\` is one of the ${plural} that was changed, with the same \`data\` and \`id\`, as it is by then. It may be one that was not sent before, so keep them by key. Nothing says that one was deleted, or is no longer among those the caller is given. On one connection each is sent once as new, and each change of it once,`} and one that took more than ${FOLLOW.late / 1000} seconds to be stored can be missed. The connection is closed after ${FOLLOW.life / 60_000} minutes at the most. The filters apply, and ${UNFOLLOWED_PARAMETERS.map((name) => `\`${name}\``).join(", ")} are refused.`,
             },
           },
         },
@@ -681,7 +708,7 @@ const followedNotes = (
           },
         },
       }
-    : { answer: "", after: "", content: {}, refusals: {} };
+    : { answer: "", after: "", parameters: [], content: {}, refusals: {} };
 };
 
 /**
@@ -787,7 +814,7 @@ const operation = (
       operationId: `list${resource.plural}`,
       summary: `List ${pluralNoun(resource)}`,
       tags,
-      parameters: listParameters(resource, followed.after),
+      parameters: [...listParameters(resource, followed.after), ...followed.parameters],
       ...secured(guard, "list"),
       responses: {
         // Two representations of one list, chosen by `Accept`: the page, and the

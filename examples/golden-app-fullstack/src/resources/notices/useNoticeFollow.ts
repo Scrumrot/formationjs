@@ -17,8 +17,17 @@ import type { NoticeFilter } from "./repository";
 //     onRecord: (record) => setHeld((before) => [...before, record]),
 //   });
 //
-// New notices are all it tells. One that was changed or deleted is not told,
-// and neither is one the caller is no longer given: ask the list for those.
+// New notices are all it tells, unless it is given `onChanged` too. Then one that
+// was changed is told as well, as it is by now:
+//
+//     onChanged: (record) =>
+//       setHeld((before) => [...before.filter((one) => one.id !== record.id), record]),
+//
+// It may be one that was not told before: one that became the caller's, or came to
+// answer the filter. So put it where its key is, and add it where there is none.
+//
+// One that was deleted is not told, and neither is one the caller is no longer given
+// or that no longer answers the filter: ask the list for those.
 
 /** Why there is no connection just now, where another will be made. */
 export type NoticeFollowInterrupted = "cut" | "busy" | "unreachable" | "unexpected";
@@ -26,7 +35,7 @@ export type NoticeFollowInterrupted = "cut" | "busy" | "unreachable" | "unexpect
 /**
  * Why it is over: what the routes answered, which they would answer again.
  * `unexpected` is an answer that is not these routes' own. `failed` is
- * `onRecord` having thrown.
+ * `onRecord` or `onChanged` having thrown.
  */
 export type NoticeFollowEnded = "invalid" | "unexpected" | "failed";
 
@@ -63,6 +72,13 @@ export type NoticeFollowOptions = Readonly<{
    * is not waited for.
    */
   onRecord: (record: NoticeWire) => void;
+  /**
+   * Called with each notice that is changed, as it is by then: once a change, and
+   * once for several made in one moment. Only where this is given are changes asked
+   * for, which is a second question to the database each turn. Given or not is part
+   * of what is followed: the one after the other begins anew.
+   */
+  onChanged?: ((record: NoticeWire) => void) | undefined;
   /** Only the notices the list is narrowed to. Another filter begins anew. */
   filter?: NoticeFilter | undefined;
   /**
@@ -97,13 +113,22 @@ type Place = Readonly<{
   /** The place the next connection goes on from. */
   after: string | undefined;
   /**
-   * The keys of what is not to be told, or not again. A connection that goes
-   * on from a place begins a little before it, so some come twice.
+   * The moment the first connection begins at, where changes are asked for and only
+   * what is made or changed from now on is to be told. The list had what is older.
    */
-  told: ReadonlySet<string>;
+  since: string | undefined;
+  /**
+   * The keys of what is not to be told, or not again, each with when that one had last
+   * been changed. A connection that goes on from a place begins a little before it, so
+   * some come twice, and one that was changed since is the only one that is news.
+   */
+  told: ReadonlyMap<string, string>;
 }>;
 
 const keyOf = (record: NoticeWire): string => String(record.id);
+
+/** When one was last changed, which is what tells one version of it from another. */
+const versionOf = (record: NoticeWire): string => String(record.updatedAt);
 
 /** How many of the newest notices are asked for, to know what there is already. */
 const NEWEST = 20;
@@ -124,8 +149,12 @@ const LATE = 30_000;
  * By the service's own stamps and not by this computer's clock, which may say
  * another time.
  */
-const sinceOf = (newest: readonly NoticeWire[], asked: string | undefined): string | undefined => {
-  const stamps = newest.map((record) => Date.parse(record.createdAt));
+const sinceOf = (
+  newest: readonly NoticeWire[],
+  stampOf: (record: NoticeWire) => string,
+  asked: string | undefined,
+): string | undefined => {
+  const stamps = newest.map((record) => Date.parse(stampOf(record)));
   const last = stamps[0];
   const oldest = stamps[stamps.length - 1];
 
@@ -147,34 +176,52 @@ const sinceOf = (newest: readonly NoticeWire[], asked: string | undefined): stri
  * which for a list of thousands is a great deal to read past. So for `now` the
  * newest are asked for first. An empty list has none, and then every notice
  * there will be is new.
+ *
+ * Where changes are asked for, the ones asked for first are those last changed, and
+ * the stream is told to begin at a moment. The filter is left as it was given: one
+ * that said since when would say it of when a notice was made, and keep back every
+ * change to an older one.
  */
 const beginning = async (
   client: NoticeClient,
   from: "now" | "start",
   filter: NoticeFilter | undefined,
+  changes: boolean,
 ): Promise<Readonly<{ kind: "begun"; place: Place }> | Exclude<ListReply, { kind: "ok" }>> => {
   if (from === "start") {
-    return { kind: "begun", place: { filter, after: undefined, told: new Set() } };
+    return {
+      kind: "begun",
+      place: { filter, after: undefined, since: undefined, told: new Map() },
+    };
   }
 
   const reply = await client.list({
     limit: NEWEST,
     offset: 0,
-    sort: { by: "createdAt", descending: true },
+    sort: { by: changes ? "updatedAt" : "createdAt", descending: true },
     ...(filter === undefined ? {} : { filter }),
   });
 
   if (reply.kind !== "ok") return reply;
 
   const newest = reply.page.items;
-  const since = sinceOf(newest, filter?.["createdAt.from"]);
+  const told = new Map(newest.map((record) => [keyOf(record), versionOf(record)] as const));
+
+  if (changes) {
+    const since = sinceOf(newest, versionOf, undefined);
+
+    return { kind: "begun", place: { filter, after: undefined, since, told } };
+  }
+
+  const since = sinceOf(newest, (record) => record.createdAt, filter?.["createdAt.from"]);
 
   return {
     kind: "begun",
     place: {
       filter: since === undefined ? filter : { ...filter, "createdAt.from": since },
       after: undefined,
-      told: new Set(newest.map(keyOf)),
+      since: undefined,
+      told,
     },
   };
 };
@@ -277,6 +324,7 @@ const useHidden = (): boolean =>
 export const useNoticeFollow = ({
   client,
   onRecord,
+  onChanged,
   filter,
   from = "now",
   viewer,
@@ -286,22 +334,23 @@ export const useNoticeFollow = ({
 }: NoticeFollowOptions): NoticeFollowing => {
   // As text, so that a filter made on every render is the same one.
   const narrowed = JSON.stringify(filter ?? {});
+  const changes = onChanged !== undefined;
   // What is followed, and how far it has got: another for anything that makes
   // it another list. It outlives a connection and a tab that is hidden. It is
   // written to as records come, and nothing that is drawn is read from it.
   const list = useMemo<{ place: Place | undefined }>(
     () => ({ place: undefined }),
-    [client, viewer, narrowed, from, turn],
+    [client, viewer, narrowed, from, turn, changes],
   );
   const [stood, setStood] = useState<Readonly<{ of: unknown; now: NoticeFollowing }>>();
   const [tries, setTries] = useState(0);
   const hidden = useHidden();
   // Whoever draws this hands over a new function each time, which is no reason
   // to begin again.
-  const latest = useRef({ onRecord, wait });
+  const latest = useRef({ onRecord, onChanged, wait });
 
   useEffect(() => {
-    latest.current = { onRecord, wait };
+    latest.current = { onRecord, onChanged, wait };
   });
 
   useEffect(() => {
@@ -318,7 +367,7 @@ export const useNoticeFollow = ({
       // developing and lets go of the first at once, and by the next line that
       // one knows: so it never opens a connection.
       const begun = await (list.place === undefined
-        ? beginning(client, from, filter)
+        ? beginning(client, from, filter, changes)
         : { kind: "begun" as const, place: list.place });
 
       // Kept also where this one has been let go of: the earliest time that is
@@ -331,7 +380,7 @@ export const useNoticeFollow = ({
       const heard = { something: false };
       const followed = (place: Place): Promise<Outcome> => {
         // Added to as they come: a copy for each would be a copy of thousands.
-        const told = new Set(place.told);
+        const told = new Map(place.told);
 
         list.place = { ...place, told };
 
@@ -339,6 +388,10 @@ export const useNoticeFollow = ({
           {
             ...(place.after === undefined ? {} : { after: place.after }),
             ...(place.filter === undefined ? {} : { filter: place.filter }),
+            // The moment is for a first connection. A place says it better.
+            ...(changes
+              ? { changes: place.after === undefined ? (place.since ?? true) : (true as const) }
+              : {}),
           },
           (event) => {
             if (signal.aborted) return;
@@ -355,10 +408,28 @@ export const useNoticeFollow = ({
 
             list.place = { ...place, after: event.after, told };
 
-            if (told.has(key)) return;
+            const version = versionOf(event.record);
+            const before = told.get(key);
 
-            told.add(key);
-            latest.current.onRecord(event.record);
+            // Known as it is, or known at all where no change is asked for. And one
+            // from before this began: a place goes back a little, which can be so far.
+            if (
+              before === version ||
+              (before !== undefined && !changes) ||
+              (place.since !== undefined && Date.parse(version) < Date.parse(place.since))
+            ) {
+              return;
+            }
+
+            told.set(key, version);
+
+            // A connection begun again tells as new what was told on the last one, and
+            // may tell it as it was changed since.
+            if (event.kind === "changed" || before !== undefined) {
+              latest.current.onChanged?.(event.record);
+            } else {
+              latest.current.onRecord(event.record);
+            }
           },
           signal,
         );
@@ -404,12 +475,12 @@ export const useNoticeFollow = ({
     void tried(0).catch((cause: unknown) => {
       if (!signal.aborted) over("failed");
 
-      // Whoever wrote `onRecord` is still to hear of it.
+      // Whoever wrote `onRecord` or `onChanged` is still to hear of it.
       throw cause;
     });
 
     return () => leaving.abort();
-    // Not `from`, `filter` and the client: another of any is another `list`.
+    // Not `from`, `filter`, `changes` and the client: another of any is another `list`.
   }, [list, enabled, hidden, tries]);
 
   return !enabled
