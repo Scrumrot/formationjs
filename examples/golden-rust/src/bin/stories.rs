@@ -1,5 +1,5 @@
-// Not generated. The generated handlers of a followed list (followed/, the
-// sightings), run as a service would run them, with everything they would
+// Not generated. The generated handlers of two followed lists (followed/: the
+// sightings, and the gauges, whose changes are told too), run as a service would run them, with everything they would
 // otherwise find out for themselves asked of whoever started this: what time
 // it is, how long a wait took, and which records a statement finds.
 //
@@ -17,6 +17,7 @@
 // is asked.
 //
 //   in   {"do":"follow","query":"after=..."}   out  {"answered":{"status":200,"first":"..."}}
+//        and "list":"gauges" for the list of gauges, where it says nothing the sightings
 //        and "room":600 where the story says how many sent records the process has room for
 //   in   {"do":"next"}                         out  {"sent":"..."} | {"over":true} | {"failed":"..."}
 //   in   {"do":"hang-up"}                      out  {"hung":true}
@@ -25,6 +26,7 @@
 //   out  {"ask":"wait","milliseconds":2000}    in   {"waited":true}, or false for a wait with no end
 //   out  {"ask":"follow","limit":200,"after":{"id":"...","createdAt":"..."}}
 //                                              in   {"records":[...]}
+//        and "ask":"changed" for the same in the order they were last changed
 
 use std::future::Future;
 use std::io::{BufRead, Write};
@@ -32,8 +34,15 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use golden_rust::followed::app::{Arrived, FollowClock, Following, Unrecorded};
+use golden_rust::followed::resources::gauges::handlers::{
+    self as gauges, GaugeEvents, GaugeFollowed, GaugeFollowers, GaugeNext,
+};
+use golden_rust::followed::resources::gauges::model::Gauge;
+use golden_rust::followed::resources::gauges::repository::{
+    GaugeFollowQuery, GaugeListQuery, GaugePage, GaugeRepository, GaugeStorageError,
+};
 use golden_rust::followed::resources::sightings::handlers::{
-    SightingEvents, SightingFollowed, SightingFollowers, SightingNext, follow,
+    self as sightings, SightingEvents, SightingFollowed, SightingFollowers, SightingNext,
 };
 use golden_rust::followed::resources::sightings::model::Sighting;
 use golden_rust::followed::resources::sightings::repository::{
@@ -101,17 +110,70 @@ impl SightingRepository for Told {
         &self,
         query: SightingFollowQuery,
     ) -> Result<Vec<Sighting>, SightingStorageError> {
-        // A place as the TypeScript repository is handed one: the key, and what
-        // the order reads, side by side.
-        let after = query.after.map(|place| {
-            let mut after = place.held;
+        let after = query.after.map(|place| (place.key, place.held));
 
-            after.insert("id".to_string(), Value::from(place.key));
-            Value::Object(after)
-        });
-        let answer = ask(json!({ "ask": "follow", "limit": query.limit, "after": after }));
+        Ok(found("follow", query.limit, after)?)
+    }
+}
 
-        Ok(serde_json::from_value(answer["records"].clone())?)
+impl GaugeRepository for Told {
+    async fn list(&self, _query: GaugeListQuery) -> Result<GaugePage, GaugeStorageError> {
+        Ok(GaugePage {
+            items: Vec::new(),
+            total: 0,
+            next: None,
+        })
+    }
+
+    async fn follow(&self, query: GaugeFollowQuery) -> Result<Vec<Gauge>, GaugeStorageError> {
+        let after = query.after.map(|place| (place.key, place.held));
+
+        Ok(found("follow", query.limit, after)?)
+    }
+
+    async fn changed(&self, query: GaugeFollowQuery) -> Result<Vec<Gauge>, GaugeStorageError> {
+        let after = query.after.map(|place| (place.key, place.held));
+
+        Ok(found("changed", query.limit, after)?)
+    }
+}
+
+/// What a statement finds: the story says. A place is told as the TypeScript
+/// repository is handed one: the key, and what the order reads, side by side.
+fn found<Record: serde::de::DeserializeOwned>(
+    statement: &str,
+    limit: usize,
+    after: Option<(String, serde_json::Map<String, Value>)>,
+) -> Result<Vec<Record>, serde_json::Error> {
+    let after = after.map(|(key, mut held)| {
+        held.insert("id".to_string(), Value::from(key));
+        Value::Object(held)
+    });
+    let answer = ask(json!({ "ask": statement, "limit": limit, "after": after }));
+
+    serde_json::from_value(answer["records"].clone())
+}
+
+/// The connection that is open, of whichever list it is.
+enum Open {
+    Sightings(SightingEvents<Told, Unrecorded>),
+    Gauges(GaugeEvents<Told, Unrecorded>),
+}
+
+/// The process a story has to itself: one connection is open at a time, so the
+/// room a story says there is, is all this one's. Nobody is asked who they are
+/// here, and a connection with no name has half of what a process remembers. So
+/// the process is given twice what the story says.
+fn alone(room: Option<u64>) -> Following {
+    let following = Following::default().timed_by(Told);
+
+    match room {
+        None => following,
+        Some(room) => following.remembering(
+            usize::try_from(room)
+                .unwrap_or(usize::MAX)
+                .saturating_mul(2),
+        ),
     }
 }
 
@@ -120,7 +182,7 @@ fn main() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
         .expect("a runtime");
-    let mut open: Option<SightingEvents<Told, Unrecorded>> = None;
+    let mut open: Option<Open> = None;
 
     while let Some(told) = heard() {
         match told["do"].as_str() {
@@ -135,48 +197,64 @@ fn main() {
                     peer: None,
                     claimed: None,
                 };
-                // A process to itself, for each story: one connection is open at a time,
-                // so the room a story says there is, is all this one's. Nobody is asked
-                // who they are here, and a connection with no name has half of what a
-                // process remembers. So the process is given twice what the story says.
-                let following = Following::default().timed_by(Told);
-                let followers = SightingFollowers::new(match told["room"].as_u64() {
-                    None => following,
-                    Some(room) => following.remembering(
-                        usize::try_from(room)
-                            .unwrap_or(usize::MAX)
-                            .saturating_mul(2),
-                    ),
-                });
-                let answered = runtime.block_on(follow(
-                    &followers,
-                    Arc::new(Told),
-                    Unrecorded,
-                    &query,
-                    arrived,
-                ));
+                let following = alone(told["room"].as_u64());
+                // The status and the first batch, or what went wrong. With nothing to
+                // give the rest, the list was closed at once.
+                let (answered, events) = if told["list"] == "gauges" {
+                    match runtime.block_on(gauges::follow(
+                        &GaugeFollowers::new(following),
+                        Arc::new(Told),
+                        Unrecorded,
+                        &query,
+                        arrived,
+                    )) {
+                        Ok(GaugeFollowed::Events(first, events)) => {
+                            (Ok((200, first)), events.map(Open::Gauges))
+                        }
+                        Ok(other) => (Ok((other.status(), String::new())), None),
+                        Err(error) => (Err(error.to_string()), None),
+                    }
+                } else {
+                    match runtime.block_on(sightings::follow(
+                        &SightingFollowers::new(following),
+                        Arc::new(Told),
+                        Unrecorded,
+                        &query,
+                        arrived,
+                    )) {
+                        Ok(SightingFollowed::Events(first, events)) => {
+                            (Ok((200, first)), events.map(Open::Sightings))
+                        }
+                        Ok(other) => (Ok((other.status(), String::new())), None),
+                        Err(error) => (Err(error.to_string()), None),
+                    }
+                };
 
+                open = events;
                 say(&match answered {
-                    Ok(SightingFollowed::Events(first, events)) => {
-                        // With nothing to give the rest, the list was closed at once.
-                        open = events;
-                        json!({ "answered": { "status": 200, "first": first } })
+                    Ok((status, first)) => {
+                        json!({ "answered": { "status": status, "first": first } })
                     }
-                    Ok(other) => json!({ "answered": { "status": other.status() } }),
-                    Err(error) => {
-                        json!({ "answered": { "status": 500, "error": error.to_string() } })
-                    }
+                    Err(error) => json!({ "answered": { "status": 500, "error": error } }),
                 });
             }
             Some("next") => say(&match open.take() {
                 None => json!({ "over": true }),
-                Some(events) => match runtime.block_on(events.next()) {
+                Some(Open::Sightings(events)) => match runtime.block_on(events.next()) {
                     SightingNext::Sent(events, text) => {
-                        open = Some(events);
+                        open = Some(Open::Sightings(events));
                         json!({ "sent": text })
                     }
                     SightingNext::Over => json!({ "over": true }),
                     SightingNext::Failed(error) => json!({ "failed": error.to_string() }),
+                },
+                Some(Open::Gauges(events)) => match runtime.block_on(events.next()) {
+                    GaugeNext::Sent(events, text) => {
+                        open = Some(Open::Gauges(events));
+                        json!({ "sent": text })
+                    }
+                    GaugeNext::Over => json!({ "over": true }),
+                    GaugeNext::Failed(error) => json!({ "failed": error.to_string() }),
                 },
             }),
             Some("hang-up") => {

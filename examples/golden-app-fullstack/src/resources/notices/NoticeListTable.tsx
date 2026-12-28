@@ -101,6 +101,23 @@ export const NoticeListTable = ({
             ) : (
               <TableCell sx={{ whiteSpace: "nowrap" }}>Created At</TableCell>
             )}
+            {onSort !== undefined ? (
+              <TableCell
+                sx={{ whiteSpace: "nowrap" }}
+                sortDirection={sortedBy === "updatedAt" && (sortedDescending ? "desc" : "asc")}
+                aria-sort={sortedBy === "updatedAt" ? sortedDirection : "none"}
+              >
+                <TableSortLabel
+                  active={sortedBy === "updatedAt"}
+                  direction={sortedBy === "updatedAt" && sortedDescending ? "desc" : "asc"}
+                  onClick={() => onSort("updatedAt")}
+                >
+                  Updated At
+                </TableSortLabel>
+              </TableCell>
+            ) : (
+              <TableCell sx={{ whiteSpace: "nowrap" }}>Updated At</TableCell>
+            )}
             {onView !== undefined || onEdit !== undefined || onRemove !== undefined ? (
               <TableCell
                 align="right"
@@ -119,7 +136,7 @@ export const NoticeListTable = ({
         <TableBody>
           {rows.length === 0 ? (
             <TableRow>
-              <TableCell colSpan={4}>{emptyLabel}</TableCell>
+              <TableCell colSpan={5}>{emptyLabel}</TableCell>
             </TableRow>
           ) : null}
           {rows.map((row) => (
@@ -130,6 +147,11 @@ export const NoticeListTable = ({
                 {Number.isNaN(Date.parse(row.createdAt))
                   ? row.createdAt
                   : momentFormat.format(Date.parse(row.createdAt))}
+              </TableCell>
+              <TableCell>
+                {Number.isNaN(Date.parse(row.updatedAt))
+                  ? row.updatedAt
+                  : momentFormat.format(Date.parse(row.updatedAt))}
               </TableCell>
               {onView !== undefined || onEdit !== undefined || onRemove !== undefined ? (
                 <TableCell

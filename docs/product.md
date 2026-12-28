@@ -2078,7 +2078,7 @@ decision that has not been made.
   through, a body judged before whose the record is was asked, a write asked by the
   other write's rule, a list stored one longer than it may be, a row of a file not made
   for its sender) to see each caught. The messages there are also a list that is
-  followed, with eighteen faults of its own, so that a stream that kept its first caller, or
+  followed, with eighteen faults of its own and five more in telling what was changed, so that a stream that kept its first caller, or
   forgot the rule, or looked back too little, or sent what a statement found on the word
   of who was calling before it waited, is caught as well.
   `laws/keeping.test.ts` holds every statement of projects made at random to having the
@@ -2214,7 +2214,7 @@ decision that has not been made.
   percent-encoded in its address at three characters a byte, and written in a cursor at
   up to twelve a character. What would give such a list a cursor is a `maxLength` on its
   key, which is the schema author's to add.
-- **A list that is followed sends new records and nothing else.** `"follow": true` on a resource whose records are stamped with the moment
+- **A list that is followed sends new records, and what was changed to whoever asks.** `"follow": true` on a resource whose records are stamped with the moment
   they were made offers its list as server-sent events: what it has, then each new record.
   No record is ever handed to a stream. The service asks the repository again every
   two seconds, as the caller, who is identified and asked for `"access"` afresh each time,
@@ -2243,7 +2243,7 @@ decision that has not been made.
   one had certainly seen, worked out from the stamps it read since the two clocks need not
   agree, and what was sent already is dropped. `laws/following.test.ts` holds that to its
   promise: every record seen within thirty seconds of its stamp is sent, once a connection.
-  What is not promised: edits, deletions and lost access; an older record a caller is newly
+  What is not promised: edits to whoever did not ask for them (below), deletions and lost access; an older record a caller is newly
   given; a write that takes longer than thirty seconds, which would need the number of
   arrival above; and promptness after a burst of more than 10,000 records, when a connection
   rests for about half a minute and does not remember them without end. What all the
@@ -2289,6 +2289,31 @@ decision that has not been made.
   every two seconds while the process keeps up: with many streams and slow statements a turn
   comes round every streams times statement time over four, which has to stay well under
   those 20 seconds.
+- **A followed list tells a record that changed.** Built for 0.8.0, from a rehearsal of a
+  messaging app in which an edited message did not reach the other window. Where the records
+  carry an `updatedAt` the server stamps, `changes=true` asks for it, and an event `changed`
+  carries the record as it is by then. **Why it is asked for:** a client of 0.7.0 passes over
+  an event it does not know, and still nobody is sent, or costs the database, what they have
+  no use for. **How it is found:** by a second statement a turn, in the order the records were
+  last changed in, with the caller and the rule in it as in the first. Each is a batch of its
+  own, with a question of who is calling before it and one after, and an entry on record. What
+  is new is sent before the second statement is asked for. A review found the two sent
+  together: that statement waits at the gate while the process is busy, and somebody taken off
+  a new record in that time was still sent it. Only where nothing is new are both asked in one
+  look. So a change that is kept
+  from a caller shows them nothing, in what they are sent or when. **Why two statements and
+  not one wider one:** each reads one order from one place, so each has the look back of
+  thirty seconds, the page and the memory a new record has, by the same code. A creation is
+  not told as a change: its two stamps are the same. What was sent is remembered with the
+  stamp it was sent at, for both orders in the one count a process bounds. An update, a
+  replace and a move wake whoever asked, where a create wakes the list. `laws/changes.test.ts`
+  holds both orders to their promise over histories made at random, and
+  `examples/golden-api/src/followed-changes.test.ts` each kind of rule on each framework.
+  Rust sends the same bytes, held by the same stories. **Not told:** a delete, and a record
+  that stopped being the caller's or stopped answering the filter. A second list of what is
+  gone would have to outlive the records it names, and say to somebody that a record they may
+  not see exists. A field that marks a record as taken back is a change. **Not built:** an
+  index for that order, and a page for one record that says its record was changed.
 - **The page of a followed list says what is new, and moves nothing.** Built for 0.8.0. In
   a project with a `web` section a followed list gets `use<Name>Follow`, one hook in a
   module of its own, and the generated list page is its first caller. The hook opens the
@@ -2307,12 +2332,13 @@ decision that has not been made.
   seconds before the last of them, by the service's stamps, dropping the 20 by key. **What
   does not hold:** a record is counted from when the page first asked, and where that
   first question fails and is asked again a second later, one stored in between is in
-  neither. A record that was changed or deleted is not told of, as on any followed list.
+  neither. A record that somebody else changed is counted beside it ("2 new, 1 changed")
+  where the records say when they were changed, and one this page changed is not. A record
+  that was deleted is not told of, as on any followed list.
   Held by `examples/golden/src/follow.test.tsx` in every kit and both ways of holding data,
   and in a browser by `examples/golden-app-fullstack` and
   `examples/golden-app-axum-fullstack`. **Not built:** the hook named in the
-  resource map, and a page for one record that says its record was changed, which a
-  followed list does not tell.
+  resource map.
 - **A Rust API follows a list by turns, and has no wake yet.** `"follow": true` under
   `"api": "axum"` is the same stream: the bytes, the limits, the thirty seconds, and every
   turn asked as the caller, who is identified and asked for `"access"` afresh. What a
@@ -2320,7 +2346,7 @@ decision that has not been made.
   from a place, asked in one place, and a turn is handed the answer to "may they list" as a
   value that cannot be copied or kept. `examples/golden-rust` tells the Rust handlers the
   stories the law tells the TypeScript ones (`laws/stories.ts`) and holds the two chunk for
-  chunk, asks the running service what Hono answers, and plants twenty-eight faults in a copy of
+  chunk, asks the running service what Hono answers, and plants thirty-seven faults in a copy of
   the generated Rust, each found by the compiler, a named test or a named story. A review
   of 2026-12-24 found four things in the first of it, all closed: who is calling is asked
   once more when a statement's records have come, as in TypeScript; the process has the

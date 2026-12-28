@@ -1,0 +1,26 @@
+{
+  "title": "Draft",
+  "description": "A line somebody is still writing. Whoever follows its list can ask to be told of changes too.",
+  "type": "object",
+  "required": ["text", "createdAt", "updatedAt"],
+  "properties": {
+    "text": {
+      "type": "string",
+      "minLength": 1
+    },
+    "room": {
+      "type": "string",
+      "enum": ["hall", "yard"]
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time",
+      "readOnly": true
+    },
+    "updatedAt": {
+      "type": "string",
+      "format": "date-time",
+      "readOnly": true
+    }
+  }
+}

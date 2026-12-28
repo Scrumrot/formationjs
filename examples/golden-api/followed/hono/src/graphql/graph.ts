@@ -40,6 +40,9 @@ import type { Arrived, Audit, AuditEntry, Caller, Repositories } from "../app";
 import { createThreadHandlers } from "../threads/handlers";
 import { createMessageHandlers } from "../messages/handlers";
 import { createAlertHandlers } from "../alerts/handlers";
+import { createRemarkHandlers } from "../remarks/handlers";
+import { createMemoHandlers } from "../memos/handlers";
+import { createCircularHandlers } from "../circulars/handlers";
 import { schemaText } from "./schema";
 
 /**
@@ -239,7 +242,7 @@ const RULES = [...specifiedRules, NoSchemaIntrospectionCustomRule];
 
 /** The resources a record can be read of, and those that can be listed, by their key in `Repositories`. */
 type Readable = "threads";
-type Listable = "threads" | "messages" | "alerts";
+type Listable = "threads" | "messages" | "alerts" | "remarks" | "memos" | "circulars";
 
 /** A field of `Query`: which handler it asks, of which resource, and the type of the record. */
 type Root =
@@ -256,6 +259,9 @@ const ROOTS: ReadonlyMap<string, Root> = new Map<string, Root>([
   ["threads", { operation: "list", of: "threads", type: "Thread" }],
   ["messages", { operation: "list", of: "messages", type: "Message" }],
   ["alerts", { operation: "list", of: "alerts", type: "Alert" }],
+  ["remarks", { operation: "list", of: "remarks", type: "Remark" }],
+  ["memos", { operation: "list", of: "memos", type: "Memo" }],
+  ["circulars", { operation: "list", of: "circulars", type: "Circular" }],
 ]);
 
 // By the type the field is in, and then by its name.
@@ -271,6 +277,10 @@ const FOLLOWS: ReadonlyMap<string, ReadonlyMap<string, Follow>> = new Map<
     "Alert",
     new Map<string, Follow>([["thread", { by: "threadId", of: "threads", type: "Thread" }]]),
   ],
+  [
+    "Remark",
+    new Map<string, Follow>([["thread", { by: "threadId", of: "threads", type: "Thread" }]]),
+  ],
 ]);
 
 /**
@@ -282,6 +292,9 @@ const SERVED: Readonly<Record<Readable | Listable, Readonly<{ slug: string; guar
     threads: { slug: "threads", guarded: true },
     messages: { slug: "messages", guarded: true },
     alerts: { slug: "alerts", guarded: true },
+    remarks: { slug: "remarks", guarded: true },
+    memos: { slug: "memos", guarded: true },
+    circulars: { slug: "circulars", guarded: true },
   };
 
 /** What a handler answered, as much of it as is read here. */
@@ -1331,6 +1344,9 @@ export const createGraph = (repositories: Repositories, audit?: Audit) => {
     threads: createThreadHandlers(repositories.threads, audit),
     messages: createMessageHandlers(repositories.messages, audit),
     alerts: createAlertHandlers(repositories.alerts, audit),
+    remarks: createRemarkHandlers(repositories.remarks, audit),
+    memos: createMemoHandlers(repositories.memos, audit),
+    circulars: createCircularHandlers(repositories.circulars, audit),
   };
   // One record of each resource that has a `read`, asked of the handler its
   // route asks, with what the route hands it.
@@ -1350,6 +1366,12 @@ export const createGraph = (repositories: Repositories, audit?: Audit) => {
       handlers.messages.list(caller, `/?${query}`, undefined, arrived),
     alerts: (query, caller, arrived) =>
       handlers.alerts.list(caller, `/?${query}`, undefined, arrived),
+    remarks: (query, caller, arrived) =>
+      handlers.remarks.list(caller, `/?${query}`, undefined, arrived),
+    memos: (query, caller, arrived) =>
+      handlers.memos.list(caller, `/?${query}`, undefined, arrived),
+    circulars: (query, caller, arrived) =>
+      handlers.circulars.list(caller, `/?${query}`, undefined, arrived),
   };
 
   return async (request: GraphRequest): Promise<GraphAnswer> => {

@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Handover",
+  "type": "object",
+  "required": ["id", "body", "createdAt", "updatedAt"],
+  "properties": {
+    "id": { "type": "string", "format": "uuid", "readOnly": true },
+    "body": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "kind": { "type": "string", "enum": ["news", "warning"], "default": "news" },
+    "createdAt": { "type": "string", "format": "date-time", "readOnly": true },
+    "updatedAt": { "type": "string", "format": "date-time", "readOnly": true }
+  }
+}

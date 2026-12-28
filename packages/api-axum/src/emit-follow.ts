@@ -1,5 +1,10 @@
 import type { Resource } from "@formationjs/resource";
 import {
+  AFTER_PARAMETER,
+  CHANGES_ALL,
+  CHANGES_PARAMETER,
+  FILTER_MESSAGES,
+  changeField,
   containsFields,
   filterFields,
   narrowsList,
@@ -7,6 +12,8 @@ import {
   rangeFields,
 } from "@formationjs/resource";
 import {
+  CHANGES_PLACED,
+  CHANGES_UNREADABLE,
   CSV_MEDIA_TYPE,
   EVENTS_MEDIA_TYPE,
   FOLLOW,
@@ -19,6 +26,7 @@ import type { ModelPlan } from "./emit-model.js";
 import type { AxumLogs } from "./logs.js";
 import { sayFailed } from "./logs.js";
 import type { RustNames } from "./names.js";
+import { sortVariants } from "./names.js";
 import { rustString } from "./rust.js";
 
 /**
@@ -46,6 +54,11 @@ import { rustString } from "./rust.js";
  * `list` itself and in Postgres the list's statement). Nothing read in one
  * turn is sent in another, and nothing is remembered of who was calling: a
  * turn is handed an `Allowed`, which only the question makes, and uses it up.
+ *
+ * Asked for changes too, where the records say when they were last changed
+ * (`changeField`), a turn is two statements, and the second is told through the
+ * same `turn_of`. `emit-follow.ts` of the server kit says what that takes, and
+ * the stories with changes in them are told to both (`laws/changed-stories.ts`).
  *
  * Three things differ from the TypeScript output, and each is Rust's way of
  * saying the same thing.
@@ -409,27 +422,71 @@ export const followQueryType = (resource: Resource, names: RustNames): readonly 
 ];
 
 /** `follow`, as the repository trait declares it. */
-export const followTraitMember = (names: RustNames): readonly string[] => [
+export const followTraitMember = (resource: Resource, names: RustNames): readonly string[] => [
   "/// What a followed list asks, every turn: the records that follow a place in",
   "/// the list's own order, oldest first. They have to be the records `list`",
   "/// answers with no `sort`, narrowed as it narrows them and no others, since",
   "/// a follower is sent what a caller who lists is given. It answers no total:",
   "/// nothing is counted for a turn.",
   `fn follow(&self, query: ${followNames(names).query}) -> impl Future<Output = Result<Vec<${names.record}>, ${names.storageError}>> + Send;`,
+  ...(changeField(resource) === undefined
+    ? []
+    : [
+        `/// The same records in the order they were last changed in, by \`${changeField(resource)?.name ?? ""}\`,`,
+        "/// from a place in that order: what somebody who follows and asked to be told",
+        "/// of changes is asked for as well. The records `list` answers with that",
+        "/// `sort`, and no others.",
+        `fn changed(&self, query: ${followNames(names).query}) -> impl Future<Output = Result<Vec<${names.record}>, ${names.storageError}>> + Send;`,
+      ]),
 ];
 
-/** `follow` in memory: the list itself, so that nothing can be followed that is not listed. */
-export const followMemoryMethod = (resource: Resource, names: RustNames): readonly string[] => [
-  `async fn follow(&self, query: ${followNames(names).query}) -> Result<Vec<${names.record}>, ${names.storageError}> {`,
-  "// The list itself, in its own order and from the place asked: what it answers",
-  "// is what is sent, so nothing is followed that is not listed.",
+/** The order a list is in when it is sorted by when its records were last changed, where it can be. */
+const changeSort = (resource: Resource, names: RustNames): string | undefined => {
+  const change = changeField(resource);
+  const variant = sortVariants(resource).find(({ name }) => name === change?.name)?.variant;
+
+  return variant === undefined
+    ? undefined
+    : `Some(${names.sort} { by: ${names.sortBy}::${variant}, descending: false })`;
+};
+
+/**
+ * `follow` in memory: the list itself, so that nothing can be followed that is
+ * not listed. And `changed`, where the list can tell of a change: the list again,
+ * sorted by when each was last changed.
+ */
+export const followMemoryMethod = (resource: Resource, names: RustNames): readonly string[] => {
+  const sort = changeSort(resource, names);
+
+  return [
+    ...listedAs(resource, names, "follow", "None", [
+      "// The list itself, in its own order and from the place asked: what it answers",
+      "// is what is sent, so nothing is followed that is not listed.",
+    ]),
+    ...(sort === undefined
+      ? []
+      : listedAs(resource, names, "changed", sort, [
+          "// The list again, as it answers whoever sorts it by when each was last changed.",
+        ])),
+  ];
+};
+
+const listedAs = (
+  resource: Resource,
+  names: RustNames,
+  method: "follow" | "changed",
+  sort: string,
+  note: readonly string[],
+): readonly string[] => [
+  `async fn ${method}(&self, query: ${followNames(names).query}) -> Result<Vec<${names.record}>, ${names.storageError}> {`,
+  ...note,
   "Ok(self",
   `.list(${names.listQuery} {`,
   "limit: query.limit,",
   "offset: 0,",
   "after: query.after,",
   ...narrowedBy(resource, names).map(({ local }) => `${local}: query.${local},`),
-  "sort: None,",
+  `sort: ${sort},`,
   "})",
   ".await?",
   ".items)",
@@ -446,18 +503,40 @@ export const followPostgresMethod = (
   resource: Resource,
   names: RustNames,
   narrowing: readonly string[],
+): readonly string[] => {
+  const sort = changeSort(resource, names);
+
+  return [
+    ...askedOf(resource, names, narrowing, "follow", "LIST", [
+      "// The list's own statement in the list's own order (`LIST`), bound as `list`",
+      "// binds it, so a follower is sent the rows a caller who lists is given. From",
+      "// the place asked, and with no count: nothing is counted for a turn.",
+    ]),
+    ...(sort === undefined
+      ? []
+      : askedOf(resource, names, narrowing, "changed", `listing(${sort})`, [
+          "// And the one the list runs when it is sorted by when each was last changed.",
+        ])),
+  ];
+};
+
+const askedOf = (
+  resource: Resource,
+  names: RustNames,
+  narrowing: readonly string[],
+  method: "follow" | "changed",
+  statement: string,
+  note: readonly string[],
 ): readonly string[] => [
-  `async fn follow(&self, query: ${followNames(names).query}) -> Result<Vec<${names.record}>, ${names.storageError}> {`,
-  "// The list's own statement in the list's own order (`LIST`), bound as `list`",
-  "// binds it, so a follower is sent the rows a caller who lists is given. From",
-  "// the place asked, and with no count: nothing is counted for a turn.",
+  `async fn ${method}(&self, query: ${followNames(names).query}) -> Result<Vec<${names.record}>, ${names.storageError}> {`,
+  ...note,
   "let from = query.after.map(|place| {",
   "let mut held = place.held;",
   "",
   `held.insert(${rustString(resource.key.name)}.to_string(), serde_json::Value::from(place.key));`,
   "Json(held)",
   "});",
-  `let items: Vec<Json<${names.record}>> = sqlx::query_scalar(LIST)`,
+  `let items: Vec<Json<${names.record}>> = sqlx::query_scalar(${statement})`,
   ...narrowing,
   ".bind(i64::try_from(query.limit).unwrap_or(i64::MAX))",
   ".bind(0_i64)",
@@ -546,6 +625,13 @@ const turning = (
   // A key as the text a connection remembers a record by, and as a place holds it.
   const keyText = resource.key.type === "integer" ? `${key}.to_string()` : `${key}.clone()`;
   const keyHeld = resource.key.type === "integer" ? key : `${key}.clone()`;
+  const change = changeField(resource)?.name;
+  const changeIdent = plan.record.find((field) => field.name === change)?.ident ?? change;
+  const sort = changeSort(resource, names);
+  // As in the TypeScript output: a line as a list has it that can tell of a change,
+  // and as every other has it.
+  const either = (changing: readonly string[], plain: readonly string[]): readonly string[] =>
+    change === undefined ? plain : changing;
 
   return [
     "// How many records one statement asks for, how long after one the next is",
@@ -573,6 +659,18 @@ const turning = (
     "/// that has ended. `lead` is how far the database's clock is ahead of this one's, at",
     "/// the least. `sent` is the records already sent that a pass will come to again,",
     "/// each with its stamp. `rest` is a moment before which nothing is asked.",
+    ...either(
+      [
+        "///",
+        "/// That is of the list in the order its records were made. `changed` is the same of",
+        "/// the order they were last changed in, where the connection asked to be told of",
+        "/// changes, and has no `changed` of its own. `owed` is whether that order is read",
+        "/// before this one is again: either this one found something, which was sent before",
+        "/// the other was read, or it stopped because the two remember all they may, and only",
+        "/// a reading of the other lets go of what was noted for it.",
+      ],
+      [],
+    ),
     "#[derive(Clone)]",
     "struct Followed {",
     `from: Option<${names.place}>,`,
@@ -583,6 +681,7 @@ const turning = (
     "lead: f64,",
     "sent: std::collections::HashMap<String, f64>,",
     "current: bool,",
+    ...either(["changed: Option<Box<Followed>>,", "owed: bool,"], []),
     "}",
     "",
     ...(reads
@@ -622,16 +721,40 @@ const turning = (
     ".unwrap_or_default()",
     "}",
     "",
-    "/// The same place in the order of the list, at another moment.",
-    `fn moved_to(mut place: ${names.place}, milliseconds: f64) -> ${names.place} {`,
-    "place",
-    ".held",
-    `.insert(${rustString(stamp)}.to_string(), Value::from(moment_at(milliseconds)));`,
-    "place",
-    "}",
-    "",
-    "/// The place of a record in the list's own order: its key, and when it was made.",
-    `fn place_of(record: &${names.record}) -> ${names.place} {`,
+    ...either(
+      [
+        "/// The order a followed list is read in: its own, or by when each record was last",
+        "/// changed.",
+        `fn order_read(changed: bool) -> Option<${names.sort}> {`,
+        `if changed { ${sort ?? "None"} } else { None }`,
+        "}",
+        "",
+        "/// The same place in the order it is of, at another moment.",
+        `fn moved_to(mut place: ${names.place}, changed: bool, milliseconds: f64) -> ${names.place} {`,
+        `let stamp = if changed { ${rustString(change ?? "")} } else { ${rustString(stamp)} };`,
+        "",
+        "place",
+        ".held",
+        ".insert(stamp.to_string(), Value::from(moment_at(milliseconds)));",
+        "place",
+        "}",
+        "",
+        "/// The place of a record in one of the two orders: its key, and its stamp there.",
+        `fn place_of(record: &${names.record}, changed: bool) -> ${names.place} {`,
+      ],
+      [
+        "/// The same place in the order of the list, at another moment.",
+        `fn moved_to(mut place: ${names.place}, milliseconds: f64) -> ${names.place} {`,
+        "place",
+        ".held",
+        `.insert(${rustString(stamp)}.to_string(), Value::from(moment_at(milliseconds)));`,
+        "place",
+        "}",
+        "",
+        "/// The place of a record in the list's own order: its key, and when it was made.",
+        `fn place_of(record: &${names.record}) -> ${names.place} {`,
+      ],
+    ),
     "let held = match serde_json::to_value(record) {",
     "Ok(Value::Object(held)) => held,",
     "_ => serde_json::Map::new(),",
@@ -639,7 +762,7 @@ const turning = (
     "",
     `${names.place} {`,
     `key: ${keyHeld},`,
-    "held: held_under(None)",
+    `held: held_under(${change === undefined ? "None" : "order_read(changed)"})`,
     ".into_iter()",
     ".filter_map(|name| {",
     "held.get(name)",
@@ -655,15 +778,19 @@ const turning = (
     "/// may have become visible since. How much before is what a place sent with an event",
     "/// allows for (`turn_of`), so going on from one repeats only what this connection",
     "/// would have read again itself.",
-    `fn followed_from(after: Option<${names.place}>) -> Followed {`,
+    `fn followed_from(after: Option<${names.place}>${change === undefined ? "" : ", changed: bool"}) -> Followed {`,
+    ...either(
+      [`let stamp = if changed { ${rustString(change ?? "")} } else { ${rustString(stamp)} };`],
+      [],
+    ),
     "let placed = after",
     ".as_ref()",
-    `.and_then(|place| place.held.get(${rustString(stamp)}))`,
+    `.and_then(|place| place.held.get(${change === undefined ? rustString(stamp) : "stamp"}))`,
     ".and_then(Value::as_str)",
     ".map(stamp_of);",
     "let done = placed.map_or(f64::NEG_INFINITY, |stamp| stamp - FOLLOW_LATE);",
     "let from = match (after, placed) {",
-    "(Some(place), Some(_)) => Some(moved_to(place, done)),",
+    `(Some(place), Some(_)) => Some(moved_to(place, ${change === undefined ? "" : "changed, "}done)),`,
     "(after, _) => after,",
     "};",
     "",
@@ -676,6 +803,7 @@ const turning = (
     "lead: f64::NEG_INFINITY,",
     "sent: std::collections::HashMap::new(),",
     "current: false,",
+    ...either(["changed: None,", "owed: false,"], []),
     "}",
     "}",
     "",
@@ -722,15 +850,56 @@ const turning = (
     "///",
     "/// The place sent with a record is one `followed_from` can go on from: `FOLLOW_LATE`",
     "/// after the record's own where that is settled, and after the floor where it is not.",
+    ...either(
+      [
+        "///",
+        "/// `changed` is which of the two orders this is a statement of. `tells` says which of",
+        "/// the records are its to tell, and `said` how one is told, with the place that goes",
+        "/// with it. `clock` is `asked` and `answered`. `room` is the room there is, and beside",
+        "/// it how many records the connection remembers of the other order, before this",
+        "/// statement and after it. They count in the same room. So this order can have to",
+        "/// stop for what it noted of the other, before it has read as far as the floor, and",
+        "/// then the next pass goes on from no further than it got.",
+      ],
+      [],
+    ),
     "///",
     "/// It is the `turnOf` of the TypeScript output, line for line, and is held to it:",
     "/// the two are told the same stories and send the same bytes.",
-    `fn turn_of(state: &Followed, records: &[${names.record}], asked: f64, answered: f64, room: usize) -> FollowedTurn {`,
+    ...either(
+      [
+        "fn turn_of(",
+        "state: &Followed,",
+        `records: &[${names.record}],`,
+        "clock: (f64, f64),",
+        "room: (usize, usize, usize),",
+        "changed: bool,",
+        `tells: impl Fn(&${names.record}, &str) -> bool,`,
+        `said: impl Fn(&${names.record}, f64) -> String,`,
+        ") -> FollowedTurn {",
+        "let (asked, answered) = clock;",
+        "let (room, was, is) = room;",
+      ],
+      [
+        `fn turn_of(state: &Followed, records: &[${names.record}], asked: f64, answered: f64, room: usize) -> FollowedTurn {`,
+      ],
+    ),
     "let full = records.len() >= FOLLOW_PAGE;",
     "let began = state.began.unwrap_or(asked);",
     `let read: Vec<(&${names.record}, String, f64)> = records`,
     ".iter()",
-    `.map(|record| (record, ${keyText}, stamp_of(&record.${stampIdent})))`,
+    ...either(
+      [
+        ".map(|record| {",
+        "(",
+        "record,",
+        `${keyText},`,
+        `stamp_of(if changed { &record.${changeIdent ?? ""} } else { &record.${stampIdent} }),`,
+        ")",
+        "})",
+      ],
+      [`.map(|record| (record, ${keyText}, stamp_of(&record.${stampIdent})))`],
+    ),
     ".collect();",
     "let lead = read",
     ".iter()",
@@ -740,7 +909,14 @@ const turning = (
     "let floor = state.done.max((began + lead).floor() - FOLLOW_LATE);",
     `let fresh: Vec<&(&${names.record}, String, f64)> = read`,
     ".iter()",
-    ".filter(|(_, key, stamp)| *stamp >= state.done && state.sent.get(key) != Some(stamp))",
+    ...either(
+      [
+        ".filter(|(record, key, stamp)| {",
+        "*stamp >= state.done && state.sent.get(key) != Some(stamp) && tells(record, key)",
+        "})",
+      ],
+      [".filter(|(_, key, stamp)| *stamp >= state.done && state.sent.get(key) != Some(stamp))"],
+    ),
     ".collect();",
     "let here: std::collections::HashSet<&str> = read.iter().map(|(_, key, _)| key.as_str()).collect();",
     "// One that is settled is still kept until the pass has come to it: it is ahead,",
@@ -760,35 +936,73 @@ const turning = (
     ");",
     "",
     "let most = room.clamp(FOLLOW_PAGE, FOLLOW_SENT);",
-    "let laden = sent.len()",
-    "> if full {",
-    "most.max(state.sent.len())",
-    "} else {",
-    "most",
-    "};",
-    "let reached = records.last().map(place_of).or_else(|| state.from.clone());",
-    "// Where the next pass starts: just before the floor, or where this one did when the",
-    "// floor has not moved. A record it finds before the floor is passed over.",
-    "let start = match &reached {",
-    "Some(reached) if floor > state.done => Some(moved_to(reached.clone(), floor - 1.0)),",
-    "_ => state.start.clone(),",
-    "};",
+    ...either(
+      [
+        "let laden = sent.len() + is",
+        "> if full {",
+        "most.max(state.sent.len() + was)",
+        "} else {",
+        "most",
+        "};",
+        "let reached = records.last().map(|record| place_of(record, changed)).or_else(|| state.from.clone());",
+        "// A pass can have to stop before it has come to the floor. All it read is settled",
+        "// then, and the next goes on from the very record it stopped at: there can be more",
+        "// of that moment than anybody could remember.",
+        "let short = read.last().map(|(_, _, stamp)| *stamp).filter(|stamp| full && *stamp < floor);",
+        "let done = short.map_or(floor, |stamp| state.done.max(stamp));",
+        "// Where the next pass starts otherwise: just before the floor, or where this one did",
+        "// when the floor has not moved. A record it finds before the floor is passed over.",
+        "let start = match &reached {",
+        "_ if short.is_some() => reached.clone(),",
+        "Some(reached) if done > state.done => Some(moved_to(reached.clone(), changed, done - 1.0)),",
+        "_ => state.start.clone(),",
+        "};",
+      ],
+      [
+        "let laden = sent.len()",
+        "> if full {",
+        "most.max(state.sent.len())",
+        "} else {",
+        "most",
+        "};",
+        "let reached = records.last().map(place_of).or_else(|| state.from.clone());",
+        "// Where the next pass starts: just before the floor, or where this one did when the",
+        "// floor has not moved. A record it finds before the floor is passed over.",
+        "let start = match &reached {",
+        "Some(reached) if floor > state.done => Some(moved_to(reached.clone(), floor - 1.0)),",
+        "_ => state.start.clone(),",
+        "};",
+      ],
+    ),
     "let current = state.current || !full;",
     "let text: String = fresh",
     ".iter()",
-    ".map(|(record, _, stamp)| {",
-    `let placed = ${names.record} {`,
-    `${stampIdent}: moment_at((if *stamp < floor { *stamp } else { floor - 1.0 }) + FOLLOW_LATE),`,
-    `..${names.record}::clone(record)`,
-    "};",
-    "",
-    "format!(",
-    '"id: {}\\ndata: {}\\n\\n",',
-    "cursor_of(None, &placed).unwrap_or_default(),",
-    "json_text(&serde_json::to_value(record).unwrap_or_default())",
-    ")",
-    "})",
-    '.chain((current && !state.current).then(|| "event: current\\ndata: {}\\n\\n".to_string()))',
+    ...either(
+      [
+        ".map(|(record, _, stamp)| {",
+        "said(record, (if *stamp < floor { *stamp } else { floor - 1.0 }) + FOLLOW_LATE)",
+        "})",
+        "// Said of the new ones alone, which are what the list had.",
+        ".chain(",
+        '(current && !state.current && !changed).then(|| "event: current\\ndata: {}\\n\\n".to_string()),',
+        ")",
+      ],
+      [
+        ".map(|(record, _, stamp)| {",
+        `let placed = ${names.record} {`,
+        `${stampIdent}: moment_at((if *stamp < floor { *stamp } else { floor - 1.0 }) + FOLLOW_LATE),`,
+        `..${names.record}::clone(record)`,
+        "};",
+        "",
+        "format!(",
+        '"id: {}\\ndata: {}\\n\\n",',
+        "cursor_of(None, &placed).unwrap_or_default(),",
+        "json_text(&serde_json::to_value(record).unwrap_or_default())",
+        ")",
+        "})",
+        '.chain((current && !state.current).then(|| "event: current\\ndata: {}\\n\\n".to_string()))',
+      ],
+    ),
     ".collect();",
     ...(reads ? ["let fresh = fresh.len();"] : []),
     "",
@@ -803,6 +1017,7 @@ const turning = (
     "lead,",
     "sent,",
     "current: state.current,",
+    ...either(["changed: None,", "owed: false,"], []),
     "}",
     "} else {",
     "Followed {",
@@ -810,10 +1025,11 @@ const turning = (
     "start,",
     "began: None,",
     "rest: laden.then_some(answered + FOLLOW_LATE + FOLLOW_TURN),",
-    "done: floor,",
+    ...either(["done,"], ["done: floor,"]),
     "lead,",
-    "sent: sent.into_iter().filter(|(_, stamp)| *stamp >= floor).collect(),",
+    `sent: sent.into_iter().filter(|(_, stamp)| *stamp >= ${change === undefined ? "floor" : "done"}).collect(),`,
     "current,",
+    ...either(["changed: None,", "owed: false,"], []),
     "}",
     "},",
     "text,",
@@ -821,8 +1037,318 @@ const turning = (
     "}",
     "}",
     "",
+    ...(change === undefined || changeIdent === undefined
+      ? []
+      : bothOrders(resource, names, {
+          stamp,
+          stampIdent,
+          changeIdent,
+          key: { held: key, text: keyText },
+          reads,
+        })),
   ];
 };
+
+/** The smallest key there is, as a place that is only a moment has one: every record of that moment comes after it. */
+const LEAST_KEY: Readonly<Record<Resource["key"]["type"], string>> = {
+  uuid: '"00000000-0000-0000-0000-000000000000".to_string()',
+  integer: "-9_007_199_254_740_991",
+  string: "String::new()",
+};
+
+/** Two keys in the order the list has them: a record's, and a place's as a request may have written it. */
+const KEYS_COMPARED: Readonly<
+  Record<Resource["key"]["type"], (record: string, place: string) => string>
+> = {
+  uuid: (record, place) => `${record}.cmp(&${place}.to_ascii_lowercase())`,
+  integer: (record, place) => `${record}.cmp(&${place})`,
+  string: (record, place) => `${record}.cmp(&${place})`,
+};
+
+/**
+ * What a list that can tell of a change has besides `turn_of`: a statement of each
+ * of its two orders, told through that one function, and where a request asks to
+ * begin in both. The function of the same name in the server kit says why this is
+ * right, and each of these is what the function of its name does there.
+ */
+const bothOrders = (
+  resource: Resource,
+  names: RustNames,
+  {
+    stamp,
+    stampIdent,
+    changeIdent,
+    key,
+    reads,
+  }: Readonly<{
+    stamp: string;
+    stampIdent: string;
+    changeIdent: string;
+    key: Readonly<{ held: string; text: string }>;
+    reads: boolean;
+  }>,
+): readonly string[] => [
+  "/// The place to go on from after an event, for a connection that is told of",
+  "/// changes: a place in each of the two orders, as two cursors with a dot between.",
+  `fn going_on(record: &${names.record}, made: f64, changed: f64) -> String {`,
+  `let placed = ${names.record} {`,
+  `${stampIdent}: moment_at(made),`,
+  `${changeIdent}: moment_at(changed),`,
+  "..record.clone()",
+  "};",
+  "",
+  "format!(",
+  '"{}.{}",',
+  "cursor_of(None, &placed).unwrap_or_default(),",
+  "cursor_of(order_read(true), &placed).unwrap_or_default()",
+  ")",
+  "}",
+  "",
+  "/// What a statement in the order records were made leaves to tell in the order they",
+  "/// were changed. Each record it tells is told as it is by now, so where that is a",
+  "/// change it is noted here, and is not told a second time as one.",
+  "///",
+  "/// `opened` is when a connection that reads the whole list began to. Whatever was",
+  "/// changed before then, less the longest a write may take, is told by that reading,",
+  "/// so there is nothing before it left to tell. The database's clock is taken to be",
+  "/// ahead by as much as the records read say it is, as in `turn_of`.",
+  `fn noted_in(changed: &Followed, state: &Followed, records: &[${names.record}], answered: f64, opened: Option<f64>) -> Followed {`,
+  `let read: Vec<(String, f64, f64)> = records`,
+  ".iter()",
+  `.map(|record| (${key.text}, stamp_of(&record.${stampIdent}), stamp_of(&record.${changeIdent})))`,
+  ".collect();",
+  "let lead = read",
+  ".iter()",
+  ".map(|(_, _, stamp)| stamp - answered)",
+  ".filter(|ahead| *ahead <= 0.0)",
+  ".fold(changed.lead, f64::max);",
+  "let done = opened.map_or(changed.done, |opened| changed.done.max((opened + lead).floor() - FOLLOW_LATE));",
+  "let start = match records.first() {",
+  "Some(first) if done > changed.done => Some(moved_to(place_of(first, true), true, done - 1.0)),",
+  "_ => changed.start.clone(),",
+  "};",
+  "let mut sent: std::collections::HashMap<String, f64> = changed",
+  ".sent",
+  ".iter()",
+  ".filter(|(_, stamp)| **stamp >= done)",
+  ".map(|(key, stamp)| (key.clone(), *stamp))",
+  ".collect();",
+  "",
+  "sent.extend(",
+  "read.into_iter()",
+  ".filter(|(key, made, stamp)| {",
+  "*made >= state.done && state.sent.get(key) != Some(made) && stamp != made && *stamp >= done",
+  "})",
+  ".map(|(key, _, stamp)| (key, stamp)),",
+  ");",
+  "",
+  "Followed {",
+  "from: start.clone(),",
+  "start,",
+  "done,",
+  "lead,",
+  "sent,",
+  "..changed.clone()",
+  "}",
+  "}",
+  "",
+  "/// What a statement in the order records were made comes to: each new record, as a",
+  "/// list that tells of no change sends it. Where this connection asked for changes",
+  "/// the place that goes with it is one in both orders. `clock` is when it was asked",
+  "/// and answered, and when the connection began to read the whole list, if it did.",
+  `fn made_turn(state: &Followed, records: &[${names.record}], clock: (f64, f64, Option<f64>), room: usize) -> FollowedTurn {`,
+  "let (asked, answered, opened) = clock;",
+  "let changed = state",
+  ".changed",
+  ".as_ref()",
+  ".map(|changed| noted_in(changed, state, records, answered, opened));",
+  "let beside = |changed: Option<&Followed>| changed.map_or(0, |changed| changed.sent.len());",
+  "let turn = turn_of(",
+  "state,",
+  "records,",
+  "(asked, answered),",
+  "(room, beside(state.changed.as_deref()), beside(changed.as_ref())),",
+  "false,",
+  "|_, _| true,",
+  "|record, made| {",
+  "let place = match &changed {",
+  `None => cursor_of(None, &${names.record} { ${stampIdent}: moment_at(made), ..record.clone() }).unwrap_or_default(),`,
+  "Some(changed) => going_on(record, made, changed.done - 1.0 + FOLLOW_LATE),",
+  "};",
+  "",
+  'format!("id: {place}\\ndata: {}\\n\\n", json_text(&serde_json::to_value(record).unwrap_or_default()))',
+  "},",
+  ");",
+  "",
+  "FollowedTurn {",
+  "state: Followed {",
+  "owed: changed.is_some() && (!turn.text.is_empty() || turn.state.rest.is_some()),",
+  "changed: changed.map(Box::new),",
+  "..turn.state",
+  "},",
+  "..turn",
+  "}",
+  "}",
+  "",
+  "/// Whether what was changed is read next, and not what is new: its pass goes on, or",
+  "/// it is owed one.",
+  "fn is_changes_next(state: &Followed) -> bool {",
+  "state.began.is_none()",
+  "&& (state.owed || state.changed.as_ref().is_some_and(|changed| changed.began.is_some()))",
+  "}",
+  "",
+  "/// How many records a connection remembers, of both orders.",
+  "fn remembered_in(state: &Followed) -> usize {",
+  "state.sent.len() + state.changed.as_ref().map_or(0, |changed| changed.sent.len())",
+  "}",
+  "",
+  "/// Whether a record is at a place in the list's own order or before it, so that a",
+  "/// statement that goes on from there does not find it. A stamp a record may lack",
+  "/// comes last where it is not there, as in the list.",
+  `fn is_reached(record: &${names.record}, place: &${names.place}) -> bool {`,
+  "let held = place_of(record, false).held;",
+  "// A stamp as text is in the order of time: every record spells one the same way.",
+  "let stamps = held_under(None).into_iter().map(|name| {",
+  "let (ours, theirs) = (held.get(name).and_then(Value::as_str), place.held.get(name).and_then(Value::as_str));",
+  "",
+  "(ours.is_none(), ours).cmp(&(theirs.is_none(), theirs))",
+  "});",
+  "",
+  "stamps",
+  `.chain([${KEYS_COMPARED[resource.key.type](key.held, "place.key")}])`,
+  ".find(|order| order.is_ne())",
+  ".is_none_or(std::cmp::Ordering::is_lt)",
+  "}",
+  "",
+  "/// What a statement in the order records were last changed in comes to: each change",
+  "/// this connection was not told of, as the record is by now.",
+  "///",
+  "/// Not a record that is as it was made: that is no change. And not one that is still",
+  "/// to be told as new, which it will be, as it is by then: made since the last pass",
+  "/// over the new ones, or by a write that has only just become visible. It was told as",
+  "/// new where it is before all that is left to tell of those, or remembered as sent, or",
+  "/// where the next pass over them begins after it.",
+  `fn changed_turn(state: &Followed, changed: &Followed, records: &[${names.record}], clock: (f64, f64), room: usize) -> FollowedTurn {`,
+  "let turn = turn_of(",
+  "changed,",
+  "records,",
+  "clock,",
+  "(room, state.sent.len(), state.sent.len()),",
+  "true,",
+  "|record, key| {",
+  `let made = stamp_of(&record.${stampIdent});`,
+  "",
+  `stamp_of(&record.${changeIdent}) != made`,
+  "&& (made < state.done",
+  "|| state.sent.contains_key(key)",
+  "|| state.start.as_ref().is_some_and(|start| is_reached(record, start)))",
+  "},",
+  "|record, stamp| {",
+  "format!(",
+  '"event: changed\\nid: {}\\ndata: {}\\n\\n",',
+  "going_on(record, state.done - 1.0 + FOLLOW_LATE, stamp),",
+  "json_text(&serde_json::to_value(record).unwrap_or_default())",
+  ")",
+  "},",
+  ");",
+  "",
+  "FollowedTurn {",
+  "state: Followed {",
+  "owed: state.owed && turn.state.began.is_some(),",
+  "changed: Some(Box::new(turn.state)),",
+  "..state.clone()",
+  "},",
+  "text: turn.text,",
+  ...(reads ? ["fresh: turn.fresh,"] : []),
+  "}",
+  "}",
+  "",
+  "/// Where a request to follow asks to begin, in each of the two orders, with what is",
+  "/// wrong with the asking: the second only where it asked to be told of changes, by",
+  `/// \`${CHANGES_PARAMETER}\`. That is \`${CHANGES_ALL}\`, or a moment to begin at in both, for somebody who has`,
+  "/// the list already and wants what comes after it.",
+  "///",
+  "/// A place an event gave holds one in each, with a dot between. One that holds only",
+  "/// the first (a page's `next`, or an event of a stream that told no changes) says",
+  "/// when the record it was made of was made, and the changes since then are told.",
+  "#[allow(clippy::type_complexity)]",
+  `fn beginning_of(query: &[(String, String)]) -> (Option<${names.place}>, Option<Option<${names.place}>>, Vec<${names.issue}>) {`,
+  "let given = |name: &str| -> Vec<&str> {",
+  "query",
+  ".iter()",
+  ".filter(|(given, _)| given == name)",
+  ".map(|(_, value)| value.as_str())",
+  ".collect()",
+  "};",
+  `let (values, places) = (given(${rustString(CHANGES_PARAMETER)}), given(${rustString(AFTER_PARAMETER)}));`,
+  "// The same query with one of the two places in it.",
+  "let one = |text: &str| -> Vec<(String, String)> {",
+  "query",
+  ".iter()",
+  `.filter(|(name, _)| name != ${rustString(AFTER_PARAMETER)})`,
+  ".cloned()",
+  `.chain([(${rustString(AFTER_PARAMETER)}.to_string(), text.to_string())])`,
+  ".collect()",
+  "};",
+  "let (made, changed) = match places[..] {",
+  "[place] => match place.split_once('.') {",
+  "None => (after_of(query, None), Ok(None)),",
+  "Some((made, changed)) => {",
+  "let made = after_of(&one(made), None);",
+  "let changed = if made.is_ok() { after_of(&one(changed), order_read(true)) } else { Ok(None) };",
+  "",
+  "(made, changed)",
+  "}",
+  "},",
+  "_ => (after_of(query, None), Ok(None)),",
+  "};",
+  "let asked = values.first().copied();",
+  `let since = asked.filter(|asked| *asked != ${rustString(CHANGES_ALL)});`,
+  "let begins = since.and_then(instant);",
+  "let wrong = if values.len() > 1 {",
+  `Some(${rustString(FILTER_MESSAGES.repeated)})`,
+  "} else if since.is_some() && begins.is_none() {",
+  `Some(${rustString(CHANGES_UNREADABLE)})`,
+  "} else if since.is_some() && !places.is_empty() {",
+  `Some(${rustString(CHANGES_PLACED)})`,
+  "} else {",
+  "None",
+  "};",
+  `let mut issues: Vec<${names.issue}> = wrong`,
+  ".into_iter()",
+  `.map(|message| ${names.issue} { path: ${rustString(CHANGES_PARAMETER)}.to_string(), message: message.to_string() })`,
+  ".collect();",
+  `let mut place = |read: Result<Option<${names.place}>, ${names.issue}>| {`,
+  "read.unwrap_or_else(|unplaced| {",
+  "issues.push(unplaced);",
+  "None",
+  "})",
+  "};",
+  "let (made, changed) = (place(made), place(changed));",
+  "// No key is smaller than the one this place has: every record of its moment comes",
+  "// after it.",
+  `let least = |changed: bool, milliseconds: f64| moved_to(${names.place} { key: ${LEAST_KEY[resource.key.type]}, held: serde_json::Map::new() }, changed, milliseconds);`,
+  "// A moment as a place in both orders. `followed_from` begins as long before a place",
+  "// as a write may take, so it is put that much after: from this moment, and no sooner.",
+  "let placed = begins.map(|text| stamp_of(&text) + FOLLOW_LATE);",
+  "let since_made = made",
+  ".as_ref()",
+  `.and_then(|place| place.held.get(${rustString(stamp)}))`,
+  ".and_then(Value::as_str)",
+  ".map(stamp_of);",
+  "let second = asked.map(|_| match placed {",
+  "Some(placed) => Some(least(true, placed)),",
+  "None => changed.or_else(|| since_made.map(|made| least(true, made))),",
+  "});",
+  "let first = match placed {",
+  "Some(placed) => Some(least(false, placed)),",
+  "None => made,",
+  "};",
+  "",
+  "(first, second, issues)",
+  "}",
+  "",
+];
 
 /** What a process does for its followers whatever they follow: the refusals, and the count of who is connected. */
 const attending = (names: RustNames, following: Following): readonly string[] => {
@@ -1106,6 +1632,78 @@ const recording = (
         "",
       ];
 
+/**
+ * What a look comes to on a list that can tell of a change: a statement in the order
+ * the records were made, and then one in the order they were changed, as
+ * `twoStatements` in the server kit has them.
+ */
+const twoStatements = (resource: Resource, names: RustNames, reads: boolean): readonly string[] => {
+  const follow = followNames(names);
+  const asking = (method: "follow" | "changed", from: string): readonly string[] => [
+    "let repository = self.repository.clone();",
+    `let query = ${follow.query} {`,
+    "limit: FOLLOW_PAGE,",
+    `after: ${from}.from.clone(),`,
+    ...narrowedBy(resource, names).map(({ local }) => `${local}: self.${local}.clone(),`),
+    "};",
+    "// Read before the gate and not after it: whatever is there by now, a statement",
+    "// that has yet to be sent will find.",
+    "let asked = self.following.now();",
+    "let records = self",
+    ".following",
+    `.through(async move { repository.${method}(query).await })`,
+    ".await?;",
+    "",
+  ];
+
+  return [
+    "/// What a look finds. The new ones alone where nobody asked for changes, where there",
+    "/// are any, and where a page of them came back full: then the pass goes on with the",
+    "/// next statement, and what was changed waits until it is over. The changes alone",
+    "/// while a pass of their own goes on, and where they are owed one. So the two are",
+    "/// asked in one turn only where the first found nothing.",
+    `async fn found(&self) -> Result<FollowedTurn, ${names.storageError}> {`,
+    "let state = &self.state;",
+    "let first = if is_changes_next(state) { None } else { Some(self.made().await?) };",
+    "let reached = first.as_ref().map_or(state, |first| &first.state);",
+    "let of = match &reached.changed {",
+    "// What it found is sent before what was changed is asked for. That statement waits",
+    "// at the gate for as long as the process is busy, and nobody who was taken off a",
+    "// record in that time, or whose record was deleted in it, may still be sent it. So",
+    "// nothing that holds a record waits here for a second place. What was changed is",
+    "// owed, and read next. The same in the middle of a pass over what is new, and",
+    "// having to rest after one.",
+    "Some(of) if first.is_none() || (reached.began.is_none() && !reached.owed) => of,",
+    `_ => return Ok(first.unwrap_or_else(|| FollowedTurn { state: state.clone(), text: String::new()${reads ? ", fresh: 0" : ""} })),`,
+    "};",
+    "",
+    "self.changed(reached, of).await",
+    "}",
+    "",
+    "/// Until when neither order is read, whichever of the two had to stop.",
+    "fn resting(&self) -> f64 {",
+    "[Some(&self.state), self.state.changed.as_deref()]",
+    ".into_iter()",
+    ".flatten()",
+    ".filter_map(|state| state.rest)",
+    ".fold(f64::NEG_INFINITY, f64::max)",
+    "}",
+    "",
+    "/// One statement of what is new, with what it comes to.",
+    `async fn made(&self) -> Result<FollowedTurn, ${names.storageError}> {`,
+    ...asking("follow", "self.state"),
+    "Ok(made_turn(&self.state, &records, (asked, self.following.now(), self.opened), self.place.room()))",
+    "}",
+    "",
+    "/// And one of what was changed, asked in the same way.",
+    `async fn changed(&self, state: &Followed, of: &Followed) -> Result<FollowedTurn, ${names.storageError}> {`,
+    ...asking("changed", "of"),
+    "Ok(changed_turn(state, of, &records, (asked, self.following.now()), self.place.room()))",
+    "}",
+    "",
+  ];
+};
+
 /** The handler, and the value it answers with: a connection between two turns. */
 const answering = (
   resource: Resource,
@@ -1143,6 +1741,7 @@ const answering = (
       ? `(Caller, Result<FollowedTurn, ${names.storageError}>)`
       : `Result<FollowedTurn, ${names.storageError}>`;
   const found = (value: string): string => (guarded && reads ? `(caller, ${value})` : value);
+  const changing = changeField(resource) !== undefined;
 
   return [
     "/// What a connection holds between two turns: where it has got to, what its",
@@ -1161,6 +1760,12 @@ const answering = (
     ...(reads ? ["audit: A,", "arrived: Arrived,"] : []),
     ...(guarded ? ["identify: I,", "named: H,", "whose: Option<String>,"] : []),
     ...parts.map(({ local, type }) => `${local}: ${type},`),
+    ...(changing
+      ? [
+          "// When it began to read the whole list, where it did (`noted_in`).",
+          "opened: Option<f64>,",
+        ]
+      : []),
     "// Moved on by what is sent, and by nothing else.",
     "state: Followed,",
     "// Held for as long as this is, and given up with it, with what it remembers.",
@@ -1195,30 +1800,42 @@ const answering = (
           `async fn look(&self) -> ${looked} {`,
         ]),
     "",
-    "// Resting: nothing is asked until the clock has moved on.",
-    "if self.state.rest.is_some_and(|rest| self.following.now() < rest) {",
+    ...(changing
+      ? [
+          "// Resting: nothing is asked until the clock has moved on, whichever of the two",
+          "// orders had to stop.",
+          "if self.following.now() < self.resting() {",
+        ]
+      : [
+          "// Resting: nothing is asked until the clock has moved on.",
+          "if self.state.rest.is_some_and(|rest| self.following.now() < rest) {",
+        ]),
     `return ${found(`Ok(FollowedTurn { state: self.state.clone(), text: String::new()${reads ? ", fresh: 0" : ""} })`)};`,
     "}",
     "",
-    "let repository = self.repository.clone();",
-    `let query = ${follow.query} {`,
-    "limit: FOLLOW_PAGE,",
-    "after: self.state.from.clone(),",
-    ...parts.map(({ local }) => `${local}: self.${local}.clone(),`),
-    "};",
-    "// Read before the gate and not after it: whatever is there by now, a statement",
-    "// that has yet to be sent will find.",
-    "let asked = self.following.now();",
-    "let records = self",
-    ".following",
-    ".through(async move { repository.follow(query).await })",
-    ".await;",
-    "",
-    found(
-      "records.map(|records| turn_of(&self.state, &records, asked, self.following.now(), self.place.room()))",
-    ),
-    "}",
-    "",
+    ...(changing
+      ? [found("self.found().await"), "}", "", ...twoStatements(resource, names, reads)]
+      : [
+          "let repository = self.repository.clone();",
+          `let query = ${follow.query} {`,
+          "limit: FOLLOW_PAGE,",
+          "after: self.state.from.clone(),",
+          ...parts.map(({ local }) => `${local}: self.${local}.clone(),`),
+          "};",
+          "// Read before the gate and not after it: whatever is there by now, a statement",
+          "// that has yet to be sent will find.",
+          "let asked = self.following.now();",
+          "let records = self",
+          ".following",
+          ".through(async move { repository.follow(query).await })",
+          ".await;",
+          "",
+          found(
+            "records.map(|records| turn_of(&self.state, &records, asked, self.following.now(), self.place.room()))",
+          ),
+          "}",
+          "",
+        ]),
     "/// One turn: the wait for it, the look, and what to send. `None` where the",
     "/// connection is to be closed in order.",
     ...(guarded
@@ -1240,7 +1857,15 @@ const answering = (
       : []),
     `async fn turn(&mut self) -> Result<Option<String>, ${names.storageError}> {`,
     "// Not in the middle of a pass: there is more to read already.",
-    "if self.state.began.is_none() {",
+    ...(changing
+      ? [
+          "// Nor where what was changed is still to be read, unless the connection has to rest.",
+          "let between = self.following.now() < self.resting()",
+          "|| (self.state.began.is_none() && !is_changes_next(&self.state));",
+          "",
+          "if between {",
+        ]
+      : ["if self.state.began.is_none() {"]),
     "self.following.wait(FOLLOW_TURN).await;",
     "}",
     "",
@@ -1288,7 +1913,9 @@ const answering = (
       : []),
     "",
     "self.state = seen.state;",
-    "self.place.remembers(self.state.sent.len());",
+    changing
+      ? "self.place.remembers(remembered_in(&self.state));"
+      : "self.place.remembers(self.state.sent.len());",
     "",
     "// Something every turn, so that whatever is between the two can tell a list",
     "// with nothing new from a connection that is gone.",
@@ -1416,9 +2043,20 @@ const answering = (
           "};",
         ]
       : []),
+    ...(changing
+      ? [
+          "let (after, changes, unbegun) = beginning_of(query);",
+          "// What is left narrows the list, or is nothing it knows.",
+          "let narrowing: Vec<(String, String)> = query",
+          ".iter()",
+          `.filter(|(name, _)| name != ${rustString(CHANGES_PARAMETER)})`,
+          ".cloned()",
+          ".collect();",
+        ]
+      : []),
     narrowsList(resource)
-      ? `let (${parts.map(({ local }) => `${local}, `).join("")}mut issues) = narrowed(query);`
-      : "let mut issues = unanswerable(query);",
+      ? `let (${parts.map(({ local }) => `${local}, `).join("")}mut issues) = narrowed(${changing ? "&narrowing" : "query"});`
+      : `let mut issues = unanswerable(${changing ? "&narrowing" : "query"});`,
     "",
     "// What says which page of a list, or in what order. This is no page of it.",
     "issues.extend(",
@@ -1431,11 +2069,15 @@ const answering = (
     "}),",
     ");",
     "",
-    "let after = after_of(query, None).unwrap_or_else(|unplaced| {",
-    "issues.push(unplaced);",
-    "None",
-    "});",
-    "",
+    ...(changing
+      ? ["issues.extend(unbegun);", ""]
+      : [
+          "let after = after_of(query, None).unwrap_or_else(|unplaced| {",
+          "issues.push(unplaced);",
+          "None",
+          "});",
+          "",
+        ]),
     "if !issues.is_empty() {",
     ...refused("&by.0", invalid),
     "}",
@@ -1451,13 +2093,28 @@ const answering = (
     ...refused("&by.0", `${follow.answer}::Refused { problem, retry_after: FOLLOW_RETRY_AFTER }`),
     "}",
     "};",
+    ...(changing
+      ? [
+          "// Every change there was by now is told by the reading of the whole list, where that",
+          "// is what this begins with, and not after it.",
+          "let opened = after.is_none().then(|| following.now());",
+        ]
+      : []),
     `let mut turns = ${follow.turns} {`,
     "following,",
     "repository,",
     ...(reads ? ["audit,", "arrived,"] : []),
     ...(guarded ? ["identify,", "named,", "whose,"] : []),
     ...parts.map(({ local }) => `${local},`),
-    "state: followed_from(after),",
+    ...(changing
+      ? [
+          "opened,",
+          "state: Followed {",
+          "changed: changes.map(|after| Box::new(followed_from(after, true))),",
+          "..followed_from(after, false)",
+          "},",
+        ]
+      : ["state: followed_from(after),"]),
     "place,",
     "};",
     ...(guarded
@@ -1514,7 +2171,9 @@ const answering = (
       : []),
     "",
     "turns.state = first.state;",
-    "turns.place.remembers(turns.state.sent.len());",
+    changing
+      ? "turns.place.remembers(remembered_in(&turns.state));"
+      : "turns.place.remembers(turns.state.sent.len());",
     "",
     "// Less up to a minute, so that connections opened together do not all come back",
     "// together.",

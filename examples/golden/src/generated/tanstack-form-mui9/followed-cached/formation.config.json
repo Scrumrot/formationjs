@@ -21,6 +21,14 @@
         "write": "signed-in"
       },
       "follow": true
+    },
+    {
+      "schema": "../../../../schemas/handover.json",
+      "access": {
+        "read": "signed-in",
+        "write": "signed-in"
+      },
+      "follow": true
     }
   ]
 }

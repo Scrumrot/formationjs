@@ -2263,14 +2263,23 @@ describe("following a list and reading nothing", () => {
  * What a followed project can be made with that changes the text of its handlers. A
  * list that keeps records from some is there twice: as it is with nothing asked, which
  * has no wake, and having asked for one.
+ *
+ * And each of them again with records that say when they were last changed, of which
+ * whoever follows is told what was changed too: a second statement, held to the same.
  */
 const PROJECTS = (["hono", "express", "fastify"] as const).flatMap((api) =>
-  (["writes", "reads-and-writes"] as const).flatMap((audit) =>
+  (
+    [
+      { audit: "writes", changes: false },
+      { audit: "reads-and-writes", changes: false },
+      { audit: "reads-and-writes", changes: true },
+    ] as const
+  ).flatMap(({ audit, changes }) =>
     (
       [undefined, { read: "members", write: "all" }, { read: "threadId", write: "all" }] as const
     ).flatMap((records) =>
       (records === undefined ? ([undefined] as const) : ([undefined, "shows-writes"] as const)).map(
-        (wake) => ({ api, audit, records, wake }),
+        (wake) => ({ api, audit, records, wake, changes }),
       ),
     ),
   ),
@@ -2297,8 +2306,17 @@ const SCHEMAS = {
   },
 };
 
+/** The same record, which also says when it was last changed. */
+const changing = ({
+  required,
+  properties,
+}: Readonly<{ required: readonly string[]; properties: object }>) => ({
+  required: [...required, "updatedAt"],
+  properties: { ...properties, updatedAt: { type: "string", format: "date-time", readOnly: true } },
+});
+
 const followedProject = async (
-  { api, audit, records, wake }: (typeof PROJECTS)[number],
+  { api, audit, records, wake, changes }: (typeof PROJECTS)[number],
   /** Followed, with what the project says of a wake; or not at all, and then nothing is said of one. */
   follow: boolean = true,
 ) => {
@@ -2306,7 +2324,10 @@ const followedProject = async (
 
   mkdirSync(join(root, "schemas"));
   Object.entries(SCHEMAS).forEach(([name, schema]) =>
-    writeFileSync(join(root, `schemas/${name}.json`), JSON.stringify(schema)),
+    writeFileSync(
+      join(root, `schemas/${name}.json`),
+      JSON.stringify(changes ? { ...schema, ...changing(schema) } : schema),
+    ),
   );
 
   const signedIn = { read: "signed-in", write: "signed-in" } as const;
@@ -2359,6 +2380,10 @@ const functionAround = (node: ts.Node): ts.Node =>
  * first, in that function and not in the one around it, whose answers are old.
  * And it is asked once more after the turn, in that function (`still`), since the
  * turn waited for room and what was asked before it is old by then too.
+ *
+ * Where changes are told as well there are two statements, each in a function of its
+ * own (`made` and `changed`). Then each is asked in its own and nowhere else, and
+ * those two are called by `turn` alone, with the caller it was given.
  */
 const unfounded = (content: string, first: readonly string[]): readonly string[] => {
   const nodes = nodesOf(ts.createSourceFile("handlers.ts", content, ts.ScriptTarget.ES2022, true));
@@ -2368,14 +2393,37 @@ const unfounded = (content: string, first: readonly string[]): readonly string[]
     .filter((declaration) => declaration.name.getText() === "followed")
     .flatMap(nodesOf);
   const calls = following.filter(ts.isCallExpression);
-  const asked = nodes.filter(
-    (node) => ts.isPropertyAccessExpression(node) && node.getText() === "repository.follow",
-  );
+  const askedOf = (method: string): readonly ts.Node[] =>
+    nodes.filter(
+      (node) => ts.isPropertyAccessExpression(node) && node.getText() === `repository.${method}`,
+    );
+  const asked = askedOf("follow");
+  const askedChanged = askedOf("changed");
   const turns = calls.filter((call) => call.expression.getText() === "turn");
-  const inTurn = following
-    .filter(ts.isVariableDeclaration)
-    .filter((declaration) => declaration.name.getText() === "turn")
-    .flatMap(nodesOf);
+  const within = (name: string): readonly ts.Node[] =>
+    following
+      .filter(ts.isVariableDeclaration)
+      .filter(
+        (declaration) =>
+          declaration.name.getText() === name &&
+          declaration.initializer !== undefined &&
+          ts.isArrowFunction(declaration.initializer),
+      )
+      .flatMap(nodesOf);
+  const inTurn = within("turn");
+  const statements = askedChanged.length === 0 ? [] : (["made", "changed"] as const);
+  const strays = statements.flatMap((name) =>
+    calls
+      .filter((call) => call.expression.getText() === name)
+      .filter(
+        (call) =>
+          !inTurn.includes(call) ||
+          // Where whose they are is asked, it is handed what `turn` was.
+          (first.includes("subjectOf(caller)") &&
+            !call.arguments.some((one) => one.getText() === "subject")),
+      )
+      .map((call) => `${call.getText()} outside a turn`),
+  );
   const inStill = following
     .filter(ts.isVariableDeclaration)
     .filter((declaration) => declaration.name.getText() === "still")
@@ -2384,9 +2432,14 @@ const unfounded = (content: string, first: readonly string[]): readonly string[]
     .map((call) => call.getText());
 
   return [
-    ...(asked.length === 1 && asked.every((node) => inTurn.includes(node))
+    ...(asked.length === 1 &&
+    asked.every((node) => (statements.length === 0 ? inTurn : within("made")).includes(node))
       ? []
       : [`asked in ${asked.length} places`]),
+    ...(askedChanged.length <= 1 && askedChanged.every((node) => within("changed").includes(node))
+      ? []
+      : [`asked for changes in ${askedChanged.length} places`]),
+    ...strays,
     ...(turns.length === 2 ? [] : [`${turns.length} turns`]),
     ...turns.flatMap((call) => {
       const around = functionAround(call);
@@ -2418,9 +2471,11 @@ const unfounded = (content: string, first: readonly string[]): readonly string[]
 /**
  * What is wrong with what a connection hears of a write: that there was one is all
  * it may. So what is called takes nothing and is given nothing, wherever it is
- * called, and is called for a new record alone.
+ * called, and is called for a new record alone. Of a record that was changed there is
+ * another, which only those who asked for changes hear (`changeHearers`), and it is held
+ * to the same: `changes` is whether there is to be one.
  */
-const overheard = (content: string): readonly string[] => {
+const overheard = (content: string, changes: boolean): readonly string[] => {
   const nodes = nodesOf(ts.createSourceFile("handlers.ts", content, ts.ScriptTarget.ES2022, true));
   const typed = (name: string): readonly string[] =>
     nodes
@@ -2435,6 +2490,10 @@ const overheard = (content: string): readonly string[] => {
   );
   const calls = nodes.filter(ts.isCallExpression);
   const told = calls.filter((call) => call.expression.getText() === "tell");
+  const toldChanged = calls.filter((call) => call.expression.getText() === "tellChanged");
+  const joined = calls
+    .filter((call) => call.expression.getText() === "changeHearers.add")
+    .map((call) => call.parent.parent.getText());
   const hearing = calls.filter((call) =>
     ["hear", "heard", "hint.hear"].includes(call.expression.getText()),
   );
@@ -2445,7 +2504,18 @@ const overheard = (content: string): readonly string[] => {
     ...(heard.length === 1 && heard.every(({ parameters }) => parameters.length === 0)
       ? []
       : ["a connection hears something"]),
-    ...[...told, ...hearing]
+    ...(typed("tellChanged").every((type) => type === "() => void") &&
+    typed("changeHearers").every((type) => type === "Set<() => void>")
+      ? []
+      : ["what tells of a change takes something"]),
+    ...((changes ? toldChanged.length > 0 : toldChanged.length === 0)
+      ? []
+      : [`a change told of in ${toldChanged.length} places`]),
+    ...(joined.join("\n") ===
+    (changes ? "if (begin.changed !== undefined) changeHearers.add(heard);" : "")
+      ? []
+      : ["changes heard of by whoever did not ask"]),
+    ...[...told, ...toldChanged, ...hearing]
       .filter((call) => call.arguments.length > 0)
       .map((call) => `${call.getText()} says something`),
     ...(told.length === 2 &&
@@ -2472,7 +2542,7 @@ const leanedOn = (path: string, content: string): readonly string[] =>
 
 describe("where the records of a followed list come from", () => {
   it.each(PROJECTS)(
-    "is a statement asked for whoever is calling by then: $api, $audit, $records, $wake",
+    "is a statement asked for whoever is calling by then: $api, $audit, $records, $wake, changes told $changes",
     async (project) => {
       const files = await followedProject(project);
       // A write ends a wait where no record is kept from anybody, or where it was asked for.
@@ -2487,16 +2557,22 @@ describe("where the records of a followed list come from", () => {
       ).toEqual([]);
       expect(wakeIn(handlersOf(files))).toEqual(woken ? WAKE : []);
       // What a connection hears of a write, where it hears of any.
-      if (woken) expect(overheard(handlersOf(files))).toEqual([]);
+      if (woken) expect(overheard(handlersOf(files), project.changes)).toEqual([]);
+      // And where it hears of none, there is nothing in the file that could tell it of a change.
+      expect(/changeHearers|tellChanged/.test(handlersOf(files))).toBe(woken && project.changes);
+      // Two statements where changes are told and one where they are not.
+      expect(handlersOf(files).split("repository.changed(")).toHaveLength(project.changes ? 2 : 1);
     },
   );
 
   it("is a law that can fail", async () => {
-    const [project] = PROJECTS.filter(
+    const [project, , telling] = PROJECTS.filter(
       ({ records, wake }) => records?.read === "threadId" && wake === "shows-writes",
     );
 
-    if (project === undefined) throw new Error("No project with a rule");
+    if (project === undefined || telling?.changes !== true) {
+      throw new Error("No project with a rule");
+    }
 
     const text = handlersOf(await followedProject(project));
     const first = ["who(", "refusal(caller, MAY.list)", "subjectOf(caller)"];
@@ -2540,8 +2616,55 @@ describe("where the records of a followed list come from", () => {
     const instead = (what: string, other: string): readonly string[] => {
       expect(text.split(what)).toHaveLength(2);
 
-      return overheard(text.replace(what, () => other));
+      return overheard(
+        text.replace(what, () => other),
+        false,
+      );
     };
+    // And in one that tells of changes: the second statement asked by itself, for
+    // somebody else, or in another place; and what is heard of a change.
+    const both = handlersOf(await followedProject(telling));
+    const planted = (what: string, other: string): string => {
+      expect(both.split(what)).toHaveLength(2);
+
+      return both.replace(what, () => other);
+    };
+
+    expect(unfounded(both, first)).toEqual([]);
+    expect(overheard(both, true)).toEqual([]);
+    expect(
+      unfounded(
+        planted("changed(reached, of, subject, over)", "changed(reached, of, whose, over)"),
+        first,
+      ),
+    ).toEqual(["changed(reached, of, whose, over) outside a turn"]);
+    expect(
+      unfounded(
+        planted("const letGo = ", "void changed(held.state, held.state, subject);\nconst letGo = "),
+        first,
+      ),
+    ).toEqual(["changed(held.state, held.state, subject) outside a turn"]);
+    expect(
+      unfounded(
+        planted("const letGo = ", "void repository.changed(subject, {});\nconst letGo = "),
+        first,
+      ),
+    ).toEqual(["asked for changes in 2 places"]);
+    expect(
+      overheard(
+        planted(
+          "if (begin.changed !== undefined) changeHearers.add(heard);",
+          "changeHearers.add(heard);",
+        ),
+        true,
+      ),
+    ).toEqual(["changes heard of by whoever did not ask"]);
+    expect(
+      overheard(both.replaceAll("tellChanged();", "tellChanged(revision.record);"), true),
+    ).not.toEqual([]);
+    expect(overheard(both.replaceAll("tellChanged();", ""), true)).toEqual([
+      "a change told of in 0 places",
+    ]);
 
     // The record handed to whoever hears, its key, and whose it is; and an entry of
     // everything that is asked, which would tell of a read.

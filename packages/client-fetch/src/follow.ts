@@ -1,5 +1,7 @@
 import type { ClientAdapterInput } from "@formationjs/server-kit";
-import { EVENTS_MEDIA_TYPE, FOLLOW, follows } from "@formationjs/server-kit";
+import type { Resource } from "@formationjs/resource";
+import { CHANGES_ALL, CHANGES_PARAMETER, changeField } from "@formationjs/resource";
+import { EVENTS_MEDIA_TYPE, FOLLOW, follows, tellsChanges } from "@formationjs/server-kit";
 import { tsString } from "@formationjs/core";
 
 /**
@@ -34,6 +36,13 @@ export type FollowNames = Readonly<{
 export const followsList = ({ resource, routes }: ClientAdapterInput): boolean =>
   routes === undefined && follows(resource);
 
+/** Whether it can ask to be told of changes too: where the records say when they were last changed. */
+export const followsChanges = (input: ClientAdapterInput): boolean =>
+  followsList(input) && tellsChanges(input.resource);
+
+/** What a query of `follow` says of changes, as a property of it. */
+export const CHANGES_ASKED = `${CHANGES_PARAMETER}?: ${CHANGES_ALL} | string`;
+
 /**
  * How much text of an event that has not ended is kept, in characters. An
  * event is one record, and a record came in a body the routes hold to a
@@ -51,14 +60,29 @@ export const followOption: readonly string[] = [
 ];
 
 /** What a follower is told, and how a connection ends. `others` is what the routes answer instead of one. */
-export const followTypes = (names: FollowNames, others: readonly string[]): readonly string[] => [
+export const followTypes = (
+  names: FollowNames,
+  others: readonly string[],
+  // Whether a change is told as well, to a caller that asks.
+  changes: boolean,
+): readonly string[] => [
   "/**",
   " * What following the list tells: a record, with the place to go on from after it;",
   " * and once a connection, that every record the list had has been told and what",
   " * follows is new.",
+  ...(changes
+    ? [
+        ` * Where it was asked for changes (\`${CHANGES_PARAMETER}\`), also a record that was changed, as it`,
+        " * is now. It can be one that was not told before: one that became the caller's, or",
+        " * came to answer the filter. So keep records by key, and put this one there.",
+      ]
+    : []),
   " */",
   `export type ${names.eventType} =`,
   `  | Readonly<{ kind: "record"; record: ${names.wireType}; after: string }>`,
+  ...(changes
+    ? [`  | Readonly<{ kind: "changed"; record: ${names.wireType}; after: string }>`]
+    : []),
   `  | Readonly<{ kind: "current" }>;`,
   "",
   "/**",
@@ -92,6 +116,8 @@ export const followMember = (
   names: FollowNames,
   filterType: string | undefined,
   woken: boolean,
+  // The resource, for how it tells a change: by which of its stamps.
+  resource: Resource,
 ): string =>
   [
     "/**",
@@ -106,17 +132,37 @@ export const followMember = (
     "   * One call is one connection, and this resolves when it is over. Passed to",
     "   * `follow` again, the `after` it ended with goes on from there.",
     "   *",
-    "   * New records only. A record that was changed or deleted, or is no longer the",
-    "   * caller's, is not told: read the list again for those. On one connection a",
-    "   * record is told once. After another is made it can be told again, so keep",
-    "   * records by key.",
+    ...(changeField(resource) === undefined
+      ? [
+          "   * New records only. A record that was changed or deleted, or is no longer the",
+          "   * caller's, is not told: read the list again for those. On one connection a",
+          "   * record is told once. After another is made it can be told again, so keep",
+          "   * records by key.",
+        ]
+      : [
+          `   * New records only, unless \`${CHANGES_PARAMETER}\` asks for more. With \`${CHANGES_ALL}\` a record that is`,
+          "   * changed is told too, as `changed`, with the record as it is by then: several",
+          "   * changes made at once are told as one. With a time in its place, only what was",
+          "   * made or changed since is told, and not what the list had before: for somebody",
+          "   * who has read the list, and then the `updatedAt` of the last record changed in it.".replace(
+            "updatedAt",
+            changeField(resource)?.name ?? "",
+          ),
+          "   * It is for a first connection, and is refused beside `after`: go on with",
+          `   * \`${CHANGES_ALL}\` and the \`after\` the first ended with.`,
+          "   *",
+          "   * A record that was deleted, is no longer the caller's, or no longer answers the",
+          "   * filter is not told: read the list again for those. On one connection a record",
+          "   * is told once as new, and each change of it once. After another is made either",
+          "   * can be told again, so keep records by key.",
+        ]),
     "   *",
     "   * `onEvent` is waited for before the next is told, and `after` moves on only",
     "   * once it is done. If it throws, the connection is closed and this rejects with",
     "   * what was thrown, which is the only way it does.",
     "   */",
     "follow: (",
-    `query: Readonly<{ after?: string${filterType === undefined ? "" : `; filter?: ${filterType}`} }>,`,
+    `query: Readonly<{ after?: string${filterType === undefined ? "" : `; filter?: ${filterType}`}${changeField(resource) === undefined ? "" : `; ${CHANGES_ASKED}`} }>,`,
     `onEvent: (event: ${names.eventType}) => void | Promise<void>,`,
     "signal?: AbortSignal,",
     `) => Promise<${names.replyType}>;`,
@@ -125,6 +171,7 @@ export const followMember = (
 /** What `follow` is written with, each under its name (`reached` in `emit-client.ts`). */
 export const followReaders = (
   names: FollowNames,
+  changes: boolean,
 ): readonly Readonly<{ name: string; lines: readonly string[] }>[] => [
   {
     name: "isEvents",
@@ -194,14 +241,14 @@ export const followReaders = (
       `const kind = valuesOf("event").slice(-1)[0] ?? "message";`,
       `const data = valuesOf("data");`,
       "",
-      `if (data.length === 0 || (kind !== "message" && kind !== "current")) return [];`,
+      `if (data.length === 0 || (kind !== "message" && kind !== "current"${changes ? ` && kind !== "changed"` : ""})) return [];`,
       `if (kind === "current") return [{ kind }];`,
       "",
       `const record = parsed(data.join("\\n"));`,
       `const after = valuesOf("id").slice(-1)[0] ?? "";`,
       "",
       `return isObject(record) && after !== ""`,
-      `? [{ kind: "record", record: typed<${names.wireType}>(record), after }]`,
+      `? [{ kind: ${changes ? `kind === "changed" ? kind : "record"` : `"record"`}, record: typed<${names.wireType}>(record), after }]`,
       ": [UNDECODED];",
       "};",
       "",
@@ -330,7 +377,9 @@ export const followReaders = (
       "",
       "await onEvent(event);",
       "",
-      `return event.kind === "record" ? { ...state, after: event.after } : state;`,
+      changes
+        ? `return event.kind === "current" ? state : { ...state, after: event.after };`
+        : `return event.kind === "record" ? { ...state, after: event.after } : state;`,
       "}),",
       "Promise.resolve({ after, unread: false }),",
       ");",

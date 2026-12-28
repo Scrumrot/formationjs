@@ -31,7 +31,7 @@ const typed = <T>(value: unknown): T => value as T;
 const plain = (value: unknown): unknown => (value === undefined ? null : value);
 
 // Every statement reads the same columns, in the form a record holds them.
-const COLUMNS = `"id", "title", "body", to_char("created_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "created_at"`;
+const COLUMNS = `"id", "title", "body", to_char("created_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "created_at", to_char("updated_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "updated_at"`;
 
 // What a field contains is asked with `strpos` over text with A to Z folded
 // (`translate`), which no index serves: it reads every row the other tests
@@ -42,8 +42,8 @@ const COLUMNS = `"id", "title", "body", to_char("created_at" at time zone 'UTC',
 // given. The place is one parameter, as JSON, the last. Each side of each
 // comparison is what `order by` compares, the place's put through the same
 // expression as the column's, so a page starts where the order says it does.
-const LIST = `select ${COLUMNS} from "notices" where ($1::text is null or "title" = $1) and ($2::text is null or "body" = $2) and ($3::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $3::timestamptz)) and ($4::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $4::timestamptz)) and ($5::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($5::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($6::text is null or strpos(translate("body", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($6::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($9::jsonb is null or (date_trunc('milliseconds', "created_at") > date_trunc('milliseconds', ($9::jsonb->>'createdAt')::timestamptz) or (date_trunc('milliseconds', "created_at") = date_trunc('milliseconds', ($9::jsonb->>'createdAt')::timestamptz) and "id" > ($9::jsonb->>'id')::uuid))) order by date_trunc('milliseconds', "created_at"), "id" limit $7 offset $8`;
-const COUNT = `select count(*) as "total" from "notices" where ($1::text is null or "title" = $1) and ($2::text is null or "body" = $2) and ($3::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $3::timestamptz)) and ($4::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $4::timestamptz)) and ($5::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($5::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($6::text is null or strpos(translate("body", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($6::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)`;
+const LIST = `select ${COLUMNS} from "notices" where ($1::text is null or "title" = $1) and ($2::text is null or "body" = $2) and ($3::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $3::timestamptz)) and ($4::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $4::timestamptz)) and ($5::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($8::text is null or strpos(translate("body", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($11::jsonb is null or (date_trunc('milliseconds', "created_at") > date_trunc('milliseconds', ($11::jsonb->>'createdAt')::timestamptz) or (date_trunc('milliseconds', "created_at") = date_trunc('milliseconds', ($11::jsonb->>'createdAt')::timestamptz) and "id" > ($11::jsonb->>'id')::uuid))) order by date_trunc('milliseconds', "created_at"), "id" limit $9 offset $10`;
+const COUNT = `select count(*) as "total" from "notices" where ($1::text is null or "title" = $1) and ($2::text is null or "body" = $2) and ($3::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $3::timestamptz)) and ($4::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $4::timestamptz)) and ($5::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($8::text is null or strpos(translate("body", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)`;
 
 // The list in an order that was asked for: the statement above, but for what
 // follows `order by` and the test for what follows a place in that order.
@@ -51,11 +51,11 @@ const COUNT = `select count(*) as "total" from "notices" where ($1::text is null
 // this module's code.
 const sorted = (after: string, order: string): string =>
   [
-    `select ${COLUMNS} from "notices" where ($1::text is null or "title" = $1) and ($2::text is null or "body" = $2) and ($3::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $3::timestamptz)) and ($4::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $4::timestamptz)) and ($5::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($5::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($6::text is null or strpos(translate("body", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($6::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and`,
+    `select ${COLUMNS} from "notices" where ($1::text is null or "title" = $1) and ($2::text is null or "body" = $2) and ($3::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $3::timestamptz)) and ($4::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $4::timestamptz)) and ($5::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($8::text is null or strpos(translate("body", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and`,
     after,
     "order by",
     order,
-    `limit $7 offset $8`,
+    `limit $9 offset $10`,
   ].join(" ");
 
 // Each order it can be asked for, smallest first and then largest first: see the
@@ -65,37 +65,47 @@ const sorted = (after: string, order: string): string =>
 const SORTED: Readonly<Record<NoticeSort["by"], readonly [ascending: string, descending: string]>> =
   {
     id: [
-      sorted(`($9::jsonb is null or "id" > ($9::jsonb->>'id')::uuid)`, `"id"`),
-      sorted(`($9::jsonb is null or "id" < ($9::jsonb->>'id')::uuid)`, `"id" desc`),
+      sorted(`($11::jsonb is null or "id" > ($11::jsonb->>'id')::uuid)`, `"id"`),
+      sorted(`($11::jsonb is null or "id" < ($11::jsonb->>'id')::uuid)`, `"id" desc`),
     ],
     title: [
       sorted(
-        `($9::jsonb is null or ("title" collate "C" > ($9::jsonb->>'title')::text collate "C" or ("title" collate "C" = ($9::jsonb->>'title')::text collate "C" and "id" > ($9::jsonb->>'id')::uuid)))`,
+        `($11::jsonb is null or ("title" collate "C" > ($11::jsonb->>'title')::text collate "C" or ("title" collate "C" = ($11::jsonb->>'title')::text collate "C" and "id" > ($11::jsonb->>'id')::uuid)))`,
         `"title" collate "C", "id"`,
       ),
       sorted(
-        `($9::jsonb is null or ("title" collate "C" < ($9::jsonb->>'title')::text collate "C" or ("title" collate "C" = ($9::jsonb->>'title')::text collate "C" and "id" > ($9::jsonb->>'id')::uuid)))`,
+        `($11::jsonb is null or ("title" collate "C" < ($11::jsonb->>'title')::text collate "C" or ("title" collate "C" = ($11::jsonb->>'title')::text collate "C" and "id" > ($11::jsonb->>'id')::uuid)))`,
         `"title" collate "C" desc, "id"`,
       ),
     ],
     body: [
       sorted(
-        `($9::jsonb is null or ("body" collate "C" > ($9::jsonb->>'body')::text collate "C" or ("body" collate "C" is null and ($9::jsonb->>'body')::text collate "C" is not null) or ("body" collate "C" is not distinct from ($9::jsonb->>'body')::text collate "C" and "id" > ($9::jsonb->>'id')::uuid)))`,
+        `($11::jsonb is null or ("body" collate "C" > ($11::jsonb->>'body')::text collate "C" or ("body" collate "C" is null and ($11::jsonb->>'body')::text collate "C" is not null) or ("body" collate "C" is not distinct from ($11::jsonb->>'body')::text collate "C" and "id" > ($11::jsonb->>'id')::uuid)))`,
         `"body" collate "C" nulls last, "id"`,
       ),
       sorted(
-        `($9::jsonb is null or ("body" collate "C" < ($9::jsonb->>'body')::text collate "C" or ("body" collate "C" is null and ($9::jsonb->>'body')::text collate "C" is not null) or ("body" collate "C" is not distinct from ($9::jsonb->>'body')::text collate "C" and "id" > ($9::jsonb->>'id')::uuid)))`,
+        `($11::jsonb is null or ("body" collate "C" < ($11::jsonb->>'body')::text collate "C" or ("body" collate "C" is null and ($11::jsonb->>'body')::text collate "C" is not null) or ("body" collate "C" is not distinct from ($11::jsonb->>'body')::text collate "C" and "id" > ($11::jsonb->>'id')::uuid)))`,
         `"body" collate "C" desc nulls last, "id"`,
       ),
     ],
     createdAt: [
       sorted(
-        `($9::jsonb is null or (date_trunc('milliseconds', "created_at") > date_trunc('milliseconds', ($9::jsonb->>'createdAt')::timestamptz) or (date_trunc('milliseconds', "created_at") = date_trunc('milliseconds', ($9::jsonb->>'createdAt')::timestamptz) and "id" > ($9::jsonb->>'id')::uuid)))`,
+        `($11::jsonb is null or (date_trunc('milliseconds', "created_at") > date_trunc('milliseconds', ($11::jsonb->>'createdAt')::timestamptz) or (date_trunc('milliseconds', "created_at") = date_trunc('milliseconds', ($11::jsonb->>'createdAt')::timestamptz) and "id" > ($11::jsonb->>'id')::uuid)))`,
         `date_trunc('milliseconds', "created_at"), "id"`,
       ),
       sorted(
-        `($9::jsonb is null or (date_trunc('milliseconds', "created_at") < date_trunc('milliseconds', ($9::jsonb->>'createdAt')::timestamptz) or (date_trunc('milliseconds', "created_at") = date_trunc('milliseconds', ($9::jsonb->>'createdAt')::timestamptz) and "id" > ($9::jsonb->>'id')::uuid)))`,
+        `($11::jsonb is null or (date_trunc('milliseconds', "created_at") < date_trunc('milliseconds', ($11::jsonb->>'createdAt')::timestamptz) or (date_trunc('milliseconds', "created_at") = date_trunc('milliseconds', ($11::jsonb->>'createdAt')::timestamptz) and "id" > ($11::jsonb->>'id')::uuid)))`,
         `date_trunc('milliseconds', "created_at") desc, "id"`,
+      ),
+    ],
+    updatedAt: [
+      sorted(
+        `($11::jsonb is null or (date_trunc('milliseconds', "updated_at") > date_trunc('milliseconds', ($11::jsonb->>'updatedAt')::timestamptz) or (date_trunc('milliseconds', "updated_at") = date_trunc('milliseconds', ($11::jsonb->>'updatedAt')::timestamptz) and "id" > ($11::jsonb->>'id')::uuid)))`,
+        `date_trunc('milliseconds', "updated_at"), "id"`,
+      ),
+      sorted(
+        `($11::jsonb is null or (date_trunc('milliseconds', "updated_at") < date_trunc('milliseconds', ($11::jsonb->>'updatedAt')::timestamptz) or (date_trunc('milliseconds', "updated_at") = date_trunc('milliseconds', ($11::jsonb->>'updatedAt')::timestamptz) and "id" > ($11::jsonb->>'id')::uuid)))`,
+        `date_trunc('milliseconds', "updated_at") desc, "id"`,
       ),
     ],
   };
@@ -108,12 +118,12 @@ const CREATE_ALL = `with "sent" as (select "row"."formation:at", "record".* from
 "stored" as (insert into "notices" ("title", "body") select "title", "body" from "sent" where not exists (select from "refused") order by "formation:at" returning 1)
 select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why", "field") order by "index"), '[]'::jsonb) from "refused") as "refused"`;
 const UPDATE = `update "notices"
-set "title" = $2, "body" = $3
+set "title" = $2, "body" = $3, "updated_at" = now()
 where "id" = $1
 returning ${COLUMNS}`;
 const HELD = `select ${COLUMNS}, xmin::text as "xmin" from "notices" where "id" = $1`;
 const REVISE = `update "notices"
-set "title" = $2, "body" = $3
+set "title" = $2, "body" = $3, "updated_at" = now()
 where "id" = $1 and xmin::text = $4
 returning ${COLUMNS}`;
 const REMOVE = `delete from "notices" where "id" = $1 returning "id"`;
@@ -174,6 +184,7 @@ const toRecord = (row: Row): Notice => ({
   title: typed<Notice["title"]>(row["title"]),
   ...(row["body"] === null ? {} : { body: typed<NonNullable<Notice["body"]>>(row["body"]) }),
   createdAt: typed<Notice["createdAt"]>(row["created_at"]),
+  updatedAt: typed<Notice["updatedAt"]>(row["updated_at"]),
 });
 
 /**
@@ -195,6 +206,8 @@ export const createPostgresNoticeRepository = (client: SqlClient): NoticeReposit
         filter.body ?? null,
         filter["createdAt.from"] ?? null,
         filter["createdAt.to"] ?? null,
+        filter["updatedAt.from"] ?? null,
+        filter["updatedAt.to"] ?? null,
         filter["title.contains"] ?? null,
         filter["body.contains"] ?? null,
       ];
@@ -296,11 +309,29 @@ export const createPostgresNoticeRepository = (client: SqlClient): NoticeReposit
         filter.body ?? null,
         filter["createdAt.from"] ?? null,
         filter["createdAt.to"] ?? null,
+        filter["updatedAt.from"] ?? null,
+        filter["updatedAt.to"] ?? null,
         filter["title.contains"] ?? null,
         filter["body.contains"] ?? null,
       ];
       const from = after === undefined ? null : JSON.stringify(after);
       const items = await rows(LIST, [...narrowed, limit, 0, from]);
+
+      return items.map(toRecord);
+    },
+    changed: async ({ limit, after, filter = {} }) => {
+      const narrowed = [
+        filter.title ?? null,
+        filter.body ?? null,
+        filter["createdAt.from"] ?? null,
+        filter["createdAt.to"] ?? null,
+        filter["updatedAt.from"] ?? null,
+        filter["updatedAt.to"] ?? null,
+        filter["title.contains"] ?? null,
+        filter["body.contains"] ?? null,
+      ];
+      const from = after === undefined ? null : JSON.stringify(after);
+      const items = await rows(SORTED.updatedAt[0], [...narrowed, limit, 0, from]);
 
       return items.map(toRecord);
     },

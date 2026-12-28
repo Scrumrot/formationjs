@@ -33,6 +33,36 @@ import {
   alertRefused,
   alertInputSchema,
 } from "./alerts";
+import type { RemarkRepository } from "./remarks";
+import {
+  createMemoryRemarkRepository,
+  createPostgresRemarkRepository,
+  createRemarkRoutes,
+  remarkOpenApi,
+  remarkExample,
+  remarkRefused,
+  remarkInputSchema,
+} from "./remarks";
+import type { MemoRepository } from "./memos";
+import {
+  createMemoryMemoRepository,
+  createPostgresMemoRepository,
+  createMemoRoutes,
+  memoOpenApi,
+  memoExample,
+  memoRefused,
+  memoInputSchema,
+} from "./memos";
+import type { CircularRepository } from "./circulars";
+import {
+  createMemoryCircularRepository,
+  createPostgresCircularRepository,
+  createCircularRoutes,
+  circularOpenApi,
+  circularExample,
+  circularRefused,
+  circularInputSchema,
+} from "./circulars";
 import type { SqlClient } from "./threads";
 import { createGraphRoutes } from "./graphql/routes";
 
@@ -41,6 +71,9 @@ export type Repositories = Readonly<{
   threads: ThreadRepository;
   messages: MessageRepository;
   alerts: AlertRepository;
+  remarks: RemarkRepository;
+  memos: MemoRepository;
+  circulars: CircularRepository;
 }>;
 
 /** Storage that lives in memory: for tests, and for a first run with no database. */
@@ -53,6 +86,9 @@ export const memoryRepositories = (): Repositories => {
     threads: ReturnType<typeof createMemoryThreadRepository>;
     messages: ReturnType<typeof createMemoryMessageRepository>;
     alerts: ReturnType<typeof createMemoryAlertRepository>;
+    remarks: ReturnType<typeof createMemoryRemarkRepository>;
+    memos: ReturnType<typeof createMemoryMemoRepository>;
+    circulars: ReturnType<typeof createMemoryCircularRepository>;
   }> = {
     threads: createMemoryThreadRepository({
       pointedAt: (key) =>
@@ -60,7 +96,9 @@ export const memoryRepositories = (): Repositories => {
           ? { resource: "Message", field: "threadId" }
           : held.alerts.pointing("threadId", key)
             ? { resource: "Alert", field: "threadId" }
-            : undefined,
+            : held.remarks.pointing("threadId", key)
+              ? { resource: "Remark", field: "threadId" }
+              : undefined,
     }),
     messages: createMemoryMessageRepository({
       seen: {
@@ -72,6 +110,13 @@ export const memoryRepositories = (): Repositories => {
         threadId: (subject, key) => held.threads.seenBy(subject, key),
       },
     }),
+    remarks: createMemoryRemarkRepository({
+      seen: {
+        threadId: (subject, key) => held.threads.seenBy(subject, key),
+      },
+    }),
+    memos: createMemoryMemoRepository(),
+    circulars: createMemoryCircularRepository(),
   };
 
   return held;
@@ -82,12 +127,22 @@ export const postgresRepositories = (client: SqlClient): Repositories => ({
   threads: createPostgresThreadRepository(client),
   messages: createPostgresMessageRepository(client),
   alerts: createPostgresAlertRepository(client),
+  remarks: createPostgresRemarkRepository(client),
+  memos: createPostgresMemoRepository(client),
+  circulars: createPostgresCircularRepository(client),
 });
 
 export type { SqlClient };
 
 /** The path each resource is mounted under, in the order they are mounted. */
-export const resources = ["threads", "messages", "alerts"] as const;
+export const resources = [
+  "threads",
+  "messages",
+  "alerts",
+  "remarks",
+  "memos",
+  "circulars",
+] as const;
 
 /**
  * The resources that can be listed: a GET at such a resource's own path
@@ -95,7 +150,14 @@ export const resources = ["threads", "messages", "alerts"] as const;
  * like the rest and is not in here, so whatever walks every collection (a
  * test of the whole app, an index page) reads this list, not `resources`.
  */
-export const listable: readonly (typeof resources)[number][] = ["threads", "messages", "alerts"];
+export const listable: readonly (typeof resources)[number][] = [
+  "threads",
+  "messages",
+  "alerts",
+  "remarks",
+  "memos",
+  "circulars",
+];
 
 /**
  * What it takes to write to a resource, for a test that knows none of them.
@@ -142,6 +204,22 @@ export const examples: readonly ResourceExample[] = [
     refused: threadRefused,
     accepted: (body) => threadInputSchema.parseAsync(body),
   },
+  {
+    resource: "memos",
+    key: "id",
+    operations: ["list", "create", "update", "delete"],
+    bodies: memoExample,
+    refused: memoRefused,
+    accepted: (body) => memoInputSchema.parseAsync(body),
+  },
+  {
+    resource: "circulars",
+    key: "id",
+    operations: ["list", "create", "update", "delete"],
+    bodies: circularExample,
+    refused: circularRefused,
+    accepted: (body) => circularInputSchema.parseAsync(body),
+  },
 ];
 
 /**
@@ -172,6 +250,15 @@ export const linked: readonly (ResourceExample &
     bodies: alertExample,
     refused: alertRefused,
     accepted: (body) => alertInputSchema.parseAsync(body),
+    needs: [{ field: "threadId", of: "threads" }],
+  },
+  {
+    resource: "remarks",
+    key: "id",
+    operations: ["list", "create", "update", "delete"],
+    bodies: remarkExample,
+    refused: remarkRefused,
+    accepted: (body) => remarkInputSchema.parseAsync(body),
     needs: [{ field: "threadId", of: "threads" }],
   },
 ];
@@ -255,6 +342,24 @@ export const grants: Readonly<
     list: ["reader"],
     create: "signed-in",
   },
+  remarks: {
+    list: ["reader"],
+    create: "signed-in",
+    update: "signed-in",
+    delete: "signed-in",
+  },
+  memos: {
+    list: ["reader"],
+    create: "signed-in",
+    update: "signed-in",
+    delete: "signed-in",
+  },
+  circulars: {
+    list: ["reader"],
+    create: "signed-in",
+    update: "signed-in",
+    delete: "signed-in",
+  },
 };
 
 /**
@@ -289,6 +394,18 @@ export const records: Readonly<
   },
   alerts: {
     read: "threadId",
+  },
+  remarks: {
+    read: "threadId",
+    write: "author",
+  },
+  memos: {
+    read: "owner",
+    write: "owner",
+  },
+  circulars: {
+    read: "readers",
+    write: "readers",
   },
 };
 
@@ -553,6 +670,9 @@ export const openApi = (info: ApiInfo) => {
     threadOpenApi("/threads"),
     messageOpenApi("/messages"),
     alertOpenApi("/alerts"),
+    remarkOpenApi("/remarks"),
+    memoOpenApi("/memos"),
+    circularOpenApi("/circulars"),
   ];
 
   return {
@@ -771,6 +891,9 @@ export const createApp = (
   app.route("/threads", createThreadRoutes(repositories.threads, identify, audit));
   app.route("/messages", createMessageRoutes(repositories.messages, identify, audit, attended));
   app.route("/alerts", createAlertRoutes(repositories.alerts, identify, audit, attended));
+  app.route("/remarks", createRemarkRoutes(repositories.remarks, identify, audit, attended));
+  app.route("/memos", createMemoRoutes(repositories.memos, identify, audit, attended));
+  app.route("/circulars", createCircularRoutes(repositories.circulars, identify, audit, attended));
   app.route("/graphql", createGraphRoutes(repositories, identify, audit));
 
   return app;

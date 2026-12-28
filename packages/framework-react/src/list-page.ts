@@ -336,8 +336,11 @@ export type ListPageStateInput = Readonly<{
    * since it last asked for its list, and its handle has `news`: what is said
    * of that, and what asks for the list again. Nothing is put in the table by
    * it. Absent, the page's file is the one written without it, to the letter.
+   *
+   * `change` is the field that says when a record was last changed, where the hook
+   * can tell of that: the page counts those too, beside the new ones.
    */
-  followed?: Readonly<{ from: string; hook: string; following: string }>;
+  followed?: Readonly<{ from: string; hook: string; following: string; change?: string }>;
 }>;
 
 export type ListPageState = Readonly<{
@@ -769,6 +772,168 @@ const anew = (news: News): News => ({ ...news, turn: news.turn + 1, told: [] });
 const newsOf = (fresh: number, following: ${following}): string =>
   [
     ...(fresh === 0 ? [] : [\`\${fresh} new\`]),
+    ...(following.kind === "waiting" && following.failures > 1
+      ? ["Cannot check for new ones"]
+      : following.kind === "ended"
+        ? ["Stopped checking for new ones"]
+        : []),
+  ].join(". ");
+`;
+
+/**
+ * The same for a list that is told of what was changed as well. What is told is then a
+ * version of a record, its key and when it was last changed: the page's own writes are
+ * left out by that, and so is what the rows in view have already.
+ */
+const changedNewsHelpers = (
+  noun: string,
+  following: string,
+  /** Whether the page writes records, which are then no news to whoever wrote them. */
+  writes: boolean,
+  { record, key, change }: Readonly<{ record: string; key: string; change: string }>,
+): string => `
+/** A ${noun} as it was at one moment: its key, and when it had last been changed. */
+type Version = Readonly<{ key: string; at: string }>;
+
+/** What has been told of the list since it was last asked for. */
+type News = Readonly<{
+  /** Which following this is of. Another begins anew, from what there is then. */
+  turn: number;
+  /** What the list was narrowed to when these were told. */
+  about: string;
+  /**
+   * Each ${noun} that was told, once however often it was, as it was told last.
+   * \`asked\` once the list has been asked for since: its answer has them, wherever in
+   * the list they are.
+   */
+  told: readonly (Version & Readonly<{ changed: boolean; asked: boolean }>)[];${when(
+    writes,
+    `
+  /** The ones written on this page, which are no news to whoever wrote them. */
+  mine: readonly Version[];`,
+  )}
+}>;
+
+const NO_NEWS: News = { turn: 0, about: "", told: []${when(writes, ", mine: []")} };
+
+const versionOf = (record: ${record}): Version => ({
+  key: String(${at("record", key)}),
+  at: String(${at("record", change)}),
+});
+${when(
+  // Asked of what was written here, and of nothing else.
+  writes,
+  `
+const isSame = (one: Version, other: Version): boolean =>
+  one.key === other.key && one.at === other.at;
+`,
+)}
+/** Another ${noun} is told, as new or as changed. */
+const withTold = (news: News, about: string, record: ${record}, changed: boolean): News => {
+  const version = versionOf(record);
+  const told = news.about === about ? news.told : [];
+  const before = told.find((one) => one.key === version.key && !one.asked);
+
+  return ${when(
+    writes,
+    `news.mine.some((one) => isSame(one, version))
+    ? news
+    : `,
+  )}{
+        ...news,
+        about,
+        told: [
+          ...told.filter((one) => one.key !== version.key),
+          {
+            ...version,
+            // New until the list has been asked for, whatever becomes of it before then.${when(
+              writes,
+              `
+            // And one that was made here is changed, if somebody has written to it since.`,
+            )}
+            changed: before?.changed ?? ${when(writes, "(")}changed${when(writes, " || news.mine.some((one) => one.key === version.key))")},
+            asked: false,
+          },
+        ],
+      };
+};
+${when(
+  writes,
+  `
+/** One was written on this page, which may be told before the answer to that is here. */
+const withMine = (news: News, record: ${record}): News => {
+  const version = versionOf(record);
+
+  return {
+    ...news,
+    told: news.told.filter((one) => !isSame(one, version)),
+    mine: [...news.mine, version],
+  };
+};
+`,
+)}
+/** The list is asked for. */
+const whileAsked = (news: News): News => ({
+  ...news,
+  told: news.told.map((one) => ({ ...one, asked: true })),
+});
+
+/**
+ * It was answered: what had been told by the time it was asked for is no
+ * longer news. Where the answer was not the list, it all still is.
+ */
+const onceAnswered = (news: News, listed: boolean): News => ({
+  ...news,
+  told: listed
+    ? news.told.filter(({ asked }) => !asked)
+    : news.told.map((one) => ({ ...one, asked: false })),
+});
+
+/** Followed from here on, with what there is now being no news. */
+const anew = (news: News): News => ({ ...news, turn: news.turn + 1, told: [] });
+
+/**
+ * How many are new and how many were changed, less what the rows in view have
+ * already: a ${noun} is told a moment after it is stored, and a list asked for in that
+ * moment has it. One that is in view and was changed after it was told as new is a
+ * change, to whoever looks at that row.
+ */
+const countsOf = (
+  news: News,
+  about: string,
+  rows: readonly ${record}[],
+): Readonly<{ fresh: number; changed: number }> => {
+  const inView = new Map(rows.map((row) => [versionOf(row).key, versionOf(row).at]));
+  const unseen = (news.about === about ? news.told : []).filter(({ key, at }) => {
+    const shown = inView.get(key);
+
+    return shown === undefined || Date.parse(shown) < Date.parse(at);
+  });
+  const changed = unseen.filter((one) => one.changed || inView.has(one.key)).length;
+
+  return { fresh: unseen.length - changed, changed };
+};
+
+/**
+ * What the line over the table says. How many are new and how many were changed, and
+ * that nobody is counting where that is so: a page that says nothing is otherwise
+ * taken to say that there is nothing. Not for a first failure, which is most often a
+ * service that is starting again and is over in a second. Short enough, with the
+ * counts before it, for one line of a phone: a second line would move the table.
+ */
+const newsOf = (
+  { fresh, changed }: Readonly<{ fresh: number; changed: number }>,
+  following: ${following},
+): string =>
+  [
+    ...(fresh + changed === 0
+      ? []
+      : [
+          [
+            ...(fresh === 0 ? [] : [\`\${fresh} new\`]),
+            ...(changed === 0 ? [] : [\`\${changed} changed\`]),
+          ].join(", "),
+        ]),
     ...(following.kind === "waiting" && following.failures > 1
       ? ["Cannot check for new ones"]
       : following.kind === "ended"
@@ -1486,14 +1651,21 @@ const importedFrom = (reply: ImportReply): Imported => {
   const following = ${followed?.hook ?? ""}({
     client,${when(narrows, "\n    filter: filterOf(asked.narrowed),")}
     turn: news.turn,
-    onRecord: (record) => setNews((held) => withTold(held, about, String(${at("record", input.key)}))),
+${
+  followed?.change === undefined
+    ? `    onRecord: (record) => setNews((held) => withTold(held, about, String(${at("record", input.key)}))),
   });
   // Less the ones in view: a record is told a moment after it is stored, and a
   // list asked for in that moment has it already.
   const fresh =
     news.about === about
       ? news.told.filter(({ key }) => !${inView}.rows.some((row) => String(${at("row", input.key)}) === key))
-      : [];
+      : [];`
+    : `    onRecord: (record) => setNews((held) => withTold(held, about, record, false)),
+    onChanged: (record) => setNews((held) => withTold(held, about, record, true)),
+  });
+  const counts = countsOf(news, about, ${inView}.rows);`
+}
 `,
   );
   // The page asking the client itself, and keeping what came back.
@@ -1657,7 +1829,16 @@ ${when(guarded, `  may: ${mayType};\n`)}${when(
   related?: ${relatedType} | undefined;
 `,
   )}}>;
-${when(follows, newsHelpers(noun, followed?.following ?? "", can.create))}${when(relates, `${RELATED_TYPES}\n${relatedOptionsType(relatedType, noun, pointing)}${useRelatedText(input.related?.limit ?? 0, over.length > 0)}`)}
+${when(
+  follows,
+  followed?.change === undefined
+    ? newsHelpers(noun, followed?.following ?? "", can.create)
+    : changedNewsHelpers(noun, followed.following, edits, {
+        record,
+        key: input.key,
+        change: followed.change,
+      }),
+)}${when(relates, `${RELATED_TYPES}\n${relatedOptionsType(relatedType, noun, pointing)}${useRelatedText(input.related?.limit ?? 0, over.length > 0)}`)}
 /** Every way a call made here can end other than with what it was made for. */
 type Refused = ${refused.map(quoted).join(" | ")};
 
@@ -2184,13 +2365,20 @@ ${
 
     if (${saved}) {
 ${when(
-  follows && create !== undefined,
-  `      // Their own, which they know of: it is not news when it is told.
+  follows && (create !== undefined || followed?.change !== undefined),
+  followed?.change === undefined
+    ? `      // Their own, which they know of: it is not news when it is told.
       ${update === undefined ? "" : `if (reply.kind === ${quoted(create?.done ?? "")}) `}{
         const { record: made } = reply;
 
         setNews((held) => withMine(held, String(${at("made", input.key)})));
       }
+
+`
+    : `      // Their own, made or changed, which they know of: it is not news when it is told.
+      const { record: written } = reply;
+
+      setNews((held) => withMine(held, written));
 
 `,
 )}      // The page in view is fetched again: the record may be on it. And the
@@ -2471,7 +2659,7 @@ ${when(
      */
     news: {
       /** In words, for the line over the table. Empty while there is nothing to say. */
-      said: newsOf(fresh.length, following),
+      said: newsOf(${followed?.change === undefined ? "fresh.length" : "counts"}, following),
       /**
        * The list, asked for as the page is asking for it now. And followed
        * again, where that had ended.

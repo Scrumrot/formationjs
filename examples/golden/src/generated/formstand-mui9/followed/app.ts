@@ -11,19 +11,29 @@ import {
   noticeRefused,
   noticeInputSchema,
 } from "./resources/notices";
+import type { HandoverRepository } from "./resources/handovers";
+import {
+  createMemoryHandoverRepository,
+  createHandoverRoutes,
+  handoverExample,
+  handoverRefused,
+  handoverInputSchema,
+} from "./resources/handovers";
 
 /** One repository per resource: everything the app asks of storage. */
 export type Repositories = Readonly<{
   notices: NoticeRepository;
+  handovers: HandoverRepository;
 }>;
 
 /** Storage that lives in memory: for tests, and for a first run with no database. */
 export const memoryRepositories = (): Repositories => ({
   notices: createMemoryNoticeRepository(),
+  handovers: createMemoryHandoverRepository(),
 });
 
 /** The path each resource is mounted under, in the order they are mounted. */
-export const resources = ["notices"] as const;
+export const resources = ["notices", "handovers"] as const;
 
 /**
  * The resources that can be listed: a GET at such a resource's own path
@@ -31,7 +41,7 @@ export const resources = ["notices"] as const;
  * like the rest and is not in here, so whatever walks every collection (a
  * test of the whole app, an index page) reads this list, not `resources`.
  */
-export const listable: readonly (typeof resources)[number][] = ["notices"];
+export const listable: readonly (typeof resources)[number][] = ["notices", "handovers"];
 
 /**
  * What it takes to write to a resource, for a test that knows none of them.
@@ -77,6 +87,14 @@ export const examples: readonly ResourceExample[] = [
     bodies: noticeExample,
     refused: noticeRefused,
     accepted: (body) => noticeInputSchema.parseAsync(body),
+  },
+  {
+    resource: "handovers",
+    key: "id",
+    operations: ["list", "read", "create", "update", "delete"],
+    bodies: handoverExample,
+    refused: handoverRefused,
+    accepted: (body) => handoverInputSchema.parseAsync(body),
   },
 ];
 
@@ -158,6 +176,13 @@ export const grants: Readonly<
   >
 > = {
   notices: {
+    list: "signed-in",
+    read: "signed-in",
+    create: "signed-in",
+    update: "signed-in",
+    delete: "signed-in",
+  },
+  handovers: {
     list: "signed-in",
     read: "signed-in",
     create: "signed-in",
@@ -584,6 +609,7 @@ export const createApp = (
     c.json(await identify(headerOf(c)), 200, { "cache-control": "no-store" }),
   );
   app.route("/notices", createNoticeRoutes(repositories.notices, identify, audit, attended));
+  app.route("/handovers", createHandoverRoutes(repositories.handovers, identify, audit, attended));
 
   return app;
 };

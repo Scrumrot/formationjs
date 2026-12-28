@@ -43,6 +43,46 @@
       },
       "follow": true,
       "wake": "shows-writes"
+    },
+    {
+      "schema": "../schemas/remark.json",
+      "operations": ["list", "create", "update", "delete"],
+      "access": {
+        "read": ["reader"],
+        "write": "signed-in"
+      },
+      "records": {
+        "read": "threadId",
+        "write": "author"
+      },
+      "follow": true
+    },
+    {
+      "schema": "../schemas/memo.json",
+      "operations": ["list", "create", "update", "delete"],
+      "access": {
+        "read": ["reader"],
+        "write": "signed-in"
+      },
+      "records": {
+        "read": "owner",
+        "write": "owner"
+      },
+      "follow": true
+    },
+    {
+      "schema": "../schemas/circular.json",
+      "operations": ["list", "create", "update", "delete"],
+      "access": {
+        "read": ["reader"],
+        "write": "signed-in"
+      },
+      "records": {
+        "read": "readers",
+        "write": "readers"
+      },
+      "follow": true,
+      "wake": "shows-writes"
     }
   ]
 }

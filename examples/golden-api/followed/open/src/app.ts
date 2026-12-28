@@ -20,30 +20,43 @@ import {
   createReadingRoutes,
   readingOpenApi,
 } from "./readings";
+import type { BulletinRepository } from "./bulletins";
+import {
+  createMemoryBulletinRepository,
+  createPostgresBulletinRepository,
+  createBulletinRoutes,
+  bulletinOpenApi,
+  bulletinExample,
+  bulletinRefused,
+  bulletinInputSchema,
+} from "./bulletins";
 import type { SqlClient } from "./notices";
 
 /** One repository per resource: everything the app asks of storage. */
 export type Repositories = Readonly<{
   notices: NoticeRepository;
   readings: ReadingRepository;
+  bulletins: BulletinRepository;
 }>;
 
 /** Storage that lives in memory: for tests, and for a first run with no database. */
 export const memoryRepositories = (): Repositories => ({
   notices: createMemoryNoticeRepository(),
   readings: createMemoryReadingRepository(),
+  bulletins: createMemoryBulletinRepository(),
 });
 
 /** Storage in Postgres, through any client with a `query` method. */
 export const postgresRepositories = (client: SqlClient): Repositories => ({
   notices: createPostgresNoticeRepository(client),
   readings: createPostgresReadingRepository(client),
+  bulletins: createPostgresBulletinRepository(client),
 });
 
 export type { SqlClient };
 
 /** The path each resource is mounted under, in the order they are mounted. */
-export const resources = ["notices", "readings"] as const;
+export const resources = ["notices", "readings", "bulletins"] as const;
 
 /**
  * The resources that can be listed: a GET at such a resource's own path
@@ -51,7 +64,7 @@ export const resources = ["notices", "readings"] as const;
  * like the rest and is not in here, so whatever walks every collection (a
  * test of the whole app, an index page) reads this list, not `resources`.
  */
-export const listable: readonly (typeof resources)[number][] = ["notices", "readings"];
+export const listable: readonly (typeof resources)[number][] = ["notices", "readings", "bulletins"];
 
 /**
  * What it takes to write to a resource, for a test that knows none of them.
@@ -97,6 +110,14 @@ export const examples: readonly ResourceExample[] = [
     bodies: noticeExample,
     refused: noticeRefused,
     accepted: (body) => noticeInputSchema.parseAsync(body),
+  },
+  {
+    resource: "bulletins",
+    key: "number",
+    operations: ["list", "create", "update", "delete"],
+    bodies: bulletinExample,
+    refused: bulletinRefused,
+    accepted: (body) => bulletinInputSchema.parseAsync(body),
   },
 ];
 
@@ -445,7 +466,11 @@ type Described = Readonly<{
  * they are, not as they were when something was last generated.
  */
 export const openApi = (info: ApiInfo) => {
-  const parts: readonly Described[] = [noticeOpenApi("/notices"), readingOpenApi("/readings")];
+  const parts: readonly Described[] = [
+    noticeOpenApi("/notices"),
+    readingOpenApi("/readings"),
+    bulletinOpenApi("/bulletins"),
+  ];
 
   return {
     openapi: "3.1.0",
@@ -512,6 +537,9 @@ export const appRoutes =
     });
     void app.register(createReadingRoutes(repositories.readings, attended), {
       prefix: "/readings",
+    });
+    void app.register(createBulletinRoutes(repositories.bulletins, audit, attended), {
+      prefix: "/bulletins",
     });
     done();
   };

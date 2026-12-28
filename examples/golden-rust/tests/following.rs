@@ -31,6 +31,12 @@ use golden_rust::followed::app::{
     Audit, AuditEntry, AuditError, AuditOperation, Caller, FollowClock, Following, Identify,
     IdentifyError, memory_app_following,
 };
+use golden_rust::followed::resources::drafts::model::{Draft, DraftInput, DraftKey};
+use golden_rust::followed::resources::drafts::repository::{
+    DraftCreated, DraftFollowQuery, DraftListQuery, DraftPage, DraftRepository, DraftRevised,
+    DraftStorageError, MemoryDraftRepository,
+};
+use golden_rust::followed::resources::drafts::routes::draft_routes;
 use golden_rust::followed::resources::notes::model::{Note, NoteInput};
 use golden_rust::followed::resources::notes::repository::{
     MemoryNoteRepository, NoteCreated, NoteFollowQuery, NoteListQuery, NotePage, NoteRepository,
@@ -1352,4 +1358,425 @@ async fn keeps_room_for_whoever_has_a_name_from_followers_who_have_none() {
     }
 
     assert_eq!(sent, HERS);
+}
+
+// ---- What was changed ---------------------------------------------------------
+//
+// The drafts say when they were last changed, so whoever follows them can ask to
+// be told of that too (`changes=true`). A change is found by a second statement,
+// so each question asked of a new record has to be asked of it as well. The bytes
+// and their order are held by the stories, as above.
+
+/// Lets the system's clock move on, which stamps the records: one that is
+/// changed in the millisecond it was made in says it was not changed.
+async fn a_moment_later() {
+    let read = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_millis())
+    };
+    let before = read();
+
+    settled(|| read() > before).await;
+}
+
+/// Writes a draft, and says which it is.
+async fn draft(app: &Router, method: &str, path: &str, body: Value) -> String {
+    let written = answer(
+        app,
+        Request::builder()
+            .method(method)
+            .uri(path)
+            .header("content-type", "application/json")
+            .header("x-caller", "wren")
+            .body(Body::from(body.to_string()))
+            .unwrap(),
+    )
+    .await;
+
+    assert!(written.status().is_success(), "{}", written.status());
+
+    json_of(written).await["id"].as_str().unwrap().to_string()
+}
+
+/// A connection that asked for changes and is current, with a draft that was
+/// changed since: its next turn would say so.
+async fn changed(app: &Router, at: &str) -> Body {
+    let id = draft(app, "POST", at, json!({ "text": "at first" })).await;
+    let mut body = answer(app, following(&format!("{at}?changes=true"), READER))
+        .await
+        .into_body();
+    let first = chunk(&mut body).await.unwrap().unwrap();
+
+    assert!(first.contains("\"text\":\"at first\""), "{first}");
+    assert!(first.ends_with("event: current\ndata: {}\n\n"), "{first}");
+    a_moment_later().await;
+    draft(
+        app,
+        "PATCH",
+        &format!("{}/{id}", at.trim_end_matches('/')),
+        json!({ "text": "by now" }),
+    )
+    .await;
+
+    body
+}
+
+/// Faults: a change is never told, a creation is told a second time as one, and
+/// what was changed is not counted among what is put on record.
+#[tokio::test]
+async fn tells_what_was_changed_once_and_puts_it_on_record() {
+    let Served { app, kept, .. } = served();
+    let mut body = changed(&app, "/drafts").await;
+    let told = chunk(&mut body).await.unwrap().unwrap();
+
+    assert!(told.starts_with("event: changed\nid: "), "{told}");
+    assert!(told.contains("\"text\":\"by now\""), "{told}");
+    assert_eq!(told.matches("\n\n").count(), 1, "{told}");
+    assert_eq!(chunk(&mut body).await, Some(Ok(":\n\n".to_string())));
+
+    // Made while the list is followed: new, and not changed as well.
+    draft(&app, "POST", "/drafts", json!({ "text": "another" })).await;
+
+    let new = chunk(&mut body).await.unwrap().unwrap();
+
+    assert!(new.starts_with("id: "), "{new}");
+    assert_eq!(new.matches("\n\n").count(), 1, "{new}");
+    assert_eq!(chunk(&mut body).await, Some(Ok(":\n\n".to_string())));
+
+    let lists: Vec<_> = kept
+        .said()
+        .into_iter()
+        .filter(|(operation, _, _)| *operation == AuditOperation::List)
+        .collect();
+
+    assert_eq!(lists, vec![(AuditOperation::List, 200, Some(1)); 3]);
+}
+
+/// Fault: whoever follows is told of changes whether or not they asked, which a
+/// client of 0.7.0 did not.
+#[tokio::test]
+async fn tells_no_change_to_whoever_did_not_ask() {
+    let Served { app, .. } = served();
+    let id = draft(&app, "POST", "/drafts", json!({ "text": "at first" })).await;
+    let mut body = answer(&app, following("/drafts", READER)).await.into_body();
+    let first = chunk(&mut body).await.unwrap().unwrap();
+
+    // Nor is a place of theirs one in two orders: a page would not know it.
+    assert!(
+        !first
+            .lines()
+            .any(|line| line.starts_with("id: ") && line.contains('.')),
+        "{first}"
+    );
+    a_moment_later().await;
+    draft(
+        &app,
+        "PATCH",
+        &format!("/drafts/{id}"),
+        json!({ "text": "by now" }),
+    )
+    .await;
+    assert_eq!(chunk(&mut body).await, Some(Ok(":\n\n".to_string())));
+}
+
+/// Faults: a turn does not ask again whether the caller may list, nor who the
+/// caller is. Either tells of a change to somebody who may no longer be told.
+#[tokio::test]
+async fn tells_no_change_to_whoever_may_no_longer_be_told() {
+    for by_now in [
+        known("ann", "writer"),
+        known("bob", "reader"),
+        Caller::Anonymous,
+    ] {
+        let served = served();
+        let mut body = changed(&served.app, "/drafts").await;
+
+        served.callers.becomes("ann", by_now);
+        assert_eq!(chunk(&mut body).await, None);
+        assert_eq!(
+            served
+                .kept
+                .said()
+                .iter()
+                .filter(|(operation, _, _)| *operation == AuditOperation::List)
+                .count(),
+            1
+        );
+    }
+}
+
+/// Fault: a turn tells what it found on the word of who was calling before it
+/// looked.
+#[tokio::test]
+async fn tells_no_change_to_whoever_may_no_longer_by_the_time_it_has_come() {
+    let clock = Told::new();
+    let callers = Callers::default();
+    let kept = Kept::default();
+    let database = AtWork::new();
+    let gate = Following::default().timed_by(clock.clone());
+    let drafts = draft_routes(
+        MemoryDraftRepository::new(),
+        kept.clone(),
+        callers.clone(),
+        gate.clone(),
+    );
+    let readings = reading_routes(database.clone(), Kept::default(), gate);
+    let mut body = changed(&drafts, "/").await;
+
+    // Every place at the gate is taken when her turn comes.
+    let others = asked(&readings, 4);
+
+    database.until(|now| now == 4).await;
+
+    let reader = tokio::spawn(async move { chunk(&mut body).await });
+
+    callers.asked_again().await;
+    callers.becomes("ann", Caller::Anonymous);
+    database.finish.send_replace(true);
+    assert_eq!(reader.await.unwrap(), None);
+    assert_eq!(
+        kept.said()
+            .iter()
+            .filter(|(operation, _, _)| *operation == AuditOperation::List)
+            .count(),
+        1
+    );
+
+    for other in others {
+        assert_eq!(other.await.unwrap().status(), StatusCode::OK);
+    }
+}
+
+/// Fault: what is asked of the changes leaves out what the list is narrowed to.
+///
+/// Begun at a moment after the one in the yard was made. A draft that is newer than
+/// where a connection begins is left to the statement of what is new to tell of, so its
+/// change would not be told whatever the other statement asked.
+#[tokio::test]
+async fn tells_only_the_changes_of_what_the_list_is_narrowed_to() {
+    let Served { app, .. } = served();
+    let yard = draft(
+        &app,
+        "POST",
+        "/drafts",
+        json!({ "text": "a", "room": "yard" }),
+    )
+    .await;
+
+    a_moment_later().await;
+
+    let hall = draft(
+        &app,
+        "POST",
+        "/drafts",
+        json!({ "text": "b", "room": "hall" }),
+    )
+    .await;
+    let page = json_of(
+        answer(
+            &app,
+            asking("GET", "/drafts?room=hall", "application/json", READER),
+        )
+        .await,
+    )
+    .await;
+    let since = page["items"][0]["createdAt"].as_str().unwrap();
+    let mut body = answer(
+        &app,
+        following(&format!("/drafts?room=hall&changes={since}"), READER),
+    )
+    .await
+    .into_body();
+
+    assert!(chunk(&mut body).await.unwrap().unwrap().contains(&hall));
+    a_moment_later().await;
+    draft(
+        &app,
+        "PATCH",
+        &format!("/drafts/{yard}"),
+        json!({ "text": "c" }),
+    )
+    .await;
+    assert_eq!(chunk(&mut body).await, Some(Ok(":\n\n".to_string())));
+    draft(
+        &app,
+        "PATCH",
+        &format!("/drafts/{hall}"),
+        json!({ "text": "d" }),
+    )
+    .await;
+
+    let told = chunk(&mut body).await.unwrap().unwrap();
+
+    assert!(told.contains(&hall) && !told.contains(&yard), "{told}");
+}
+
+/// The drafts, with every one of them deleted at the worst moment: once a
+/// statement has found one as new, and just before what was changed is asked
+/// for. It writes down each as it comes, and is the record as well, so that the
+/// entries stand among them.
+#[derive(Clone, Default)]
+struct Deleted {
+    drafts: Arc<MemoryDraftRepository>,
+    gone: Arc<AtomicBool>,
+    log: Arc<Mutex<Vec<String>>>,
+}
+
+impl Deleted {
+    fn says(&self, what: &str) {
+        self.log.lock().unwrap().push(what.to_string());
+    }
+
+    fn said(&self) -> Vec<String> {
+        self.log.lock().unwrap().clone()
+    }
+}
+
+impl DraftRepository for Deleted {
+    async fn list(&self, query: DraftListQuery) -> Result<DraftPage, DraftStorageError> {
+        self.drafts.list(query).await
+    }
+
+    async fn follow(&self, query: DraftFollowQuery) -> Result<Vec<Draft>, DraftStorageError> {
+        if self.gone.load(Ordering::SeqCst) {
+            return Ok(Vec::new());
+        }
+
+        let found = self.drafts.follow(query).await?;
+
+        if !found.is_empty() {
+            self.says("found a new record");
+        }
+
+        Ok(found)
+    }
+
+    async fn changed(&self, query: DraftFollowQuery) -> Result<Vec<Draft>, DraftStorageError> {
+        if self.said().is_empty() {
+            return self.drafts.changed(query).await;
+        }
+
+        if !self.gone.swap(true, Ordering::SeqCst) {
+            self.says("asked for changes");
+        }
+
+        Ok(Vec::new())
+    }
+
+    async fn create(&self, input: DraftInput) -> Result<DraftCreated, DraftStorageError> {
+        self.drafts.create(input).await
+    }
+
+    async fn create_all(&self, inputs: Vec<DraftInput>) -> Result<usize, DraftStorageError> {
+        self.drafts.create_all(inputs).await
+    }
+
+    async fn update(
+        &self,
+        key: DraftKey,
+        input: DraftInput,
+    ) -> Result<Option<Draft>, DraftStorageError> {
+        self.drafts.update(key, input).await
+    }
+
+    async fn revise<E: Send, F: Fn(&Draft) -> Result<DraftInput, E> + Send>(
+        &self,
+        key: DraftKey,
+        change: F,
+    ) -> Result<DraftRevised<E>, DraftStorageError> {
+        self.drafts.revise(key, change).await
+    }
+}
+
+impl Audit for Deleted {
+    async fn record(&self, entry: AuditEntry) -> Result<(), AuditError> {
+        if let (AuditOperation::List, Some(1..)) = (entry.operation, entry.returned) {
+            self.says("kept");
+        }
+
+        Ok(())
+    }
+}
+
+/// Fault: a turn that found something new asks for what was changed before it
+/// sends it. That second statement waits at the gate for as long as the process
+/// is busy, and what the first one found would be sent after it, though it was
+/// deleted by then.
+#[tokio::test]
+async fn has_sent_a_new_record_before_it_asks_for_what_was_changed() {
+    let deleted = Deleted::default();
+    let app = draft_routes(
+        deleted.clone(),
+        deleted.clone(),
+        Callers::default(),
+        Following::default().timed_by(Told::new()),
+    );
+    let mut body = answer(&app, following("/?changes=true", READER))
+        .await
+        .into_body();
+    let first = chunk(&mut body).await.unwrap().unwrap();
+
+    assert!(first.ends_with("event: current\ndata: {}\n\n"), "{first}");
+    assert_eq!(chunk(&mut body).await, Some(Ok(":\n\n".to_string())));
+    draft(&app, "POST", "/", json!({ "text": "another" })).await;
+
+    let new = chunk(&mut body).await.unwrap().unwrap();
+
+    assert!(new.contains("\"text\":\"another\""), "{new}");
+    assert_eq!(deleted.said(), ["found a new record", "kept"]);
+
+    // The reading of what was changed is next, and neither has it any more.
+    assert_eq!(chunk(&mut body).await, Some(Ok(":\n\n".to_string())));
+    assert_eq!(chunk(&mut body).await, Some(Ok(":\n\n".to_string())));
+    assert_eq!(
+        deleted.said(),
+        ["found a new record", "kept", "asked for changes"]
+    );
+}
+
+/// Fault: what is new and what was changed are put on record as one entry, or
+/// both before either is sent.
+#[tokio::test]
+async fn puts_what_is_new_and_what_was_changed_on_record_each_before_its_own_is_sent() {
+    let Served { app, kept, .. } = served();
+    let one = draft(&app, "POST", "/drafts", json!({ "text": "one" })).await;
+    let two = draft(&app, "POST", "/drafts", json!({ "text": "two" })).await;
+    let mut body = answer(&app, following("/drafts?changes=true", READER))
+        .await
+        .into_body();
+    let lists = || -> Vec<_> {
+        kept.said()
+            .into_iter()
+            .filter(|(operation, _, _)| *operation == AuditOperation::List)
+            .map(|(_, _, returned)| returned)
+            .collect()
+    };
+
+    chunk(&mut body).await.unwrap().unwrap();
+    assert_eq!(chunk(&mut body).await, Some(Ok(":\n\n".to_string())));
+    a_moment_later().await;
+    for id in [&one, &two] {
+        draft(
+            &app,
+            "PATCH",
+            &format!("/drafts/{id}"),
+            json!({ "text": "by now" }),
+        )
+        .await;
+    }
+    draft(&app, "POST", "/drafts", json!({ "text": "three" })).await;
+
+    let new = chunk(&mut body).await.unwrap().unwrap();
+
+    assert!(
+        new.contains("\"text\":\"three\"") && !new.contains("event: changed"),
+        "{new}"
+    );
+    assert_eq!(lists(), [Some(2), Some(1)]);
+
+    let told = chunk(&mut body).await.unwrap().unwrap();
+
+    assert_eq!(told.matches("event: changed").count(), 2, "{told}");
+    assert_eq!(lists(), [Some(2), Some(1), Some(2)]);
 }

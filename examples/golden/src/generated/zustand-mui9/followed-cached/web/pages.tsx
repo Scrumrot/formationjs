@@ -4,8 +4,11 @@ import { useMemo } from "react";
 import type { MouseEvent, ReactElement } from "react";
 
 import { DataProvider } from "./data";
+import { HandoverDetailsPage } from "../resources/handovers/HandoverDetailsPage";
+import { HandoverListPage } from "../resources/handovers/HandoverListPage";
 import { NoticeDetailsPage } from "../resources/notices/NoticeDetailsPage";
 import { NoticeListPage } from "../resources/notices/NoticeListPage";
+import { createHandoverClient } from "../resources/handovers/client";
 import { createNoticeClient } from "../resources/notices/client";
 
 // Every page of the app, one for each resource in formation.config.json that
@@ -182,6 +185,66 @@ const NoticeRecordPage = ({ api, viewer, id, navigation }: RecordPageProps): Rea
   );
 };
 
+/** Who each thing the Handovers page does is open to, as formation.config.json has it. */
+const HANDOVER_OPEN_TO = {
+  list: "signed-in",
+  read: "signed-in",
+  create: "signed-in",
+  update: "signed-in",
+  delete: "signed-in",
+} as const satisfies Readonly<Record<string, Grant>>;
+
+const HandoverPage = ({ api, viewer, navigation }: PageProps): ReactElement => {
+  // Made when the API it calls changes and not on every render: a new client
+  // is a reason for the page to load again.
+  const client = useMemo(
+    () => createHandoverClient({ url: `${api.url}/handovers`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+
+  return (
+    // Under the app's cache, which is this viewer's: what the page reads is
+    // what every other page of theirs was answered, and what it writes they see.
+    <DataProvider api={api} viewer={viewer}>
+      <HandoverListPage
+        key={whose(viewer)}
+        client={client}
+        // Which buttons are drawn, and no more than that: the routes hold the
+        // same rules, and are what keeps anyone out.
+        may={{
+          create: allows(viewer, HANDOVER_OPEN_TO.create),
+          edit: allows(viewer, HANDOVER_OPEN_TO.update),
+          remove: allows(viewer, HANDOVER_OPEN_TO.delete),
+        }}
+        // Given somewhere to go, View goes to the record's own page, which has
+        // an address. Without, the record is opened over the list.
+        onView={
+          navigation === undefined
+            ? undefined
+            : (record) => navigation.go(`/handovers/${encodeURIComponent(String(record.id))}`)
+        }
+      />
+    </DataProvider>
+  );
+};
+
+const HandoverRecordPage = ({ api, viewer, id, navigation }: RecordPageProps): ReactElement => {
+  // Made when the API it calls changes and not on every render: a new client
+  // is a reason for the page to load again.
+  const client = useMemo(
+    () => createHandoverClient({ url: `${api.url}/handovers`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+
+  return (
+    // Under the app's cache, which is this viewer's: what the page reads is
+    // what every other page of theirs was answered, and what it writes they see.
+    <DataProvider api={api} viewer={viewer}>
+      <HandoverDetailsPage client={client} id={id} back={navigation?.linkTo("/handovers")} />
+    </DataProvider>
+  );
+};
+
 /** In the order formation.config.json lists its resources, which is the navigation's order. */
 export const pages: readonly AppPage[] = [
   {
@@ -192,6 +255,16 @@ export const pages: readonly AppPage[] = [
     record: {
       shownTo: (viewer) => allows(viewer, NOTICE_OPEN_TO.read),
       Page: NoticeRecordPage,
+    },
+  },
+  {
+    path: "/handovers",
+    title: "Handovers",
+    shownTo: (viewer) => allows(viewer, HANDOVER_OPEN_TO.list),
+    Page: HandoverPage,
+    record: {
+      shownTo: (viewer) => allows(viewer, HANDOVER_OPEN_TO.read),
+      Page: HandoverRecordPage,
     },
   },
 ];

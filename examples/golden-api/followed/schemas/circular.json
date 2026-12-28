@@ -1,0 +1,29 @@
+{
+  "title": "Circular",
+  "description": "What is for the callers it lists. Its list asks for the wake, so a change to one ends the wait of whoever asked to be told of changes.",
+  "type": "object",
+  "required": ["text", "readers", "createdAt", "updatedAt"],
+  "properties": {
+    "text": {
+      "type": "string",
+      "minLength": 1
+    },
+    "readers": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 20
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time",
+      "readOnly": true
+    },
+    "updatedAt": {
+      "type": "string",
+      "format": "date-time",
+      "readOnly": true
+    }
+  }
+}

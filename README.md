@@ -1044,9 +1044,9 @@ What does not hold, and what it means for an app:
   to read `unreachable` as "no answer", and not only as "no network".
 - A file of the list (`listCsv`) is not asked through the cache: it is a file to save.
 - A followed list (`"follow": true`) tells the cache and puts nothing in it. Each record
-  that comes marks every answer held as stale, and nothing is asked again for it, so no
-  list moves under whoever is reading it: its page says how many are new and asks when it
-  is told to. `use<Name>Heard(client)` in `queries.ts` is the client that does that, and
+  that comes, new or changed, marks every answer held as stale, and nothing is asked again for it, so no
+  list moves under whoever is reading it: its page says how many are new or changed and asks
+  when it is told to. `use<Name>Heard(client)` in `queries.ts` is the client that does that, and
   `use<Name>Follow` uses it, so a screen of your own that follows a list is drawn under
   `DataProvider` as well.
 - A record is not written into the cache from what a write was answered. A caller may
@@ -2885,7 +2885,8 @@ A list can also be followed. A resource whose entry in `formation.config.json` s
 `"follow": true` offers its list as server-sent events: ask the list's own address with
 `Accept: text/event-stream` and the list's filters. The answer is the records the list has,
 oldest first, then an event that says it has caught up, then each new record, for as long as
-the connection is open. The client
+the connection is open. It tells the records that are changed too, to whoever asks for them
+(below, from 0.8.0). The client
 reads it with `fetch`, in a browser and in Node. One call is one connection, so whoever wants
 the list for longer calls again:
 
@@ -2920,7 +2921,8 @@ const following = async (place: Place, stop: AbortSignal): Promise<void> => {
 
 The service asks the database again every two seconds. That is a turn, and every followed
 list has it. What a write does besides depends on whether the list keeps records from anybody
-who may list it.
+who may list it. What is said here of a create holds for an update of a record as well, for
+whoever asked to be told of changes. Nobody else looks for one.
 
 Where it keeps none (no `"records"`, or a `"read"` of `"all"`), a write wakes it. A create, or
 a file of records, that the same process answered ends the wait of whoever follows: the record
@@ -2994,17 +2996,75 @@ is already written to the connection cannot be taken back. Where reads are put o
 (`"audit"`), each batch is an entry of its own, a `list` under the one request, and is kept
 before the batch is sent.
 
-It sends new records only. It does not say that a record was changed or deleted, that one
-stopped being the caller's, or that they were given an older one: read the list again for
-those. On one connection a record is sent once. After a reconnect it can be sent again. A
-record whose write took more than 30 seconds to become visible can be missed, and so can
+Unless it is asked for more, it sends new records only. On one connection a record is sent
+once. After a reconnect it can be sent again. A record whose write took more than 30 seconds to become visible can be missed, and so can
 one stamped by something other than the database's clock. After a burst of more than 10,000
-new records, the next can be half a minute late.
+new records, the next can be half a minute late. On a connection that asked for changes
+(below) it holds the other way about too: where either has to rest, neither is read, so a bulk
+update of more than 10,000 records a caller is given holds their new records for about half a
+minute.
+
+A followed list can also tell a record that was changed (from 0.8.0). Ask with `changes=true`
+beside the filters, or `changes: true` in the client's query:
+
+```ts
+await client.follow({ filter: { threadId }, changes: true }, (event) => {
+  switch (event.kind) {
+    case "record":
+    case "changed": // The whole record, as it is now. Keep by key, whether or not it is held.
+      return keep(event.record);
+    case "current":
+      return caughtUp();
+  }
+});
+```
+
+On the wire it is an event named `changed`, with the record as its data. It is sent to nobody
+who did not ask, so a client written before 0.8.0 goes on as it was. It needs records that
+carry a required, read-only `updatedAt` the server fills, as a date and time. A list without
+one is followed as before: its client takes no `changes`, and a request with the word is
+answered a 422. So is a list that already has a filter called `changes`, which stays a filter.
+
+A service generated before 0.8.0 refuses the word too, with a 422. A page that asks it for
+changes then says that it has stopped checking, and a client's `follow` ends. So where the web
+and the API are deployed apart, deploy the service first.
+
+- **The same questions are asked.** A changed record is read for the caller as they are at
+  that moment, by the rule under `"records"`. What is new is sent first, and what was changed
+  is read after that, as a batch of its own: no record waits for a second statement before it
+  is sent. For each batch they are asked for once more when it has come, and each is put on
+  record before it is sent. In a list that keeps records from somebody, a change that is not the caller's shows them nothing,
+  as said above for a new record.
+- **A change is told once.** A record that was made is told as new and not also as changed.
+  One changed several times between two looks is told once, as it is by then. After a
+  reconnect a change can be told again. The place to go on from (`after`) carries what
+  changes need. It is for following only: a page of the list refuses it.
+- **From now on, and not from the start:** a date and time in UTC in place of `true` sends
+  only what was made or changed since. Give the `updatedAt` of the record that was changed
+  last in what you have read. It is for a first connection, and is refused beside `after`.
+- **What is not told:** that a record was deleted, that one stopped being the caller's, and
+  that one no longer answers the filter. Read the list again for those. To tell a delete, do
+  not delete: give the schema a field that marks a record as taken back, a state or a date.
+  Setting it is a change, and a change is told.
+- **A record can come as `changed` that was never told before:** one that became the caller's,
+  or came to answer the filter. So keep records by key. One that became theirs within half a
+  minute of being made comes as new.
+- **What can be missed:** a change made in the same millisecond as the record was, since the
+  two stamps are then the same; the second of two made in one millisecond, where a look came
+  between them; and one whose write took more than 30 seconds to become visible. The next
+  change of the record is told, with all of it. A record counts as changed when its own row
+  is written. A message is not changed by who is in its thread.
+
+A connection that asked costs two statements a turn, one for what is new and one for what was
+changed, and one that did not costs one as before. Each waits for a place among the four for
+itself. What it remembers of changes counts in the same room as what it remembers of new
+records (below). While that room is full, a change can come before the event that says the
+list has caught up.
 
 A connection remembers each record it sent until that record is 30 seconds old, up to 10,000
 of them. A process remembers at most 200,000 between all the connections of all its followed
-lists, and up to 400 more for each connection: one that finds no room left is still sent a
-page or two, and then rests for half a minute as one does at 10,000. Nobody misses a record
+lists, and up to 400 more for each connection, or 800 for one that asked for changes: one that finds no room left is still sent a
+page or two of each, and then rests for half a minute as one does at 10,000. Nobody misses a record
 for it. Where there is no room, a connection is sent a few hundred closely stamped records and
 then rests half a minute, again and again until it has read what there is: 150 readers who
 opened a list of 8,000 such records together took up to a minute and a half, where one alone
@@ -3023,10 +3083,12 @@ TypeScript service to that heap limit again: give such a deployment's container 
 or hand `createApp` a `room` that shares out fewer. `docs/product.md` has the other figures.
 
 It needs a list whose records carry a required `createdAt` the server fills, as a date and
-time. `sync` refuses the rest with `resource/follow-unusable`. Each open stream costs one statement every two seconds. Where a
-write wakes the list, it costs one more for each tenth of a second in which its own process
-stored a record of the resource, whoever that record is for. No index serves the list's order,
-so follow a list narrowed by a field that points at another record. A process
+time. `sync` refuses the rest with `resource/follow-unusable`. Each open stream costs one statement every two seconds,
+or two where it asked for changes. Where a
+write wakes the list, it costs as many more for each tenth of a second in which its own process
+stored a record of the resource, whoever that record is for, and one that asked for changes
+also for each in which it changed one. No index serves the list's order, or the order its
+records were last changed in, so follow a list narrowed by a field that points at another record. A process
 holds 200 streams of a resource (past that, a 503) and 6 of them for one caller (a 429),
 each with `Retry-After`. Each stream is a connection, and a browser gives a site six where
 nothing in front speaks HTTP/2. A stream ends after a quarter of an hour, whether or not
@@ -3056,12 +3118,22 @@ const following = useMessageFollow({
   from: "start", // all there are and then each new one; left out, only the new ones
   filter: { threadId },
   onRecord: (message) => setMessages((before) => [...before, message]),
+  // Where a message has an `updatedAt`. It may be one this list does not hold yet.
+  onChanged: (message) =>
+    setMessages((before) =>
+      before.some(({ id }) => id === message.id)
+        ? before.map((held) => (held.id === message.id ? message : held))
+        : [...before, message],
+    ),
 });
 ```
 
 - **Each record comes once**, oldest first, also after a connection was lost and made again.
   Another `client`, `filter`, `from` or `viewer` begins anew, and what you keep of the last
   one is yours to empty: give the component a `key` of the thread and the viewer.
+- **It asks for changes only where it is given `onChanged`**, which a list that can tell them
+  has. Without it the stream and its cost are what they were. Each change comes once, also
+  after a reconnect. Giving it later, or taking it away, makes the connection again.
 - **It holds one connection**, for as long as the component is drawn and somebody can see the
   tab. In a hidden tab it lets go, and goes on from its place when the tab is looked at. A
   component that leaves, which is what signing out does to a page, ends it.
@@ -3069,23 +3141,26 @@ const following = useMessageFollow({
   `enabled: false`), `waiting` with `because` and `failures` (it tries again by itself: as
   long after as a full service says, and otherwise after 1, 2, 4 and up to 30 seconds), and
   `ended` with `because` and `again()`. `ended` is a refusal the routes would repeat
-  (`unauthenticated`, `forbidden`, `invalid`), an answer that is not theirs, or `onRecord`
-  having thrown.
-- **With `from` left out** it asks for the newest 20 records first, to know where now is, and
-  not for the whole list.
+  (`unauthenticated`, `forbidden`, `invalid`), an answer that is not theirs, or `onRecord` or
+  `onChanged` having thrown.
+- **With `from` left out** it asks for the newest 20 records first, or the 20 changed last
+  where it is given `onChanged`, to know where now is, and not for the whole list.
 
 The generated list page uses it (from 0.8.0). A line over the table says how many records are
 new since the page last asked, "2 new", and a screen reader reads it out when it is
 idle. Refresh, beside it, asks for the list as the page is asking for it: the same filters,
 order and place. Nothing is put among the rows by itself, so no row moves under a pointer.
-What was made or imported on the page itself is not counted. The list is followed as it is
+What was made or imported on the page itself is not counted. Where the records carry an
+`updatedAt`, the line counts those that somebody else changed as well: "2 new, 1 changed". A
+record is counted once, and one that is new and then changed is new. The list is followed as it is
 narrowed, by every filter the page has. A page that cannot follow says so after a second
 failure, and Refresh tries again where it had given up. A page of a list that is not
 followed is written as it was.
 
 A Rust API (`"api": "axum"`) follows a list as well: the same bytes, the same limits, and
-the same questions asked again at every turn, as the caller. It keeps to its turns. No
-write wakes a list there yet, so a new record is sent within about two seconds,
+the same questions asked again at every turn, as the caller. It tells changes to whoever asks,
+as above. It keeps to its turns. No
+write wakes a list there yet, so a new record, or a change, is sent within about two seconds,
 `"wake": "never"` says what is already so, and `"wake": "shows-writes"` is refused. The
 client written beside Rust routes promises the two seconds and nothing sooner. A followed
 resource's routes take one more argument, `following`, and the app has
@@ -3228,7 +3303,8 @@ const orders = createOrderClient({ url: "/orders" });
 - **It loads its own rows**, a page of them at a time (`pageSize`, 25 unless told), with
   Previous and Next and a line that says where the rows in view are in the whole list.
 - **It says what is new**, where the list is followed (`"follow": true` in a project, from
-  0.8.0): a line over the table, "2 new", and a button that asks again.
+  0.8.0): a line over the table, "2 new", or "2 new, 1 changed" where the records carry an
+  `updatedAt`, and a button that asks again.
 - **It narrows the list.** Over the table is a control for each field the routes can
   narrow a list by that someone would type or pick a value for: a box for a short piece of
   text or a whole number, and a menu for a choice and for true or false. Nothing is asked

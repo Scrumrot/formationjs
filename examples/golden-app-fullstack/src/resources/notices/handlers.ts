@@ -366,7 +366,7 @@ const wholeNumber = (raw: string | null, fallback: number): number => {
 const queryOf = (url: string): string => (url.includes("?") ? url.slice(url.indexOf("?") + 1) : "");
 
 /** The fields this list can be put in order of. */
-const SORTS: readonly NoticeSort["by"][] = ["id", "title", "body", "createdAt"];
+const SORTS: readonly NoticeSort["by"][] = ["id", "title", "body", "createdAt", "updatedAt"];
 
 /**
  * The order a list's query asks for: none, one of this list's, or what is wrong
@@ -464,6 +464,8 @@ const PLACED: Readonly<Record<keyof NoticePlace, (value: unknown) => unknown>> =
     typeof value === "string" && dated(ISO_INSTANT, value) ? toTheMillisecond(value) : undefined,
   title: (value) => (typeof value === "string" && !value.includes("\u0000") ? value : undefined),
   body: (value) => (typeof value === "string" && !value.includes("\u0000") ? value : undefined),
+  updatedAt: (value) =>
+    typeof value === "string" && dated(ISO_INSTANT, value) ? toTheMillisecond(value) : undefined,
 };
 
 /**
@@ -675,6 +677,20 @@ const FILTERS: ReadonlyMap<string, (raw: string) => Narrowing> = new Map<
         : { message: "Must be a date and time in UTC, as 2030-01-21T09:30:00Z" },
   ],
   [
+    "updatedAt.from",
+    (raw) =>
+      dated(ISO_INSTANT, raw)
+        ? { filter: { "updatedAt.from": toTheMillisecond(raw) } }
+        : { message: "Must be a date and time in UTC, as 2030-01-21T09:30:00Z" },
+  ],
+  [
+    "updatedAt.to",
+    (raw) =>
+      dated(ISO_INSTANT, raw)
+        ? { filter: { "updatedAt.to": toTheMillisecond(raw) } }
+        : { message: "Must be a date and time in UTC, as 2030-01-21T09:30:00Z" },
+  ],
+  [
     "title.contains",
     (raw) =>
       [...raw].length <= 200
@@ -743,7 +759,7 @@ const narrowed = (
 const CSV_LIMIT = 10000;
 
 /** The columns of the CSV: a record's fields, in the order its JSON has them. */
-const COLUMNS: readonly string[] = ["id", "title", "body", "createdAt"];
+const COLUMNS: readonly string[] = ["id", "title", "body", "createdAt", "updatedAt"];
 
 /**
  * How a request's `Accept` header weighs a type, or `undefined` for a request
@@ -1676,7 +1692,7 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** What a record holds that no body sets, and so no revise starts from. */
-const OWNED: readonly string[] = ["id", "createdAt"];
+const OWNED: readonly string[] = ["id", "createdAt", "updatedAt"];
 
 /**
  * What a revise validates: the record's own fields as it holds them, with the
@@ -1701,10 +1717,17 @@ const revisedBy = (
   );
 
 /** What a revise came to, as an answer. */
-const revisedAs = (revision: NoticeRevision<NoticeAnswer>): NoticeAnswer => {
+const revisedAs = (
+  tellChanged: () => void,
+  revision: NoticeRevision<NoticeAnswer>,
+): NoticeAnswer => {
   // No `default`: a new way for a revise to end has to be answered here.
   switch (revision.kind) {
     case "revised":
+      // Whoever asked to be told of changes looks for it now. That there is one is
+      // all they are told, as of a create.
+      tellChanged();
+
       return { status: 200, body: revision.record, etag: versionOf(revision.record) };
     case "refused":
       return revision.refusal;
@@ -1742,6 +1765,13 @@ const FIRST_MOMENT = -62_135_596_800_000;
  * that has ended. `lead` is how far the database's clock is ahead of this one's, at
  * the least. `sent` is the records already sent that a pass will come to again,
  * each with its stamp. `rest` is a moment before which nothing is asked.
+ *
+ * That is of the list in the order its records were made. `changed` is the same of
+ * the order they were last changed in, where the connection asked to be told of
+ * changes, and has no `changed` of its own. `owed` is whether that order is read
+ * before this one is again: either this one found something, which was sent before
+ * the other was read, or it stopped because the two remember all they may, and only
+ * a reading of the other lets go of what was noted for it.
  */
 type Followed = Readonly<{
   from: NoticePlace | undefined;
@@ -1752,6 +1782,8 @@ type Followed = Readonly<{
   lead: number;
   sent: ReadonlyMap<string, number>;
   current: boolean;
+  changed?: Followed | undefined;
+  owed?: boolean;
 }>;
 
 /** What one statement came to: the text to send, how many records are in it, and where the connection is then. */
@@ -1768,6 +1800,19 @@ const movedTo = <T extends NoticePlace>(
   createdAt: new Date(Math.max(milliseconds, FIRST_MOMENT)).toISOString(),
 });
 
+/** When a record was last changed, as `stampOf` says when it was made. */
+const changeOf = (record: Pick<Notice, "updatedAt">): number =>
+  new Date(record.updatedAt).getTime();
+
+/** The same place in the order the list was last changed in, at another moment. */
+const changedTo = <T extends NoticePlace>(
+  place: T,
+  milliseconds: number,
+): T & Pick<Notice, "updatedAt"> => ({
+  ...place,
+  updatedAt: new Date(Math.max(milliseconds, FIRST_MOMENT)).toISOString(),
+});
+
 /** The place of a record in the list's own order: its key, and when it was made. */
 const placeOf = (record: Notice): NoticePlace => ({
   id: record.id,
@@ -1781,14 +1826,21 @@ const placeOf = (record: Notice): NoticePlace => ({
  * allows for (`turnOf`), so going on from one repeats only what this connection
  * would have read again itself.
  */
-const followedFrom = (after: NoticePlace | undefined): Followed => {
-  const placed = after?.createdAt;
+const followedFrom = (
+  after: NoticePlace | undefined,
+  order: "made" | "changed" = "made",
+): Followed => {
+  const placed = order === "made" ? after?.createdAt : after?.updatedAt;
   const done =
     placed === undefined || placed === null
       ? Number.NEGATIVE_INFINITY
-      : stampOf({ createdAt: placed }) - FOLLOW_LATE;
+      : new Date(placed).getTime() - FOLLOW_LATE;
   const from =
-    after === undefined || placed === undefined || placed === null ? after : movedTo(after, done);
+    after === undefined || placed === undefined || placed === null
+      ? after
+      : order === "made"
+        ? movedTo(after, done)
+        : changedTo(after, done);
 
   return {
     from,
@@ -1838,19 +1890,36 @@ const followedFrom = (after: NoticePlace | undefined): Followed => {
  *
  * The place sent with a record is one `followedFrom` can go on from: `FOLLOW_LATE`
  * after the record's own where that is settled, and after the floor where it is not.
+ *
+ * `order` is which of the two orders this is a statement of: when a record is
+ * stamped in it, which of the records are its to tell, how one is told with the
+ * place that goes with it, and what is said once it has caught up. `beside` is how
+ * many records the connection remembers of the other order, before this statement
+ * and after it. They count in the same room. So this order can have to stop for
+ * what it noted of the other, before it has read as far as the floor, and then
+ * the next pass goes on from no further than it got.
  */
 const turnOf = (
   state: Followed,
   records: readonly Notice[],
   clock: Readonly<{ asked: number; answered: number }>,
   room: number,
+  order: Readonly<{
+    stampOf: (record: Notice) => number;
+    placeOf: (record: Notice) => NoticePlace;
+    movedTo: (place: NoticePlace, milliseconds: number) => NoticePlace;
+    tells: (record: Notice, key: string) => boolean;
+    said: (record: Notice, milliseconds: number) => string;
+    current: string;
+    beside: Readonly<{ was: number; is: number }>;
+  }>,
 ): FollowedTurn => {
   const full = records.length >= FOLLOW_PAGE;
   const began = state.began ?? clock.asked;
   const read = records.map((record) => ({
     record,
     key: String(record.id),
-    stamp: stampOf(record),
+    stamp: order.stampOf(record),
   }));
   const lead = read
     .map(({ stamp }) => stamp - clock.answered)
@@ -1858,7 +1927,8 @@ const turnOf = (
     .reduce((most, ahead) => Math.max(most, ahead), state.lead);
   const floor = Math.max(state.done, Math.floor(began + lead) - FOLLOW_LATE);
   const fresh = read.filter(
-    ({ key, stamp }) => stamp >= state.done && state.sent.get(key) !== stamp,
+    ({ record, key, stamp }) =>
+      stamp >= state.done && state.sent.get(key) !== stamp && order.tells(record, key),
   );
   const here = new Set(read.map(({ key }) => key));
   const sent = new Map([
@@ -1868,13 +1938,23 @@ const turnOf = (
     ...fresh.filter(({ stamp }) => stamp >= floor).map(({ key, stamp }) => [key, stamp] as const),
   ]);
   const most = Math.min(Math.max(room, FOLLOW_PAGE), FOLLOW_SENT);
-  const laden = sent.size > (full ? Math.max(most, state.sent.size) : most);
-  const last = records[records.length - 1];
-  const reached = last === undefined ? state.from : placeOf(last);
-  // Where the next pass starts: just before the floor, or where this one did when the
-  // floor has not moved. A record it finds before the floor is passed over.
-  const start =
-    floor > state.done && reached !== undefined ? movedTo(reached, floor - 1) : state.start;
+  const laden =
+    sent.size + order.beside.is >
+    (full ? Math.max(most, state.sent.size + order.beside.was) : most);
+  const last = read[read.length - 1];
+  const reached = last === undefined ? state.from : order.placeOf(last.record);
+  // A pass can have to stop before it has come to the floor. All it read is settled
+  // then, and the next goes on from the very record it stopped at: there can be more
+  // of that moment than anybody could remember.
+  const short = full && last !== undefined && last.stamp < floor;
+  const done = short ? Math.max(state.done, last.stamp) : floor;
+  // Where the next pass starts otherwise: just before the floor, or where this one did
+  // when the floor has not moved. A record it finds before the floor is passed over.
+  const start = short
+    ? reached
+    : done > state.done && reached !== undefined
+      ? order.movedTo(reached, done - 1)
+      : state.start;
   const current = state.current || !full;
 
   return {
@@ -1886,23 +1966,255 @@ const turnOf = (
             start,
             began: undefined,
             rest: laden ? clock.answered + FOLLOW_LATE + FOLLOW_TURN : undefined,
-            done: floor,
+            done,
             lead,
-            sent: new Map([...sent].filter(([, stamp]) => stamp >= floor)),
+            sent: new Map([...sent].filter(([, stamp]) => stamp >= done)),
             current,
           },
     text: [
-      ...fresh.map(({ record, stamp }) => {
-        const place = cursorOf(
-          undefined,
-          movedTo(record, (stamp < floor ? stamp : floor - 1) + FOLLOW_LATE),
-        );
-
-        return `id: ${place}\ndata: ${JSON.stringify(record)}\n\n`;
-      }),
-      ...(current && !state.current ? [`event: current\ndata: {}\n\n`] : []),
+      ...fresh.map(({ record, stamp }) =>
+        order.said(record, (stamp < floor ? stamp : floor - 1) + FOLLOW_LATE),
+      ),
+      ...(current && !state.current ? [order.current] : []),
     ].join(""),
     fresh: fresh.length,
+  };
+};
+
+/**
+ * The place to go on from after an event, for a connection that is told of
+ * changes: a place in each of the two orders, as two cursors with a dot between.
+ */
+const goingOn = (record: Notice, made: number, changed: number): string =>
+  `${cursorOf(undefined, movedTo(record, made))}.${cursorOf({ by: "updatedAt" }, changedTo(record, changed))}`;
+
+/**
+ * What a statement in the order records were made leaves to tell in the order they
+ * were changed. Each record it tells is told as it is by now, so where that is a
+ * change it is noted here, and is not told a second time as one.
+ *
+ * `opened` is when a connection that reads the whole list began to. Whatever was
+ * changed before then, less the longest a write may take, is told by that reading,
+ * so there is nothing before it left to tell. The database's clock is taken to be
+ * ahead by as much as the records read say it is, as in `turnOf`.
+ */
+const notedIn = (
+  changed: Followed,
+  state: Followed,
+  records: readonly Notice[],
+  clock: Readonly<{ answered: number; opened: number | undefined }>,
+): Followed => {
+  const read = records.map((record) => ({
+    key: String(record.id),
+    made: stampOf(record),
+    stamp: changeOf(record),
+  }));
+  const lead = read
+    .map(({ stamp }) => stamp - clock.answered)
+    .filter((ahead) => ahead <= 0)
+    .reduce((most, ahead) => Math.max(most, ahead), changed.lead);
+  const done =
+    clock.opened === undefined
+      ? changed.done
+      : Math.max(changed.done, Math.floor(clock.opened + lead) - FOLLOW_LATE);
+  const [first] = records;
+  const start =
+    done > changed.done && first !== undefined
+      ? changedTo(changePlaceOf(first), done - 1)
+      : changed.start;
+
+  return {
+    ...changed,
+    from: start,
+    start,
+    done,
+    lead,
+    sent: new Map([
+      ...[...changed.sent].filter(([, stamp]) => stamp >= done),
+      ...read
+        .filter(
+          ({ key, made, stamp }) =>
+            made >= state.done && state.sent.get(key) !== made && stamp !== made && stamp >= done,
+        )
+        .map(({ key, stamp }) => [key, stamp] as const),
+    ]),
+  };
+};
+
+/**
+ * What a statement in the order records were made comes to: each new record, as a
+ * list that tells of no change sends it. Where this connection asked for changes
+ * the place that goes with it is one in both orders.
+ */
+const madeTurn = (
+  state: Followed,
+  records: readonly Notice[],
+  clock: Readonly<{ asked: number; answered: number; opened: number | undefined }>,
+  room: number,
+): FollowedTurn => {
+  const changed =
+    state.changed === undefined ? undefined : notedIn(state.changed, state, records, clock);
+  const turn = turnOf(state, records, clock, room, {
+    stampOf,
+    placeOf,
+    movedTo,
+    tells: () => true,
+    said: (record, made) =>
+      `id: ${changed === undefined ? cursorOf(undefined, movedTo(record, made)) : goingOn(record, made, changed.done - 1 + FOLLOW_LATE)}\ndata: ${JSON.stringify(record)}\n\n`,
+    current: `event: current\ndata: {}\n\n`,
+    beside: { was: state.changed?.sent.size ?? 0, is: changed?.sent.size ?? 0 },
+  });
+
+  return {
+    ...turn,
+    state: {
+      ...turn.state,
+      changed,
+      owed: changed !== undefined && (turn.text !== "" || turn.state.rest !== undefined),
+    },
+  };
+};
+
+/** Whether what was changed is read next, and not what is new: its pass goes on, or it is owed one. */
+const isChangesNext = (state: Followed): boolean =>
+  state.began === undefined && (state.changed?.began !== undefined || state.owed === true);
+
+/**
+ * Whether a record is at a place in the list's own order or before it, so that a
+ * statement that goes on from there does not find it. A stamp a record may lack
+ * comes last where it is not there, as in the list.
+ */
+const isReached = (record: Notice, place: NoticePlace): boolean => {
+  const moment = (value: Notice["createdAt"] | null | undefined): number =>
+    value === null || value === undefined ? Number.MAX_VALUE : new Date(value).getTime();
+
+  return (
+    (moment(record.createdAt) - moment(place.createdAt) ||
+      (record.id < place.id.toLowerCase() ? -1 : record.id > place.id.toLowerCase() ? 1 : 0)) <= 0
+  );
+};
+
+/** The place of a record in the order the list was last changed in. */
+const changePlaceOf = (record: Notice): NoticePlace => ({
+  id: record.id,
+  updatedAt: record.updatedAt,
+});
+
+/**
+ * What a statement in the order records were last changed in comes to: each change
+ * this connection was not told of, as the record is by now.
+ *
+ * Not a record that is as it was made: that is no change. And not one that is still
+ * to be told as new, which it will be, as it is by then: made since the last pass
+ * over the new ones, or by a write that has only just become visible. It was told as
+ * new where it is before all that is left to tell of those, or remembered as sent, or
+ * where the next pass over them begins after it.
+ */
+const changedTurn = (
+  state: Followed,
+  changed: Followed,
+  records: readonly Notice[],
+  clock: Readonly<{ asked: number; answered: number }>,
+  room: number,
+): FollowedTurn => {
+  const turn = turnOf(changed, records, clock, room, {
+    stampOf: changeOf,
+    placeOf: changePlaceOf,
+    movedTo: changedTo,
+    tells: (record, key) =>
+      changeOf(record) !== stampOf(record) &&
+      (stampOf(record) < state.done ||
+        state.sent.has(key) ||
+        (state.start !== undefined && isReached(record, state.start))),
+    said: (record, stamp) =>
+      `event: changed\nid: ${goingOn(record, state.done - 1 + FOLLOW_LATE, stamp)}\ndata: ${JSON.stringify(record)}\n\n`,
+    current: "",
+    beside: { was: state.sent.size, is: state.sent.size },
+  });
+
+  return {
+    ...turn,
+    state: {
+      ...state,
+      changed: turn.state,
+      owed: state.owed === true && turn.state.began !== undefined,
+    },
+  };
+};
+
+/**
+ * Where a request to follow asks to begin, in each of the two orders: `changed` only
+ * where it asked to be told of changes, by `changes`. That is `true`, or a moment to begin
+ * at in both, for somebody who has the list already and wants what comes after it.
+ *
+ * A place an event gave holds one in each, with a dot between. One that holds only
+ * the first (a page's `next`, or an event of a stream that told no changes) says
+ * when the record it was made of was made, and the changes since then are told.
+ */
+const beginningOf = (
+  query: URLSearchParams,
+): Readonly<{
+  after?: NoticePlace | undefined;
+  changed?: Readonly<{ after?: NoticePlace | undefined }>;
+  issues: readonly NoticeIssue[];
+}> => {
+  const values = query.getAll("changes");
+  const places = query.getAll("after");
+  const [given = ""] = places;
+  const dot = places.length === 1 ? given.indexOf(".") : -1;
+  const one = (text: string): URLSearchParams => {
+    const alone = new URLSearchParams(query);
+
+    alone.set("after", text);
+
+    return alone;
+  };
+  const made = afterOf(dot === -1 ? query : one(given.slice(0, dot)), undefined);
+  const changed =
+    dot === -1 || made.issues.length > 0
+      ? undefined
+      : afterOf(one(given.slice(dot + 1)), { by: "updatedAt" });
+  const [asked] = values;
+  const since = asked === undefined || asked === "true" ? undefined : PLACED.updatedAt(asked);
+  const wrong =
+    values.length > 1
+      ? "Given more than once"
+      : asked === undefined || asked === "true"
+        ? undefined
+        : since === undefined
+          ? 'Must be "true", or a date and time in UTC to begin at, as 2030-01-21T09:30:00Z'
+          : places.length > 0
+            ? 'Cannot be a time to begin at beside "after", which says where to go on from: send "true" with it'
+            : undefined;
+  const issues = [
+    ...(wrong === undefined ? [] : [{ path: "changes", message: wrong }]),
+    ...made.issues,
+    ...(changed?.issues ?? []),
+  ];
+  // A moment as a place in both orders. `followedFrom` begins as long before a place
+  // as a write may take, so it is put that much after: from this moment, and no
+  // sooner. No key is smaller than the one it has.
+  const placed =
+    since === undefined ? undefined : new Date(since as string | Date).getTime() + FOLLOW_LATE;
+  const least = { id: "00000000-0000-0000-0000-000000000000" };
+  const madeAt = made.after?.createdAt;
+
+  return {
+    after: placed === undefined ? made.after : movedTo(least, placed),
+    ...(asked === undefined
+      ? {}
+      : {
+          changed: {
+            after:
+              placed !== undefined
+                ? changedTo(least, placed)
+                : (changed?.after ??
+                  (madeAt === undefined || madeAt === null
+                    ? undefined
+                    : changedTo(least, new Date(madeAt).getTime()))),
+          },
+        }),
+    issues,
   };
 };
 
@@ -2022,11 +2334,19 @@ const roomFor = (most: number): NonNullable<Following["room"]> => {
  * the way every turn does. Where that finds nothing for its caller it sends
  * nothing, so that nobody is told of a record that is not theirs. That something
  * was written can still show in the time their own next record takes (`untilTurn`).
+ * `changeHearers` is the same for a record that was changed, of the connections
+ * that asked to be told of one: nobody else looks for it.
+ *
+ * Asked for changes (`changes`), a turn is two statements: what is new, and then what
+ * was changed, each let through the gate for itself. Where the first finds something
+ * it is sent alone, and the second follows at once as a batch of its own, with its
+ * own asking who is calling: no record that was read waits for another statement.
  */
 const followed = (
   repository: NoticeRepository,
   given: Following,
   hearers: Set<() => void>,
+  changeHearers: Set<() => void>,
 ): NoticeHandlers["follow"] => {
   const { leaving, wait = pause, now = elapsed } = given;
   const gate = given.gate ?? atMost(4);
@@ -2036,8 +2356,13 @@ const followed = (
 
   return async (url, arrived) => {
     const query = new URLSearchParams(`&${queryOf(url)}`);
-    const { filter, issues: unread } = narrowed(query);
-    const { after, issues: unplaced } = afterOf(query, undefined);
+    const begin = beginningOf(query);
+    // What is left narrows the list, or is nothing it knows.
+    const narrowing = new URLSearchParams(query);
+
+    narrowing.delete("changes");
+
+    const { filter, issues: unread } = narrowed(narrowing);
     const issues = [
       ...unread,
       // What says which page of a list, or in what order. This is no page of it.
@@ -2047,7 +2372,7 @@ const followed = (
           path,
           message: "Cannot be given for a list that is followed, which is in the list's own order",
         })),
-      ...unplaced,
+      ...begin.issues,
     ];
 
     if (issues.length > 0) return rejected(issues);
@@ -2081,7 +2406,13 @@ const followed = (
     const held: {
       state: Followed;
       beat?: Readonly<{ since: number; over: Promise<void> }> | undefined;
-    } = { state: followedFrom(after) };
+    } = {
+      state: {
+        ...followedFrom(begin.after),
+        changed:
+          begin.changed === undefined ? undefined : followedFrom(begin.changed.after, "changed"),
+      },
+    };
     // Whether something was written since this connection last looked, and what to do
     // on hearing of it. From before the first statement, so that nothing falls between.
     const hint = { told: false, hear: (): void => undefined };
@@ -2091,19 +2422,30 @@ const followed = (
     };
 
     hearers.add(heard);
+    if (begin.changed !== undefined) changeHearers.add(heard);
     stop.signal.addEventListener("abort", () => hearers.delete(heard));
+    stop.signal.addEventListener("abort", () => changeHearers.delete(heard));
 
-    const turn = async (over?: () => boolean): Promise<FollowedTurn> => {
-      const { state } = held;
+    // Until when neither order is read, whichever of the two had to stop.
+    const resting = (): number =>
+      Math.max(
+        held.state.rest ?? Number.NEGATIVE_INFINITY,
+        held.state.changed?.rest ?? Number.NEGATIVE_INFINITY,
+      );
+    // When a connection that reads the whole list began to. Every change there was by
+    // then is told by that reading, and not after it (`notedIn`).
+    const opened = begin.after === undefined ? now() : undefined;
+    // One statement of what is new, for whoever is calling, with what it comes to. The
+    // clock is read before the gate and not after it: whatever is there by now, a
+    // statement that has yet to be sent will find.
+    //
+    // Not asked where nobody needs the answer by the time there is room: whoever it
+    // was for has hung up, or it was a look and its turn has come (`over`). A look
+    // waits behind every turn that waits, of this list and of any other, and is let
+    // go by the gate once it is over.
+    const made = async (state: Followed, over?: () => boolean): Promise<FollowedTurn> => {
       const { from } = state;
-      // Read before the gate and not after it: whatever is there by now, a statement
-      // that has yet to be sent will find.
       const asked = now();
-
-      // Not asked where nobody needs the answer by the time there is room: whoever it
-      // was for has hung up, or it was a look and its turn has come (`over`). A look
-      // waits behind every turn that waits, of this list and of any other, and is let
-      // go by the gate once it is over.
       const records = await gate(
         async () =>
           stop.signal.aborted || over?.() === true
@@ -2116,7 +2458,50 @@ const followed = (
         over && (() => stop.signal.aborted || over()),
       );
 
-      return turnOf(state, records, { asked, answered: now() }, remembers(mine.count));
+      return madeTurn(state, records, { asked, answered: now(), opened }, remembers(mine.count));
+    };
+    // And one of what was changed, asked in the same way.
+    const changed = async (
+      state: Followed,
+      of: Followed,
+      over?: () => boolean,
+    ): Promise<FollowedTurn> => {
+      const { from } = of;
+      const asked = now();
+      const records = await gate(
+        async () =>
+          stop.signal.aborted || over?.() === true
+            ? []
+            : repository.changed({
+                limit: FOLLOW_PAGE,
+                ...(from === undefined ? {} : { after: from }),
+                filter,
+              }),
+        over && (() => stop.signal.aborted || over()),
+      );
+
+      return changedTurn(state, of, records, { asked, answered: now() }, remembers(mine.count));
+    };
+    const turn = async (over?: () => boolean): Promise<FollowedTurn> => {
+      const { state } = held;
+      const first = isChangesNext(state) ? undefined : await made(state, over);
+      const reached = first?.state ?? state;
+
+      // What it found is sent before what was changed is asked for. That statement waits
+      // at the gate for as long as the process is busy, and nobody who was taken off a
+      // record in that time may still be sent it: whoever is calling is asked again before
+      // a batch is sent, and whose each record is by then is not. So nothing that holds a
+      // record waits here for a second place. What was changed is owed, and read next.
+      // The same in the middle of a pass over what is new, and having to rest after one.
+      if (
+        first !== undefined &&
+        (reached.changed === undefined || reached.began !== undefined || reached.owed === true)
+      )
+        return first;
+
+      const { changed: of } = reached;
+
+      return of === undefined ? { state: reached, text: "", fresh: 0 } : changed(reached, of, over);
     };
     const letGo = (failure: unknown): never => {
       stop.abort();
@@ -2126,20 +2511,19 @@ const followed = (
     const first = await turn().catch(letGo);
 
     held.state = first.state;
-    remembers(held.state.sent.size);
+    remembers(held.state.sent.size + (held.state.changed?.sent.size ?? 0));
 
     /**
      * Looks once for what is new. It changes nothing: what it found is yet to be sent.
      * `over` says whether it is still wanted, and is asked when there is room for it.
      */
     const look = async (over?: () => boolean): Promise<FollowedTurn> => {
-      hint.told = false;
+      // Not by a look that reads only what was changed: a record made since the last one
+      // is not looked for by it, and the hearing of that would be lost until the turn.
+      if (!isChangesNext(held.state)) hint.told = false;
 
-      const { rest } = held.state;
       const found =
-        rest !== undefined && now() < rest
-          ? { state: held.state, text: "", fresh: 0 }
-          : await turn(over);
+        now() < resting() ? { state: held.state, text: "", fresh: 0 } : await turn(over);
 
       return found;
     };
@@ -2213,7 +2597,11 @@ const followed = (
           pull: async (controller) => {
             try {
               // Not in the middle of a pass: there is more to read already.
-              const early = held.state.began === undefined ? await untilTurn() : undefined;
+              // Nor where what was changed is still to be read, unless the connection has to rest.
+              const early =
+                now() < resting() || (held.state.began === undefined && !isChangesNext(held.state))
+                  ? await untilTurn()
+                  : undefined;
 
               if (stop.signal.aborted) return;
 
@@ -2222,7 +2610,7 @@ const followed = (
               if (stop.signal.aborted) return;
 
               held.state = seen.state;
-              remembers(held.state.sent.size);
+              remembers(held.state.sent.size + (held.state.changed?.sent.size ?? 0));
 
               // Something every turn, so that whatever is between the two can tell a list
               // with nothing new from a connection that is gone.
@@ -2252,6 +2640,7 @@ const followed = (
 const answering = (
   repository: NoticeRepository,
   tell: () => void,
+  tellChanged: () => void,
 ): Omit<NoticeHandlers, "follow"> => ({
   list: async (url, accept) => {
     // Behind an `&`, which is an empty pair and read as nothing. Handed the query
@@ -2453,6 +2842,7 @@ const answering = (
     // and no other.
     if (ifMatch !== undefined)
       return revisedAs(
+        tellChanged,
         await repository.revise(id, async (current) =>
           matches(ifMatch, current)
             ? { kind: "write", input: parsed.data }
@@ -2461,6 +2851,8 @@ const answering = (
       );
 
     const result = await repository.update(id, parsed.data);
+
+    if (result.kind === "updated") tellChanged();
 
     // No `default`: a new way for a replace to end has to be answered here.
     switch (result.kind) {
@@ -2485,6 +2877,7 @@ const answering = (
     // The repository shows this the record as it is held, and writes what it
     // makes over that record and no other. It may be asked more than once.
     return revisedAs(
+      tellChanged,
       await repository.revise(id, async (current) => {
         // The version first: a body that would be refused for what it holds is not
         // looked at when it was written for a record that has since changed.
@@ -2551,9 +2944,15 @@ export const createNoticeHandlers = (
   // The connections that hear of a record this process stored: each adds itself when
   // it is opened and takes itself out when it ends. Nothing is handed to them.
   const hearers = new Set<() => void>();
+  // And those that hear of one that was changed: the ones that asked to be told.
+  const changeHearers = new Set<() => void>();
   const handlers = {
-    ...answering(repository, () => hearers.forEach((hear) => hear())),
-    follow: followed(repository, following, hearers),
+    ...answering(
+      repository,
+      () => hearers.forEach((hear) => hear()),
+      () => changeHearers.forEach((hear) => hear()),
+    ),
+    follow: followed(repository, following, hearers, changeHearers),
   };
 
   // Nowhere to put anything on record: the handlers as they are.

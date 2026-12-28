@@ -260,6 +260,13 @@ targets.forEach(({ state, ui }) =>
           access: { read: "signed-in", write: "signed-in" },
           follow: true,
         },
+        // Says when it was last changed, so whoever follows can be told of that too.
+        // A notice does not, and what is written for it has nothing of it.
+        {
+          schema: "../../../../schemas/handover.json",
+          access: { read: "signed-in", write: "signed-in" },
+          follow: true,
+        },
       ],
     };
 

@@ -20,16 +20,18 @@ export const FRAME = "src/web/App.tsx";
  * A resource whose list is followed, for the example of each language whose run
  * in a browser holds what the page says of one (`lookFaults`): no template
  * starts a project with a followed list. Stamped with the moment it was made,
- * which is what a list has to be in order of to be followed.
+ * which is what a list has to be in order of to be followed. And with the moment it
+ * was last changed, so that its page says that too.
  */
 export const NOTICE = {
   title: "Notice",
   type: "object",
-  required: ["title", "createdAt"],
+  required: ["title", "createdAt", "updatedAt"],
   properties: {
     title: { type: "string", minLength: 1, maxLength: 120 },
     body: { type: "string", maxLength: 2000 },
     createdAt: { type: "string", format: "date-time", readOnly: true },
+    updatedAt: { type: "string", format: "date-time", readOnly: true },
   },
 };
 
@@ -135,19 +137,22 @@ const PAGE = "src/resources/tasks/useTaskListPage.ts";
  */
 export const makeFault = (directory, fault, { copy, tool }) => {
   const path = join(copy, fault.file);
-  const before = readFileSync(path, "utf8");
+  // One text for another, and in a fault that takes more than one (`and`), each of them.
+  const planted = [{ from: fault.from, to: fault.to }, ...(fault.and ?? [])].reduce(
+    (text, { from, to }) => {
+      if (text.split(from).length !== 2) {
+        throw new Error(
+          `${directory}: cannot make the fault "${fault.name}". ${fault.file} does not hold ${JSON.stringify(from)} exactly once. The generator's output has changed: change the fault to match it.`,
+        );
+      }
 
-  if (before.split(fault.from).length !== 2) {
-    throw new Error(
-      `${directory}: cannot make the fault "${fault.name}". ${fault.file} does not hold ${JSON.stringify(fault.from)} exactly once. The generator's output has changed: change the fault to match it.`,
-    );
-  }
-
-  // A function as the replacement, so that "$1" stays the two characters it is.
-  writeFileSync(
-    path,
-    before.replace(fault.from, () => fault.to),
+      // A function as the replacement, so that "$1" stays the two characters it is.
+      return text.replace(from, () => to);
+    },
+    readFileSync(path, "utf8"),
   );
+
+  writeFileSync(path, planted);
   execFileSync(process.execPath, [tool("typescript", "bin", "tsc"), "--noEmit"], {
     cwd: copy,
     stdio: "inherit",
@@ -313,10 +318,19 @@ export const lookFaults = [
     // writes to.
     name: "a record somebody else stored that the page never says is new",
     file: "src/resources/notices/useNoticeFollow.ts",
-    from: "            latest.current.onRecord(event.record);\n",
+    from: "              latest.current.onRecord(event.record);\n",
     to: "",
     look: "light",
     said: "what somebody else stored is said to be new",
+  },
+  {
+    // The same of a change: asked for, told, and said to nobody.
+    name: "a record somebody else changed that the page never says is changed",
+    file: "src/resources/notices/useNoticeFollow.ts",
+    from: "              latest.current.onChanged?.(event.record);\n",
+    to: "",
+    look: "light",
+    said: "what somebody else changed is said to be changed",
   },
 ];
 

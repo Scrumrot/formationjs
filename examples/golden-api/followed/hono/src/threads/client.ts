@@ -125,7 +125,8 @@ export type ThreadRemoveReply =
       kind: "referenced";
       by:
         | Readonly<{ resource: "Message"; field: "threadId" }>
-        | Readonly<{ resource: "Alert"; field: "threadId" }>;
+        | Readonly<{ resource: "Alert"; field: "threadId" }>
+        | Readonly<{ resource: "Remark"; field: "threadId" }>;
     }>
   | Readonly<{ kind: "conflict" }>
   | Readonly<{ kind: "changed" }>
@@ -324,6 +325,7 @@ const referrerIn = async (
 ): Promise<
   | Readonly<{ resource: "Message"; field: "threadId" }>
   | Readonly<{ resource: "Alert"; field: "threadId" }>
+  | Readonly<{ resource: "Remark"; field: "threadId" }>
   | typeof UNDECODED
 > => {
   const value = await decode(response);
@@ -333,6 +335,7 @@ const referrerIn = async (
     ? typed<
         | Readonly<{ resource: "Message"; field: "threadId" }>
         | Readonly<{ resource: "Alert"; field: "threadId" }>
+        | Readonly<{ resource: "Remark"; field: "threadId" }>
       >(by)
     : UNDECODED;
 };

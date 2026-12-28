@@ -96,6 +96,8 @@ export {
 } from "./emit-handlers.js";
 export type { CallerArgument } from "./emit-handlers.js";
 export {
+  CHANGES_PLACED,
+  CHANGES_UNREADABLE,
   EVENTS_MEDIA_TYPE,
   FOLLOW,
   NOT_FOLLOWED,
@@ -105,6 +107,8 @@ export {
   follows,
   hides,
   tells,
+  tellsChanges,
+  tellsOf,
   wakeShowsWrites,
 } from "./emit-follow.js";
 export type { Described, DescribedPart } from "./emit-openapi.js";

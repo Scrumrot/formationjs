@@ -36,6 +36,24 @@
         "read": "anyone"
       },
       "follow": true
+    },
+    {
+      "schema": "../../followed/schemas/draft.json",
+      "operations": ["list", "create", "update"],
+      "access": {
+        "read": ["reader"],
+        "write": "signed-in"
+      },
+      "follow": true,
+      "wake": "never"
+    },
+    {
+      "schema": "../../followed/schemas/gauge.json",
+      "operations": ["list"],
+      "access": {
+        "read": "anyone"
+      },
+      "follow": true
     }
   ]
 }

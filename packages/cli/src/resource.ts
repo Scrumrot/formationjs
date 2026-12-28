@@ -85,6 +85,7 @@ import {
   DEFAULT_AUDITED,
   FILTER_MESSAGES,
   operations as allOperations,
+  changeField,
   containsFields,
   fieldName,
   filterFields,
@@ -1333,6 +1334,9 @@ const listPageOf = (
               from: `./${followBinding(resource.name).module}`,
               hook: followBinding(resource.name).hook,
               following: followBinding(resource.name).following,
+              ...(changeField(resource) === undefined
+                ? {}
+                : { change: changeField(resource)?.name ?? "" }),
             },
           }),
       ...(byRecord === undefined ? {} : { byRecord }),
@@ -1575,6 +1579,9 @@ const followFor = (
         plural: spoken(resource.plural).toLowerCase(),
         key: resource.key.name,
         stamp: { name: stamp, from: since },
+        ...(changeField(resource) === undefined
+          ? {}
+          : { change: changeField(resource)?.name ?? "" }),
         late: FOLLOW.late,
         client: {
           from: `./${client.module}`,

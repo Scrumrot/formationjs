@@ -13,8 +13,9 @@ record a client sends nothing of, and one that is its key and nothing else. `typ
 holds those three as TypeScript resources, so that there is something to compare their
 Rust with.
 
-`followed/` is a project and not a resource: three resources whose lists can be followed
-(`"follow": true`), their app and their migrations, written by `formation sync` from the
+`followed/` is a project and not a resource: five resources whose lists can be followed
+(`"follow": true`), two of which say when a record was last changed and so tell that too,
+their app and their migrations, written by `formation sync` from the
 config in it, with callers identified and reads put on record. It is compiled into this
 crate as `crate::followed` (`src/followed.rs`). `typescript/followed/` is the same project
 with a Hono API, to hold its answers against. `src/followed.rs`, `tests/following.rs` and
@@ -83,7 +84,8 @@ pnpm golden:rust
    The stories the law tells the TypeScript handlers (`laws/stories.ts`: records made at
    random, seen late, by two clocks that disagree, over a reader that stalls and a
    connection that is cut) are told to the Rust handlers, through `src/bin/stories.rs` and
-   a pipe, and the two answers are held to be the same text in the same chunks. The
+   a pipe, and the two answers are held to be the same text in the same chunks. So are the
+   stories of a list that is asked for changes (`laws/changed-stories.ts`). The
    running service is then asked what Hono is asked, and on Postgres a write that begins
    first and commits last is still sent. What a story cannot reach is asked in Rust
    (`tests/following.rs`), with a clock the test moves: a role lost between two turns, a
@@ -93,7 +95,7 @@ pnpm golden:rust
    turn and at the first answer; what four followers remember between them over one burst,
    and that it is given back; that twenty followers with no name, each left unread where it
    rests, keep no room from a reader who has one; and a connection nobody reads, which gives
-   up what it holds when its life is over. Then twenty-eight faults are planted, one at a
+   up what it holds when its life is over. Then thirty-seven faults are planted, one at a
    time, in a copy of
    the generated Rust,
    and each has to be found: by the compiler, by a test named for it, or by a story named

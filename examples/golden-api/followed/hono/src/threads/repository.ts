@@ -95,7 +95,8 @@ export type ThreadUpdateResult =
  */
 export type ThreadReferrer =
   | Readonly<{ resource: "Message"; field: "threadId" }>
-  | Readonly<{ resource: "Alert"; field: "threadId" }>;
+  | Readonly<{ resource: "Alert"; field: "threadId" }>
+  | Readonly<{ resource: "Remark"; field: "threadId" }>;
 
 /**
  * What a revise is handed to decide with: a function from the record as it is
