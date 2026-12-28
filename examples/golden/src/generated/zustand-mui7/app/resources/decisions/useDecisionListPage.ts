@@ -122,12 +122,12 @@ export type DecisionListPageRelated = Readonly<{
 const ALL_AT_ONCE = 200;
 
 /**
- * How many records a form's pick asks for at a time, where it asks as somebody
+ * How many records a pick asks for at a time, where it asks as somebody
  * types: a list to look down, and not a page of the table.
  */
 const PICK_PAGE = 20;
 
-/** One record a form's pick offers: its key, and what it is called. */
+/** One record a pick offers: its key, and what it is called. */
 type RelatedChoice<Key> = Readonly<{ value: Key; label: string }>;
 
 /**
@@ -316,6 +316,14 @@ const useRelated = <Key extends string | number, Item, Filter = never, By extend
       : known.listed === "listed" && ask !== undefined
         ? { kind: "asked", ask, labelOf: (text: string) => known.labels.get(text) }
         : undefined;
+  // What a control over the list picks from. The same, and before the first page has
+  // come as well, where the records can be asked about as somebody types: a control
+  // that came in with the answer would move the ones beside it.
+  const offers: RelatedPick<Key> | undefined =
+    choices ??
+    (known.listed === "asking" && ask !== undefined
+      ? { kind: "asked", ask, labelOf: (text: string) => known.labels.get(text) }
+      : undefined);
 
   return {
     shown: (key: Key): RelatedShown => ({
@@ -323,6 +331,7 @@ const useRelated = <Key extends string | number, Item, Filter = never, By extend
       link: related?.linkTo?.(key),
     }),
     choices,
+    offers,
   };
 };
 
@@ -356,7 +365,7 @@ const SAID: Readonly<Record<Refused, string>> = {
 };
 
 /** The fields this list can be narrowed by, in the order their controls are drawn. */
-const NARROWED = ["allowed", "reason"] as const;
+const NARROWED = ["topicId", "allowed", "reason"] as const;
 
 type Narrowed = (typeof NARROWED)[number];
 
@@ -366,13 +375,14 @@ type Narrowed = (typeof NARROWED)[number];
  */
 type Narrowing = Readonly<Record<Narrowed, string>>;
 
-const UNNARROWED: Narrowing = { allowed: "", reason: "" };
+const UNNARROWED: Narrowing = { topicId: "", allowed: "", reason: "" };
 
 /**
  * What one control holds, read as what the routes compare a record with.
  * Asked only of a control that holds something.
  */
 const READ: Readonly<Record<Narrowed, (held: string) => DecisionFilter>> = {
+  topicId: (held) => ({ topicId: held }),
   allowed: (held) => ({ allowed: held === "true" }),
   reason: (held) => ({ "reason.contains": held }),
 };
@@ -563,7 +573,7 @@ export const useDecisionListPage = ({
       ),
       (item) => item.id,
       (item) => (String(item.title ?? "").trim() === "" ? String(item.id) : String(item.title)),
-      undefined,
+      (typed) => ({ "title.contains": typed }),
       "title",
     ),
   };
@@ -890,6 +900,12 @@ export const useDecisionListPage = ({
     problem: view.problem,
     /** One handle for each control over the list: what it holds, and what to call when that changes. */
     narrowing: {
+      topicId: {
+        value: view.narrowing.topicId,
+        setValue: (value: string): void => hold("topicId", value),
+        // What it is picked from, and `undefined` where there is nothing to pick from.
+        from: pointed.topicId.offers,
+      },
       allowed: {
         value: view.narrowing.allowed,
         setValue: (value: string): void => hold("allowed", value),

@@ -1,7 +1,8 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { executeResource } from "@formationjs/cli";
+import { executeCreate, executeResource } from "@formationjs/cli";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
@@ -117,12 +118,23 @@ const ownersOf = (path: string): readonly string[] => {
   return owner === undefined ? Object.values(NAMES) : [owner];
 };
 
+/**
+ * What an app no list of which is followed says of following, in `createApp`, so that
+ * the file that starts the service compiles before a list is followed and after.
+ *
+ * Refused of a resource that is followed and of no other (`FOLLOWED_NAMES` in
+ * `@formationjs/resource`): the app module imports no record by its bare name, so there
+ * is nothing for these to be taken for. That they compile is asked below.
+ */
+const FOLLOWED_ONLY: readonly string[] = ["AbortSignal", "Following"];
+
 /** Every identifier the generated modules lean on that is not one of a resource's own. */
 const LEANED_ON = [
   ...new Set(
     GENERATED.flatMap((path) =>
       leanedOnIn(parsed(path, readFileSync(join(project, path), "utf8"))).filter(
-        (name) => !ownersOf(path).some((owner) => name.includes(owner)),
+        (name) =>
+          !FOLLOWED_ONLY.includes(name) && !ownersOf(path).some((owner) => name.includes(owner)),
       ),
     ),
   ),
@@ -332,6 +344,53 @@ describe("what a resource may be called", () => {
 
       expect(runs.map((run) => run.ok)).toEqual(runs.map(() => true));
       expect(typecheck(runs.flatMap((run) => run.files))).toEqual([]);
+    },
+    SLOW,
+  );
+
+  it.each(["hono", "express", "fastify"])(
+    "generates a project on %s that compiles with resources called what only a followed one may not be",
+    async (api) => {
+      const folder = mkdtempSync(join(tmpdir(), "formation-names-"));
+
+      try {
+        const resources = FOLLOWED_ONLY.map((name) => {
+          const path = join(folder, `${name}.json`);
+
+          writeFileSync(
+            path,
+            JSON.stringify({
+              title: name,
+              type: "object",
+              required: ["title"],
+              properties: { title: { type: "string", minLength: 1 } },
+            }),
+          );
+
+          return path;
+        });
+        const run = await executeCreate(
+          "src/probe/followed-names",
+          { template: "service", cli: "workspace:*", api, resources, force: false, dryRun: true },
+          project,
+        );
+        const app = run.files.flatMap(({ path, content }) =>
+          content !== undefined && /^src\/(?:app\.ts$|resources\/.*\.ts$)/.test(path)
+            ? [{ path: `src/probe/followed-names/${path}`, content }]
+            : [],
+        );
+
+        expect(run.diagnostics.filter(({ severity }) => severity === "error")).toEqual([]);
+        expect(app.map(({ path }) => path)).toEqual(
+          expect.arrayContaining([
+            "src/probe/followed-names/src/app.ts",
+            "src/probe/followed-names/src/resources/followings/model.ts",
+          ]),
+        );
+        expect(typecheck(app)).toEqual([]);
+      } finally {
+        rmSync(folder, { recursive: true, force: true });
+      }
     },
     SLOW,
   );

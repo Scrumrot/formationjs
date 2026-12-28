@@ -188,6 +188,8 @@ import { deliveredRun, failedRun } from "./run.js";
 import { toSelection } from "./stack-command.js";
 import { themeFile, themeNotes, themeProblems } from "./theme.js";
 import { cliNamedAmong } from "./upgrade-plan.js";
+import type { OwnSchema, Starter } from "./own-schemas.js";
+import { ownSchemas, speakingOf, starterOf } from "./own-schemas.js";
 import type { Published } from "./published.js";
 import { publishedFrom } from "./published.js";
 import type { PruneScope } from "./write.js";
@@ -2714,12 +2716,12 @@ const graphUnlisted = async (root: string): Promise<readonly Diagnostic[]> => {
 /**
  * What a project with a followed list is told to add to its entry point.
  *
- * `createApp` takes a signal to close the streams by only where a list is
- * followed, and the entry point is written once, when the project is created,
- * and is its owner's from then on. A template that passed the signal would not
- * compile in the projects that follow nothing, which is every one of them on its
- * first day. So the lines are given here, on the run that makes them wanted, and
- * on each one after it until they are there.
+ * A project created from 0.8.0 on has them: `createApp` takes the signal to close
+ * the streams by whether or not a list is followed, and the template passes it.
+ * Before that it was taken only where one is, so the template could not, and the
+ * entry point is written once and is its owner's from then on. So the lines are
+ * given here to a project of that age, on the run that makes them wanted, and on
+ * each one after it until they are there.
  *
  * Looked for where the templates put it: `server.ts`, beside the app module. One
  * that is somewhere else, or does not call `createApp`, is a project that starts
@@ -3657,6 +3659,12 @@ export type CreateOptions = ProjectRunOptions &
      * the registry's, beside an API it is built for, or `none`.
      */
     mcp?: string;
+    /**
+     * The schemas the project begins with, in place of the template's example: paths
+     * from the working directory, in the order the config is to list them. Left out,
+     * the example. See `own-schemas.ts`.
+     */
+    resources?: readonly string[];
   }>;
 
 /** `Hono` for `hono`; an id the registry does not know is shown as it was typed. */
@@ -3987,7 +3995,42 @@ export type Draft = Readonly<{
   project: GeneratedProject;
   /** What the generators said that did not stop them. */
   diagnostics: readonly Diagnostic[];
+  /** What the template's files say of the resource it begins with, where that is not the template's. */
+  starter?: Starter;
 }>;
+
+/**
+ * What is added where a document holds several schemas. The reader says to pick one
+ * with `--select`, which `add` has and `create` has not: it takes files, and one flag
+ * could not say which of several documents it picked from.
+ */
+const severalIn = (diagnostics: readonly Diagnostic[]): readonly Diagnostic[] =>
+  diagnostics.some(({ message }) => message.includes("--select"))
+    ? [
+        {
+          severity: "error",
+          code: "project/resources-unusable",
+          message:
+            "create has no --select: --resources takes documents that hold one schema each. Put the schemas in files of their own, or begin with one that has its own file and add the rest from the document with formation add, which has --select and --all.",
+        },
+      ]
+    : [];
+
+/**
+ * The resource a template's files are to speak of in a project that begins with its
+ * own schemas. Read as the generators read them, beside each other.
+ */
+const starterFor = async (
+  config: ProjectConfig,
+  root: string,
+  own: readonly OwnSchema[],
+): Promise<Starter | undefined> => {
+  const settled = await settleProject(config, root, root, undefined);
+
+  return settled.kind === "failed"
+    ? undefined
+    : starterOf(own, await settled.value.readAs(config.resources));
+};
 
 /**
  * A template read for one set of choices and generated from: everything of a
@@ -4000,6 +4043,11 @@ export type Draft = Readonly<{
  * `ours` is whether the template is one formation ships. It decides only how
  * a failure to generate is worded: for a template of somebody's own, as a
  * fault of the template, with what the generator said after it.
+ *
+ * `own` is the schemas the project begins with in place of the template's, where it
+ * was given some. The config lists them where the project will have them, and here
+ * they are read from where they were given, since the project is not there yet. What
+ * is generated from a document says nothing of where it was read from.
  */
 export const draftProject = async (
   source: TemplateSource,
@@ -4008,6 +4056,7 @@ export const draftProject = async (
   variables: TemplateVariables,
   root: string,
   ours: boolean,
+  own?: readonly OwnSchema[],
 ): Promise<Outcome<Draft>> => {
   const read = await readTemplate(source.root, variables, choices, source.below);
 
@@ -4017,8 +4066,22 @@ export const draftProject = async (
   // the manifest: what is created, what is checked and what a later upgrade
   // expects are then one text.
   const packaged = withPackages(read.value, config);
-  const skeleton = packaged.files;
-  const project = await generateProject(config, root, templateDirectory(source.root));
+  const reading =
+    own === undefined
+      ? config
+      : {
+          ...config,
+          resources: config.resources.map((entry) => ({
+            ...entry,
+            schema: own.find(({ path }) => path === entry.schema)?.from ?? entry.schema,
+          })),
+        };
+  const project = await generateProject(reading, root, templateDirectory(source.root));
+
+  // The schemas are whoever ran this's, and so is what is wrong with one.
+  if (project.kind === "failed" && own !== undefined) {
+    return failed([...project.diagnostics, ...severalIn(project.diagnostics)]);
+  }
 
   if (project.kind === "failed") {
     // A template's own schemas failing to generate is a broken template.
@@ -4037,6 +4100,11 @@ export const draftProject = async (
     );
   }
 
+  const starter = own === undefined ? undefined : await starterFor(reading, root, own);
+  const skeleton =
+    own === undefined
+      ? packaged.files
+      : speakingOf(packaged.files, source.template.config.resources, starter);
   const twice = claimedTwice(source, skeleton, project.value.files);
 
   return twice.length > 0
@@ -4044,6 +4112,7 @@ export const draftProject = async (
     : ok({
         skeleton,
         project: project.value,
+        ...(starter === undefined ? {} : { starter }),
         // What the generators say of a package that is not listed, they say
         // of the manifest on disk, and a project that is being created has
         // none of its own there yet: with --force it is the one this create
@@ -4147,6 +4216,28 @@ export const executeCreate = async (
     return failedRun({ command: "create" }, "usage", asked.diagnostics);
   }
 
+  // The schemas the project begins with, where it was given some. Refused of a
+  // template of somebody's own, whose files nobody here has read: one that imports
+  // what is generated from its own example would be a project that does not build,
+  // and its README would go on speaking of a resource that is not there.
+  const given =
+    options.resources === undefined
+      ? undefined
+      : ours
+        ? await ownSchemas(options.resources, cwd)
+        : failed<never>([
+            {
+              severity: "error",
+              code: "project/resources-unusable",
+              message: `The ${calledAs(source)} begins with resources of its own, and its files may be written for them, so --resources is refused: it is for formation's own templates (${templateIds.join(", ")}). Put the schemas in the template and list them in the "config" of its formation.template.json, or create the project and add them with formation add.`,
+            },
+          ]);
+
+  if (given?.kind === "failed") {
+    return failedRun({ command: "create" }, "usage", given.diagnostics);
+  }
+
+  const own = given?.value;
   const root = resolve(cwd, directory);
 
   return exclusively({ root, command: "create", dryRun: options.dryRun }, async () => {
@@ -4180,7 +4271,13 @@ export const executeCreate = async (
       ]);
     }
 
-    const config = asked.value;
+    const config =
+      own === undefined
+        ? asked.value
+        : withStarterAccess({
+            ...asked.value,
+            resources: own.map(({ path }) => ({ schema: path })),
+          });
     const rust = languageOf(config) === "rust";
     // A name taken from the directory is used only where it can be the
     // name: nobody typed it, so there is nobody to tell that it cannot.
@@ -4202,12 +4299,18 @@ export const executeCreate = async (
       variablesFor(config, name, options.cli),
       root,
       ours,
+      own,
     );
 
     if (drafted.kind === "failed") {
       // Whose mistake a template that cannot be read or generated from is:
-      // ours for one of ours, and for any other its author's.
-      return failedRun({ command: "create", name }, ours ? "bug" : "usage", drafted.diagnostics);
+      // ours for one of ours, and for any other its author's. With schemas
+      // of their own it is said of those.
+      return failedRun(
+        { command: "create", name },
+        own !== undefined ? generationProblem(drafted.diagnostics) : ours ? "bug" : "usage",
+        drafted.diagnostics,
+      );
     }
 
     const { skeleton } = drafted.value;
@@ -4227,6 +4330,7 @@ export const executeCreate = async (
     const delivery = await deliver({
       files: [
         ...skeleton,
+        ...(own ?? []).map(({ path, content }) => ({ path, content })),
         { path: CONFIG_FILE, content: serializeConfig(config) },
         ...project.value.files,
       ],
@@ -4253,6 +4357,7 @@ export const executeCreate = async (
           : { tests: chosen.choices.tests }),
         // The config says this one, and it may say another tomorrow.
         ...kitOnRecord(template, chosen.choices),
+        ...(drafted.value.starter === undefined ? {} : { starter: drafted.value.starter }),
         name,
         files: skeleton.map((file) => file.path),
       },
@@ -4263,16 +4368,16 @@ export const executeCreate = async (
     });
 
     if (delivery.kind === "unformattable") {
-      const own = new Set(skeleton.map((file) => file.path));
+      const theirs = new Set(skeleton.map((file) => file.path));
 
       return failedRun(
         { command: "create", name },
         // A file of formation's own that does not parse is formation's fault,
         // whatever else is wrong beside it.
-        ours || delivery.unparsed.some(({ path }) => !own.has(path)) ? "bug" : "usage",
+        ours || delivery.unparsed.some(({ path }) => !theirs.has(path)) ? "bug" : "usage",
         [
           ...project.diagnostics,
-          ...(await unparsedIn(source, chosen.choices, own, delivery.unparsed)),
+          ...(await unparsedIn(source, chosen.choices, theirs, delivery.unparsed)),
         ],
       );
     }

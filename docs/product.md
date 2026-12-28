@@ -1985,6 +1985,18 @@ tools` (`scripts/mcp-in-app.ts`, and nine faults planted for it in
     their examples. Contrast is not measured for text over a picture or a gradient of two
     colours, for what a style draws before or after an element, or for a state nobody put
     the page in (a pointer over a button).
+- **A project begun with schemas of its own. Built** (0.8.0). `formation create` takes
+  them as `--resources`, and puts them where the template's task would be: in `schemas/`,
+  in the config in the order given, and in the first migration. All five templates take it, and
+  `create-formation` and the MCP tool `create_project` do. The template's files speak of the
+  first of them that points at no other, and what they were told is on record in
+  `.formation/manifest.json`, so that `upgrade` does not bring a task in.
+  - _Held by_ `own-schemas.test.ts` for every template and way of asking who is calling, by
+    a chat created beside `examples/golden-app-fullstack-oidc` whose own tests and browser's
+    run pass (`besideAChat` in `scripts/golden-app.mjs`), and by the same chat as a crate in
+    `scripts/golden-app-rust.mjs`.
+  - _Not built:_ a Zod module as one of them, a document of several schemas, and the option
+    for a template of somebody's own.
 - **A whole app drawn with shadcn/ui. Built** (0.8.0; the owner said yes to its seven
   packages by name). `formation create --template fullstack --ui shadcn` lays the kit's
   layer of the `web-app` part over the same app: Tailwind 4 through its Vite plugin, a
@@ -2114,6 +2126,8 @@ decision that has not been made.
   string is no place for. There is no "any of these", no filter on a nested value, and no
   index made for a filtered column. A parameter that is not a filter is answered 422 and
   never passed over.
+  On a page (from 0.8.0) a field that points at another record is picked by what that record
+  is called, by the combobox the form has. A uuid that points at nothing has no control.
 - **A list is narrowed to the text a field contains.** `?name.contains=acme` answers the
   records whose `name` holds `acme` anywhere, by the client's own top-level fields of text
   a person types: not a choice, a date, a uuid or a secret. The letters A to Z match in
@@ -2267,8 +2281,9 @@ decision that has not been made.
   connection that nobody reads holds none of it past its life: the wait for that is begun
   when the connection is opened and asks nothing of a reader. Limits are per
   process and not per service: 200 streams of a resource, 6 of a caller, four statements in
-  flight. `createApp` takes the signal that closes streams in order only where a list is
-  followed, and `src/server.ts` is written before one is, so `sync` gives the lines to add
+  flight. `createApp` takes the signal that closes streams in order whether or not a list is
+  followed (from 0.8.0), and a new project's `src/server.ts` passes it, so following a list
+  takes no line by hand. In a project created earlier `sync` gives the lines to add
   (`project/follow-unclosed`). The client takes 20 seconds without a byte for a cut
   connection, since a proxy may never say that the service is gone. Something is written
   every two seconds while the process keeps up: with many streams and slow statements a turn

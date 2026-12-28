@@ -59,18 +59,19 @@ The input kind is read from the file: a module (`.ts`, `.js`, and also `.mts`, `
 `.mjs`, `.cjs`) is a Zod schema, a `.json` or `.yaml` file is a JSON Schema or an OpenAPI
 document.
 
-| Flag                         | Meaning                                                                            |
-| ---------------------------- | ---------------------------------------------------------------------------------- |
-| `--state <id>`               | what holds the values: `zustand`, `formstand`, `react-hook-form`, `tanstack-form`  |
-| `--ui <id>`                  | what draws it: `mui` (= `mui@9`), `mui@7`, `mui@9`, or `shadcn`                    |
-| `--schema <id>`              | `zod`, `json-schema`, `openapi`; only needed when the extension does not say       |
-| `--select <name\|#/pointer>` | documents: which schema, by name or JSON pointer (required when there are several) |
-| `--export <name>`            | Zod modules: which export (default: the default export, else the only schema)      |
-| `--name <Name>`              | base name; `Profile` gives `ProfileForm`. Default: derived from the schema         |
-| `--out <dir>`                | where the form's folder goes, default `./src/components/forms`                     |
-| `--dry-run`                  | run everything, report, write nothing                                              |
-| `--diff`                     | a dry run that also shows the lines each file would lose and gain                  |
-| `--force`                    | overwrite files edited since formation wrote them                                  |
+| Flag                         | Meaning                                                                             |
+| ---------------------------- | ----------------------------------------------------------------------------------- |
+| `--state <id>`               | what holds the values: `zustand`, `formstand`, `react-hook-form`, `tanstack-form`   |
+| `--ui <id>`                  | what draws it: `mui` (= `mui@9`), `mui@7`, `mui@9`, or `shadcn`                     |
+| `--schema <id>`              | `zod`, `json-schema`, `openapi`; only needed when the extension does not say        |
+| `--select <name\|#/pointer>` | documents: which schema, by name or JSON pointer (required when there are several)  |
+| `--export <name>`            | Zod modules: which export (default: the default export, else the only schema)       |
+| `--name <Name>`              | base name; `Profile` gives `ProfileForm`. Default: derived from the schema          |
+| `--out <dir>`                | where the form's folder goes, default `./src/components/forms`                      |
+| `--dry-run`                  | run everything, report, write nothing                                               |
+| `--verbose`                  | name every file in what is printed, the ones that are as they were too (from 0.8.0) |
+| `--diff`                     | a dry run that also shows the lines each file would lose and gain                   |
+| `--force`                    | overwrite files edited since formation wrote them                                   |
 
 ## What you get
 
@@ -223,6 +224,10 @@ of the two a file is comes from the generator, and nothing in a project can call
 a drawing. A terminal shows the first forty lines of each file. `--json` has all of them,
 as `standing`. `formation generate` on a terminal still names the files and no more.
 
+On a terminal a run names the files it wrote and counts the ones that are as they were
+(from 0.8.0), and what it warns of or refuses comes last. `--verbose` lists every file, and
+every note a `sync` that changed nothing only counts. `--json` always has all of it.
+
 Three details keep that rule from misfiring. Generated files are formatted with your
 project's own Prettier configuration, `.editorconfig` included, so your formatter leaves
 them as they were written. A JSON file counts as edited only when the value it holds has
@@ -242,6 +247,7 @@ formation create my-api --mcp tools        # with tools for an agent at POST /mc
 formation create my-api --template rust-service   # or in Rust, on axum
 formation create my-app --template fullstack --ui shadcn          # its app drawn with shadcn/ui
 formation create my-app --template fullstack --tests playwright   # with a browser's own run of its app
+formation create my-chat --template fullstack --resources thread.json,message.json   # about what you have
 cd my-api && npm install && npm run dev
 ```
 
@@ -259,6 +265,20 @@ anything is written (problem `usage`, code `project/name-invalid`). A directory 
 name cannot be made into such a name gives a project called `app`. `--force` writes into a
 directory that already has files, replacing files of the same name, and the run lists the
 ones it replaced that formation had not written.
+
+`--resources` begins the project with schemas you have, in place of `task` (from 0.8.0). It
+takes JSON Schema or OpenAPI documents (`.json`, `.yaml`, `.yml`) with commas between them,
+one resource in each. Each is copied into the project's `schemas/` and listed in
+`formation.config.json` in the order you gave, and the first migration makes their tables.
+Nothing in the project is about a task then: its README's examples speak of the first of
+your resources that points at no other. A schema that points at another
+(`x-formation-references`) may come before or after it, and both have to be given. Every
+template formation ships takes it, the Rust ones included. A template of your own is
+refused: its files may be written for the resources it begins with. So is a Zod module,
+which may import files that would not be copied with it: create the project with a
+document, put the module in it, and run `formation add`. A document that holds several
+schemas is refused too, since `create` has no `--select`. `formation upgrade` knows such a
+project and brings no task into it.
 
 Three things a project can have from its first run are asked for by name (from 0.8.0):
 
@@ -3016,9 +3036,10 @@ clock and the pause for tests, `room`, which shares out what the connections rem
 200,000 is not what a deployment has memory for (it is told whether a connection is
 somebody's, and one that does not read that keeps no half from followers with no name), and
 `leaving`, a signal that closes every
-stream in order when the process is about to stop. A project's `src/server.ts` is written once, before anything is
-followed, so `sync` gives the three lines that pass it (`project/follow-unclosed`) until they
-are there. Without them a stop waits for the streams and then cuts them, and the client goes
+stream in order when the process is about to stop. A project created from 0.8.0 on hands it over from the
+start, whether or not a list is followed, so `"follow": true` takes no line written by hand. In
+one created earlier `src/server.ts` is as it was written, and
+`sync` gives the three lines that pass it (`project/follow-unclosed`) until they are there. Without them a stop waits for the streams and then cuts them, and the client goes
 on from its place.
 
 In a project with a `web` section, a followed list gets a React hook that does the calling
@@ -3216,8 +3237,15 @@ const orders = createOrderClient({ url: "/orders" });
   contains what was typed (`title.contains`): `milk` finds the titles with milk anywhere
   in them, A to Z in either case. A box the routes have no `.contains` for, and a
   number, ask for exactly the value given. A field of prose has no control, and neither
-  has a date or a fraction: what is asked of those is a range. A uuid has none either:
-  the routes narrow by one, and a key is nothing a person types.
+  has a date or a fraction: what is asked of those is a range. A field that
+  points at another record (`x-formation-references`) is picked by what that record is
+  called, with the combobox the form has (from 0.8.0, in a project): Thread over the
+  messages, and Apply shows that thread's. It is drawn where the page is handed the other
+  resource's client (`related`, which a created app does) and its records can be listed.
+  Where they are not handed over, are refused, or are more than 200 with a label that
+  cannot be searched, a key that is a uuid has no control, since a key is nothing a person
+  types, and one that is text or a number has a box that asks for exactly that key. A uuid
+  that points at nothing has none.
 - **It narrows the list to a range.** After those controls come two for each field the
   routes narrow a list to a range of, a least and a most, drawn as one group under the
   field's name and each named on its own ("Total from", "Total to"). That is every whole

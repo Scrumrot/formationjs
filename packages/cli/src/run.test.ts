@@ -137,6 +137,97 @@ describe("a run on a terminal", () => {
     ],
   };
 
+  /** Everything a run prints, on either stream, a line at a time and in the order it comes. */
+  const told = (result: RunResult, verbose: boolean = false): readonly string[] => {
+    const lines: string[] = [];
+    const hear = (text: unknown = ""): void => {
+      lines.push(
+        ...String(text)
+          .replace(/\u001b\[\d+m/g, "")
+          .split("\n"),
+      );
+    };
+
+    vi.spyOn(console, "log").mockImplementation(hear);
+    vi.spyOn(console, "error").mockImplementation(hear);
+    printRun(result, false, verbose);
+
+    return lines;
+  };
+
+  const noisy: RunResult = {
+    ok: true,
+    command: "sync",
+    name: "shop",
+    diagnostics: [
+      { severity: "warning", code: "project/follow-unclosed", message: "Close what is open." },
+      { severity: "info", code: "project/upgraded", message: "A note." },
+    ],
+    files: [
+      { path: "src/app.ts", content: "app", status: "unchanged" },
+      { path: "src/server.ts", content: "server", status: "unchanged" },
+      { path: "src/routes.ts", content: "routes", status: "written" },
+    ],
+  };
+
+  it("counts the files nothing happened to, and ends with what somebody has to act on", () => {
+    const lines = told(noisy);
+
+    expect(lines.filter((line) => line.includes("src/"))).toEqual(["  wrote  src/routes.ts"]);
+    expect(lines).toContain("  same   2 files as they were (--verbose lists them)");
+    expect(lines[0]).toContain("A note.");
+    expect(lines.at(-1)).toContain("Close what is open.");
+  });
+
+  it("lists every file and every note where it is asked to", () => {
+    const lines = told(noisy, true);
+
+    expect(lines).toContain("  same   src/app.ts");
+    expect(lines).toContain("  same   src/server.ts");
+    expect(lines.join("\n")).not.toContain("--verbose");
+    expect(lines.at(-1)).toContain("Close what is open.");
+  });
+
+  it("counts the notes of a sync that changed nothing, and still says its warning", () => {
+    const still = { ...noisy, files: noisy.files.slice(0, 2) };
+    const lines = told(still);
+
+    expect(lines).toContain("  1 note about this config, as before (--verbose shows them)");
+    expect(lines.join("\n")).not.toContain("A note.");
+    expect(lines.at(-1)).toContain("Close what is open.");
+    expect(told(still, true).join("\n")).toContain("A note.");
+  });
+
+  it("says the error of a run that did not go through after its warnings", () => {
+    const lines = told({
+      ...noisy,
+      ok: false,
+      files: [],
+      diagnostics: [
+        { severity: "error", code: "project/config-invalid", message: "It is wrong." },
+        ...noisy.diagnostics,
+      ],
+    });
+
+    expect(lines.map((line) => line.split(" ")[0])).toEqual(["info", "warn", "error"]);
+  });
+
+  it("names a file of the template's that was edited here, which an upgrade leaves", () => {
+    const lines = told({
+      ...noisy,
+      command: "upgrade",
+      files: [
+        { path: "README.md", content: "", status: "unchanged", upgraded: "kept" },
+        { path: "src/server.ts", content: "", status: "unchanged", upgraded: "same" },
+      ],
+    });
+
+    expect(lines.filter((line) => line.startsWith("  same"))).toEqual([
+      "  same   README.md  (edited here, and the template has not changed it)",
+      "  same   1 file as it was (--verbose lists it)",
+    ]);
+  });
+
   it("shows what each file would lose and gain after the list, the SQL first", () => {
     const text = printed(
       {

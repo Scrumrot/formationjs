@@ -1128,21 +1128,20 @@ const FILTER_RULES: ListPageFilterRules = {
  * How the page reads what a control holds, for each kind of value the routes
  * narrow a list by.
  *
- * A uuid has none, and so no control on the page. The routes narrow by one,
- * which is what "the messages of this thread" is asked with, and whoever calls
- * the client asks it that way. On a page the only control there is for it
- * today is a box, and a box for a uuid is one nobody can use: a key is not
- * something a person knows, and one half typed is refused by the routes and
- * shown as a list that could not be read. The control a person would use is
- * the one that picks the record pointed at by what it is called, which the
- * form has and the bar of filters does not yet.
+ * A uuid is text, and has a control only where it is picked: where it points at a
+ * record of a resource whose records can be listed, by what that one is called
+ * (`pick`, below). A box for a uuid is one nobody can use: a key is not something a
+ * person knows, and one half typed is refused by the routes and shown as a list
+ * that could not be read. So there is none for a uuid that points at nothing, or
+ * where the page is handed nothing to pick from. The routes narrow by one all the
+ * same, and whoever calls the client can ask.
  */
 // Exhaustive on purpose: a new kind of filter has to say how a page reads its control.
-const PAGE_FILTER_KINDS: Readonly<Record<FilterKind, ListPageFilterKind | undefined>> = {
+const PAGE_FILTER_KINDS: Readonly<Record<FilterKind, ListPageFilterKind>> = {
   text: "text",
   boolean: "boolean",
   integer: "integer",
-  uuid: undefined,
+  uuid: "text",
 };
 
 /**
@@ -1387,17 +1386,26 @@ const listPageOf = (
                 const contains = containsFields(resource).find(
                   (searched) => searched.name === name,
                 )?.parameter;
-                const read = PAGE_FILTER_KINDS[kind];
+                // One that points at a record is picked by what that one is called,
+                // and the key is what is asked for, whole: "contains" is for a text
+                // somebody knows part of.
+                const points = related.find((one) => one.field === name);
 
-                return field === undefined || control === undefined || read === undefined
+                return field === undefined ||
+                  control === undefined ||
+                  (kind === "uuid" && points === undefined)
                   ? []
                   : [
                       {
                         name,
-                        kind: read,
+                        kind: PAGE_FILTER_KINDS[kind],
                         label: field.label,
                         control,
-                        ...(contains === undefined ? {} : { contains }),
+                        ...(points === undefined
+                          ? contains === undefined
+                            ? {}
+                            : { contains }
+                          : { pick: { noun: points.to.noun, typed: kind !== "uuid" } }),
                       },
                     ];
               }),
@@ -1828,6 +1836,8 @@ const viewsOf = (
       ? relatedOf(resource, given).filter(
           ({ field, picked }) =>
             picked ||
+            // Or the list is narrowed by it, over the table.
+            filterFields(resource).some(({ name }) => name === field) ||
             chosen?.value.includes(field) !== false ||
             details?.value.includes(field) !== false,
         )
@@ -3285,7 +3295,7 @@ export const executeResource = (
 /** Exit code, returned rather than thrown so another command can reuse this path. */
 export const runResource = async (
   schemaArgument: string,
-  options: ResourceOptions & Readonly<{ json?: boolean; diff?: boolean }>,
+  options: ResourceOptions & Readonly<{ json?: boolean; diff?: boolean; verbose?: boolean }>,
   cwd: string = process.cwd(),
 ): Promise<number> => {
   const run = await executeResource(schemaArgument, options, cwd);
@@ -3293,5 +3303,7 @@ export const runResource = async (
   // (`shown.ts`). It wrote nothing: the command line makes such a run a dry one.
   const result = options.diff === true ? await withChanges(run, cwd) : run;
 
-  return options.json === true ? printRunJson(result) : printRun(result, options.dryRun);
+  return options.json === true
+    ? printRunJson(result)
+    : printRun(result, options.dryRun, options.verbose);
 };

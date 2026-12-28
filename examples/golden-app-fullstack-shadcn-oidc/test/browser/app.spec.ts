@@ -4,7 +4,16 @@ import { expect } from "@playwright/test";
 import { pages } from "../../src/web/pages";
 import { resources } from "../../src/web/resource-map";
 import type { Body } from "./form";
-import { LEFT_OUT, fillForm, namesOf, schemaOf, typedIn, wordsOf } from "./form";
+import {
+  LEFT_OUT,
+  fillForm,
+  inTurn,
+  namesOf,
+  pickedOver,
+  schemaOf,
+  typedIn,
+  wordsOf,
+} from "./form";
 import { buttonsInSight, isBare, lightness, looksRight } from "./look";
 import { configured } from "./project";
 // All that is published, beside the names below: `moves` is there only
@@ -392,6 +401,101 @@ paged.forEach(({ page: { path, title, record }, example, stated }) => {
         });
       }
     });
+
+    // Each field that points at a record of a list there is: the page's own list is
+    // narrowed by it, to the records that point at the one that is picked.
+    (linked.find((one) => one.resource === resource)?.needs ?? [])
+      .filter(({ of }) => (listable as readonly string[]).includes(of))
+      .forEach(({ field, of }) => {
+        test(`narrows its list to one of ${of}, by ${field}`, async ({ page, service }) => {
+          test.skip(
+            LEFT_OUT.includes(`${resource}.${field}`),
+            "it is said to be left out, in test/browser/form.ts",
+          );
+          test.skip(
+            key in (example.bodies.create as Body),
+            "its example can be made once, and this takes two",
+          );
+
+          // Two records, each pointing at one of its own.
+          const one = (await ready(service, example)).create;
+          const other = (await ready(service, example)).create;
+
+          test.skip(one[field] === other[field], "there is one record to point at, and no two");
+
+          const stored = [
+            await service.ask("POST", resource, one),
+            await service.ask("POST", resource, other),
+          ];
+
+          expect(stored.map(({ status }) => status)).toEqual([201, 201]);
+          await opened(page, path);
+
+          const main = page.getByRole("main");
+          const rowOf = (id: unknown) =>
+            main.getByRole("row").filter({
+              has: page.getByRole("button", { name: new RegExp(` ${escaped(String(id))}$`) }),
+            });
+          const controls = main.getByRole("search");
+
+          await inTurn(stored, async ({ body }) => {
+            await expect(rowOf(body[key])).toBeVisible();
+          });
+
+          const box = await pickedOver(controls, field, one);
+
+          expect(box, `a control over the list that picks "${field}"`).toBeDefined();
+          if (box === undefined) return;
+
+          await box.click();
+          await page.getByRole("option").first().waitFor();
+          await looksRight(page, `${path}, picking what to narrow it to`);
+
+          // Under its box, and not at the edge of the window or over another control:
+          // where a list that floats is drawn is worked out as it opens, so nothing in
+          // the page's own text says it. A kit may set the words in from the box's edge.
+          const [boxAt, listAt] = await Promise.all([
+            box.boundingBox(),
+            page.getByRole("listbox").boundingBox(),
+          ]);
+
+          expect(
+            Math.abs((listAt?.x ?? Infinity) - (boxAt?.x ?? 0)),
+            "how far the list of what there is to pick stands aside of its box",
+          ).toBeLessThan(20);
+          await page.getByRole("option").first().click();
+
+          const [asked] = await Promise.all([
+            page.waitForRequest(
+              (request) =>
+                request.method() === "GET" &&
+                new URL(request.url()).pathname === `/api/${resource}`,
+              { timeout: 10_000 },
+            ),
+            controls.getByRole("button", { name: "Apply", exact: true }).click(),
+          ]);
+          // The two may be called the same, so which was picked is read off what was asked.
+          const picked = new URL(asked.url()).searchParams.get(field);
+
+          expect(picked, "the key the list is asked by").toMatch(/\S/);
+          await inTurn(stored, async ({ body }) => {
+            await expect(
+              rowOf(body[key]),
+              "only what points at the one that was picked is in the list",
+            ).toHaveCount(String(body[field]) === picked ? 1 : 0);
+          });
+          // Off the button that was pressed: a kit tints one the pointer is over, and
+          // that is no state a page is measured in (see `measure`).
+          await page.mouse.move(0, 0);
+          await looksRight(page, `${path}, narrowed to one of ${of}`);
+
+          await controls.getByRole("button", { name: "Clear", exact: true }).click();
+          await inTurn(stored, async ({ body }) => {
+            await expect(rowOf(body[key])).toBeVisible();
+          });
+          await expect(box).toHaveValue("");
+        });
+      });
 
     if (isFollowed(path)) {
       test("says when somebody else stores a record, and shows it when it is told to", async ({

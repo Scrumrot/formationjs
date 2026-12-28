@@ -632,6 +632,48 @@ describe("a whole project", () => {
     }
   });
 
+  it("creates a project of the schemas it is given and no task, and none from outside", async () => {
+    const above = await mkdtemp(join(tmpdir(), "formation-mcp-resources-"));
+    const cwd = join(above, "here");
+    const thread = JSON.stringify({
+      title: "Thread",
+      type: "object",
+      required: ["title"],
+      properties: { title: { type: "string", minLength: 1 } },
+    });
+
+    try {
+      await mkdir(cwd);
+      await writeFile(join(cwd, "thread.json"), thread, "utf8");
+      await writeFile(join(above, "elsewhere.json"), thread, "utf8");
+
+      const client = await connect(cwd);
+      const created = await call(client, "create_project", {
+        directory: "chat",
+        resources: ["thread.json"],
+      });
+      const refused = await call(client, "create_project", {
+        directory: "other",
+        resources: ["thread.json", "../elsewhere.json"],
+      });
+      const paths = created.value.files?.map((file) => file.path) ?? [];
+
+      expect(created.failed).toBe(false);
+      expect(paths).toEqual(
+        expect.arrayContaining(["schemas/thread.json", "migrations/0001_create_threads.sql"]),
+      );
+      expect(paths.filter((path) => path.includes("task"))).toEqual([]);
+      expect(await readFile(join(cwd, "chat", "schemas", "thread.json"), "utf8")).toContain(
+        "Thread",
+      );
+      expect(refused.failed).toBe(true);
+      expect(refused.value.diagnostics?.[0]?.message).toContain("../elsewhere.json");
+      await expect(readFile(join(cwd, "other", "package.json"), "utf8")).rejects.toThrow();
+    } finally {
+      await rm(above, { recursive: true, force: true });
+    }
+  });
+
   it("creates a project drawn with the kit it is told, and says why not", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "formation-mcp-ui-"));
 

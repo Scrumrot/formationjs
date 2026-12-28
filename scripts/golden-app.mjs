@@ -17,12 +17,14 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -34,11 +36,13 @@ import {
   REPLY,
   WHO_IN_DARK,
   certifiedFaults,
+  chatIn,
   checkBrowserFault,
   checkInBrowser,
   inBrowser,
   lookFaults,
   makeFault,
+  withMessagesFollowed,
   withNoticesFollowed,
   withRepliesHanded,
 } from "./in-browser.mjs";
@@ -577,14 +581,13 @@ const MOVING = {
 };
 
 /**
- * Adds the notice, with its list followed and the entry point told to close what
- * is open when the process stops, as `sync` says to. And the reply, whose form
+ * Adds the notice, with its list followed, which takes no line written by hand: the
+ * entry point closes what is followed from the start. And the reply, whose form
  * is handed the notice it is to.
  */
 const addFollowed = (directory, formation) => {
   const path = join(directory, "schemas", "notice.json");
   const reply = join(directory, "schemas", "reply.json");
-  const server = join(directory, "src", "server.ts");
   const config = join(directory, "formation.config.json");
 
   writeFileSync(path, `${JSON.stringify(NOTICE, null, 2)}\n`);
@@ -593,9 +596,8 @@ const addFollowed = (directory, formation) => {
   formation("add", "schemas/reply.json");
   rewriteJson(config, withNoticesFollowed);
   rewriteJson(config, withRepliesHanded);
-  closesStreams(server);
   // Committed, so held to the repository's format check, as the expense is.
-  execFileSync(process.execPath, [prettier, "--write", path, reply, config, server]);
+  execFileSync(process.execPath, [prettier, "--write", path, reply, config]);
   formation("sync");
 };
 
@@ -693,7 +695,6 @@ const addMessaging = (directory, formation) => {
   // project that asks who is calling, and then told whose each record is.
   rewriteJson(join(directory, "formation.config.json"), withRecordRules);
   formation("sync");
-  closesStreams(join(directory, "src", "server.ts"));
   copyFileSync(
     join(root, "scripts", "following-in-app.ts"),
     join(directory, "test", "following.test.ts"),
@@ -716,35 +717,6 @@ const askingForTheWake = (directory, formation) => {
   }));
   // It says what that shows, as every run of such a project does.
   formation("sync");
-};
-
-/**
- * The lines `sync` tells a project with a followed list to add to the entry point
- * it was created with (`project/follow-unclosed`), added as they are given. That
- * they compile there is the project's typecheck to say.
- */
-const closesStreams = (path) => {
-  const added = [
-    [
-      "const listening = await listen(\n",
-      "const leaving = new AbortController();\nconst listening = await listen(\n",
-    ],
-    ["INFO, identify),\n", "INFO, identify, undefined, { leaving: leaving.signal }),\n"],
-    ["const stop = (): void => {\n", "const stop = (): void => {\n  leaving.abort();\n"],
-  ].reduce(
-    (text, [from, to]) => {
-      if (text.split(from).length !== 2) {
-        throw new Error(
-          `${path} does not hold ${JSON.stringify(from)} exactly once. What project/follow-unclosed tells a project to add no longer fits the file the template writes: change the two together.`,
-        );
-      }
-
-      return text.replace(from, () => to);
-    },
-    readFileSync(path, "utf8"),
-  );
-
-  writeFileSync(path, added);
 };
 
 /**
@@ -2241,6 +2213,17 @@ const addOpenMoving = (copy) => {
 const browserFaults = [
   ...lookFaults,
   {
+    // The control is there, takes a choice and shows it, and the list is what it
+    // was. The project's other tests press nothing over a list. Not among the faults
+    // both languages have: the Rust example has no resource that points at another.
+    name: "a list that is asked for whole, whatever is picked to narrow it to",
+    file: "src/resources/replies/useReplyListPage.ts",
+    from: "  noticeId: (held) => ({ noticeId: held }),\n",
+    to: "  noticeId: () => ({}),\n",
+    look: "light",
+    said: "the key the list is asked by",
+  },
+  {
     // Moved, and said to be, over a page that still shows the word before.
     name: "a record moved, and its page still showing the word it held",
     file: "src/resources/expenses/useExpenseDetailsPage.ts",
@@ -2322,6 +2305,15 @@ const kitFaults = [
     to: '            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" />\n',
     look: "light",
     said: "controls with no name",
+  },
+  {
+    // What places the list is as wide as the window then, and is moved to its edge.
+    name: "a list to pick from at the edge of the window, away from its box",
+    file: "src/components/ui/field.tsx",
+    from: '["flex-col [&>*]:w-full',
+    to: '["flex-col [&>*]:w-full [&_div]:w-full',
+    look: "light",
+    said: "stands aside of its box",
   },
 ];
 
@@ -2502,6 +2494,71 @@ const besideNobody = (directory, api) =>
     },
     said: `${api} asking nobody`,
   });
+
+/**
+ * A project begun with schemas of its own (`create --resources`) and no task in it, the
+ * messages of its chat followed with no line written by hand. Its own tests and its run
+ * in a browser were written for a project of any resources, and here none is a task.
+ *
+ * Beside the app whose pages read through a cache, with one: the list there is narrowed
+ * by what a record points at too, and is asked for by another way. Asking nobody, since
+ * what is held is not about a caller.
+ */
+const besideAChat = (directory) => {
+  const folder = mkdtempSync(join(tmpdir(), "formation-chat-"));
+
+  try {
+    beside(directory, {
+      name: "begun-with-a-chat",
+      options: [
+        ...["--data", "tanstack-query", "--tests", "playwright"],
+        ...["--resources", chatIn(folder)],
+      ],
+      held: (project) => {
+        const config = join(project, "formation.config.json");
+        const { resources } = JSON.parse(readFileSync(config, "utf8"));
+        const folders = readdirSync(join(project, "src", "resources"));
+
+        if (
+          resources.map(({ schema }) => schema).join() !==
+            "schemas/message.json,schemas/thread.json" ||
+          folders.join() !== "messages,threads"
+        ) {
+          throw new Error(
+            `${directory}: the project beside it was to begin with a message and a thread. Its config lists ${JSON.stringify(resources)}, and it has ${folders.join(", ")}.`,
+          );
+        }
+
+        rewriteJson(config, withMessagesFollowed);
+
+        const synced = spawnSync(process.execPath, [cli, "sync"], {
+          cwd: project,
+          encoding: "utf8",
+        });
+        const said = `${synced.stdout}${synced.stderr}`;
+
+        if (synced.status !== 0 || said.includes("project/follow-unclosed")) {
+          throw new Error(
+            `${directory}: a list followed in a new project was to take no line written by hand. sync says:\n${said}`,
+          );
+        }
+      },
+      built: (project) =>
+        execFileSync(
+          process.execPath,
+          [
+            join(root, directory, "node_modules", "@playwright", "test", "cli.js"),
+            "test",
+            "--project=light",
+          ],
+          { cwd: project, stdio: "inherit" },
+        ),
+      said: "a chat, and no task",
+    });
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+};
 
 /** The tests of a run that signs somebody in, in an app that has the expense. */
 const SIGNED_AND_MOVED = [
@@ -3746,6 +3803,7 @@ BY_FRAMEWORK.filter(chosen).forEach((directory) =>
   checkFault(KIT_SIGNED, fault, 700 + position),
 );
 if (chosen(KIT_SIGNED)) besideCertificate(KIT_SIGNED);
+if (chosen(CACHED)) besideAChat(CACHED);
 // And in the whole apps on Express and on Fastify: see the notes over
 // `onExpressFaults`. Numbered from eight hundred. Then each API asking nobody.
 [

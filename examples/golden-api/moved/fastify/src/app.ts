@@ -393,6 +393,14 @@ const toOutput: Audit = (entry) => {
   console.log(JSON.stringify({ log: "audit", at: new Date().toISOString(), ...entry }));
 };
 
+/**
+ * What following a list is given by whoever runs the service. No list here can be
+ * followed, so nothing reads it. Once one is (`"follow": true` in
+ * formation.config.json), `leaving` is what closes its streams when this process
+ * is about to stop.
+ */
+export type Following = Readonly<{ leaving?: AbortSignal }>;
+
 type Described = Readonly<{
   tag: Readonly<{ name: string; description?: string }>;
   paths: Readonly<Record<string, unknown>>;
@@ -592,6 +600,7 @@ export const appRoutes =
     info: ApiInfo = { title: "API", version: "0.0.0" },
     identify: Identify = nobody,
     audit: Audit = toOutput,
+    _following?: Following,
   ): FastifyPluginCallback =>
   (app, _options, done) => {
     app.get("/health", async () => ({ ok: true }));
@@ -631,6 +640,10 @@ export const appRoutes =
  * Left out, that is the process's own output, a line of JSON for each. A test
  * hands it somewhere to collect them, or `() => {}` to keep none.
  *
+ * No list of it can be followed, so the `following` it is given is not used. It
+ * takes one for the same reason: whoever stops this process says so once, and
+ * the line is right on the day a list is followed.
+ *
  * It also serves its own description at `/openapi.json`, under the name and
  * version it is given here.
  */
@@ -639,6 +652,7 @@ export const createApp = (
   info?: ApiInfo,
   identify?: Identify,
   audit?: Audit,
+  following?: Following,
 ): FastifyInstance => {
   const app = Fastify({
     // Before a route is looked for: see `decodable`. The query is not a route's
@@ -683,7 +697,7 @@ export const createApp = (
       .send({ statusCode: 500, error: "Internal Server Error", message: "Internal Server Error" });
   });
 
-  void app.register(appRoutes(repositories, info, identify, audit));
+  void app.register(appRoutes(repositories, info, identify, audit, following));
 
   return app;
 };

@@ -203,6 +203,47 @@ export const PICK = "pick";
 export const pick = ref(PICK);
 
 /**
+ * What the pick over a list is handed in place of a path in a form: the control's
+ * handle, as the page holds it. The page asks for nothing until its controls are
+ * applied, so there is no leaving one to tell anybody of.
+ */
+export const LIST_HELD = ref("held");
+
+export const listPickProps: readonly PropDecl[] = [
+  labelProp,
+  {
+    name: "held",
+    type: "Readonly<{ value: string; setValue: (value: string) => void; error?: string | undefined }>",
+    optional: false,
+    doc: "What the control holds, the key as text, and what makes it hold another.",
+  },
+  {
+    name: "from",
+    type: `${PICK_FROM}<string | number>`,
+    uses: [PICK_FROM],
+    optional: false,
+  },
+  {
+    name: "noun",
+    type: "string",
+    optional: false,
+    doc: 'One of the records, as it is said mid-sentence: "No patient found."',
+  },
+];
+
+export const listPickSetup: ComponentIR["setup"] = [
+  {
+    name: PICK,
+    init: call(ref(USE_PICK), [
+      ref("from"),
+      member(LIST_HELD, "value"),
+      member(LIST_HELD, "setValue"),
+      ref("noun"),
+    ]),
+  },
+];
+
+/**
  * What a pick says is wrong with it: the field's own error, except for one
  * left empty. The form's schema does not know the field is being picked (it
  * is typed wherever nobody hands the form the records), so the error of an

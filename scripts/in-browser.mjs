@@ -69,6 +69,60 @@ export const withRepliesHanded = (config) => ({
   ),
 });
 
+/**
+ * What a chat is made of, for a project begun with schemas of its own and no task
+ * (`create --resources`), in the example of each language: the claim is that every
+ * test a created project comes with goes through whatever it is about. A message
+ * points at a thread and its list is followed.
+ */
+export const CHAT = {
+  thread: {
+    title: "Thread",
+    type: "object",
+    required: ["title", "createdAt"],
+    properties: {
+      title: { type: "string", minLength: 1, maxLength: 120 },
+      createdAt: { type: "string", format: "date-time", readOnly: true },
+    },
+  },
+  message: {
+    title: "Message",
+    type: "object",
+    required: ["threadId", "author", "body", "createdAt"],
+    properties: {
+      threadId: {
+        type: "string",
+        format: "uuid",
+        title: "Thread",
+        "x-formation-references": "Thread",
+      },
+      author: { type: "string", minLength: 1, maxLength: 80 },
+      body: { type: "string", minLength: 1, maxLength: 4000 },
+      createdAt: { type: "string", format: "date-time", readOnly: true },
+    },
+  },
+};
+
+/** The two as files in a folder, the one that points first, as `--resources` takes them. */
+export const chatIn = (folder) =>
+  ["message", "thread"]
+    .map((name) => {
+      const path = join(folder, `${name}.json`);
+
+      writeFileSync(path, `${JSON.stringify(CHAT[name], null, 2)}\n`);
+
+      return path;
+    })
+    .join(",");
+
+/** The same project with the messages followed. */
+export const withMessagesFollowed = (config) => ({
+  ...config,
+  resources: config.resources.map((resource) =>
+    resource.schema === "schemas/message.json" ? { ...resource, follow: true } : resource,
+  ),
+});
+
 const PAGE = "src/resources/tasks/useTaskListPage.ts";
 
 /**

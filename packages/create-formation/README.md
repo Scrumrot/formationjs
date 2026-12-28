@@ -14,6 +14,7 @@ looks for; every flag `formation create` takes works here too.
 ```bash
 npx create-formation my-api --dry-run        # show every file, write none
 npm create formation my-api -- --dry-run     # the same; flags go after the --
+npx create-formation my-chat --resources thread.json,message.json   # about your own schemas (from 0.8.0)
 ```
 
 In PowerShell some versions of npm lose that `--` (11.4 does, 10.9 does not), and npm

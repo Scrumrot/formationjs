@@ -14,8 +14,12 @@ import {
 } from "@mui/material";
 import type { LateOrderChoiceClient, LateOrderChoiceWire } from "./client";
 import { LateOrderChoiceDetails } from "./LateOrderChoiceDetails";
+import { LateOrderChoiceListPick } from "./LateOrderChoiceListPick";
 import { LateOrderChoiceListTable } from "./LateOrderChoiceListTable";
-import { useLateOrderChoiceListPage } from "./useLateOrderChoiceListPage";
+import {
+  type LateOrderChoiceListPageRelated,
+  useLateOrderChoiceListPage,
+} from "./useLateOrderChoiceListPage";
 
 export type LateOrderChoiceListPageProps = Readonly<{
   /** The routes, called. Make it once, outside the component or in a `useMemo`: a new client is a reason to load the list again, so one made on every render loads on every render. */
@@ -24,6 +28,8 @@ export type LateOrderChoiceListPageProps = Readonly<{
   pageSize?: number;
   /** Given, a row's View calls this with the row's record in place of opening it over the list: for an app that has a page for one record, to go there. Left out, View opens the record in a dialog. */
   onView?: ((record: LateOrderChoiceWire) => void) | undefined;
+  /** For each field whose value is another record's key, that resource's client (and, where there is one, how to link to one of its records): the table and the record in view then show each record by what it is called, and the form and the controls over the list offer what there is to pick. Left out, every key is shown and typed as it is. */
+  related?: LateOrderChoiceListPageRelated;
 }>;
 
 /** Late order choices, as a page: the list, a page of it at a time, narrowed by the controls over it, put in order by a press of a column's heading, one record opened to be read on its own. A line over it says how many are new since the list was last asked for. Everything it does is in `useLateOrderChoiceListPage`; this is what it looks like. */
@@ -31,8 +37,9 @@ export const LateOrderChoiceListPage = ({
   client,
   pageSize = 25,
   onView,
+  related,
 }: LateOrderChoiceListPageProps) => {
-  const page = useLateOrderChoiceListPage({ client, pageSize });
+  const page = useLateOrderChoiceListPage({ client, pageSize, related });
 
   return (
     <Stack spacing={2}>
@@ -66,6 +73,22 @@ export const LateOrderChoiceListPage = ({
         sx={{ alignItems: "flex-start", flexWrap: "wrap" }}
         onSubmit={page.narrow}
       >
+        {page.narrowing.threadId.from !== undefined ? (
+          <LateOrderChoiceListPick
+            label="Thread"
+            held={page.narrowing.threadId}
+            from={page.narrowing.threadId.from}
+            noun="thread"
+          />
+        ) : null}
+        {page.narrowing.questionId.from !== undefined ? (
+          <LateOrderChoiceListPick
+            label="Question"
+            held={page.narrowing.questionId}
+            from={page.narrowing.questionId.from}
+            noun="question"
+          />
+        ) : null}
         <TextField
           size="small"
           label="What to do"

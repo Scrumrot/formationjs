@@ -112,7 +112,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
-import { NOTICE, withNoticesFollowed } from "./in-browser.mjs";
+import { NOTICE, chatIn, withMessagesFollowed, withNoticesFollowed } from "./in-browser.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const cli = fileURLToPath(new URL("../packages/cli/dist/bin.js", import.meta.url));
@@ -810,6 +810,41 @@ say("with records that point at each other: it compiles, and its tests hold each
     env: { ...inCopy, ...(databaseUrl === undefined ? {} : { TEST_DATABASE_URL: databaseUrl }) },
   });
   rmSync(copy, { recursive: true, force: true });
+}
+
+// Begun with schemas of its own and no task (`create --resources`): the tests a crate
+// comes with are written for whatever it is about, and here nothing is a task.
+say("begun with a chat, and no task: it compiles, and its tests pass");
+{
+  const folder = mkdtempSync(join(tmpdir(), "formation-chat-"));
+  const crate = join(folder, "chat");
+  const config = join(crate, "formation.config.json");
+
+  formation(
+    root,
+    ...["create", crate, "--template", "rust-service", "--name", NAME],
+    ...["--resources", chatIn(folder)],
+  );
+
+  const begun = readdirSync(join(crate, "src", "resources")).filter((name) => name !== "mod.rs");
+
+  if (begun.join() !== "messages,threads") {
+    fail(`a crate begun with a message and a thread has ${begun.join(", ")}`);
+  }
+
+  writeFileSync(
+    config,
+    `${JSON.stringify(withMessagesFollowed(JSON.parse(readFileSync(config, "utf8"))), null, 2)}\n`,
+  );
+  formation(crate, "sync");
+  execFileSync("cargo", ["fmt", "--check"], { cwd: crate, stdio: "inherit", env: inCopy });
+  execFileSync("cargo", ["clippy", "--all-targets", "--", "-D", "warnings"], {
+    cwd: crate,
+    stdio: "inherit",
+    env: inCopy,
+  });
+  execFileSync("cargo", ["test"], { cwd: crate, stdio: "inherit", env: inCopy });
+  rmSync(folder, { recursive: true, force: true });
 }
 
 say("with no resources at all: it still compiles, and its tests pass");

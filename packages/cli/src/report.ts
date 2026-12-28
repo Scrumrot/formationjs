@@ -49,3 +49,25 @@ const format = (diagnostic: Diagnostic): string => {
 export const printDiagnostics = (diagnostics: readonly Diagnostic[]): void => {
   diagnostics.forEach((diagnostic) => complain(format(diagnostic)));
 };
+
+/** Those of the severities named, in the order the severities are and then their own. */
+const only = (
+  diagnostics: readonly Diagnostic[],
+  severities: readonly DiagnosticSeverity[],
+): readonly Diagnostic[] =>
+  severities.flatMap((severity) =>
+    diagnostics.filter((diagnostic) => diagnostic.severity === severity),
+  );
+
+/** What a run has to say that asks nothing of anybody. Printed before what it did. */
+export const notes = (diagnostics: readonly Diagnostic[]): readonly Diagnostic[] =>
+  only(diagnostics, ["info"]);
+
+/**
+ * What it says that somebody has to act on, or decide about: the warnings, then the
+ * errors. Printed after everything else, since the end of what a run prints is what is
+ * on the screen when it stops. Printed first, as they were until 0.8.0, a sync's one
+ * warning stood above a hundred lines of files.
+ */
+export const matters = (diagnostics: readonly Diagnostic[]): readonly Diagnostic[] =>
+  only(diagnostics, ["warning", "error"]);

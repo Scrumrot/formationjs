@@ -42,6 +42,9 @@ const { version } = createRequire(import.meta.url)("../package.json") as Readonl
 
 const JSON_HELP = "print one JSON document describing the run (files included) and nothing else";
 
+const VERBOSE_HELP =
+  "list the files that are as they were too, which are otherwise counted, and every note";
+
 const DIFF_HELP =
   "a dry run that also shows the lines each file would lose and gain. A new migration is shown whole, before the other files. Writes nothing";
 
@@ -60,7 +63,9 @@ const render = async (
 ): Promise<number> => {
   const shown = options["diff"] === true ? await withChanges(result, process.cwd()) : result;
 
-  return options["json"] === true ? printRunJson(shown) : printRun(shown, dry(options));
+  return options["json"] === true
+    ? printRunJson(shown)
+    : printRun(shown, dry(options), options["verbose"] === true);
 };
 
 const optionalString = (value: unknown): string | undefined =>
@@ -105,6 +110,7 @@ export const buildProgram = (): Command => {
     .option("--out <dir>", "directory the form's folder is created in", "./src/components/forms")
     .option("--force", "overwrite files that were edited after formation wrote them", false)
     .option("--dry-run", "run the whole pipeline and report, but write nothing", false)
+    .option("--verbose", VERBOSE_HELP, false)
     .option("--diff", DIFF_HELP, false)
     .option("--json", JSON_HELP, false)
     .action(async (schema: string, options: Record<string, unknown>) => {
@@ -122,6 +128,7 @@ export const buildProgram = (): Command => {
         out: String(options["out"]),
         force: options["force"] === true,
         dryRun: dry(options),
+        verbose: options["verbose"] === true,
         // Spread in only when present: `exactOptionalPropertyTypes` forbids
         // passing `undefined` for an omitted flag.
         ...(schemaLibrary === undefined ? {} : { schema: schemaLibrary }),
@@ -195,6 +202,7 @@ export const buildProgram = (): Command => {
     )
     .option("--force", "overwrite files that were edited after formation wrote them", false)
     .option("--dry-run", "run the whole pipeline and report, but write nothing", false)
+    .option("--verbose", VERBOSE_HELP, false)
     .option("--diff", DIFF_HELP, false)
     .option("--json", JSON_HELP, false)
     .action(async (schema: string, options: Record<string, unknown>) => {
@@ -233,6 +241,7 @@ export const buildProgram = (): Command => {
         force: options["force"] === true,
         dryRun: dry(options),
         diff: options["diff"] === true,
+        verbose: options["verbose"] === true,
         json: options["json"] === true,
       });
     });
@@ -275,6 +284,11 @@ export const buildProgram = (): Command => {
       'tools for an agent beside the routes, for an API they are built beside (none, tools): the service\'s own MCP endpoint at POST /mcp, a tool to list, read and create for each resource, through the handlers the routes ask, written as "mcp" under "server" in the config. No package is added. Left out, or none, there is no such endpoint',
     )
     .option(
+      "--resources <files>",
+      "comma-separated JSON Schema or OpenAPI documents the project begins with (thread.json,message.json), each a resource, in place of the template's example task. Each is copied into schemas/ and listed in formation.config.json in the order given, and the first migration makes their tables. A schema whose field points at another (x-formation-references) may come before or after it, and both have to be given. For formation's own templates. Left out, the project begins with the task",
+      list,
+    )
+    .option(
       "--name <name>",
       "the package name, by npm's rules for a new package; default the directory's name",
     )
@@ -285,6 +299,7 @@ export const buildProgram = (): Command => {
       false,
     )
     .option("--dry-run", "run the whole pipeline and report, but write nothing", false)
+    .option("--verbose", VERBOSE_HELP, false)
     .option("--json", JSON_HELP, false)
     .action(async (directory: string, options: Record<string, unknown>) => {
       const name = optionalString(options["name"]);
@@ -306,6 +321,11 @@ export const buildProgram = (): Command => {
           ...(data === undefined ? {} : { data }),
           ...(graphql === undefined ? {} : { graphql }),
           ...(mcp === undefined ? {} : { mcp }),
+          // Not `listed`, which reads a flag that was not given as an empty list:
+          // here the first is the template's example, and the second a mistake.
+          ...(Array.isArray(options["resources"])
+            ? { resources: listed(options["resources"]) }
+            : {}),
           ...(program.version() === undefined ? {} : { version: String(program.version()) }),
           cli: optionalString(options["cli"]) ?? `^${program.version() ?? "0.0.0"}`,
           force: options["force"] === true,
@@ -343,6 +363,7 @@ export const buildProgram = (): Command => {
     )
     .option("--force", "overwrite files that were edited after formation wrote them", false)
     .option("--dry-run", "run the whole pipeline and report, but write nothing", false)
+    .option("--verbose", VERBOSE_HELP, false)
     .option("--diff", DIFF_HELP, false)
     .option("--json", JSON_HELP, false)
     .action(async (options: Record<string, unknown>) => {
@@ -373,6 +394,7 @@ export const buildProgram = (): Command => {
       "the folder to generate into. Left out, formation inside the app's source folder: src/formation where there is a src, formation where there is none",
     )
     .option("--dry-run", "run the whole pipeline and report, but write nothing", false)
+    .option("--verbose", VERBOSE_HELP, false)
     .option("--diff", DIFF_HELP, false)
     .option("--json", JSON_HELP, false)
     .action(async (options: Record<string, unknown>) => {
@@ -409,6 +431,7 @@ export const buildProgram = (): Command => {
     )
     .option("--force", "replace schemas that are there already", false)
     .option("--dry-run", "run the whole pipeline and report, but write nothing", false)
+    .option("--verbose", VERBOSE_HELP, false)
     .option("--diff", DIFF_HELP, false)
     .option("--json", JSON_HELP, false)
     .action(async (dump: string, options: Record<string, unknown>) => {
@@ -451,6 +474,7 @@ export const buildProgram = (): Command => {
       false,
     )
     .option("--dry-run", "run the whole pipeline and report, but write nothing", false)
+    .option("--verbose", VERBOSE_HELP, false)
     .option("--diff", DIFF_HELP, false)
     .option("--json", JSON_HELP, false)
     .action(async (options: Record<string, unknown>) => {
@@ -512,6 +536,7 @@ export const buildProgram = (): Command => {
     )
     .option("--force", "overwrite files that were edited after formation wrote them", false)
     .option("--dry-run", "run the whole pipeline and report, but write nothing", false)
+    .option("--verbose", VERBOSE_HELP, false)
     .option("--diff", DIFF_HELP, false)
     .option("--json", JSON_HELP, false)
     .action(async (schema: string, options: Record<string, unknown>) => {

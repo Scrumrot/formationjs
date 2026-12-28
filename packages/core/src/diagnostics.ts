@@ -104,6 +104,7 @@ export type DiagnosticCode =
   | "project/directory-in-use"
   | "project/name-invalid"
   | "project/cli-range-invalid"
+  | "project/resources-unusable"
   | "project/template-invalid"
   | "project/access-started"
   // What `add --like` took from another entry of the config, and beside a

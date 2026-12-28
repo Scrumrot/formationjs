@@ -197,11 +197,19 @@ const { database, applied } = await ready();
 // gives it, and the address it came from). Nothing is said here of where, so
 // that is this process's own output, a line of JSON for each (`"log":
 // "audit"`), which is where a container's logs are collected from. To keep
-// them somewhere else as well, or instead, hand `createApp` a fourth
-// argument: an `Audit`, from `./app`. It is waited for before a request is
-// answered.
+// them somewhere else as well, or instead, hand `createApp` its fourth
+// argument, which is `undefined` below: an `Audit`, from `./app`. It is waited
+// for before a request is answered.
+//
+// The last argument is for a list that is followed ("follow" in
+// formation.config.json). Whoever follows one is on a request that does not end,
+// and a stop would wait for it and then cut it off. `leaving` closes them in
+// order. Where no list is followed nothing listens to it.
+const leaving = new AbortController();
 const listening = await listen(
-  createApp(postgresRepositories(database.client), INFO, identify),
+  createApp(postgresRepositories(database.client), INFO, identify, undefined, {
+    leaving: leaving.signal,
+  }),
   serving,
 ).catch(async (cause: unknown) => {
   // A port that is taken, or a HOST that is no address of this machine: said
@@ -240,6 +248,8 @@ if (applied.length > 0) console.log(`Applied ${applied.join(", ")}`);
 // longer than that to stop (`terminationGracePeriodSeconds`), and has to go
 // on doing so when either setting is raised.
 const stop = (): void => {
+  // First: what is followed is closed now, and is not one of those waited for.
+  leaving.abort();
   void listening
     .close()
     .then(() => closedWithin(database, serving.requestTimeout))

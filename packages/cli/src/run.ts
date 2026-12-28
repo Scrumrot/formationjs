@@ -6,7 +6,7 @@ import pc from "picocolors";
 import { messageOf } from "./cause.js";
 import type { Belongs, DeliveredFile, Delivery, Standing, TemplateOutcome } from "./deliver.js";
 import { listed } from "./deliver.js";
-import { printDiagnostics } from "./report.js";
+import { matters, notes, printDiagnostics } from "./report.js";
 import { shownFirst } from "./shown.js";
 import type { JevRequest, Suggestion } from "./suggest-questions.js";
 import { writeStdout } from "./stdout.js";
@@ -235,7 +235,15 @@ const fileLine = (file: DeliveredFile, dryRun: boolean): string =>
     file.upgraded === undefined ? "" : pc.dim(`  (${upgradedAs[file.upgraded]})`)
   }`;
 
-const counted = (count: number, one: string): string => `${count} ${one}${count === 1 ? "" : "s"}`;
+/** Whether nothing happened to a file and there is nothing to say of that. */
+const isAsItWas = (file: DeliveredFile): boolean =>
+  file.status === "unchanged" && (file.upgraded === undefined || file.upgraded === "same");
+
+/** How many files a run left as they were, where they are counted and not listed. */
+export const unchangedLine = (count: number): string =>
+  `  ${pc.dim(`same   ${countOf(count, "file")} as ${count === 1 ? "it was" : "they were"} (--verbose lists ${count === 1 ? "it" : "them"})`)}`;
+
+const countOf = (count: number, one: string): string => `${count} ${one}${count === 1 ? "" : "s"}`;
 
 /**
  * A check's outcome: a line for each way the options combine, then the
@@ -248,9 +256,9 @@ const printChecked = (result: RunResult, checked: readonly CheckedChoices[]): nu
       .map(([option, choice]) => `--${option} ${choice}`)
       .join(" ");
     const said = [
-      ...(entry.errors > 0 ? [pc.red(counted(entry.errors, "error"))] : []),
-      ...(entry.warnings > 0 ? [pc.yellow(counted(entry.warnings, "warning"))] : []),
-      ...(entry.files > 0 ? [pc.dim(counted(entry.files, "file"))] : []),
+      ...(entry.errors > 0 ? [pc.red(countOf(entry.errors, "error"))] : []),
+      ...(entry.warnings > 0 ? [pc.yellow(countOf(entry.warnings, "warning"))] : []),
+      ...(entry.files > 0 ? [pc.dim(countOf(entry.files, "file"))] : []),
     ].join(pc.dim(", "));
 
     say(
@@ -265,7 +273,7 @@ const printChecked = (result: RunResult, checked: readonly CheckedChoices[]): nu
 
   say(
     result.ok
-      ? `${pc.green("Checked")} ${pc.bold(result.name ?? "")}${result.stack === undefined ? "" : ` ${pc.dim(`(${result.stack})`)}`}${warned === 0 ? "" : pc.yellow(`, with ${counted(warned, "warning")} to read`)}`
+      ? `${pc.green("Checked")} ${pc.bold(result.name ?? "")}${result.stack === undefined ? "" : ` ${pc.dim(`(${result.stack})`)}`}${warned === 0 ? "" : pc.yellow(`, with ${countOf(warned, "warning")} to read`)}`
       : pc.red(
           `${result.name ?? "The template"} would not make a sound project ${failing === checked.length ? "whatever is chosen" : `with ${failing} of the ${checked.length} ways its options combine`}. Nothing was written.`,
         ),
@@ -451,8 +459,24 @@ const printStanding = (standing: Standing, alone: boolean): void => {
 export const blockedWithoutLines = (one: boolean): string =>
   `Nothing was written. Run it again with --diff to see the lines that would be lost. --force replaces the file${one ? "" : "s"} and discards them. Code of your own goes in a file beside a generated one.`;
 
-export const printRun = (result: RunResult, dryRun: boolean = false): number => {
-  printDiagnostics(result.diagnostics);
+export const printRun = (
+  result: RunResult,
+  dryRun: boolean = false,
+  verbose: boolean = false,
+): number => {
+  // A sync that finds everything as it should be is run many times a day, and has the
+  // same notes about the same config each time. They are counted then, below.
+  const quiet =
+    !verbose &&
+    result.ok &&
+    result.command === "sync" &&
+    result.files.every((file) => file.status === "unchanged");
+
+  if (!quiet) printDiagnostics(notes(result.diagnostics));
+
+  // A run that did not go through ends with what stopped it. The rest of this function
+  // is about files that stand in the way, which have more to say than a diagnostic has.
+  if (!result.ok || result.checked !== undefined) printDiagnostics(matters(result.diagnostics));
 
   if (result.problem === "blocked") {
     const edited = result.blocked ?? [];
@@ -493,7 +517,15 @@ export const printRun = (result: RunResult, dryRun: boolean = false): number => 
 
   if (!result.ok) return 1;
 
-  if (result.suggested !== undefined) return printSuggested(result, result.suggested);
+  const last = matters(result.diagnostics);
+
+  if (result.suggested !== undefined) {
+    const code = printSuggested(result, result.suggested);
+
+    printDiagnostics(last);
+
+    return code;
+  }
 
   const statuses = result.files.map((file) => file.status);
   const dry = dryRun || statuses.includes("planned");
@@ -520,11 +552,24 @@ export const printRun = (result: RunResult, dryRun: boolean = false): number => 
   say(
     `${pc.green(done)} ${pc.bold(seen(result.name ?? ""))}${result.stack === undefined ? "" : ` ${pc.dim(`(${result.stack})`)}`}`,
   );
-  // Changed files first, as the old two-list report had them.
+  // The files that changed, and how many did not: a list of a hundred files nothing
+  // happened to is a list the four that changed are lost in. A file of the template's
+  // that an upgrade left as it is because it was edited here is still named, since that
+  // is news of a kind.
+  const counted = result.files.filter((file) => !verbose && isAsItWas(file));
+
   [
     ...result.files.filter((file) => file.status !== "unchanged"),
-    ...result.files.filter((file) => file.status === "unchanged"),
+    ...result.files.filter((file) => file.status === "unchanged" && !counted.includes(file)),
   ].forEach((file) => say(fileLine(file, dry)));
+  if (counted.length > 0) say(unchangedLine(counted.length));
+  if (quiet && notes(result.diagnostics).length > 0) {
+    say(
+      pc.dim(
+        `  ${countOf(notes(result.diagnostics).length, "note")} about this config, as before (--verbose shows them)`,
+      ),
+    );
+  }
 
   // What each file would lose and gain, where the run was asked to show it.
   shownFirst(result.files).forEach((file) => {
@@ -542,6 +587,10 @@ export const printRun = (result: RunResult, dryRun: boolean = false): number => 
   if (result.next !== undefined) {
     say();
     result.next.forEach((line) => say(`  ${line}`));
+  }
+  if (last.length > 0) {
+    complain("");
+    printDiagnostics(last);
   }
 
   return 0;

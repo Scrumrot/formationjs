@@ -22,6 +22,7 @@ import {
 import type { PurchaseClient, PurchaseWire } from "./client";
 import { PurchaseDetails } from "./PurchaseDetails";
 import { PurchaseForm } from "./PurchaseForm";
+import { PurchaseListPick } from "./PurchaseListPick";
 import { PurchaseListTable } from "./PurchaseListTable";
 import {
   type PurchaseListPageMay,
@@ -36,7 +37,7 @@ export type PurchaseListPageProps = Readonly<{
   pageSize?: number;
   /** Given, a row's View calls this with the row's record in place of opening it over the list: for an app that has a page for one record, to go there. Left out, View opens the record in a dialog. */
   onView?: ((record: PurchaseWire) => void) | undefined;
-  /** For each field whose value is another record's key, that resource's client (and, where there is one, how to link to one of its records): the table and the record in view then show each record by what it is called, and the form offers what there is to pick. Left out, every key is shown and typed as it is. */
+  /** For each field whose value is another record's key, that resource's client (and, where there is one, how to link to one of its records): the table and the record in view then show each record by what it is called, and the form and the controls over the list offer what there is to pick. Left out, every key is shown and typed as it is. */
   related?: PurchaseListPageRelated;
   /** What whoever is looking may do. Each is allowed unless it says `false`, and a button for something not allowed is not drawn. */
   may?: PurchaseListPageMay;
@@ -101,6 +102,14 @@ export const PurchaseListPage = ({
             onChange={(event) => page.narrowing.item.setValue(event.target.value)}
           />
         </Field>
+        {page.narrowing.supplierId.from !== undefined ? (
+          <PurchaseListPick
+            label="Supplier Id"
+            held={page.narrowing.supplierId}
+            from={page.narrowing.supplierId.from}
+            noun="supplier"
+          />
+        ) : null}
         <Field
           className="w-[calc(50%-0.375rem)] sm:w-48"
           data-invalid={page.narrowing.quantity.error !== undefined}

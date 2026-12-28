@@ -10,8 +10,8 @@ import { formatFiles } from "./format.js";
 import { locked } from "./lock.js";
 import type { GeneratedForm } from "./pipeline.js";
 import { generateForm } from "./pipeline.js";
-import { printDiagnostics } from "./report.js";
-import { blockedWithoutLines, printRun } from "./run.js";
+import { matters, notes, printDiagnostics } from "./report.js";
+import { blockedWithoutLines, printRun, unchangedLine } from "./run.js";
 import { stackToCommand, toSelection } from "./stack-command.js";
 import type { PendingFile } from "./write.js";
 import { parseManifest, planWrites } from "./write.js";
@@ -31,6 +31,8 @@ export type GenerateOptions = Readonly<{
   name?: string;
   force: boolean;
   dryRun: boolean;
+  /** Whether to list the files that are as they were, and not count them. */
+  verbose?: boolean;
 }>;
 
 const MANIFEST = join(".formation", "manifest.json");
@@ -258,6 +260,7 @@ const reportSuccess = (
   written: readonly string[],
   unchanged: readonly string[],
   dryRun: boolean,
+  verbose: boolean,
 ): void => {
   // "Generated" over five untouched files would claim work that did not happen.
   const verb = written.length === 0 ? "Up to date:" : dryRun ? "Would generate" : "Generated";
@@ -266,7 +269,8 @@ const reportSuccess = (
   written.forEach((path) =>
     say(`  ${dryRun ? pc.dim("write") : pc.green("wrote")}  ${seen(path)}`),
   );
-  unchanged.forEach((path) => say(`  ${pc.dim("same   " + seen(path))}`));
+  if (verbose) unchanged.forEach((path) => say(`  ${pc.dim("same   " + seen(path))}`));
+  else if (unchanged.length > 0) say(unchangedLine(unchanged.length));
 };
 
 const generateAndReport = async (
@@ -308,9 +312,12 @@ const generateAndReport = async (
     ...(options.name === undefined ? {} : { name: options.name }),
   });
 
-  printDiagnostics(outcome.diagnostics);
+  if (outcome.kind === "failed") {
+    printDiagnostics(outcome.diagnostics);
+    return 1;
+  }
 
-  if (outcome.kind === "failed") return 1;
+  printDiagnostics(notes(outcome.diagnostics));
 
   const form = outcome.value;
   const destinationOf = (file: GeneratedFile): string => join(outDir, form.folder, file.path);
@@ -376,6 +383,7 @@ const generateAndReport = async (
     plan.writes.map((file) => file.key),
     plan.unchanged.map((file) => file.key),
     options.dryRun,
+    options.verbose === true,
   );
   const add = copyInCommand(form);
 
@@ -391,6 +399,7 @@ const generateAndReport = async (
   // The line holds the schema's path as it was given, and a file's name is
   // somebody else's text.
   say(pc.dim(seenCommand(stackToCommand(schemaArgument, stack, options.out))));
+  printDiagnostics(matters(outcome.diagnostics));
 
   return 0;
 };

@@ -13,8 +13,9 @@ import {
 } from "@mui/material";
 import type { QuestionClient, QuestionWire } from "./client";
 import { QuestionDetails } from "./QuestionDetails";
+import { QuestionListPick } from "./QuestionListPick";
 import { QuestionListTable } from "./QuestionListTable";
-import { useQuestionListPage } from "./useQuestionListPage";
+import { type QuestionListPageRelated, useQuestionListPage } from "./useQuestionListPage";
 
 export type QuestionListPageProps = Readonly<{
   /** The routes, called. Make it once, outside the component or in a `useMemo`: a new client is a reason to load the list again, so one made on every render loads on every render. */
@@ -23,11 +24,18 @@ export type QuestionListPageProps = Readonly<{
   pageSize?: number;
   /** Given, a row's View calls this with the row's record in place of opening it over the list: for an app that has a page for one record, to go there. Left out, View opens the record in a dialog. */
   onView?: ((record: QuestionWire) => void) | undefined;
+  /** For each field whose value is another record's key, that resource's client (and, where there is one, how to link to one of its records): the table and the record in view then show each record by what it is called, and the form and the controls over the list offer what there is to pick. Left out, every key is shown and typed as it is. */
+  related?: QuestionListPageRelated;
 }>;
 
 /** Questions, as a page: the list, a page of it at a time, narrowed by the controls over it, put in order by a press of a column's heading, one record opened to be read on its own. A line over it says how many are new since the list was last asked for. Everything it does is in `useQuestionListPage`; this is what it looks like. */
-export const QuestionListPage = ({ client, pageSize = 25, onView }: QuestionListPageProps) => {
-  const page = useQuestionListPage({ client, pageSize });
+export const QuestionListPage = ({
+  client,
+  pageSize = 25,
+  onView,
+  related,
+}: QuestionListPageProps) => {
+  const page = useQuestionListPage({ client, pageSize, related });
 
   return (
     <Stack spacing={2}>
@@ -61,6 +69,14 @@ export const QuestionListPage = ({ client, pageSize = 25, onView }: QuestionList
         sx={{ alignItems: "flex-start", flexWrap: "wrap" }}
         onSubmit={page.narrow}
       >
+        {page.narrowing.threadId.from !== undefined ? (
+          <QuestionListPick
+            label="Thread"
+            held={page.narrowing.threadId}
+            from={page.narrowing.threadId.from}
+            noun="thread"
+          />
+        ) : null}
         <TextField
           size="small"
           label="Asks"

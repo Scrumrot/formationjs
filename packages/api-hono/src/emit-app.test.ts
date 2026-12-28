@@ -74,7 +74,7 @@ describe("mounting", () => {
     // unread on purpose: under `noUnusedParameters`, which a created project
     // turns on, `repositories` here did not compile.
     expect(app).toContain(
-      "export const createApp = (_repositories: Repositories, _info?: ApiInfo, _identify?: Identify, _audit?: Audit): Hono => {",
+      "export const createApp = (_repositories: Repositories, _info?: ApiInfo, _identify?: Identify, _audit?: Audit, _following?: Following): Hono => {",
     );
   });
 });
@@ -93,10 +93,10 @@ describe("what the module says about itself", () => {
     // Taking "openapi" out of the config used to take this parameter away,
     // and the entry point that passes a name stopped compiling.
     expect(silent).toContain(
-      "export const createApp = (repositories: Repositories, _info?: ApiInfo, _identify?: Identify, audit: Audit = toOutput): Hono => {",
+      "export const createApp = (repositories: Repositories, _info?: ApiInfo, _identify?: Identify, audit: Audit = toOutput, _following?: Following): Hono => {",
     );
     expect(described).toContain(
-      'export const createApp = (repositories: Repositories, info: ApiInfo = { title: "API", version: "0.0.0" }, _identify?: Identify, audit: Audit = toOutput): Hono => {',
+      'export const createApp = (repositories: Repositories, info: ApiInfo = { title: "API", version: "0.0.0" }, _identify?: Identify, audit: Audit = toOutput, _following?: Following): Hono => {',
     );
     expect(
       [silent, described].map((app) => app.includes("export type ApiInfo = Readonly<{")),
@@ -263,13 +263,17 @@ describe("who is calling", () => {
     const app = composeApp([guarded], { auth: { id: "oidc", securityScheme: scheme } });
 
     expect(app).toContain('const nobody: Identify = () => Promise.resolve({ kind: "anonymous" });');
-    expect(app).toContain("identify: Identify = nobody, audit: Audit = toOutput): Hono => {");
+    expect(app).toContain(
+      "identify: Identify = nobody, audit: Audit = toOutput, _following?: Following): Hono => {",
+    );
   });
 
   it("takes an `identify` it does not use where nobody is asked, so an entry point compiles both ways", () => {
     const app = composeApp([tasks]);
 
-    expect(app).toContain("_identify?: Identify, audit: Audit = toOutput): Hono => {");
+    expect(app).toContain(
+      "_identify?: Identify, audit: Audit = toOutput, _following?: Following): Hono => {",
+    );
     expect(app).not.toContain("const nobody");
   });
 
@@ -331,7 +335,9 @@ describe("who is calling", () => {
       const app = composeApp([open], asking);
 
       expect(app).toContain('app.get("/whoami"');
-      expect(app).toContain("identify: Identify = nobody, audit: Audit = toOutput): Hono => {");
+      expect(app).toContain(
+        "identify: Identify = nobody, audit: Audit = toOutput, _following?: Following): Hono => {",
+      );
       expect(app).toContain("const nobody: Identify =");
     });
 
@@ -400,7 +406,7 @@ describe("the record of who changed what", () => {
   it("is kept even by an entry point that did not say where: printed, a line for each", () => {
     const app = composeApp([tasks]);
 
-    expect(app).toContain("audit: Audit = toOutput): Hono => {");
+    expect(app).toContain("audit: Audit = toOutput, _following?: Following): Hono => {");
     expect(app).toContain(
       'console.log(JSON.stringify({ log: "audit", at: new Date().toISOString(), ...entry }));',
     );
@@ -411,7 +417,7 @@ describe("the record of who changed what", () => {
 
     // An entry point names `Audit` whether or not anything is put on record.
     expect(app).toContain("export type Audit = (entry: AuditEntry) => void | Promise<void>;");
-    expect(app).toContain("_audit?: Audit): Hono => {");
+    expect(app).toContain("_audit?: Audit, _following?: Following): Hono => {");
     // A constant nothing reads is a compile error where this lands.
     expect(app).not.toContain("toOutput");
   });
@@ -440,7 +446,7 @@ describe("the record, in a project that keeps reads on it too", () => {
   it("is kept, and printed where nobody said where, by an app whose resources only read", () => {
     const app = composeApp([readOnly], kept);
 
-    expect(app).toContain("audit: Audit = toOutput): Hono => {");
+    expect(app).toContain("audit: Audit = toOutput, _following?: Following): Hono => {");
     expect(app).toContain(
       'console.log(JSON.stringify({ log: "audit", at: new Date().toISOString(), ...entry }));',
     );

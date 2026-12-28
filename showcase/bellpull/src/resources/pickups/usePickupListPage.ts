@@ -84,6 +84,15 @@ export type Related<Key, Item, Filter = never, By extends string = never> = Read
  * as the key it holds.
  */
 export type PickupListPageRelated = Readonly<{
+  /** The thread a pickup's "threadId" points at. */
+  threadId?:
+    | Related<
+        string,
+        Readonly<{ id: string; subject?: string | number | null | undefined }>,
+        Readonly<{ "subject.contains"?: string }>,
+        "subject"
+      >
+    | undefined;
   /** The question a pickup's "questionId" points at. */
   questionId?:
     | Related<
@@ -102,12 +111,12 @@ export type PickupListPageRelated = Readonly<{
 const ALL_AT_ONCE = 200;
 
 /**
- * How many records a form's pick asks for at a time, where it asks as somebody
+ * How many records a pick asks for at a time, where it asks as somebody
  * types: a list to look down, and not a page of the table.
  */
 const PICK_PAGE = 20;
 
-/** One record a form's pick offers: its key, and what it is called. */
+/** One record a pick offers: its key, and what it is called. */
 type RelatedChoice<Key> = Readonly<{ value: Key; label: string }>;
 
 /**
@@ -296,6 +305,14 @@ const useRelated = <Key extends string | number, Item, Filter = never, By extend
       : known.listed === "listed" && ask !== undefined
         ? { kind: "asked", ask, labelOf: (text: string) => known.labels.get(text) }
         : undefined;
+  // What a control over the list picks from. The same, and before the first page has
+  // come as well, where the records can be asked about as somebody types: a control
+  // that came in with the answer would move the ones beside it.
+  const offers: RelatedPick<Key> | undefined =
+    choices ??
+    (known.listed === "asking" && ask !== undefined
+      ? { kind: "asked", ask, labelOf: (text: string) => known.labels.get(text) }
+      : undefined);
 
   return {
     shown: (key: Key): RelatedShown => ({
@@ -303,6 +320,7 @@ const useRelated = <Key extends string | number, Item, Filter = never, By extend
       link: related?.linkTo?.(key),
     }),
     choices,
+    offers,
   };
 };
 
@@ -324,11 +342,12 @@ const SAID: Readonly<Record<Refused, string>> = {
 };
 
 /**
- * What this list can be narrowed by, in the order the controls are drawn: the
- * two ends of each range of a field, the least a record may hold and then the
- * most, by the names the routes take them by.
+ * What this list can be narrowed by, in the order the controls are drawn, each
+ * by the name the routes take it by: the fields, for the records that hold
+ * exactly a value, and then the two ends of each range of a field, the least
+ * a record may hold and then the most.
  */
-const NARROWED = ["createdAt.from", "createdAt.to"] as const;
+const NARROWED = ["threadId", "questionId", "createdAt.from", "createdAt.to"] as const;
 
 type Narrowed = (typeof NARROWED)[number];
 
@@ -338,7 +357,12 @@ type Narrowed = (typeof NARROWED)[number];
  */
 type Narrowing = Readonly<Record<Narrowed, string>>;
 
-const UNNARROWED: Narrowing = { "createdAt.from": "", "createdAt.to": "" };
+const UNNARROWED: Narrowing = {
+  threadId: "",
+  questionId: "",
+  "createdAt.from": "",
+  "createdAt.to": "",
+};
 
 /**
  * A day a calendar has, as `YYYY-MM-DD`: the 30th of February is not one. It
@@ -439,6 +463,8 @@ const instantOf = (day: string, end: "from" | "to"): string | undefined => {
  * all the same, it narrows nothing.
  */
 const READ: Readonly<Record<Narrowed, (held: string) => PickupFilter>> = {
+  threadId: (held) => ({ threadId: held }),
+  questionId: (held) => ({ questionId: held }),
   "createdAt.from": (held) => {
     const at = instantOf(held, "from");
 
@@ -624,6 +650,16 @@ export const usePickupListPage = ({ client, pageSize, related = {} }: PickupList
   const { asked } = view;
   // What is known of the records the rows point at, one field at a time.
   const pointed = {
+    threadId: useRelated(
+      related.threadId,
+      view.rows.flatMap((row) =>
+        row.threadId === undefined || row.threadId === null ? [] : [row.threadId],
+      ),
+      (item) => item.id,
+      (item) => (String(item.subject ?? "").trim() === "" ? String(item.id) : String(item.subject)),
+      (typed) => ({ "subject.contains": typed }),
+      "subject",
+    ),
     questionId: useRelated(
       related.questionId,
       view.rows.flatMap((row) =>
@@ -631,7 +667,7 @@ export const usePickupListPage = ({ client, pageSize, related = {} }: PickupList
       ),
       (item) => item.id,
       (item) => (String(item.title ?? "").trim() === "" ? String(item.id) : String(item.title)),
-      undefined,
+      (typed) => ({ "title.contains": typed }),
       "title",
     ),
   };
@@ -794,12 +830,25 @@ export const usePickupListPage = ({ client, pageSize, related = {} }: PickupList
      * table, and the record in view.
      */
     related: {
+      threadId: pointed.threadId.shown,
       questionId: pointed.questionId.shown,
     },
     loading: view.loading,
     problem: view.problem,
     /** One handle for each control over the list: what it holds, and what to call when that changes. */
     narrowing: {
+      threadId: {
+        value: view.narrowing.threadId,
+        setValue: (value: string): void => hold("threadId", value),
+        // What it is picked from, and `undefined` where there is nothing to pick from.
+        from: pointed.threadId.offers,
+      },
+      questionId: {
+        value: view.narrowing.questionId,
+        setValue: (value: string): void => hold("questionId", value),
+        // What it is picked from, and `undefined` where there is nothing to pick from.
+        from: pointed.questionId.offers,
+      },
       "createdAt.from": {
         value: view.narrowing["createdAt.from"],
         setValue: (value: string): void => hold("createdAt.from", value),
