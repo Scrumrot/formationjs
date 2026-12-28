@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import type { EstimateClient, EstimateWire } from "./client";
 import { EstimateDetails } from "./EstimateDetails";
 import { EstimateForm } from "./EstimateForm";
+import { EstimateListPick } from "./EstimateListPick";
 import { EstimateListTable } from "./EstimateListTable";
 import {
   type EstimateListPageMay,
@@ -29,7 +30,7 @@ export type EstimateListPageProps = Readonly<{
   pageSize?: number;
   /** Given, a row's View calls this with the row's record in place of opening it over the list: for an app that has a page for one record, to go there. Left out, View opens the record in a dialog. */
   onView?: ((record: EstimateWire) => void) | undefined;
-  /** For each field whose value is another record's key, that resource's client (and, where there is one, how to link to one of its records): the table and the record in view then show each record by what it is called, and the form offers what there is to pick. Left out, every key is shown and typed as it is. */
+  /** For each field whose value is another record's key, that resource's client (and, where there is one, how to link to one of its records): the table and the record in view then show each record by what it is called, and the form and the controls over the list offer what there is to pick. Left out, every key is shown and typed as it is. */
   related?: EstimateListPageRelated;
   /** What whoever is looking may do. Each is allowed unless it says `false`, and a button for something not allowed is not drawn. */
   may?: EstimateListPageMay;
@@ -61,6 +62,14 @@ export const EstimateListPage = ({
         className="flex flex-wrap items-start gap-3"
         onSubmit={page.narrow}
       >
+        {page.narrowing.topicId.from !== undefined ? (
+          <EstimateListPick
+            label="Topic"
+            held={page.narrowing.topicId}
+            from={page.narrowing.topicId.from}
+            noun="topic"
+          />
+        ) : null}
         <Field
           className="w-[calc(50%-0.375rem)] sm:w-48"
           data-invalid={page.narrowing.days.error !== undefined}

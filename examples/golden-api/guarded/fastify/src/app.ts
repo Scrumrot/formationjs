@@ -367,6 +367,14 @@ const toOutput: Audit = (entry) => {
 };
 
 /**
+ * What following a list is given by whoever runs the service. No list here can be
+ * followed, so nothing reads it. Once one is (`"follow": true` in
+ * formation.config.json), `leaving` is what closes its streams when this process
+ * is about to stop.
+ */
+export type Following = Readonly<{ leaving?: AbortSignal }>;
+
+/**
  * A path in which every escape that cannot be decoded is escaped once more.
  *
  * Fastify decodes a path before it looks for a route, and one it cannot decode
@@ -498,6 +506,7 @@ export const appRoutes =
     _info?: ApiInfo,
     identify: Identify = nobody,
     audit: Audit = toOutput,
+    _following?: Following,
   ): FastifyPluginCallback =>
   (app, _options, done) => {
     app.get("/health", async () => ({ ok: true }));
@@ -538,6 +547,10 @@ export const appRoutes =
  * process's own output, a line of JSON for each. A test hands it somewhere
  * to collect them, or `() => {}` to keep none.
  *
+ * No list of it can be followed, so the `following` it is given is not used. It
+ * takes one for the same reason: whoever stops this process says so once, and
+ * the line is right on the day a list is followed.
+ *
  * It answers GraphQL at `POST /graphql` too: reads, over the same storage and
  * through the same handlers as the routes, so what a caller may read there
  * is what they may read here.
@@ -552,6 +565,7 @@ export const createApp = (
   info?: ApiInfo,
   identify?: Identify,
   audit?: Audit,
+  following?: Following,
 ): FastifyInstance => {
   const app = Fastify({
     // Before a route is looked for: see `decodable`. The query is not a route's
@@ -596,7 +610,7 @@ export const createApp = (
       .send({ statusCode: 500, error: "Internal Server Error", message: "Internal Server Error" });
   });
 
-  void app.register(appRoutes(repositories, info, identify, audit));
+  void app.register(appRoutes(repositories, info, identify, audit, following));
 
   return app;
 };

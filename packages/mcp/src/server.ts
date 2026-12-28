@@ -607,6 +607,12 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
           .describe(
             'Tools for an agent beside the routes, which is the created service\'s own MCP endpoint and not this server: none (default: there is no such endpoint) or tools (POST /mcp, with a tool to list, read and create for each resource, each through the handler its route asks, so the same access rules, record rules and audit hold). It is written as "mcp" under "server" in the config, src/mcp/ is generated and mounted, and no package is added. Refused beside an api the tools are not built for yet, in the registry\'s words, which name the ones they are built for. See describe for the list.',
           ),
+        resources: z
+          .array(z.string())
+          .optional()
+          .describe(
+            "The schemas the project begins with, in place of the template's example task: paths to JSON Schema or OpenAPI documents (.json, .yaml), relative to where this server runs, one resource each. Each is copied into the project's schemas/ and listed in its config in this order, and its first migration makes their tables. Give this whenever the user already knows what the project is about, rather than creating one with a task and adding to it. A schema whose field points at another (x-formation-references) needs that one here too, in any order. Refused for a template of somebody's own. Default: the task.",
+          ),
         ...run,
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
@@ -625,6 +631,15 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
         return answer(outside("create", "The template", args.template), true);
       }
 
+      const held = await Promise.all(
+        (args.resources ?? []).map(async (path) => ({ path, stays: await staysInside(cwd, path) })),
+      );
+      const strayed = held.find(({ stays }) => !stays);
+
+      if (strayed !== undefined) {
+        return answer(outside("create", "The schema", strayed.path), true);
+      }
+
       const ran = await create(
         args.directory,
         {
@@ -641,6 +656,7 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
           ...(args.data === undefined ? {} : { data: args.data }),
           ...(args.graphql === undefined ? {} : { graphql: args.graphql }),
           ...(args.mcp === undefined ? {} : { mcp: args.mcp }),
+          ...(args.resources === undefined ? {} : { resources: args.resources }),
         },
         cwd,
         cwd,

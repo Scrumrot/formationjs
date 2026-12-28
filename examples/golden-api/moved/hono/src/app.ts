@@ -405,6 +405,14 @@ const toOutput: Audit = (entry) => {
   console.log(JSON.stringify({ log: "audit", at: new Date().toISOString(), ...entry }));
 };
 
+/**
+ * What following a list is given by whoever runs the service. No list here can be
+ * followed, so nothing reads it. Once one is (`"follow": true` in
+ * formation.config.json), `leaving` is what closes its streams when this process
+ * is about to stop.
+ */
+export type Following = Readonly<{ leaving?: AbortSignal }>;
+
 type Described = Readonly<{
   tag: Readonly<{ name: string; description?: string }>;
   paths: Readonly<Record<string, unknown>>;
@@ -584,6 +592,10 @@ const headerOf = (c: Context): ((name: string) => string | undefined) => {
  * Left out, that is the process's own output, a line of JSON for each. A test
  * hands it somewhere to collect them, or `() => {}` to keep none.
  *
+ * No list of it can be followed, so the `following` it is given is not used. It
+ * takes one for the same reason: whoever stops this process says so once, and
+ * the line is right on the day a list is followed.
+ *
  * It answers an agent at `POST /mcp` too, as an MCP endpoint: a tool to
  * list, to read and to create for each resource that has the operation,
  * each of which asks the handler its route asks. The name and version it is
@@ -597,6 +609,7 @@ export const createApp = (
   info: ApiInfo = { title: "API", version: "0.0.0" },
   identify: Identify = nobody,
   audit: Audit = toOutput,
+  _following?: Following,
 ): Hono => {
   const app = new Hono();
   // Hono answers an error that has a `getResponse` method with what the method

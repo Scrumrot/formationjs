@@ -292,6 +292,27 @@ export const fillForm = (
   );
 };
 
+/**
+ * The box a list is narrowed by a field in, where the field points at another record and
+ * is picked by what that one is called. Nothing where the controls over the list have none.
+ */
+export const pickedOver = async (
+  controls: Locator,
+  field: string,
+  body: Body,
+): Promise<Locator | undefined> => {
+  const control = await controlFor(
+    controls,
+    field,
+    namesOf(field, schemaOf(body).properties?.[field]),
+  );
+  const picks = await control?.evaluate(
+    (element) => element.getAttribute("role") === "combobox" && element.tagName === "INPUT",
+  );
+
+  return picks === true ? control : undefined;
+};
+
 /** The box a person types a field's value in, or nothing where it is picked, switched or not there. */
 export const typedIn = async (
   form: Locator,

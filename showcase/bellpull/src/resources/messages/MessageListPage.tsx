@@ -13,8 +13,9 @@ import {
 } from "@mui/material";
 import type { MessageClient, MessageWire } from "./client";
 import { MessageDetails } from "./MessageDetails";
+import { MessageListPick } from "./MessageListPick";
 import { MessageListTable } from "./MessageListTable";
-import { useMessageListPage } from "./useMessageListPage";
+import { type MessageListPageRelated, useMessageListPage } from "./useMessageListPage";
 
 export type MessageListPageProps = Readonly<{
   /** The routes, called. Make it once, outside the component or in a `useMemo`: a new client is a reason to load the list again, so one made on every render loads on every render. */
@@ -23,11 +24,18 @@ export type MessageListPageProps = Readonly<{
   pageSize?: number;
   /** Given, a row's View calls this with the row's record in place of opening it over the list: for an app that has a page for one record, to go there. Left out, View opens the record in a dialog. */
   onView?: ((record: MessageWire) => void) | undefined;
+  /** For each field whose value is another record's key, that resource's client (and, where there is one, how to link to one of its records): the table and the record in view then show each record by what it is called, and the form and the controls over the list offer what there is to pick. Left out, every key is shown and typed as it is. */
+  related?: MessageListPageRelated;
 }>;
 
 /** Messages, as a page: the list, a page of it at a time, narrowed by the controls over it, put in order by a press of a column's heading, one record opened to be read on its own. A line over it says how many are new since the list was last asked for. Everything it does is in `useMessageListPage`; this is what it looks like. */
-export const MessageListPage = ({ client, pageSize = 25, onView }: MessageListPageProps) => {
-  const page = useMessageListPage({ client, pageSize });
+export const MessageListPage = ({
+  client,
+  pageSize = 25,
+  onView,
+  related,
+}: MessageListPageProps) => {
+  const page = useMessageListPage({ client, pageSize, related });
 
   return (
     <Stack spacing={2}>
@@ -61,6 +69,14 @@ export const MessageListPage = ({ client, pageSize = 25, onView }: MessageListPa
         sx={{ alignItems: "flex-start", flexWrap: "wrap" }}
         onSubmit={page.narrow}
       >
+        {page.narrowing.threadId.from !== undefined ? (
+          <MessageListPick
+            label="Thread"
+            held={page.narrowing.threadId}
+            from={page.narrowing.threadId.from}
+            noun="thread"
+          />
+        ) : null}
         <Stack
           role="group"
           aria-label="Sent at"

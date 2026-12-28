@@ -7,7 +7,13 @@ import { arrivedType } from "./emit-arrival.js";
 import { auditEntryType } from "./emit-audit-entry.js";
 import { callerType } from "./emit-handlers.js";
 import { sentOnce } from "./emit-headers.js";
-import { FOLLOW, followingType, gateFunction, roomFunction } from "./emit-follow.js";
+import {
+  FOLLOW,
+  followingType,
+  gateFunction,
+  roomFunction,
+  unfollowedType,
+} from "./emit-follow.js";
 import { GRAPH_PATH, GRAPH_ROUTES_FACTORY } from "./emit-graph.js";
 import { TOOLS_PATH, TOOLS_ROUTES_FACTORY } from "./emit-tools.js";
 import { SECURITY_SCHEME } from "./emit-openapi.js";
@@ -840,8 +846,10 @@ export const composeAppWith =
     // Whether anything mounted has something to put on record: it changes a
     // record, or it is read in a project that keeps its reads.
     const records = mounted.some((entry) => takesAudit(entry, options.audited));
-    // Whether any list here can be followed. An app with none takes nothing to
-    // do with it and is the app it always was.
+    // Whether any list here can be followed. An app with none takes what an entry
+    // point says of it all the same, and reads none of it: that file is written once,
+    // before anybody knows whether a list will be followed, and has to compile both
+    // ways. It once had to be told to pass the signal when the first list was.
     const followed = mounted.some((entry) => entry.followed === true);
     // Whether any of them looks before its turn. Only then does the gate they share
     // know a look from a turn: an app whose lists all keep to their turns has none.
@@ -861,7 +869,7 @@ export const composeAppWith =
         : `info: ApiInfo = { title: "API", version: "0.0.0" }`,
       identifies ? `identify: ${IDENTIFY_TYPE} = nobody` : `_identify?: ${IDENTIFY_TYPE}`,
       records ? `audit: ${AUDIT_TYPE} = toOutput` : `_audit?: ${AUDIT_TYPE}`,
-      ...(followed ? [`following: ${FOLLOWING_TYPE} = {}`] : []),
+      followed ? `following: ${FOLLOWING_TYPE} = {}` : `_following?: ${FOLLOWING_TYPE}`,
     ].join(", ");
     const routes = [
       ...(followed
@@ -995,7 +1003,9 @@ export const composeAppWith =
       "",
       ...identity(mounted, options.auth?.id),
       ...recording(mounted, options.audited),
-      ...(followed ? [...followingType(woken), ...gateFunction(woken), ...roomFunction] : []),
+      ...(followed
+        ? [...followingType(woken), ...gateFunction(woken), ...roomFunction]
+        : unfollowedType),
       ...(described === undefined ? [] : description(mounted, options.auth?.securityScheme, asks)),
       ...(binding.declarations ?? []),
       // Only where `/whoami` is: it is the one route here that reads a header.
@@ -1062,7 +1072,12 @@ export const composeAppWith =
             " * time, for a test. All of it may be left out.",
             " *",
           ]
-        : []),
+        : [
+            " * No list of it can be followed, so the `following` it is given is not used. It",
+            " * takes one for the same reason: whoever stops this process says so once, and",
+            " * the line is right on the day a list is followed.",
+            " *",
+          ]),
       ...(options.graph === undefined
         ? []
         : [
@@ -1106,14 +1121,12 @@ export const composeAppWith =
             "",
           ]
         : [
-            // All four are read here, whatever the routes make of them, so none
+            // All of them are read here, whatever the routes make of them, so none
             // wears an underscore. What each is when left out is `appRoutes`'s to say.
-            `export const createApp = (repositories: Repositories, info?: ApiInfo, identify?: ${IDENTIFY_TYPE}, audit?: ${AUDIT_TYPE}${followed ? `, following?: ${FOLLOWING_TYPE}` : ""}): ${binding.appType} => {`,
+            `export const createApp = (repositories: Repositories, info?: ApiInfo, identify?: ${IDENTIFY_TYPE}, audit?: ${AUDIT_TYPE}, following?: ${FOLLOWING_TYPE}): ${binding.appType} => {`,
             ...binding.create,
             "",
-            binding.apart.add(
-              `appRoutes(repositories, info, identify, audit${followed ? ", following" : ""})`,
-            ),
+            binding.apart.add("appRoutes(repositories, info, identify, audit, following)"),
             "",
             "return app;",
             "};",

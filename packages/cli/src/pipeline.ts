@@ -690,10 +690,11 @@ export const listPageFrom = (
           filter: {
             type: source.filter.type,
             from: source.filter.from,
-            fields: source.filter.fields.map(({ name, kind, contains }) => ({
+            fields: source.filter.fields.map(({ name, kind, contains, pick }) => ({
               name,
               kind,
               ...(contains === undefined ? {} : { contains }),
+              ...(pick === undefined ? {} : { picked: true as const }),
             })),
             rules: source.filter.rules,
             ...(source.filter.ranges === undefined
@@ -745,10 +746,11 @@ export const listPageFrom = (
       ...(source.filter === undefined
         ? {}
         : {
-            filters: source.filter.fields.map(({ name, label, control }) => ({
+            filters: source.filter.fields.map(({ name, label, control, pick }) => ({
               name,
               label,
               control,
+              ...(pick === undefined ? {} : { pick }),
             })),
             ranges: (source.filter.ranges ?? []).map(({ name, label }) => ({
               name,
@@ -794,6 +796,9 @@ export const listPageFrom = (
   const files: readonly GeneratedFile[] = [
     drawnFile(assembled.componentName, assembled.module, assembled.imports),
     state.file,
+    ...(assembled.pick === undefined
+      ? []
+      : [drawnFile(assembled.pick.componentName, assembled.pick.module, assembled.pick.imports)]),
     ...(detailed === undefined
       ? []
       : [drawnFile(detailed.componentName, detailed.module, detailed.imports)]),

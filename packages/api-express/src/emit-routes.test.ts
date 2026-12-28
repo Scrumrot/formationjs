@@ -338,7 +338,7 @@ describe("the app that mounts a project", () => {
     // The API's name is taken whether or not a description is served, so the
     // entry point that passes one compiles either way.
     expect(app).toContain(
-      "export const createApp = (repositories: Repositories, _info?: ApiInfo, _identify?: Identify, audit: Audit = toOutput): Express => {",
+      "export const createApp = (repositories: Repositories, _info?: ApiInfo, _identify?: Identify, audit: Audit = toOutput, _following?: Following): Express => {",
     );
     expect(app).toContain('app.use("/tasks", createTaskRoutes(repositories.tasks, audit));');
     expect(app).toContain('app.get("/health"');

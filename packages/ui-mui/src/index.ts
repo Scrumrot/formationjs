@@ -53,6 +53,8 @@ import {
   controlProps,
   controlSite,
   field,
+  listPickProps,
+  listPickSetup,
   pick,
   pickNames,
   pickProps,
@@ -333,48 +335,68 @@ const PICK_UNSEEN = {
  * as they show, so under 9 this one says only the line MUI has no place for;
  * MUI 7 has none, so under 7 this one says all three.
  */
+const drawnPick = (
+  major: MuiMajor,
+  // The box, as JSX of `params`, and what else the combobox is told: the two things
+  // that differ between a form's field and a control over a list.
+  box: string,
+  told: readonly PropBinding[],
+): ElementNode =>
+  element(
+    "PickMore.Provider",
+    [exprProp("value", member(pick, "more"))],
+    [
+      element("Autocomplete", [
+        exprProp("options", member(pick, "known")),
+        exprProp("value", member(pick, "chosen")),
+        exprProp("inputValue", member(pick, "text")),
+        exprProp("open", member(pick, "open")),
+        eventProp("open", member(pick, "show")),
+        eventProp("close", member(pick, "leave")),
+        // Only typing is typing: MUI also says the box changed when it puts
+        // the label of what is held back in it, which the hook does itself.
+        eventProp(
+          "inputChange",
+          raw('(_event, text, reason) => (reason === "input" ? pick.type(text) : undefined)'),
+        ),
+        eventProp("change", raw("(_event, option) => pick.choose(option)")),
+        exprProp("filterOptions", raw("() => [...pick.offered]")),
+        exprProp("getOptionLabel", raw("(option) => option.label")),
+        exprProp("getOptionKey", raw("(option) => option.value")),
+        exprProp("isOptionEqualToValue", raw("(option, value) => option.value === value.value")),
+        exprProp("loading", member(pick, "asking")),
+        staticProp("loadingText", PICK_SAYS.asking),
+        exprProp("noOptionsText", member(pick, "none")),
+        ...told,
+        exprProp("slots", object({ paper: ref("PickPaper") })),
+        // What it says is wrong is the pick's own words (`PICK_SAID`), and
+        // not the field's error as typing would be told it. No `name`: the
+        // box holds what a record is called, and the key is held elsewhere,
+        // so a box named for the field would be read as holding its value.
+        exprProp("renderInput", raw(`(params) => (${box})`)),
+      ]),
+      element(
+        "Box",
+        [
+          staticProp("component", "span"),
+          staticProp("role", "status"),
+          staticProp("aria-live", "polite"),
+          exprProp("sx", ref("PICK_UNSEEN")),
+        ],
+        [exprNode(member(pick, major === 9 ? "more" : "status"))],
+      ),
+    ],
+  );
+
 const pickControl =
   (kind: PickKind, major: MuiMajor) =>
   (state: StateBinding): ComponentIR => ({
     name: pickNames[kind],
     props: pickProps(kind, state),
     setup: pickSetup(kind, state),
-    root: element(
-      "PickMore.Provider",
-      [exprProp("value", member(pick, "more"))],
-      [
-        element("Autocomplete", [
-          exprProp("options", member(pick, "known")),
-          exprProp("value", member(pick, "chosen")),
-          exprProp("inputValue", member(pick, "text")),
-          exprProp("open", member(pick, "open")),
-          eventProp("open", member(pick, "show")),
-          eventProp("close", member(pick, "leave")),
-          // Only typing is typing: MUI also says the box changed when it puts
-          // the label of what is held back in it, which the hook does itself.
-          eventProp(
-            "inputChange",
-            raw('(_event, text, reason) => (reason === "input" ? pick.type(text) : undefined)'),
-          ),
-          eventProp("change", raw("(_event, option) => pick.choose(option)")),
-          exprProp("filterOptions", raw("() => [...pick.offered]")),
-          exprProp("getOptionLabel", raw("(option) => option.label")),
-          exprProp("getOptionKey", raw("(option) => option.value")),
-          exprProp("isOptionEqualToValue", raw("(option, value) => option.value === value.value")),
-          exprProp("loading", member(pick, "asking")),
-          staticProp("loadingText", PICK_SAYS.asking),
-          exprProp("noOptionsText", member(pick, "none")),
-          exprProp("disableClearable", binary("===", ref("clearable"), lit(false))),
-          eventProp("blur", member(field, "onBlur")),
-          exprProp("slots", object({ paper: ref("PickPaper") })),
-          // What it says is wrong is the pick's own words (`PICK_SAID`), and
-          // not the field's error as typing would be told it. No `name`: the
-          // box holds what a record is called, and the key is held elsewhere,
-          // so a box named for the field would be read as holding its value.
-          exprProp(
-            "renderInput",
-            raw(
-              `(params) => (
+    root: drawnPick(
+      major,
+      `
               <TextField
                 {...params}
                 label={label}
@@ -382,21 +404,38 @@ const pickControl =
                 error={field.error !== undefined}
                 helperText={${PICK_SAID} ?? description}
               />
-            )`,
-            ),
-          ),
-        ]),
-        element(
-          "Box",
-          [
-            staticProp("component", "span"),
-            staticProp("role", "status"),
-            staticProp("aria-live", "polite"),
-            exprProp("sx", ref("PICK_UNSEEN")),
-          ],
-          [exprNode(member(pick, major === 9 ? "more" : "status"))],
-        ),
+            `,
+      [
+        exprProp("disableClearable", binary("===", ref("clearable"), lit(false))),
+        eventProp("blur", member(field, "onBlur")),
       ],
+    ),
+  });
+
+/**
+ * The same combobox over a list, as small as the controls beside it. It can always be
+ * emptied, which is how the list stops being narrowed by it, and it has a width of its
+ * own: `Autocomplete` is as wide as what holds it, which in a row is nothing. Wider than
+ * the box for a short value, since what it shows is what a record is called.
+ */
+const listPick =
+  (major: MuiMajor): UiAdapter["listPick"] =>
+  (name) => ({
+    name,
+    doc: "A control over the list that picks another record by what it is called, and holds its key.",
+    props: listPickProps,
+    setup: listPickSetup,
+    root: drawnPick(
+      major,
+      `
+              <TextField
+                {...params}
+                label={label}
+                error={held.error !== undefined}
+                helperText={held.error}
+              />
+            `,
+      [staticProp("size", "small"), exprProp("sx", object({ width: lit("16rem") }))],
     ),
   });
 
@@ -1090,6 +1129,15 @@ type ListFilters = NonNullable<ListPageSite["filters"]>;
 const BESIDE_A_FIELD = exprProp("sx", object({ height: lit(40) }));
 
 const filterField = (field: ListFilters["fields"][number]): ElementNode =>
+  field.pick === undefined
+    ? filterBox(field)
+    : when(
+        isDefined(field.pick.from),
+        field.pick.drawn,
+        field.pick.typed ? filterBox(field) : undefined,
+      );
+
+const filterBox = (field: ListFilters["fields"][number]): ElementNode =>
   element(
     "TextField",
     [
@@ -1789,6 +1837,7 @@ export const muiAdapter = (major: MuiMajor): UiAdapter => ({
   picks: (kinds, state) => kinds.map((kind) => PICKS[kind](major)(state)),
   pickShared: [PICK_SHARED, PICK_PAPER],
   pick: pickSite,
+  listPick: listPick(major),
   pointed,
   section,
   formSection,

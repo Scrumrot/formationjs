@@ -448,75 +448,77 @@ export const TextPickControl = ({
           </span>
         ) : null}
       </FieldLabel>
-      <Popover.Root open={pick.open} onOpenChange={(open) => (open ? pick.show() : pick.leave())}>
-        <Popover.Anchor asChild>
-          <div ref={anchor.ref} className="flex gap-2">
-            <Input
-              id={id}
-              role="combobox"
-              autoComplete="off"
-              aria-autocomplete="list"
-              aria-expanded={pick.open}
-              aria-controls={listId}
-              aria-activedescendant={pick.active >= 0 ? `${id}-option-${pick.active}` : undefined}
-              required={required}
-              value={pick.text}
-              aria-invalid={field.error !== undefined}
-              aria-describedby={(said ?? description) !== undefined ? helpId : undefined}
-              onChange={(event) => pick.type(event.target.value)}
-              onKeyDown={pick.keyDown}
-              onClick={pick.show}
-              onBlur={field.onBlur}
-            />
-            {clearable && field.value !== "" ? (
-              <Button
-                type="button"
-                variant="ghost"
-                aria-label={`Clear ${label}`}
-                onClick={() => pick.choose(null)}
-              >
-                Clear
-              </Button>
-            ) : null}
-          </div>
-        </Popover.Anchor>
-        <Popover.Content
-          asChild
-          align="start"
-          sideOffset={4}
-          onOpenAutoFocus={(event) => event.preventDefault()}
-          onCloseAutoFocus={(event) => event.preventDefault()}
-          onPointerDownOutside={anchor.pressed}
-          onFocusOutside={anchor.focused}
-        >
-          <div
-            role="presentation"
-            className="z-50 w-[var(--radix-popover-trigger-width)] rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
-            onMouseDown={(event) => event.preventDefault()}
-          >
-            <ul id={listId} role="listbox" aria-label={label} className="max-h-60 overflow-auto">
-              {pick.offered.map((option, index) => (
-                <li
-                  key={option.value}
-                  id={`${id}-option-${index}`}
-                  role="option"
-                  aria-selected={index === pick.active}
-                  data-active={index === pick.active}
-                  className="cursor-default rounded-sm px-2 py-1.5 text-sm data-[active=true]:bg-accent data-[active=true]:text-accent-foreground"
-                  onClick={() => pick.choose(option)}
+      <div>
+        <Popover.Root open={pick.open} onOpenChange={(open) => (open ? pick.show() : pick.leave())}>
+          <Popover.Anchor asChild>
+            <div ref={anchor.ref} className="flex gap-2">
+              <Input
+                id={id}
+                role="combobox"
+                autoComplete="off"
+                aria-autocomplete="list"
+                aria-expanded={pick.open}
+                aria-controls={listId}
+                aria-activedescendant={pick.active >= 0 ? `${id}-option-${pick.active}` : undefined}
+                required={required}
+                value={pick.text}
+                aria-invalid={field.error !== undefined}
+                aria-describedby={(said ?? description) !== undefined ? helpId : undefined}
+                onChange={(event) => pick.type(event.target.value)}
+                onKeyDown={pick.keyDown}
+                onClick={pick.show}
+                onBlur={field.onBlur}
+              />
+              {clearable && field.value !== "" ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  aria-label={`Clear ${label}`}
+                  onClick={() => pick.choose(null)}
                 >
-                  {option.label}
-                </li>
-              ))}
-            </ul>
-            {pick.status !== undefined ? (
-              <p aria-hidden="true" className="px-2 py-1.5 text-sm text-muted-foreground">
-                {pick.status}
-              </p>
-            ) : null}
-          </div>
-        </Popover.Content>
-      </Popover.Root>
+                  Clear
+                </Button>
+              ) : null}
+            </div>
+          </Popover.Anchor>
+          <Popover.Content
+            asChild
+            align="start"
+            sideOffset={4}
+            onOpenAutoFocus={(event) => event.preventDefault()}
+            onCloseAutoFocus={(event) => event.preventDefault()}
+            onPointerDownOutside={anchor.pressed}
+            onFocusOutside={anchor.focused}
+          >
+            <div
+              role="presentation"
+              className="z-50 w-[var(--radix-popover-trigger-width)] rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
+              onMouseDown={(event) => event.preventDefault()}
+            >
+              <ul id={listId} role="listbox" aria-label={label} className="max-h-60 overflow-auto">
+                {pick.offered.map((option, index) => (
+                  <li
+                    key={option.value}
+                    id={`${id}-option-${index}`}
+                    role="option"
+                    aria-selected={index === pick.active}
+                    data-active={index === pick.active}
+                    className="cursor-default rounded-sm px-2 py-1.5 text-sm data-[active=true]:bg-accent data-[active=true]:text-accent-foreground"
+                    onClick={() => pick.choose(option)}
+                  >
+                    {option.label}
+                  </li>
+                ))}
+              </ul>
+              {pick.status !== undefined ? (
+                <p aria-hidden="true" className="px-2 py-1.5 text-sm text-muted-foreground">
+                  {pick.status}
+                </p>
+              ) : null}
+            </div>
+          </Popover.Content>
+        </Popover.Root>
+      </div>
       <span role="status" aria-live="polite" className="sr-only">
         {pick.status}
       </span>
@@ -569,75 +571,77 @@ export const NumberPickControl = ({
           </span>
         ) : null}
       </FieldLabel>
-      <Popover.Root open={pick.open} onOpenChange={(open) => (open ? pick.show() : pick.leave())}>
-        <Popover.Anchor asChild>
-          <div ref={anchor.ref} className="flex gap-2">
-            <Input
-              id={id}
-              role="combobox"
-              autoComplete="off"
-              aria-autocomplete="list"
-              aria-expanded={pick.open}
-              aria-controls={listId}
-              aria-activedescendant={pick.active >= 0 ? `${id}-option-${pick.active}` : undefined}
-              required={required}
-              value={pick.text}
-              aria-invalid={field.error !== undefined}
-              aria-describedby={(said ?? description) !== undefined ? helpId : undefined}
-              onChange={(event) => pick.type(event.target.value)}
-              onKeyDown={pick.keyDown}
-              onClick={pick.show}
-              onBlur={field.onBlur}
-            />
-            {clearable && field.value !== "" ? (
-              <Button
-                type="button"
-                variant="ghost"
-                aria-label={`Clear ${label}`}
-                onClick={() => pick.choose(null)}
-              >
-                Clear
-              </Button>
-            ) : null}
-          </div>
-        </Popover.Anchor>
-        <Popover.Content
-          asChild
-          align="start"
-          sideOffset={4}
-          onOpenAutoFocus={(event) => event.preventDefault()}
-          onCloseAutoFocus={(event) => event.preventDefault()}
-          onPointerDownOutside={anchor.pressed}
-          onFocusOutside={anchor.focused}
-        >
-          <div
-            role="presentation"
-            className="z-50 w-[var(--radix-popover-trigger-width)] rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
-            onMouseDown={(event) => event.preventDefault()}
-          >
-            <ul id={listId} role="listbox" aria-label={label} className="max-h-60 overflow-auto">
-              {pick.offered.map((option, index) => (
-                <li
-                  key={option.value}
-                  id={`${id}-option-${index}`}
-                  role="option"
-                  aria-selected={index === pick.active}
-                  data-active={index === pick.active}
-                  className="cursor-default rounded-sm px-2 py-1.5 text-sm data-[active=true]:bg-accent data-[active=true]:text-accent-foreground"
-                  onClick={() => pick.choose(option)}
+      <div>
+        <Popover.Root open={pick.open} onOpenChange={(open) => (open ? pick.show() : pick.leave())}>
+          <Popover.Anchor asChild>
+            <div ref={anchor.ref} className="flex gap-2">
+              <Input
+                id={id}
+                role="combobox"
+                autoComplete="off"
+                aria-autocomplete="list"
+                aria-expanded={pick.open}
+                aria-controls={listId}
+                aria-activedescendant={pick.active >= 0 ? `${id}-option-${pick.active}` : undefined}
+                required={required}
+                value={pick.text}
+                aria-invalid={field.error !== undefined}
+                aria-describedby={(said ?? description) !== undefined ? helpId : undefined}
+                onChange={(event) => pick.type(event.target.value)}
+                onKeyDown={pick.keyDown}
+                onClick={pick.show}
+                onBlur={field.onBlur}
+              />
+              {clearable && field.value !== "" ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  aria-label={`Clear ${label}`}
+                  onClick={() => pick.choose(null)}
                 >
-                  {option.label}
-                </li>
-              ))}
-            </ul>
-            {pick.status !== undefined ? (
-              <p aria-hidden="true" className="px-2 py-1.5 text-sm text-muted-foreground">
-                {pick.status}
-              </p>
-            ) : null}
-          </div>
-        </Popover.Content>
-      </Popover.Root>
+                  Clear
+                </Button>
+              ) : null}
+            </div>
+          </Popover.Anchor>
+          <Popover.Content
+            asChild
+            align="start"
+            sideOffset={4}
+            onOpenAutoFocus={(event) => event.preventDefault()}
+            onCloseAutoFocus={(event) => event.preventDefault()}
+            onPointerDownOutside={anchor.pressed}
+            onFocusOutside={anchor.focused}
+          >
+            <div
+              role="presentation"
+              className="z-50 w-[var(--radix-popover-trigger-width)] rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
+              onMouseDown={(event) => event.preventDefault()}
+            >
+              <ul id={listId} role="listbox" aria-label={label} className="max-h-60 overflow-auto">
+                {pick.offered.map((option, index) => (
+                  <li
+                    key={option.value}
+                    id={`${id}-option-${index}`}
+                    role="option"
+                    aria-selected={index === pick.active}
+                    data-active={index === pick.active}
+                    className="cursor-default rounded-sm px-2 py-1.5 text-sm data-[active=true]:bg-accent data-[active=true]:text-accent-foreground"
+                    onClick={() => pick.choose(option)}
+                  >
+                    {option.label}
+                  </li>
+                ))}
+              </ul>
+              {pick.status !== undefined ? (
+                <p aria-hidden="true" className="px-2 py-1.5 text-sm text-muted-foreground">
+                  {pick.status}
+                </p>
+              ) : null}
+            </div>
+          </Popover.Content>
+        </Popover.Root>
+      </div>
       <span role="status" aria-live="polite" className="sr-only">
         {pick.status}
       </span>

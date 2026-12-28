@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
 
+import type { Starter } from "./own-schemas.js";
+import { starterIn } from "./own-schemas.js";
+
 /**
  * Deciding what may be written, kept apart from the writing.
  *
@@ -117,6 +120,14 @@ export type TemplateRecord = Readonly<{
    * there was a flag.
    */
   ui?: string;
+  /**
+   * What the template's files say of the resource the project began with, where that
+   * was not the template's own example but schemas a create was given
+   * (`--resources`). An upgrade reads the template without its example by this, and
+   * would bring a task's schema into the project if it did not find it. Absent where
+   * the project began with the example, which is every record made before 0.8.0.
+   */
+  starter?: Starter;
   /** The name the template's files were written with, which the project's package may have changed since. */
   name: string;
   /**
@@ -152,17 +163,13 @@ const paths = (value: unknown): Readonly<Record<string, string>> | undefined =>
 const templateIn = (value: unknown): TemplateRecord | undefined => {
   if (typeof value !== "object" || value === null) return undefined;
 
-  const { id, label, version, cli, keys, tests, ui, name, files } = value as Readonly<
-    Partial<
-      Record<
-        "id" | "label" | "version" | "cli" | "keys" | "tests" | "ui" | "name" | "files",
-        unknown
-      >
-    >
+  const { id, label, version, cli, keys, tests, ui, starter, name, files } = value as Readonly<
+    Partial<Record<keyof TemplateRecord, unknown>>
   >;
   // Only the three names, and only as strings: anything else in there was not
   // written by formation, and is not passed on to a command line.
   const held = paths(keys);
+  const begun = starterIn(paths(starter) ?? {});
 
   return typeof name === "string"
     ? {
@@ -181,6 +188,7 @@ const templateIn = (value: unknown): TemplateRecord | undefined => {
             }),
         ...(typeof tests === "string" ? { tests } : {}),
         ...(typeof ui === "string" ? { ui } : {}),
+        ...(begun === undefined ? {} : { starter: begun }),
         name,
         files: strings(files) ?? [],
       }

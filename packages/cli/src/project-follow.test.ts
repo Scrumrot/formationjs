@@ -163,6 +163,53 @@ describe("a project whose list is followed", () => {
   });
 });
 
+describe("a project that follows its first list", () => {
+  it.each(["hono", "express", "fastify"])(
+    "has nothing to add by hand, on %s: its entry point closes the streams from the start",
+    async (api) => {
+      const directory = await mkdtemp(join(tmpdir(), "formation-project-follow-"));
+      const root = join(directory, "app");
+      const path = join(root, "formation.config.json");
+
+      try {
+        await copyFile(join(REPOSITORY, ".prettierrc.json"), join(directory, ".prettierrc.json"));
+        await executeCreate("app", { ...run, cli: "^0.0.0", template: "service", api }, directory);
+
+        const entry = await readFile(join(root, "src/server.ts"), "utf8");
+        const app = await readFile(join(root, "src/app.ts"), "utf8");
+        const stop = entry.slice(entry.indexOf("const stop = "));
+
+        // Handed over, and let go of before the server is asked to close: after it,
+        // the close would be waiting for the very streams this ends.
+        expect(entry).toContain("leaving: leaving.signal");
+        expect(stop.indexOf("leaving.abort();")).toBeGreaterThan(0);
+        expect(stop.indexOf("leaving.abort();")).toBeLessThan(stop.indexOf(".close()"));
+        // Nothing is followed yet, and the app takes it all the same.
+        expect(app).toMatch(/export const createApp = \([^)]*following\?: Following/i);
+
+        await writeFile(
+          path,
+          (await readFile(path, "utf8")).replace(
+            '"schema": "schemas/task.json"',
+            '"schema": "schemas/task.json", "follow": true',
+          ),
+          "utf8",
+        );
+
+        const synced = await executeSync(run, root);
+
+        expect(synced.ok).toBe(true);
+        expect(synced.files.find((file) => file.path === "src/app.ts")?.content).toContain(
+          ", attended)",
+        );
+        expect(synced.diagnostics).toEqual([]);
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
+    },
+  );
+});
+
 describe("a project whose list is not followed", () => {
   it.each([
     ["as it is", DRAWN, "none"],

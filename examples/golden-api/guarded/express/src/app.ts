@@ -367,6 +367,14 @@ const toOutput: Audit = (entry) => {
 };
 
 /**
+ * What following a list is given by whoever runs the service. No list here can be
+ * followed, so nothing reads it. Once one is (`"follow": true` in
+ * formation.config.json), `leaving` is what closes its streams when this process
+ * is about to stop.
+ */
+export type Following = Readonly<{ leaving?: AbortSignal }>;
+
+/**
  * How many header lines a request may arrive with before nothing in it is
  * believed about who sent it.
  *
@@ -474,6 +482,10 @@ const contained = async <Answer>(route: () => Promise<Answer>): Promise<Answer> 
  * process's own output, a line of JSON for each. A test hands it somewhere
  * to collect them, or `() => {}` to keep none.
  *
+ * No list of it can be followed, so the `following` it is given is not used. It
+ * takes one for the same reason: whoever stops this process says so once, and
+ * the line is right on the day a list is followed.
+ *
  * It answers GraphQL at `POST /graphql` too: reads, over the same storage and
  * through the same handlers as the routes, so what a caller may read there
  * is what they may read here.
@@ -488,6 +500,7 @@ export const createApp = (
   _info?: ApiInfo,
   identify: Identify = nobody,
   audit: Audit = toOutput,
+  _following?: Following,
 ): Express => {
   const app = express();
 

@@ -13,6 +13,7 @@ import {
 } from "@mui/material";
 import type { PickupClient, PickupWire } from "./client";
 import { PickupDetails } from "./PickupDetails";
+import { PickupListPick } from "./PickupListPick";
 import { PickupListTable } from "./PickupListTable";
 import { type PickupListPageRelated, usePickupListPage } from "./usePickupListPage";
 
@@ -23,7 +24,7 @@ export type PickupListPageProps = Readonly<{
   pageSize?: number;
   /** Given, a row's View calls this with the row's record in place of opening it over the list: for an app that has a page for one record, to go there. Left out, View opens the record in a dialog. */
   onView?: ((record: PickupWire) => void) | undefined;
-  /** For each field whose value is another record's key, that resource's client (and, where there is one, how to link to one of its records): the table and the record in view then show each record by what it is called, and the form offers what there is to pick. Left out, every key is shown and typed as it is. */
+  /** For each field whose value is another record's key, that resource's client (and, where there is one, how to link to one of its records): the table and the record in view then show each record by what it is called, and the form and the controls over the list offer what there is to pick. Left out, every key is shown and typed as it is. */
   related?: PickupListPageRelated;
 }>;
 
@@ -63,6 +64,22 @@ export const PickupListPage = ({ client, pageSize = 25, onView, related }: Picku
         sx={{ alignItems: "flex-start", flexWrap: "wrap" }}
         onSubmit={page.narrow}
       >
+        {page.narrowing.threadId.from !== undefined ? (
+          <PickupListPick
+            label="Thread"
+            held={page.narrowing.threadId}
+            from={page.narrowing.threadId.from}
+            noun="thread"
+          />
+        ) : null}
+        {page.narrowing.questionId.from !== undefined ? (
+          <PickupListPick
+            label="Question"
+            held={page.narrowing.questionId}
+            from={page.narrowing.questionId.from}
+            noun="question"
+          />
+        ) : null}
         <Stack
           role="group"
           aria-label="Read at"

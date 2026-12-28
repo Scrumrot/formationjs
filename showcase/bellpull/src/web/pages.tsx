@@ -218,11 +218,27 @@ const MessagePage = ({ api, viewer, navigation }: PageProps): ReactElement => {
     () => createMessageClient({ url: `${api.url}/messages`, fetch: api.fetch }),
     [api.url, api.fetch],
   );
+  // The threads its records point at, asked by a client of their own.
+  const threadClient = useMemo(
+    () => createThreadClient({ url: `${api.url}/threads`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
 
   return (
     <MessageListPage
       key={whose(viewer)}
       client={client}
+      // The other resources its records point at: each record is shown by
+      // what it is called, and linked to where the app can go to it.
+      related={{
+        threadId: {
+          client: threadClient,
+          linkTo:
+            navigation === undefined
+              ? undefined
+              : (key) => navigation.linkTo(`/threads/${encodeURIComponent(String(key))}`),
+        },
+      }}
       // Given somewhere to go, View goes to the record's own page, which has
       // an address. Without, the record is opened over the list.
       onView={
@@ -259,11 +275,27 @@ const QuestionPage = ({ api, viewer, navigation }: PageProps): ReactElement => {
     () => createQuestionClient({ url: `${api.url}/questions`, fetch: api.fetch }),
     [api.url, api.fetch],
   );
+  // The threads its records point at, asked by a client of their own.
+  const threadClient = useMemo(
+    () => createThreadClient({ url: `${api.url}/threads`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
 
   return (
     <QuestionListPage
       key={whose(viewer)}
       client={client}
+      // The other resources its records point at: each record is shown by
+      // what it is called, and linked to where the app can go to it.
+      related={{
+        threadId: {
+          client: threadClient,
+          linkTo:
+            navigation === undefined
+              ? undefined
+              : (key) => navigation.linkTo(`/threads/${encodeURIComponent(String(key))}`),
+        },
+      }}
       // Given somewhere to go, View goes to the record's own page, which has
       // an address. Without, the record is opened over the list.
       onView={
@@ -300,6 +332,11 @@ const PickupPage = ({ api, navigation }: PageProps): ReactElement => {
     () => createPickupClient({ url: `${api.url}/pickups`, fetch: api.fetch }),
     [api.url, api.fetch],
   );
+  // The threads its records point at, asked by a client of their own.
+  const threadClient = useMemo(
+    () => createThreadClient({ url: `${api.url}/threads`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
   // The questions its records point at, asked by a client of their own.
   const questionClient = useMemo(
     () => createQuestionClient({ url: `${api.url}/questions`, fetch: api.fetch }),
@@ -312,6 +349,13 @@ const PickupPage = ({ api, navigation }: PageProps): ReactElement => {
       // The other resources its records point at: each record is shown by
       // what it is called, and linked to where the app can go to it.
       related={{
+        threadId: {
+          client: threadClient,
+          linkTo:
+            navigation === undefined
+              ? undefined
+              : (key) => navigation.linkTo(`/threads/${encodeURIComponent(String(key))}`),
+        },
         questionId: {
           client: questionClient,
           linkTo:
@@ -378,11 +422,39 @@ const SpendDecisionPage = ({ api, viewer, navigation }: PageProps): ReactElement
     () => createSpendDecisionClient({ url: `${api.url}/spend-decisions`, fetch: api.fetch }),
     [api.url, api.fetch],
   );
+  // The threads its records point at, asked by a client of their own.
+  const threadClient = useMemo(
+    () => createThreadClient({ url: `${api.url}/threads`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+  // The questions its records point at, asked by a client of their own.
+  const questionClient = useMemo(
+    () => createQuestionClient({ url: `${api.url}/questions`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
 
   return (
     <SpendDecisionListPage
       key={whose(viewer)}
       client={client}
+      // The other resources its records point at: each record is shown by
+      // what it is called, and linked to where the app can go to it.
+      related={{
+        threadId: {
+          client: threadClient,
+          linkTo:
+            navigation === undefined
+              ? undefined
+              : (key) => navigation.linkTo(`/threads/${encodeURIComponent(String(key))}`),
+        },
+        questionId: {
+          client: questionClient,
+          linkTo:
+            navigation === undefined
+              ? undefined
+              : (key) => navigation.linkTo(`/questions/${encodeURIComponent(String(key))}`),
+        },
+      }}
       // Given somewhere to go, View goes to the record's own page, which has
       // an address. Without, the record is opened over the list.
       onView={
@@ -425,11 +497,39 @@ const LateOrderChoicePage = ({ api, viewer, navigation }: PageProps): ReactEleme
     () => createLateOrderChoiceClient({ url: `${api.url}/late-order-choices`, fetch: api.fetch }),
     [api.url, api.fetch],
   );
+  // The threads its records point at, asked by a client of their own.
+  const threadClient = useMemo(
+    () => createThreadClient({ url: `${api.url}/threads`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+  // The questions its records point at, asked by a client of their own.
+  const questionClient = useMemo(
+    () => createQuestionClient({ url: `${api.url}/questions`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
 
   return (
     <LateOrderChoiceListPage
       key={whose(viewer)}
       client={client}
+      // The other resources its records point at: each record is shown by
+      // what it is called, and linked to where the app can go to it.
+      related={{
+        threadId: {
+          client: threadClient,
+          linkTo:
+            navigation === undefined
+              ? undefined
+              : (key) => navigation.linkTo(`/threads/${encodeURIComponent(String(key))}`),
+        },
+        questionId: {
+          client: questionClient,
+          linkTo:
+            navigation === undefined
+              ? undefined
+              : (key) => navigation.linkTo(`/questions/${encodeURIComponent(String(key))}`),
+        },
+      }}
       // Given somewhere to go, View goes to the record's own page, which has
       // an address. Without, the record is opened over the list.
       onView={
@@ -473,11 +573,39 @@ const InvoiceReadingPage = ({ api, viewer, navigation }: PageProps): ReactElemen
     () => createInvoiceReadingClient({ url: `${api.url}/invoice-readings`, fetch: api.fetch }),
     [api.url, api.fetch],
   );
+  // The threads its records point at, asked by a client of their own.
+  const threadClient = useMemo(
+    () => createThreadClient({ url: `${api.url}/threads`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+  // The questions its records point at, asked by a client of their own.
+  const questionClient = useMemo(
+    () => createQuestionClient({ url: `${api.url}/questions`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
 
   return (
     <InvoiceReadingListPage
       key={whose(viewer)}
       client={client}
+      // The other resources its records point at: each record is shown by
+      // what it is called, and linked to where the app can go to it.
+      related={{
+        threadId: {
+          client: threadClient,
+          linkTo:
+            navigation === undefined
+              ? undefined
+              : (key) => navigation.linkTo(`/threads/${encodeURIComponent(String(key))}`),
+        },
+        questionId: {
+          client: questionClient,
+          linkTo:
+            navigation === undefined
+              ? undefined
+              : (key) => navigation.linkTo(`/questions/${encodeURIComponent(String(key))}`),
+        },
+      }}
       // Given somewhere to go, View goes to the record's own page, which has
       // an address. Without, the record is opened over the list.
       onView={

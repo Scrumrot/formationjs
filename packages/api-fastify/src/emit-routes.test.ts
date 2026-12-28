@@ -321,7 +321,9 @@ describe("the app module", () => {
     expect(plugin).toContain('{ prefix: "/tasks" }');
     expect(plugin).toContain("done();");
     // And the app made here is that plugin on an instance, so the two answer alike.
-    expect(app).toContain("void app.register(appRoutes(repositories, info, identify, audit));");
+    expect(app).toContain(
+      "void app.register(appRoutes(repositories, info, identify, audit, following));",
+    );
   });
 
   it("serves the description at the path it is given", () => {

@@ -328,6 +328,14 @@ const toOutput: Audit = (entry) => {
 };
 
 /**
+ * What following a list is given by whoever runs the service. No list here can be
+ * followed, so nothing reads it. Once one is (`"follow": true` in
+ * formation.config.json), `leaving` is what closes its streams when this process
+ * is about to stop.
+ */
+export type Following = Readonly<{ leaving?: AbortSignal }>;
+
+/**
  * The app: a health check, and every resource under its own path. It is handed
  * its storage, so the same app runs on Postgres in production and in memory
  * in a test.
@@ -339,6 +347,10 @@ const toOutput: Audit = (entry) => {
  * Left out, that is the process's own output, a line of JSON for each. A test
  * hands it somewhere to collect them, or `() => {}` to keep none.
  *
+ * No list of it can be followed, so the `following` it is given is not used. It
+ * takes one for the same reason: whoever stops this process says so once, and
+ * the line is right on the day a list is followed.
+ *
  * It serves no description of itself, so the name and version it is given
  * here are not used. It takes them all the same: the entry point that passes
  * them is written once, and has to compile whether or not
@@ -349,6 +361,7 @@ export const createApp = (
   _info?: ApiInfo,
   _identify?: Identify,
   audit: Audit = toOutput,
+  _following?: Following,
 ): Hono => {
   const app = new Hono();
   // Hono answers an error that has a `getResponse` method with what the method

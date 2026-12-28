@@ -313,6 +313,21 @@ export const followingType = (woken: boolean): readonly string[] => [
 ];
 
 /**
+ * The same name in an app no list of which can be followed: the one part of it an entry
+ * point passes. The rest is for lists, and there are none to hand it to.
+ */
+export const unfollowedType: readonly string[] = [
+  "/**",
+  " * What following a list is given by whoever runs the service. No list here can be",
+  ' * followed, so nothing reads it. Once one is (`"follow": true` in',
+  " * formation.config.json), `leaving` is what closes its streams when this process",
+  " * is about to stop.",
+  " */",
+  `export type ${FOLLOWING_TYPE} = Readonly<{ leaving?: AbortSignal }>;`,
+  "",
+];
+
+/**
  * What shares out the records a process remembers having sent: in each
  * resource's handlers, and in the app, which makes one for all of them.
  *

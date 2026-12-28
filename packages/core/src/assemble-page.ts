@@ -27,6 +27,7 @@ import {
   member,
   object,
   ref,
+  staticProp,
   when,
 } from "./component-ir.js";
 import { isProse } from "./bindings.js";
@@ -55,6 +56,12 @@ export type ListPageFilter = Readonly<{
   name: string;
   label: string;
   control: ListFilterControl;
+  /**
+   * Given for a field whose value is another record's key: what one of those records
+   * is called mid-sentence, and whether `control` is drawn where there is nothing to
+   * pick from. See `ListPageSite.filters`.
+   */
+  pick?: Readonly<{ noun: string; typed: boolean }>;
 }>;
 
 /**
@@ -207,6 +214,8 @@ export type AssembledListPage = Readonly<{
   componentName: string;
   module: ComponentModule;
   imports: ImportMap;
+  /** The pick the list is narrowed with, in a module of its own, where a field has one. */
+  pick?: Readonly<{ componentName: string; module: ComponentModule; imports: ImportMap }>;
 }>;
 
 /** Name the page's handle is bound to in the component. */
@@ -291,6 +300,9 @@ export const assembleListPage = (input: ListPageInput, ui: UiAdapter): Assembled
     };
   };
   const plural = input.title.toLowerCase();
+  // One component for however many fields are picked: what differs is handed to it.
+  const pickName = `${input.name}ListPick`;
+  const picked = filters.some((filter) => filter.pick !== undefined);
 
   const related = input.state.related;
   // What the state says of the records the rows point at, handed on as it is.
@@ -387,7 +399,7 @@ export const assembleListPage = (input: ListPageInput, ui: UiAdapter): Assembled
               type: related.type,
               uses: [related.type],
               optional: true,
-              doc: "For each field whose value is another record's key, that resource's client (and, where there is one, how to link to one of its records): the table and the record in view then show each record by what it is called, and the form offers what there is to pick. Left out, every key is shown and typed as it is.",
+              doc: `For each field whose value is another record's key, that resource's client (and, where there is one, how to link to one of its records): the table and the record in view then show each record by what it is called, and the form${picked ? " and the controls over the list offer" : " offers"} what there is to pick. Left out, every key is shown and typed as it is.`,
             },
           ]),
       ...(mayType === undefined
@@ -472,6 +484,20 @@ export const assembleListPage = (input: ListPageInput, ui: UiAdapter): Assembled
                   // Only a number can be held wrongly, and only its handle
                   // has anything to say about it.
                   ...(filter.control.kind === "number" ? { error: member(held, "error") } : {}),
+                  ...(filter.pick === undefined
+                    ? {}
+                    : {
+                        pick: {
+                          drawn: element(pickName, [
+                            staticProp("label", filter.label),
+                            exprProp("held", held),
+                            exprProp("from", member(held, "from")),
+                            staticProp("noun", filter.pick.noun),
+                          ]),
+                          from: member(held, "from"),
+                          typed: filter.pick.typed,
+                        },
+                      }),
                 };
               }),
               ranges: ranges.map((range): ListRangeSite => ({
@@ -541,8 +567,22 @@ export const assembleListPage = (input: ListPageInput, ui: UiAdapter): Assembled
   return {
     componentName,
     module: { name: componentName, components: [root] },
+    ...(picked
+      ? {
+          pick: {
+            componentName: pickName,
+            module: {
+              name: pickName,
+              preamble: ui.pickShared,
+              components: [ui.listPick(pickName)],
+            },
+            imports: ui.imports,
+          },
+        }
+      : {}),
     imports: {
       ...ui.imports,
+      ...(picked ? { [pickName]: { from: `./${pickName}`, typeOnly: false } } : {}),
       [input.client.type]: { from: input.client.from, typeOnly: true },
       [input.table.component]: { from: input.table.from, typeOnly: false },
       ...(viewer === undefined

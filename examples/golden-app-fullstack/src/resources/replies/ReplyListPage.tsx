@@ -16,6 +16,7 @@ import {
 import type { ReplyClient, ReplyWire } from "./client";
 import { ReplyDetails } from "./ReplyDetails";
 import { ReplyForm } from "./ReplyForm";
+import { ReplyListPick } from "./ReplyListPick";
 import { ReplyListTable } from "./ReplyListTable";
 import {
   type ReplyListPageMay,
@@ -30,7 +31,7 @@ export type ReplyListPageProps = Readonly<{
   pageSize?: number;
   /** Given, a row's View calls this with the row's record in place of opening it over the list: for an app that has a page for one record, to go there. Left out, View opens the record in a dialog. */
   onView?: ((record: ReplyWire) => void) | undefined;
-  /** For each field whose value is another record's key, that resource's client (and, where there is one, how to link to one of its records): the table and the record in view then show each record by what it is called, and the form offers what there is to pick. Left out, every key is shown and typed as it is. */
+  /** For each field whose value is another record's key, that resource's client (and, where there is one, how to link to one of its records): the table and the record in view then show each record by what it is called, and the form and the controls over the list offer what there is to pick. Left out, every key is shown and typed as it is. */
   related?: ReplyListPageRelated;
   /** What whoever is looking may do. Each is allowed unless it says `false`, and a button for something not allowed is not drawn. */
   may?: ReplyListPageMay;
@@ -78,6 +79,14 @@ export const ReplyListPage = ({
         sx={{ alignItems: "flex-start", flexWrap: "wrap" }}
         onSubmit={page.narrow}
       >
+        {page.narrowing.noticeId.from !== undefined ? (
+          <ReplyListPick
+            label="Notice Id"
+            held={page.narrowing.noticeId}
+            from={page.narrowing.noticeId.from}
+            noun="notice"
+          />
+        ) : null}
         <Stack
           role="group"
           aria-label="Created At"

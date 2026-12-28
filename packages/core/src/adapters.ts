@@ -674,6 +674,16 @@ export type ListPageSite = Readonly<{
        * Given only for a control that can hold something wrong: a number.
        */
       error?: Expr;
+      /**
+       * Given for a field whose value is another record's key: the control that
+       * picks that record by what it is called, already an element (`listPick`),
+       * and what it picks from, which is `undefined` where there is nothing to
+       * pick from (the page was handed no client for the records, or they were
+       * refused). Drawn in place of `control` where there is. Where there is not,
+       * `control` is drawn if `typed` holds, and otherwise nothing: a box for a
+       * uuid is one nobody can use.
+       */
+      pick?: Readonly<{ drawn: ElementNode; from: Expr; typed: boolean }>;
     }>[];
     /**
      * Drawn after `fields`, each as one group of two controls: the least a
@@ -881,6 +891,14 @@ export type UiAdapter = Readonly<{
   pickShared: readonly ModuleText[];
   /** One use of a bound pick. */
   pick: (site: PickSite) => ElementNode;
+  /**
+   * The pick a list is narrowed with: the combobox `picks` draws, bound to what it
+   * is handed (`held`) and not to a form, and drawn as the controls over a list are.
+   * Its props are `label`, `held` (the control's handle: `value`, `setValue` and
+   * `error`), `from` (a `PickFrom`) and `noun`. Written, under the name given, with
+   * `pickShared` in a module of its own beside the page.
+   */
+  listPick: (name: string) => ComponentIR;
   /** A record another one points at: its label, a link where there is one. */
   pointed: (site: PointedSite) => ElementNode;
   /** Chrome around a nested object's fields. */

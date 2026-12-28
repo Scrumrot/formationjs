@@ -16,6 +16,7 @@ import type { DeliveredFile, TemplateOutcome } from "./deliver.js";
 import { deliver, forget } from "./deliver.js";
 import { formatFiles } from "./format.js";
 import { exclusively } from "./lock.js";
+import { speakingOf } from "./own-schemas.js";
 import type { ProjectRunOptions } from "./project.js";
 import {
   calledAs,
@@ -561,7 +562,7 @@ const below = (lines: readonly string[]): string => lines.map((line) => `\n  ${l
 const quoted = (value: string): string =>
   /^[\w./@:-]+$/.test(value)
     ? value
-    : /^[\w./@:~^*<>=|#+ -]+$/.test(value)
+    : /^[\w./@:~^*<>=|#+, -]+$/.test(value)
       ? `"${value}"`
       : "<as it was>";
 
@@ -596,7 +597,7 @@ const againWith = (
   keys: readonly (readonly [string, string])[],
   range: string | undefined,
 ): string => {
-  const { version, name, ui } = manifest.template ?? {};
+  const { version, name, ui, starter } = manifest.template ?? {};
   // The template that wrote those texts, which is not the one given where the
   // project is being moved to another.
   const own = origin.kind === "own" || (origin.kind === "unknown" && isTemplatePath(given));
@@ -613,6 +614,8 @@ const againWith = (
         !(option === "tests" && choice === NO_KEY) && !(option === "ui" && ui === undefined),
     ),
     ...keys,
+    // From here, where the project keeps them: a README is of the first of them.
+    ...(starter === undefined ? [] : [["resources", starter.schemas]]),
     ...(name === undefined ? [] : [["name", name]]),
     ...(range === undefined ? [] : [["cli", range]]),
   ]
@@ -1132,10 +1135,18 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
   // changed a package, or with the package listed a second time. No record
   // is a project of 0.7.0 or earlier, which listed neither package.
   const keys = manifest.template?.keys;
-  const template = withPackages(
+  const packaged = withPackages(
     read.value,
     configWith(configFor(source.value.template, choices.value), keys ?? {}),
   ).files;
+  // A project that began with its own schemas has none of the template's, and its
+  // files speak of its own resource. Read without this, an upgrade brought in the
+  // schema of a task nobody asked for, and turned the README's examples back.
+  const starter = manifest.template?.starter;
+  const template =
+    starter === undefined
+      ? packaged
+      : speakingOf(packaged, source.value.template.config.resources, starter);
 
   // What is generated comes first, as a question: a project whose generated
   // files cannot be written again would be left with a template's new entry
@@ -1313,6 +1324,7 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
         ? {}
         : { tests: choices.value.tests }),
       ...kitOnRecord(source.value.template, choices.value),
+      ...(starter === undefined ? {} : { starter }),
       name,
       files: [...next.keys()],
       recorded,

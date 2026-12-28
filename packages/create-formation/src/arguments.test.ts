@@ -109,6 +109,26 @@ describe("npm create formation", () => {
     ).toEqual(["--ui"]);
   });
 
+  it("hands on --resources untouched, and looks for it among what npm kept", () => {
+    const argv = ["node", "create-formation", "my-chat", "--resources", "thread.json,message.json"];
+    const flags =
+      buildProgram()
+        .commands.find((command) => command.name() === createArguments(argv)[2])
+        ?.options.flatMap((option) => (option.long === undefined ? [] : [option.long])) ?? [];
+
+    expect(createArguments(argv).slice(2)).toEqual([
+      "create",
+      "my-chat",
+      "--resources",
+      "thread.json,message.json",
+    ]);
+    expect(
+      keptByNpm(flags, ["node", "create-formation", "my-chat", "thread.json,message.json"], {
+        npm_config_resources: "true",
+      }),
+    ).toEqual(["--resources"]);
+  });
+
   it("hands on --mcp untouched, and looks for it among what npm kept", () => {
     const argv = ["node", "create-formation", "my-api", "--mcp", "tools"];
     const flags =

@@ -389,6 +389,14 @@ const toOutput: Audit = (entry) => {
   console.log(JSON.stringify({ log: "audit", at: new Date().toISOString(), ...entry }));
 };
 
+/**
+ * What following a list is given by whoever runs the service. No list here can be
+ * followed, so nothing reads it. Once one is (`"follow": true` in
+ * formation.config.json), `leaving` is what closes its streams when this process
+ * is about to stop.
+ */
+export type Following = Readonly<{ leaving?: AbortSignal }>;
+
 type Described = Readonly<{
   tag: Readonly<{ name: string; description?: string }>;
   paths: Readonly<Record<string, unknown>>;
@@ -563,6 +571,10 @@ const contained = async <Answer>(route: () => Promise<Answer>): Promise<Answer> 
  * Left out, that is the process's own output, a line of JSON for each. A test
  * hands it somewhere to collect them, or `() => {}` to keep none.
  *
+ * No list of it can be followed, so the `following` it is given is not used. It
+ * takes one for the same reason: whoever stops this process says so once, and
+ * the line is right on the day a list is followed.
+ *
  * It also serves its own description at `/openapi.json`, under the name and
  * version it is given here.
  */
@@ -571,6 +583,7 @@ export const createApp = (
   info: ApiInfo = { title: "API", version: "0.0.0" },
   identify: Identify = nobody,
   audit: Audit = toOutput,
+  _following?: Following,
 ): Express => {
   const app = express();
 

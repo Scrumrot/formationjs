@@ -123,12 +123,12 @@ export type PurchaseListPageRelated = Readonly<{
 const ALL_AT_ONCE = 200;
 
 /**
- * How many records a form's pick asks for at a time, where it asks as somebody
+ * How many records a pick asks for at a time, where it asks as somebody
  * types: a list to look down, and not a page of the table.
  */
 const PICK_PAGE = 20;
 
-/** One record a form's pick offers: its key, and what it is called. */
+/** One record a pick offers: its key, and what it is called. */
 type RelatedChoice<Key> = Readonly<{ value: Key; label: string }>;
 
 /**
@@ -317,6 +317,14 @@ const useRelated = <Key extends string | number, Item, Filter = never, By extend
       : known.listed === "listed" && ask !== undefined
         ? { kind: "asked", ask, labelOf: (text: string) => known.labels.get(text) }
         : undefined;
+  // What a control over the list picks from. The same, and before the first page has
+  // come as well, where the records can be asked about as somebody types: a control
+  // that came in with the answer would move the ones beside it.
+  const offers: RelatedPick<Key> | undefined =
+    choices ??
+    (known.listed === "asking" && ask !== undefined
+      ? { kind: "asked", ask, labelOf: (text: string) => known.labels.get(text) }
+      : undefined);
 
   return {
     shown: (key: Key): RelatedShown => ({
@@ -324,6 +332,7 @@ const useRelated = <Key extends string | number, Item, Filter = never, By extend
       link: related?.linkTo?.(key),
     }),
     choices,
+    offers,
   };
 };
 
@@ -365,6 +374,7 @@ const SAID: Readonly<Record<Refused, string>> = {
  */
 const NARROWED = [
   "item",
+  "supplierId",
   "quantity",
   "category",
   "urgent",
@@ -385,6 +395,7 @@ type Narrowing = Readonly<Record<Narrowed, string>>;
 
 const UNNARROWED: Narrowing = {
   item: "",
+  supplierId: "",
   quantity: "",
   category: "",
   urgent: "",
@@ -423,6 +434,7 @@ const isDay = (held: string): boolean => ISO_DAY.test(held) && !held.startsWith(
  */
 const READ: Readonly<Record<Narrowed, (held: string) => PurchaseFilter>> = {
   item: (held) => ({ "item.contains": held }),
+  supplierId: (held) => ({ supplierId: held }),
   quantity: (held) => ({ quantity: Number(held) }),
   category: (held) => ({ category: held }),
   urgent: (held) => ({ urgent: held === "true" }),
@@ -1195,6 +1207,12 @@ export const usePurchaseListPage = ({
       item: {
         value: view.narrowing.item,
         setValue: (value: string): void => hold("item", value),
+      },
+      supplierId: {
+        value: view.narrowing.supplierId,
+        setValue: (value: string): void => hold("supplierId", value),
+        // What it is picked from, and `undefined` where there is nothing to pick from.
+        from: pointed.supplierId.offers,
       },
       quantity: {
         value: view.narrowing.quantity,

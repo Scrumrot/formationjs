@@ -2572,7 +2572,13 @@ describe("where the records of a followed list come from", () => {
         .filter((name) => !without.has(name))
         .filter((name) => !isReservedName(name) && !FOLLOWED_NAMES.includes(name)),
     ).toEqual([]);
-    // And none is refused for nothing.
-    expect(FOLLOWED_NAMES.filter((name) => !names.has(name) || without.has(name))).toEqual([]);
+    // And none is refused for nothing. Two of them an app that follows nothing says as
+    // well, in what its `createApp` takes: no record is called by its bare name there, so
+    // a resource nobody follows may have either (`names.test.ts` compiles both).
+    expect(FOLLOWED_NAMES.filter((name) => !names.has(name))).toEqual([]);
+    expect(FOLLOWED_NAMES.filter((name) => without.has(name))).toEqual([
+      "AbortSignal",
+      "Following",
+    ]);
   });
 });

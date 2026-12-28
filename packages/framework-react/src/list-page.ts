@@ -206,7 +206,17 @@ export type ListPageStateInput = Readonly<{
      * given, as the ends of a range are, and for their reason. Left out, the
      * control asks for exactly what was typed.
      */
-    fields: readonly Readonly<{ name: string; kind: ListPageFilterKind; contains?: string }>[];
+    fields: readonly Readonly<{
+      name: string;
+      kind: ListPageFilterKind;
+      contains?: string;
+      /**
+       * Set for a field among `related` that is picked over the list by what the
+       * record it points at is called. Its handle then has `from`: what there is to
+       * pick from, or `undefined` where there is nothing.
+       */
+      picked?: true;
+    }>[];
     /**
      * What a control that takes a number or a day is held to, and what is
      * said beside one that breaks it. Asked for whatever the fields are, and
@@ -451,7 +461,7 @@ const ASKED: Readonly<
  * that has a field pointing at one and called once for each such field.
  * `limit` is the most records the routes give in one reply.
  */
-const useRelatedText = (limit: number): string => `
+const useRelatedText = (limit: number, narrowing: boolean): string => `
 /**
  * The most records a list gives in one reply, which is how many are asked for:
  * where there are no more than that, every record there is comes at once.
@@ -459,12 +469,12 @@ const useRelatedText = (limit: number): string => `
 const ALL_AT_ONCE = ${limit};
 
 /**
- * How many records a form's pick asks for at a time, where it asks as somebody
+ * How many records a pick asks for at a time, where it asks as somebody
  * types: a list to look down, and not a page of the table.
  */
 const PICK_PAGE = 20;
 
-/** One record a form's pick offers: its key, and what it is called. */
+/** One record a pick offers: its key, and what it is called. */
 type RelatedChoice<Key> = Readonly<{ value: Key; label: string }>;
 
 /**
@@ -652,14 +662,25 @@ const useRelated = <Key extends string | number, Item, Filter = never, By extend
       ? { kind: "known", choices: known.choices }
       : known.listed === "listed" && ask !== undefined
         ? { kind: "asked", ask, labelOf: (text: string) => known.labels.get(text) }
-        : undefined;
+        : undefined;${when(
+          narrowing,
+          `
+  // What a control over the list picks from. The same, and before the first page has
+  // come as well, where the records can be asked about as somebody types: a control
+  // that came in with the answer would move the ones beside it.
+  const offers: RelatedPick<Key> | undefined =
+    choices ??
+    (known.listed === "asking" && ask !== undefined
+      ? { kind: "asked", ask, labelOf: (text: string) => known.labels.get(text) }
+      : undefined);`,
+        )}
 
   return {
     shown: (key: Key): RelatedShown => ({
       label: known.labels.get(String(key)) ?? String(key),
       link: related?.linkTo?.(key),
     }),
-    choices,
+    choices,${when(narrowing, "\n    offers,")}
   };
 };
 `;
@@ -865,9 +886,15 @@ export const emitListPageState = (input: ListPageStateInput): ListPageState => {
   const days = ends.some((end) => END_RULES[end.kind] === "DAY");
   const instants = ends.some((end) => end.kind === "instant");
   // Every control, in the order they are drawn: the fields, then the ranges.
-  const controls: readonly Readonly<{ name: string; reading: string; rule?: Rule }>[] = [
+  const controls: readonly Readonly<{
+    name: string;
+    reading: string;
+    rule?: Rule;
+    picked?: true;
+  }>[] = [
     ...narrowedBy.map((field) => ({
       name: field.name,
+      ...(field.picked === undefined ? {} : { picked: field.picked }),
       reading: `({ ${keyed(field.kind === "text" ? (field.contains ?? field.name) : field.name)}: ${READING[field.kind]} })`,
       ...(field.kind === "integer" ? { rule: "WHOLE" as const } : {}),
     })),
@@ -1225,6 +1252,8 @@ const wrongIn = (narrowing: Narrowing, name: Narrowed): string | undefined => {
 
   const pointing = input.related?.fields ?? [];
   const relates = pointing.length > 0;
+  // The fields that are picked over the list by what they point at.
+  const over = narrowedBy.flatMap(({ name, picked }) => (picked === true ? [name] : []));
   // Where the rows on screen are read from. A page that asks the client
   // itself draws the last page it was answered with. One that reads through
   // a cache draws what the cache held for the question while the routes are
@@ -1246,9 +1275,10 @@ const wrongIn = (narrowing: Narrowing, name: Narrowed): string | undefined => {
       (item) => ${keyOf(related)},
       (item) => ${labelOf(related)},
       ${
-        // Asked as somebody types only where the form picks it and its label
-        // can be asked about.
-        related.to.contains !== undefined && picks.includes(related)
+        // Asked as somebody types only where the form or a control over the
+        // list picks it and its label can be asked about.
+        related.to.contains !== undefined &&
+        (picks.includes(related) || over.includes(related.field))
           ? `(typed) => ({ ${keyed(related.to.contains)}: typed })`
           : "undefined"
       },
@@ -1627,7 +1657,7 @@ ${when(guarded, `  may: ${mayType};\n`)}${when(
   related?: ${relatedType} | undefined;
 `,
   )}}>;
-${when(follows, newsHelpers(noun, followed?.following ?? "", can.create))}${when(relates, `${RELATED_TYPES}\n${relatedOptionsType(relatedType, noun, pointing)}${useRelatedText(input.related?.limit ?? 0)}`)}
+${when(follows, newsHelpers(noun, followed?.following ?? "", can.create))}${when(relates, `${RELATED_TYPES}\n${relatedOptionsType(relatedType, noun, pointing)}${useRelatedText(input.related?.limit ?? 0, over.length > 0)}`)}
 /** Every way a call made here can end other than with what it was made for. */
 type Refused = ${refused.map(quoted).join(" | ")};
 
@@ -2368,7 +2398,12 @@ ${controls
   .map(
     (control) => `      ${keyed(control.name)}: {
         value: ${at("view.narrowing", control.name)},
-        setValue: (value: string): void => hold(${quoted(control.name)}, value),${when(control.rule !== undefined, `\n        error: wrongIn(view.narrowing, ${quoted(control.name)}),`)}
+        setValue: (value: string): void => hold(${quoted(control.name)}, value),${when(control.rule !== undefined, `\n        error: wrongIn(view.narrowing, ${quoted(control.name)}),`)}${when(
+          control.picked === true,
+          `
+        // What it is picked from, and \`undefined\` where there is nothing to pick from.
+        from: ${at("pointed", control.name)}.offers,`,
+        )}
       },`,
   )
   .join("\n")}

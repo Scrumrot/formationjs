@@ -410,13 +410,19 @@ describe("a list that is followed", () => {
       "src/resources/notices/repository.ts",
       "src/resources/notices/routes.ts",
     ]);
-    // Written as it always was: with nothing said, and with "no" said aloud.
-    expect(Object.values(plain).join("\n")).not.toMatch(/event-stream|Following|follow:/);
+    // Written as it always was: with nothing said, and with "no" said aloud. But for
+    // the app module, which takes what the entry point says of a stop and reads none
+    // of it: the entry point is written once, before anything is followed.
+    expect(Object.values(plain).join("\n")).not.toMatch(/event-stream|follow:/);
+    expect(
+      Object.entries(plain).flatMap(([path, text]) => (text.includes("Following") ? [path] : [])),
+    ).toEqual(["src/app.ts"]);
+    expect(plain["src/app.ts"]).toContain("_following?: Following");
     expect(filesOf(await synced(stamped, { follow: false }))).toEqual(plain);
   });
 
-  // The entry point is written once, before anything is followed, and `createApp`
-  // takes the signal only once something is. So its lines are given here.
+  // The entry point is written once. One a version before 0.8.0 wrote has no lines
+  // that pass the signal, and is never written again, so they are given here.
   it("says what the entry point is to add so that a stop closes the streams, until it is there", async () => {
     const entry = [
       "// Whatever sends requests here is told that this server is leaving.",

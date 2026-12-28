@@ -51,6 +51,9 @@ import {
   controlProps,
   controlSite,
   field,
+  LIST_HELD,
+  listPickProps,
+  listPickSetup,
   pick,
   pickNames,
   pickProps,
@@ -503,22 +506,31 @@ const usePickAnchor = () => {
  * (no portal), so that it stays inside the dialog for the dialog's focus and
  * for what the dialog hides from a screen reader while it is open.
  */
-const pickControl =
-  (kind: PickKind) =>
-  (state: StateBinding): ComponentIR => ({
-    name: pickNames[kind],
-    props: pickProps(kind, state),
-    setup: [
-      ...pickSetup(kind, state),
-      ...labelling,
-      { name: "listId", init: { kind: "template", parts: [id, "-list"] } },
-      { name: "anchor", init: call(ref("usePickAnchor")) },
-    ],
-    root: element(
-      "Field",
-      [invalid],
+const drawnPick = (
+  parts: Readonly<{
+    /** What the `Field` it is in is told, and the label at its head. */
+    field: readonly PropBinding[];
+    label: ElementNode;
+    /** What the box is told beside what a combobox is, before and after what it shows. */
+    required: readonly PropBinding[];
+    said: readonly PropBinding[];
+    left: readonly PropBinding[];
+    /** Whether it can be emptied now. */
+    clears: Expr;
+    /** What is said under it. */
+    helper: ElementNode;
+  }>,
+): ElementNode =>
+  element("Field", parts.field, [
+    parts.label,
+    // In an element of its own. A `Field` stretches each of its children to its own
+    // width, and what Radix places the list by is one of them where nothing is
+    // between: fixed to the window, so as wide as the window, and moved to the
+    // window's edge to fit there with the list in it.
+    element(
+      "div",
+      [],
       [
-        controlLabel,
         element(
           "Popover.Root",
           [
@@ -548,13 +560,9 @@ const pickControl =
                         "aria-activedescendant",
                         raw("pick.active >= 0 ? `${id}-option-${pick.active}` : undefined"),
                       ),
-                      exprProp("required", ref("required")),
+                      ...parts.required,
                       exprProp("value", member(pick, "text")),
-                      exprProp("aria-invalid", isDefined(error)),
-                      exprProp(
-                        "aria-describedby",
-                        describedWhen(isDefined(binary("??", ref(PICK_SAID), description))),
-                      ),
+                      ...parts.said,
                       eventProp("change", raw("(event) => pick.type(event.target.value)")),
                       eventProp("keyDown", member(pick, "keyDown")),
                       eventProp("click", member(pick, "show")),
@@ -562,14 +570,10 @@ const pickControl =
                       // list closes when the focus arrives elsewhere (see
                       // `PICK_ANCHOR`). A press in the list is not leaving the
                       // box (see the list's `onMouseDown`).
-                      eventProp("blur", member(field, "onBlur")),
+                      ...parts.left,
                     ]),
                     when(
-                      binary(
-                        "&&",
-                        ref("clearable"),
-                        binary("!==", member(field, "value"), lit("")),
-                      ),
+                      parts.clears,
                       element(
                         "Button",
                         [
@@ -671,23 +675,82 @@ const pickControl =
             ),
           ],
         ),
-        // Always there, empty or not, so that what comes into it is read out:
-        // a live region that arrives with its words in it is often not.
-        element(
-          "span",
-          [
-            staticProp("role", "status"),
-            staticProp("aria-live", "polite"),
-            staticProp("className", "sr-only"),
-          ],
-          [exprNode(member(pick, "status"))],
-        ),
-        // The pick's own words for what is wrong (`PICK_SAID`), and not the
-        // field's error as typing would be told it.
-        helperSaying(ref(PICK_SAID)),
       ],
     ),
+    // Always there, empty or not, so that what comes into it is read out:
+    // a live region that arrives with its words in it is often not.
+    element(
+      "span",
+      [
+        staticProp("role", "status"),
+        staticProp("aria-live", "polite"),
+        staticProp("className", "sr-only"),
+      ],
+      [exprNode(member(pick, "status"))],
+    ),
+    parts.helper,
+  ]);
+
+/** What is held by whoever the pick is bound to, and it is not nothing. */
+const holdsOne = (value: Expr): Expr => binary("!==", value, lit(""));
+
+const PICK_SETUP: ComponentIR["setup"] = [
+  ...labelling,
+  { name: "listId", init: { kind: "template", parts: [id, "-list"] } },
+  { name: "anchor", init: call(ref("usePickAnchor")) },
+];
+
+const pickControl =
+  (kind: PickKind) =>
+  (state: StateBinding): ComponentIR => ({
+    name: pickNames[kind],
+    props: pickProps(kind, state),
+    setup: [...pickSetup(kind, state), ...PICK_SETUP],
+    root: drawnPick({
+      field: [invalid],
+      label: controlLabel,
+      required: [exprProp("required", ref("required"))],
+      said: [
+        exprProp("aria-invalid", isDefined(error)),
+        exprProp(
+          "aria-describedby",
+          describedWhen(isDefined(binary("??", ref(PICK_SAID), description))),
+        ),
+      ],
+      left: [eventProp("blur", member(field, "onBlur"))],
+      clears: binary("&&", ref("clearable"), holdsOne(member(field, "value"))),
+      // The pick's own words for what is wrong (`PICK_SAID`), and not the
+      // field's error as typing would be told it.
+      helper: helperSaying(ref(PICK_SAID)),
+    }),
   });
+
+/**
+ * The same combobox over a list. It can always be emptied, which is how the list stops
+ * being narrowed by it. Wider than the controls beside it, and a row to itself on a
+ * phone: what it shows is what a record is called, with the button that empties it beside.
+ */
+const listPick: UiAdapter["listPick"] = (name) => ({
+  name,
+  doc: "A control over the list that picks another record by what it is called, and holds its key.",
+  props: listPickProps,
+  setup: [...listPickSetup, ...PICK_SETUP],
+  root: drawnPick({
+    field: [
+      staticProp("className", "w-full sm:w-64"),
+      exprProp("data-invalid", isDefined(member(LIST_HELD, "error"))),
+    ],
+    label: element("FieldLabel", [exprProp("htmlFor", id)], [exprNode(ref("label"))]),
+    required: [],
+    said: [
+      exprProp("aria-invalid", isDefined(member(LIST_HELD, "error"))),
+      exprProp("aria-describedby", describedWhen(isDefined(member(LIST_HELD, "error")))),
+    ],
+    left: [],
+    clears: holdsOne(member(LIST_HELD, "value")),
+    helper: helperLine(member(LIST_HELD, "error"), undefined),
+  }),
+});
 
 const PICKS: Readonly<Record<PickKind, (state: StateBinding) => ComponentIR>> = {
   text: pickControl("text"),
@@ -1355,7 +1418,16 @@ const ANY = "__any__";
 const filterId = (page: string, name: string): string =>
   `${page}-filter-${name.replace(/[^A-Za-z0-9]+/g, "-")}`;
 
-const filterField = (page: string, field: ListFilters["fields"][number]): ElementNode => {
+const filterField = (page: string, field: ListFilters["fields"][number]): ElementNode =>
+  field.pick === undefined
+    ? filterBox(page, field)
+    : when(
+        isDefined(field.pick.from),
+        field.pick.drawn,
+        field.pick.typed ? filterBox(page, field) : undefined,
+      );
+
+const filterBox = (page: string, field: ListFilters["fields"][number]): ElementNode => {
   const id = filterId(page, field.name);
   const { control, error } = field;
 
@@ -2195,6 +2267,7 @@ export const shadcnAdapter = (options: ShadcnOptions = { ui: DEFAULT_UI_ALIAS })
   picks: (kinds, state) => kinds.map((kind) => PICKS[kind](state)),
   pickShared: [PICK_SHARED, PICK_ANCHOR],
   pick: pickSite,
+  listPick,
   pointed,
   section,
   formSection,
