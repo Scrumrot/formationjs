@@ -1,5 +1,291 @@
 # @formationjs/cli
 
+## 0.8.0
+
+### Minor Changes
+
+- f5e13ee: `formation create --template fullstack --tests playwright` gives a project a browser's own run of its app. So do `--template rust-fullstack` and `--template rust-fullstack-single`. `npm create formation` hands the option on, and the MCP tool `create_project` takes it as `tests`.
+
+  The project gains `playwright.config.ts`, the tests in `test/browser/`, `@playwright/test` as a dev dependency and `npm run test:e2e`. The run starts the service (records in memory) and the built app on ports of their own, and goes through every resource that has a page in Chromium: the list, a record made through the form with the resource's own example, read, moved where its state has moves, changed and removed, and one value the schema refuses, said beside its field. It does so in light, in dark and at a phone's width. On each page it stops at, nothing may run off the screen sideways, text has to stand out by at least 4.5 to 1, and every control has to have a name. The browser is a download made once: `npx playwright install chromium`.
+
+  The three templates with an app take it. `service` and `rust-service` are refused as problem `usage`, with what does take it. With `--auth oidc` the run starts the development provider too and signs somebody in at the app's own button. It holds that nothing is shown before a sign-in or after a sign-out, and that somebody without the role for a move has no button for it and is refused it. With `--auth client-certificate` it stands in for the proxy, and no certificate is shown or checked. A project created without the option, or with `none`, is what it was. The choice is no key of `formation.config.json`: it is put on record in `.formation/manifest.json`, where `formation upgrade` reads it.
+
+  In a Rust project the run is in `web/` and starts the program `cargo build` left. It never builds one, and says so and fails where there is none. In `rust-fullstack-single` that one program serves the app too. The app's package lists `@formationjs/cli` and `tsx` beside `@playwright/test`, and `formation upgrade` reads and moves formation's range there as it does in a TypeScript project's `package.json`.
+
+  A template of your own can offer it: `tests` is a third option a manifest may list, beside `api` and `auth`, with a layer for each choice.
+
+  In the registry `playwright` is available. `formation generate --tests` still takes nothing: `vitest` and `jest` are planned, and `playwright` is refused there with where to ask for it.
+
+  `@formationjs/cli` exports `themeAs`, which is the theme module a project's config asks for as it would be written in another mode. The run draws the app with it. It exports `publishedOf` too, which says of a Rust project what a TypeScript one's app module publishes of itself: its resources, an example of each and who may do what.
+
+- 7e546f9: The page for one record makes the moves of its state, from 0.8.0: a button for each move the record's word allows. Only for a resource whose schema lists moves (`"x-formation-moves"`), with a list page (`--list page`, or `"list": "page"` under `"web"`). A resource with none is generated as it was, byte for byte.
+
+  - Under the record, `<Name>DetailsPage` draws a group named "Move to" with a real button for each word the schema lists after the one the record holds, labelled as the record shows that word. At a word nothing follows there is no group. Under MUI and under shadcn/ui, asking the client itself or through the cache (`"data"`): the page's markup is one text either way.
+  - A press is one `PATCH` of that one field, with the version the record was read with. While it is under way every button is disabled, the one pressed says it is busy, and a second press asks nothing.
+  - A move that was made shows the record as the routes answered it, keeps its version, and is said in a `role="status"`. One that was not is said in a `role="alert"`, with a sentence for every reply. After any reply but one that says nothing was stored (a `401`, a `403`, a `422`, a `413`) the page reads the record again: after a move that was made, after `not_a_move` and a stale version, where the record is gone, and where no answer arrived. A `403` says the viewer may not and keeps the record. Where the record then cannot be read the page says that once, and a sentence is dropped once the record is read in another state. A record held without its state, where the schema does not require the field, is read as at the start word. An answer that arrives after the address has moved on is dropped. Where the button pressed is gone afterwards, focus is put on the sentence.
+  - Through the cache, a move tells it as every write does: the record is asked for again and the resource's lists are stale.
+  - The page takes an optional `may` prop, `{ edit, move: (to) => boolean }`, each allowed unless it answers `false`. A project's module of pages (`"app"` under `"web"`) fills it from the `update` grant, from whose the record is where `"records"` says, and from the grants of `"moves"`. It decides which buttons are drawn. The routes decide who may, and a refusal is said on the page.
+  - Where the page makes the moves, the resource's form no longer does: it is given the state as a field under `"layout"."given"` is, draws no control for it, and sends back the word it was handed. The list's page hands a new record the word a record starts as and an edit the record's own word, so New stays. An edit saved before the record's own answer has arrived asks for the record first, and is not sent over one that has changed since the list was read. A screen that draws `<Name>Form` itself now has to pass `given`, and `resource-map.tsx` lists the field. A form generated with no page for one record (`formation generate`) is unchanged and still offers every word.
+
+  What a button does not do: ask for a confirmation, take a note, send any other field, or move several records. A row of the list has none.
+
+  For anyone with a UI adapter of their own: `DetailsPageSite` gains an optional `moves`, set only for such a resource, and `DetailsPageBinding` an optional `moves` naming the type of `may`. An adapter that ignores them draws the page it drew before.
+
+- 9bc999f: A followed list tells a record that changed, to whoever asks. It sent new records only, so an edited message did not reach the other window.
+
+  Where a resource's records carry a required, read-only `updatedAt` that is a date and time, `GET /messages?changes=true` with `Accept: text/event-stream` also sends an event `changed`, with the record as it is by then. In the client that is `client.follow({ changes: true }, onEvent)` and an event whose `kind` is `changed`. A date and time in place of `true` leaves out what the list had before it. Nobody is sent a change who did not ask, so a client written before goes on as it was. A list whose records carry no `updatedAt` is written as it was.
+
+  A change is read as a new record is: for the caller as they are at that moment, by the rule under `"records"`, asked once more when the batch has come, and put on record before it is sent. It comes in a batch of its own, after what is new has been sent. A list that keeps records from somebody keeps to its turn for a change as it does for a new record, so a change that is not a caller's shows them nothing. Where a write wakes a list, an update, a replace and a move wake whoever asked. Several changes between two looks are told once. What a connection remembers of changes counts in the room there was. One that asked costs two statements a turn and not one. If either what is new or what was changed has to rest, neither is read, so a bulk update of more than 10,000 records a caller is given holds their new records for about half a minute.
+
+  **Where the web and the API are deployed apart, deploy the service first.** A service generated before 0.8.0 refuses `changes` with a 422. A page that asks it for changes says that it has stopped checking, and a client's `follow` ends.
+
+  A record that was deleted is still not told, nor one that stopped being the caller's. A field that marks a record as taken back is a change, and is told. A record that became the caller's can come as `changed` without having come before: keep records by key.
+
+  `use<Name>Follow` takes `onChanged`, and asks for changes only where it is given one. The generated page of a followed list counts what somebody else changed beside what is new, "2 new, 1 changed", with the same Refresh. What the page itself changed is not counted. Through the cache a change marks what is held as stale, as a new record does.
+
+  A Rust API (`"api": "axum"`) sends the same bytes at its turns.
+
+  **A repository written by hand for a followed resource with an `updatedAt` has one method more to give**, `changed`, beside `follow`: the records in the order they were last changed in, after a place. It does not compile until it does. The generated ones have it after the next `formation sync`.
+
+  The browser's run of an app (`--tests playwright`) changes a record elsewhere, and looks for the page to say so.
+
+- 820c588: The generated page of a list that is followed (`"follow": true`) says what is new. A line over its table says "2 new" when two records have been stored since the page last asked, and Refresh beside it asks for the list as the page is asking for it: the same filters, order and place. Nothing is put among the rows by itself, so no row moves under a pointer. The line is read out by a screen reader when it is idle, and takes the same room when it is empty. What was made or imported on the page itself is not counted. A page that cannot follow says so after its second failure.
+
+  In a project with a `web` section each followed list gets a hook, `use<Name>Follow`, in a module of its own in the resource's folder, beside a Rust API too. The page uses it, and a screen of your own is written on it: `useMessageFollow({ client, filter, from: "start", onRecord })` for a conversation. It makes the connection again when it is lost and goes on from the last place, waits as long as a full service says and otherwise longer after each failure, tells each record once, holds one connection while the component is drawn and somebody can see the tab, and returns how it stands: `off`, `hidden`, `starting`, `following`, `waiting` or `ended`, the last two with why.
+
+  With `"data": "tanstack-query"`, each record that comes marks what the cache holds as stale (`use<Name>Heard` in `queries.ts`). It is not written into the cache, and nothing is asked again for it.
+
+  A project with a followed list gets the line and the hook on its next `formation sync`, and each open page of that list then holds a stream. In a project that identifies its callers such a page is drawn anew when somebody else is looking. A list that is not followed is written exactly as it was.
+
+  A client adapter says which method follows a list and what it answers (`calls.followed`), and a UI adapter's list page is handed the line (`news`).
+
+  The browser's run of an app (`--tests playwright`) goes through every followed list: a record stored by somebody else is said to be new, is not in the list until Refresh is pressed, and is then.
+
+- 674ae71: A record's state, and the moves between its words, from 0.8.0, with a TypeScript API. The page's buttons are a change of their own, beside this one.
+
+  `"x-formation-moves"` on a top-level field that is a closed set of text with a default says which word may follow which: `{ "draft": ["submitted"], "submitted": ["approved", "rejected"], "rejected": ["draft"] }`, in JSON Schema and OpenAPI, or the same key in a Zod `.meta()`. A word with no entry or an empty list has no move out of it. Staying is always allowed and never listed. The default is the word a record starts as.
+
+  What the routes then hold, whether or not the project asks who is calling:
+
+  - A create stores the word a record starts as. One that names another word is a 422 with one issue at the field (`A new record starts as "draft"`): from a body, from each row of a CSV file, and from an agent's tool.
+  - A `PUT` and a `PATCH` change the word only by a listed move. Any other is a 409, `{ "error": "not_a_move", "field", "from", "moves" }`: the word the record holds and the words the schema lists after it, whoever asks. A stored word the schema does not know has no moves.
+  - Where a resource has moves, a `PUT` is always shown the stored record, with `If-Match` or without: no replace goes by a key alone. A `PUT` that leaves the field out asks for its default, which is a move like any other. A `PATCH` that leaves it out does not change it.
+  - A `PATCH` asks, inside the change a repository is handed and in order: whose the record is, the version, the body, the move, what storage could not hold. A `PUT` checks its body and what storage could not hold before it asks for the record, as before, and inside the change asks whose the record is, the version and the move. A caller the record is not theirs to change, or whose version is stale, learns nothing from a 409. A write that loses a race is asked again.
+
+  Who may make a move is the config's: `"moves"` on a resource's entry, `{ "approved": ["approver"] }`, a grant by the word moved to, asked besides the update's and only of a move that is listed. A refusal is a 401 or a 403. The roles named count among the project's `roles`. `formation add --like` copies the key.
+
+  Refused, with nothing written: `resource/moves-unusable` at the field, for a field that is not a closed set of text, may be null, has no default among its words, is read-only, nested in an object or filled with who is calling, for a key or a listed word that is not one of the field's, for a word that lists itself or lists one twice, and for a second field with the keyword (the keyword on a list's items, on one alternative of several or on the schema itself is `schema/keyword-unusable`, and a closed set of words named as the key is `resource/key-unusable`); `project/moves-unusable` at the grant, with no `auth`, on a resource with no such field or no `update`, for a word no move leads to, and for a grant that asks who is calling where `update` is open to `"anyone"`. The Rust API refuses a resource with the keyword (`emit/capability-unsupported`).
+
+  The client's `update` and `revise` gain `forbidden` where a move asks a list of roles, and the reply `{ kind: "not_a_move", field, from, moves }`, read narrowly from the 409's body: anything that is not exactly that, for that field, with that field's words, is `conflict` as before. `outcomeOf` says one sentence for it. The OpenAPI document describes both bodies of the 409. The app module exports `moves` where some resource has one, and a created project's `test/app.test.ts` is made of it.
+
+  A resource with no such field is generated as the files it was, byte for byte, in every emitter.
+
+  Two readings changed on the way. A Zod field's default is now what the validator makes of a missing value, and not what `.catch()` falls back to: under `.default("draft").catch("void")` it was read as `void`, which would have been the word a record starts as, and is the word a form opened on. And a keyword of formation's own said of the schema itself (`x-formation-references`, `x-formation-caller`, `x-formation-moves`) is refused for that, with advice to put it on the field, where the message spoke of a list.
+
+  New in `@formationjs/core`: the type `FieldMove`, `moves` on a `FieldNode`, and the two diagnostic codes. New in `@formationjs/resource`: `Moves` and `moves` on a `Resource`, `movesFrom`, `movedTo`, `readMoves`, `resolveMoves`, `moveGrant`, and the types `MoveRules`, `MoveGrants`, `MovesReading` and `ResolvedMoves`. `rolesNamed` takes the grants on moves as a second argument. Changed in `@formationjs/server-kit`: `replaces(kept, resource)` takes the resource, and is false where it has moves; `Guard` and `Mounted` gain `moves`; `inComment` is exported, which writes a schema's text so that it cannot end the generated comment it is shown in. `ResourceEntry` in `@formationjs/project` gains `moves`, and the schema of `formation.config.json` has the key.
+
+  Not closed: the moves hold one field, so whoever may update a record may change its other fields in any state; a grant is by the word moved to and not by the pair; one field with moves a resource.
+
+- 7e096f2: A template of your own is held to more before anybody creates from it, and a project created from one can be upgraded without being taken apart.
+
+  **`formation upgrade` keeps what is the project's.** A file that `formation.config.json` lists as a resource's schema is never removed, also where the template no longer has it: the run says it was kept. It was removed before, with the resource still listed, and the project no longer synced. Where the template changed a schema in a way that does not go with the project's config, the run is refused before anything is written. A dry run says the same, where it used to say all was well.
+
+  **A project's record says which template of your own it came from**, by the template's label. Its directory is not recorded, since that differs from one machine to the next, so `--template <directory>` is given each time, and a run without it says so. `--template` naming another template than the one on record is refused, as problem `usage`, before anything is planned. That is another label, another id, or one of formation's own for one of yours and the other way round. The new `--change-template` says it is meant, and the project goes by that template from then on. A template whose label changed needs it once too. A project created before this has no label on record, and its first upgrade writes it.
+
+  The advice about `--from` gives the whole command for a template of your own, and says that the template has to be as it was when it wrote the project's files. An upgrade that changed nothing, or was a dry run, no longer ends in what to do next.
+
+  **`formation check-template` finds what `create` stops at, and more:**
+
+  - It formats every file, and names one that does not parse, with its layer. `create` says the same. It said such a file was generated, and a bug in formation.
+  - A folder that is neither `base` nor an option the manifest lists (`auths/`) is an error, with the name it was likely meant to have. A folder of notes in a template has to move out of it, or begin with a dot.
+  - A `node_modules` or a `.git` inside a layer is an error, where all of it went into every project.
+  - A template with no `package.json` (or `Cargo.toml`) over the generated code is an error, with what one has to list.
+  - A tsconfig under which relative imports end in `.js`, with a config that does not have them written so, is a warning. An `auth` choice that no layer has a file for is said.
+  - A package that nothing lists is one finding, and not one for each file that imports it.
+
+  The first three stop `create` and `upgrade` as well. A refusal about a template of your own calls it by its label, with the directory behind it.
+
+  A required field with `x-formation-references` is no longer named among those that accept an empty string: no record has an empty key.
+
+  `TEMPLATES.md` gained how a project is brought up to a changed template, what the generated code asks of a `tsconfig.json` and which packages of types it needs, and the rule about a write from another site, exactly.
+
+- cdd744f: `formation create --template fullstack --ui shadcn` gives a project whose app is drawn with shadcn/ui on Tailwind 4. `rust-fullstack` and `rust-fullstack-single` take it too. `npm create formation` hands the option on, and the MCP tool `create_project` takes it as `ui`. `mui` is the default, and a project created without the option is what it was.
+
+  The project has the kit's components in `src/components/ui`, its variables for light and dark in `src/web/styles.css`, `components.json`, the `@` alias, and a frame of its own. It has no package of MUI's or Emotion's. The policy the app is served under is unchanged, with nothing unsafe in it.
+
+  `theme` under `web` works with `"ui": "shadcn"`. `sync` writes `theme.ts` beside the module of pages, which exports `applyTheme`: it sets the kit's `dark` class and CSS variables on the page's root element, for `mode`, `primary`, `radius`, `density` and `font`. A `primary` that cannot be seen on a page fills a button as the nearest colour that can, in light and in dark. `secondary` changes nothing there, and a run says so with a new diagnostic, `project/theme-unused`. The key was refused with shadcn before.
+
+  What is generated for shadcn/ui has changed, and the next `sync` writes it again. It had been typechecked and tested without its styles, and was looked at in a browser for the first time: a table's words wrap, a column of paragraphs keeps a readable width, the filters stand two to a row on a phone, links are underlined, and a form in a dialog fits the window. A form's dialog opens with the focus on itself and not in its first field: leaving that field marked it as missing, which moved the form under the pointer, and the first press on a switch or on Cancel was lost.
+
+  A run in a project drawn with shadcn/ui ends with the `npx shadcn@latest add` line for the components that are not there yet, and with none where they all are. It named every component the project imports before.
+
+  The kit a project was created with is put on record where it is not MUI, and `upgrade` goes by the record and not by `"ui"` in the config. A project made with MUI whose config names shadcn by now keeps its frame, its stylesheet and its packages, and the run says so.
+
+  A template of your own can offer it: `ui` is an option a manifest may list, with a layer for each choice. A layer may also be for two choices at once (`ui/shadcn+client-certificate/`), laid after the layer it is named for first. A template's files may use `{{ui}}`, what draws the app as a person names it.
+
+- 0def977: The first hour of a new project takes less by hand.
+
+  - `formation create my-chat --resources thread.json,message.json` begins a project with schemas you have, in place of `task`. Each is a JSON Schema or OpenAPI document of one resource. They are copied into `schemas/`, listed in `formation.config.json` in the order given, and the first migration makes their tables. One that points at another (`x-formation-references`) may come before or after it. All five templates take it, `npm create formation` hands it on, and the MCP tool `create_project` takes `resources`. Refused before anything is written, as `project/resources-unusable`: a file that is not there, a Zod module, two of one name, a document of several schemas, and a template of your own. Left out, a project is what it was. `formation upgrade` reads what a project began with from `.formation/manifest.json` and brings no task into it.
+  - `"follow": true` takes no line by hand in a project created from here on. `createApp` of a TypeScript API takes `leaving`, the signal that closes the streams of followed lists, whether or not a list is followed, and a new project's `src/server.ts` passes it and gives it first when it stops. A project created earlier keeps its file, and `project/follow-unclosed` still gives it the lines.
+  - A generated list page narrows its list by the record a field points at: the combobox the form has, over the table, by that record's label. It is in a module of its own beside the page, `<Name>ListPick.tsx`, under MUI and shadcn/ui, asking the client itself or through the cache. A key that is a uuid has no control where there is nothing to pick from (the page is not handed `related`, the list is refused, or there are over 200 records with a label that cannot be searched). One that is text or a number has the box it had.
+  - Under shadcn/ui the list of the form's combobox stands under its box in a form drawn on a page too. Only in a dialog did it: elsewhere it was moved to the edge of the window.
+  - What a run prints on a terminal counts the files that are as they were in place of listing them, and ends with what it warns of and then what it refuses. `--verbose` lists every file. `--json` is as it was.
+
+  For anyone with a UI adapter of their own: a filter in `ListPageSite` gains an optional `pick`, and `UiAdapter` a `listPick`, which it has to have: the module that draws the combobox, asked for only where a list is narrowed by such a field.
+
+- 319e29b: `formation create` takes `--data <id>` and `--graphql <id>`, so a project can have a cache for its pages or a graph beside its routes from its first run. `npm create formation` hands both on, and the MCP tool `create_project` takes them as `data` and `graphql`.
+
+  Each writes its key into `formation.config.json` (`"data"` under `"web"`, `"graphql"` under `"server"`), lists the package the generated files import in the project's `package.json`, and writes those files in the same run. Nothing is left to add by hand: the project's next `formation sync` writes nothing and asks for no package. A test holds that for each template with a web app, and for each template and API a graph is built beside. Four such projects are kept as examples, and formation's own checks compile each and run its tests: `service` with `--graphql graph` on Hono (with `--auth oidc`), on Express and on Fastify, and `fullstack` with `--data tanstack-query` on Hono with `--auth oidc`. The range a package is listed at is the one `formation sync` names to a project that set the key by hand: `@tanstack/react-query` at `^5.108.9`, beside React in the `package.json` nearest the module of pages (`web/package.json` in a Rust project), and `graphql` at `^16.15.0` among the root's dependencies. A package the template lists already is left at the template's range.
+
+  `--data` goes with every template that has a web app: `fullstack`, `rust-fullstack`, `rust-fullstack-single`, and one of your own whose config has `web`. Neither is an option of a template, and neither needs a layer.
+
+  What cannot be made is refused before anything is written, as problem `usage`, and the message says what to give instead: `--data` with a template that has no web app (it names the ones that have), `--graphql` beside an API the graph is not built for (the registry's own refusal) or in a template whose config names no `app`, and an id that is not known (it lists the ids). `--dry-run` reports the same. `none` is taken for both: it is what leaving the option out means, and it takes out a key the template's own config sets. `formation describe` lists the ids under `create --data` and `create --graphql`.
+
+  `create` puts on record, in the template's entry of `.formation/manifest.json` (`keys`), which of the two keys it wrote the config with. `formation upgrade` reads the template with those keys, so the package stays listed after one, and the command it prints for making the first files again carries the options that were given and no others. It does not go by the config as it is now. A key set by hand in a project that exists, with its package installed by hand, is the project's: an upgrade leaves that package at the range and in the list it was put, and its command has no option for it. A project created by 0.7.0 or earlier has no such record, so an upgrade lists neither package and prints neither option. `formation check-template` checks a template whose config sets either key with the package listed as `create` would list it. Where a template has no `package.json` to list a package in, the create warns with the package and its range (`project/data-uninstalled`, `graphql/package-missing`).
+
+  A project that exists already is as it was: set the key in the config, run `formation sync`, and run the install command its warning gives.
+
+  The web tests the full-stack templates write (`test/web.test.tsx`, and `web/test/web.test.tsx` in a Rust project) hold a cache to whose it is, where the config names one: it is emptied when the app stops drawing pages for somebody, it is not drawn for the next person, and it is dropped when the routes stop knowing who is asking. They do not run in a project with no `"data"`.
+
+- 380e774: `"data": "tanstack-query"` under `"web"` is taken: the generated pages of a project that sets it read and write through one cache for whoever is looking. `redux-toolkit` is still on the roadmap and is refused at `web.data`. A project with no `"data"` is written exactly as it was.
+
+  Each resource gets `queries.ts` and the app gets `data.tsx` beside the module of pages. Every read a page makes goes through the cache: the list (its filters, sort and place are part of what an answer is kept under), a record, the record a form opens on, and another resource's records shown by name. Every write names every answer the pages keep as stale, so a second page that shows the same record or list asks again.
+
+  A cache is one caller's. It is found by who is looking and by what the app sends requests with, and one found for somebody new is empty. A cache no page is drawn under is emptied, which is what signing out, a 401 and a new token come to in the `fullstack` app. An answer that arrives after the caller changed is dropped, and a read of your own that awaited it is answered `unreachable` with a `cause` that says so. So is a read whose question an `unauthenticated` reply to something else took out. What the cache held for a list is drawn only while the routes are asked: when they refuse, a page that was just opened is left with no rows, and one that was on screen with the rows the routes last answered it with. While a list draws rows the cache held, View, Edit and Remove on each row are disabled, until the routes answer: the table of such a project takes `held`, its page hands it, and both kits disable a row's buttons with it (`withheld` on the adapter's table). The routes are asked every time a page is shown or a read is made, whatever the computer's clock says: the hooks ask with `refetchOnMount: "always"` and a `staleTime` of negative infinity (the second is not in the library's documentation, and is what covers a hook that moves to another question while drawn), and a read through `use<Name>Reads` marks what is held invalid first. A reply of `unauthenticated` drops what is held, asks nothing, and leaves every page on the question it was reading, so the next write still reaches it. One answer held before it can still be drawn after it: one the routes are being asked again for, for a page on screen, at that moment. It goes when that reply comes, or when a write is stored after its page was left. Nothing is written to storage. What it cannot know is an app that sends as somebody else under the same `viewer` and the same `fetch`: the README says so under "One cache for the pages".
+
+  The package is the project's to add, and no template lists it. A run that finds `@tanstack/react-query` missing from the project's `package.json` says the command that adds it, at `^5.108.9`, as a warning (`project/data-uninstalled`, a new code), on every run until it is listed.
+
+  `client.listCsv` is not asked through the cache. A followed list tells it that what it holds is stale, and puts nothing in it.
+
+- b94d2af: GraphQL beside Express and Fastify. `"graphql": "graph"` under `server` is now taken where `"api"` is `"express"` or `"fastify"` as well as `"hono"`, from 0.8.0: `formation sync` writes the same `schema.ts` and `graph.ts`, a `routes.ts` of the framework's own, and mounts it at `POST /graphql`. It is still refused beside Axum, and the refusal now names the three it is built beside.
+
+  The three answer the same. One list of requests is sent to all of them and held to the same status, the same body to the byte, `Cache-Control: no-store`, `WWW-Authenticate` and the same entries on record. Under Express and Fastify the route reads the body off Node's request itself: as UTF-8, counted against the limit while it arrives. A `charset` in `Content-Type` and a `Content-Encoding` are not looked at, and no parser of the framework's reaches the body first. The route takes from each framework what it answered before a route was asked: Fastify's own 415 for a `Content-Type` that is no media type, and its second address with a slash after it; Express's finding the route in any case and with a slash after it, and its own answer to an OPTIONS.
+
+  A request with two `Content-Type` lines is a 415 under all three, whatever the lines say: Node keeps the first of two and `@hono/node-server` hands on both, so left to each the same request was run under Express and Fastify and refused under Hono. A request line that gives the address whole (`POST http://host/graphql`) and one whose path ends at a `#` are answered as the path they name.
+
+  What still differs is each framework's own: the words of a 404 and of a 500, `; charset=utf-8` after `application/json` under Express and Fastify, an `ETag` under Express, `/%67raphql`, which Express does not take for the address, and an address with a step that goes nowhere (`/./graphql`), which only what serves Hono works out. The list is not complete: a `Host` that is no host name is a 400 from `@hono/node-server` alone, and no test holds that. The Express route answers where the path it is mounted at ends in `/graphql`, and in an app that lists a body parser ahead of it, it uses what that parser left of a body sent as JSON. Text or bytes a parser left (`express.text()`, `express.raw()`) are read as UTF-8 and parsed by the route.
+
+  A 422 for names a request does not have now says the first eight of them and then how many more, on Hono as well: `8 more not named here: only the first 8 names a request does not have are listed`, as an issue with an empty path. Every name said back, a body of 102,400 bytes of short names was answered with 1,027,952. An answer is now at most twice the names it says back and under 2,000 bytes more.
+
+  Served by a server of your own, an Express or Fastify app should have the `closing` listener a created project's `src/listen.ts` takes from its `src/timeout.ts`. A body that is refused is let run out unread so that its answer can be read, and without that listener it is read and dropped for as long as the client sends it: until Node's `requestTimeout`, and with no limit on a Fastify instance that was given none. The generated comments say so.
+
+  New in `@formationjs/api-express` and `@formationjs/api-fastify`: `emitGraphRoutes`, with the input the Hono one takes. New in `@formationjs/server-kit`: `GraphRoutesInput`, that input's type, and `nodeBodyOf` with `nodeBodyImport`, the lines that read a JSON body off Node's request, which Fastify's resource routes are written with as before. `@formationjs/api-hono` exports `GraphRoutesInput` from the kit. The registry lists `graph` beside `hono`, `express` and `fastify`. The schema of `formation.config.json` says so in the words under `graphql`.
+
+- aab3da7: GraphQL, the second step: a project on Hono answers reads at `POST /graphql`, beside its routes. Set `"graphql": "graph"` under `server` in `formation.config.json`, add the package (`npm install graphql@^16.15.0`) and run `formation sync`: it writes `schema.ts`, `graph.ts` and `routes.ts` in a `graphql` folder beside the app module, and the app mounts the route. The key needs `"api": "hono"` and an `app` module. It is refused beside Express, Fastify and Axum, where it is not built, and `"subgraph"` stays planned. With `"none"`, or nothing, every generated file is what it was.
+
+  It reads only: one record by its key, a list with the filters, the sort and the cursor its route has, and the record a field points at. The schema that is executed is built from the document `graphSchemaText` gives, kept as a module. Every field asks the generated handler its route asks, so `access`, `records` and `audit` hold as they do on the routes: a record that is not the caller's is `null`, a caller who may not ask gets `null` and an error with the route's own body under `extensions`, and where reads are put on record each handler a query asks is an entry under the one request. A failure is the routes' 500, with nothing of it in the answer.
+
+  A request is one query, as JSON, in a POST. A body not sent as `application/json`, one over the routes' size, a list of queries, a mutation, a subscription and a GET are refused before any handler is asked. Introspection is off: `__schema` and `__type` are refused, and a query that does not fit the schema is told where and is suggested nothing. Variables are held to what the query declares them as and to where it uses them, and `Date` and `DateTime` take text only, so nothing a request says is answered as a failure. Five limits are fixed and counted from the query before anything is read: 8,000 characters, 12 fields deep, 201 handler calls, 10 of them lists, which are read one after another, and a cost of 10,000 in which each field counts once for every record it is asked of. Fragments written inside one another (`... { }`) go 12 deep as well. A query is checked against the schema before any handler asks who is calling: the costliest 8,000 characters take 50 to 105 ms, and what bounds that is the library's own budget of comparisons. A query the check cannot follow to its end is refused as one that does not fit. A field below `Query` may not be given an alias. A key over 16,384 characters names nothing. A value held in storage that is not what the schema says its field holds is `null` with an error at that field, and the rest of the query is answered.
+
+  New in `@formationjs/server-kit`: `emitGraph`, `emitGraphSchema`, `graphIdentifies`, `graphRecords`, `GRAPH_LIMITS`, `GRAPH_DEPENDENCY` and the names of the modules, `follows` on a `GraphSchema` (each field that answers the record another points at, as data), and `graph` among the options an app module is written with (`AppOptions`). New in `@formationjs/api-hono`: `emitGraphRoutes`. The registry lists `graph` as `available` beside `hono`. A new warning, `graphql/package-missing`, says that a project that set the key does not list the package yet.
+
+- 7744cc2: Three things a trial by somebody new to formation left open.
+
+  **Every tool of the MCP server refuses an argument it does not have**, before it runs or writes anything. It was dropped, and the tool ran without it: `create_project` with `dryRun: true` wrote the project and answered ok. The refusal is a result with problem `usage`, and it names the argument, lists the ones the tool has, and says which was likely meant (`write` for `dryRun`, and the near one for a misspelling). The schemas the server lists say `additionalProperties: false`.
+
+  **A conflict that was settled is not reported again by `formation upgrade`.** Where a file changed on both sides, the run puts the template's text in `.formation/upgrade/` and asks for that copy to be deleted once it is dealt with. The next upgrade then said the same and put the copy back, every time. Now a copy that is gone settles it. The next run says so once, and the file is not spoken of until the template changes it again. That change is then merged from the text that was shown, so that only what is new in it can conflict. While the copy is there it is still said, and so is a conflict in a project whose git ignores the copies and not the record of them, since a clone has no copy there whether or not anybody read it. The text that was shown is kept in `.formation/merged-from.json`: commit it. A conflict an earlier version reported is said once more before it can be settled.
+
+  **`formation create --dry-run` no longer prints what to do next.** There is no project to do it in. `next` is absent from the `--json` document of such a run too, and from one that was refused.
+
+- 87b5862: Tools for an agent, a resource at a time: a project on Hono can have its own MCP endpoint at `POST /mcp`, beside its routes. Set `"mcp": "tools"` under `server` in `formation.config.json` and run `formation sync`: it writes `tools.ts` and `routes.ts` in an `mcp` folder beside the app module, and the app mounts the route. A new project is created with it by `formation create --mcp tools`. No package is added, to a created project or anywhere: the protocol is spoken by hand in the generated module. The key needs `"api": "hono"` and an `app` module. It is refused beside Express, Fastify and Axum, where it is not built. With `"none"`, or nothing, every generated file is what it was. This is the created service's endpoint, for an agent that works with its records, and is not formation's own MCP server.
+
+  There is one tool for each of list, read and create that a resource has, named by the resource's path with hyphens as underscores (`purchase_orders_list`), and none that replaces, deletes or imports. A create's `inputSchema` is `z.toJSONSchema` of the validator its handler holds a body to, a read's is the key by its own name, and a list's is the parameters its route has, by their own names and with the route's limits. A list and a read say `readOnlyHint: true`. A create says it is not read-only, not destructive and not idempotent.
+
+  A tool decides nothing. Every call asks the generated handler its route asks, with the caller the app's `identify` finds from the request's headers, so `access`, `records`, validation and `audit` hold as they do on the routes. What the handler answered is `structuredContent` and one text block of the same JSON. What it refused is the same with `isError: true` and the route's own body, on HTTP 200, with the route's `WWW-Authenticate` where the caller could not be identified. A tool there is none of, or arguments that are not an object, is the protocol's `-32602`: no handler is asked, so such a request leaves no entry on record, and nor does a body that was not read. A handler that fails is the routes' 500, with nothing of the failure in the answer.
+
+  The transport is Streamable HTTP with nothing kept between requests: one JSON-RPC message to a POST sent as `application/json`, one JSON answer, 202 for a notification. No session id and no stream: a GET or a DELETE is 405 with `Allow: POST`. A batch is refused. The methods answered are `initialize`, `ping`, `tools/list` and `tools/call`, and every other is `-32601`. The versions spoken are `2025-11-25` and `2025-06-18`: a client that speaks nothing newer than `2025-03-26` cannot connect. An id is text or a whole number a double holds exactly.
+
+  A body is read to the routes' limit and only where the request says it is JSON. A list answers a page of the route's size at the most, and a key over 16,384 characters names nothing. A request that carries `Origin` or `Sec-Fetch-Site` is refused with 403 before its body is read: a browser writes those, no page is a client of this endpoint, and it is what stands against DNS rebinding, which the rule a project listens with does not (it lets the service's own origin through). So a client that runs in a web page cannot call the endpoint. What a tool returns is the content of records, which an agent must treat as data and never as instructions: the endpoint tells a client so in `instructions`, and nothing can make an agent heed it. `tools/list` is answered to anyone who reaches the endpoint.
+
+  `formation create` takes `--mcp <id>` (`none`, `tools`) as it takes `--graphql`: the key is written into the config, the two modules are written in the same run, the choice is put on record in `.formation/manifest.json` (`keys`) and is in the command `formation upgrade` prints for making the first files again. `npm create formation` hands the option on, the MCP tool `create_project` takes it as `mcp`, and `formation describe` lists the ids under `create --mcp`. The config's JSON Schema has the key.
+
+  New in `@formationjs/server-kit`: `emitTools`, `toolsOf`, `toolName`, `toolProblems`, `toolsIdentify`, `toolsRecord`, `TOOL_OPERATIONS`, `TOOL_PROTOCOL_VERSIONS`, `TOOL_LIMITS`, the names of the modules, `listParameters` (a list's parameters, which the OpenAPI document and a list's tool are both written from), and `tools` among the options an app module is written with (`AppOptions`). New in `@formationjs/api-hono`: `emitToolRoutes`. New in `@formationjs/registry`: `agentSurfaces` and `agentSurfaceIds`, and `mcp` in what `resolveServer` takes and gives. New in `@formationjs/project`: `mcp` under `server` in a config. Two new errors for a project whose tools could not be named: `mcp/name-taken`, which no config formation accepts today comes to, and `mcp/name-unusable`, for a resource whose path is too long to be a tool's name (over 121 characters, for one with a create).
+
+  Not built: tools that replace, delete or import, `outputSchema`, Express, Fastify and Rust, MCP's authorization, sessions and streams, and the rest of the protocol. A record a tool created reaches the followers of a followed list at the list's next turn, and not early.
+
+### Patch Changes
+
+- 89e2779: `GeneratedListPage["can"]` is typed with `export` and `import`, which the value already held. The type named three of the five, so the two could be read only past the compiler. Nothing generated changes.
+- 3699f69: What the tool says, where it said something untrue or unclear. Found by reading the docs site against the release.
+
+  - `formation describe --json` is taken, and prints the same document. It was refused as an unknown option, by the one command an agent is sent to for the flags.
+  - `--help` or `--version` beside `--json` is answered with the code `run/answered-in-text`. It had `stack/unknown-option`, the code of a misspelt flag.
+  - A JSON Schema that describes an object with a property named `openapi` or `swagger` is no longer taken for an OpenAPI document. Only the top of a document is asked. The command printed for running the same thing again said `--schema openapi`.
+  - `formation generate` refusing over an edited file names `--diff` before `--force`, and says that `--force` discards the lines and where code of your own goes. It offered `--force` alone.
+  - Help: a flag that takes a list no longer ends `(default: [])`, which under `--operations` read as no operations. `--without` lists `layout.detailsBlank`, and its list is written from the code's. `--tests` names its runners and says none is built. `--select`, `--like`, `--diff` and `adopt --out` are reworded.
+  - The MCP server's description of `sync_project` no longer says that no template creates a front end for a Rust service: two do.
+  - A created project's README says `generated` for a resource's folder, where it said `generated, then you`. And it no longer says the service stops taking a token that was revoked: the service checks a token itself, so one already issued is taken until it runs out.
+  - The comment on an audit entry's status says a 500 leaves it unknown whether anything changed. Two generated comments lose an em dash, and the note where a field has no control says its value is "held by the form", since three of the four state libraries write no store.
+
+- acbc9bd: A schema changes while a page is open, and the page has it.
+
+  - In a created full-stack project, the development server holds what a page asks for while
+    the service starts again, up to half a minute, and passes it on once it is there. A page
+    that was open at `formation sync` showed an error and kept it. Where the service stays
+    away for three seconds it says so once in the terminal.
+  - `npm run dev` with a `DATABASE_URL` waits for `npm run migrate` and goes on by itself. It
+    ended before, and had to be started again.
+  - `npm run dev` on the embedded database no longer applies a migration that says it deletes
+    data. It says which file and what would go, and waits for `npm run migrate` or for the file
+    to be made the rename it may have been. **This changes what a created project does**: one
+    made before keeps its own files and applies such a migration as it did.
+  - A migration that fails is reported by its file and line, with what Postgres said and what
+    was applied before it, and with no stack trace. A Rust service names the file and line too.
+  - The browser run goes through a resource whose form is given a field (`layout.given`): it
+    makes the record at the service and names what it left out.
+  - A created project's tests hold for an app that has added a page of its own, and its README
+    has the code for one.
+  - `project/layout-unplaced` is also said of a field that `layout.list` or `layout.details`
+    leaves out, and an error about a layout comes before what is only a consequence of it.
+  - The API answers a value that is not among a field's choices with the choices
+    (`Must be one of: low, normal, high`) and no longer with a form's "Select an option". A form
+    still says that. A message of the schema's own is left as it is.
+  - `/openapi.json` lists the words of a field of choices on the list's filter for it.
+
+- Updated dependencies [f5e13ee]
+- Updated dependencies [7e546f9]
+- Updated dependencies [9bc999f]
+- Updated dependencies [0fd6d1d]
+- Updated dependencies [820c588]
+- Updated dependencies [674ae71]
+- Updated dependencies [7e096f2]
+- Updated dependencies [fc2cfd6]
+- Updated dependencies [cdd744f]
+- Updated dependencies [0def977]
+- Updated dependencies [319e29b]
+- Updated dependencies [380e774]
+- Updated dependencies [b94d2af]
+- Updated dependencies [b94d2af]
+- Updated dependencies [aab3da7]
+- Updated dependencies [5f45fb1]
+- Updated dependencies [7744cc2]
+- Updated dependencies [3699f69]
+- Updated dependencies [fc2cfd6]
+- Updated dependencies [acbc9bd]
+- Updated dependencies [87b5862]
+- Updated dependencies [87b5862]
+  - @formationjs/project@0.7.0
+  - @formationjs/registry@0.4.0
+  - @formationjs/core@0.7.0
+  - @formationjs/framework-react@0.6.0
+  - @formationjs/ui-mui@0.5.0
+  - @formationjs/ui-shadcn@0.5.0
+  - @formationjs/api-axum@0.6.0
+  - @formationjs/client-fetch@0.6.0
+  - @formationjs/db-postgres@0.5.0
+  - @formationjs/resource@0.6.0
+  - @formationjs/server-kit@0.6.0
+  - @formationjs/ingest-json-schema@0.6.0
+  - @formationjs/ingest-zod@0.1.8
+  - @formationjs/api-express@0.5.0
+  - @formationjs/api-fastify@0.6.0
+  - @formationjs/api-hono@0.5.0
+  - @formationjs/state-formstand@0.4.1
+  - @formationjs/schema-zod@0.2.6
+  - @formationjs/state-react-hook-form@0.4.1
+  - @formationjs/state-tanstack-form@0.4.1
+  - @formationjs/state-zustand@0.4.1
+
 ## 0.7.0
 
 ### Minor Changes

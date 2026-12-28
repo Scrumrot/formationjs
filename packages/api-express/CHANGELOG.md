@@ -1,5 +1,56 @@
 # @formationjs/api-express
 
+## 0.5.0
+
+### Minor Changes
+
+- b94d2af: GraphQL beside Express and Fastify. `"graphql": "graph"` under `server` is now taken where `"api"` is `"express"` or `"fastify"` as well as `"hono"`, from 0.8.0: `formation sync` writes the same `schema.ts` and `graph.ts`, a `routes.ts` of the framework's own, and mounts it at `POST /graphql`. It is still refused beside Axum, and the refusal now names the three it is built beside.
+
+  The three answer the same. One list of requests is sent to all of them and held to the same status, the same body to the byte, `Cache-Control: no-store`, `WWW-Authenticate` and the same entries on record. Under Express and Fastify the route reads the body off Node's request itself: as UTF-8, counted against the limit while it arrives. A `charset` in `Content-Type` and a `Content-Encoding` are not looked at, and no parser of the framework's reaches the body first. The route takes from each framework what it answered before a route was asked: Fastify's own 415 for a `Content-Type` that is no media type, and its second address with a slash after it; Express's finding the route in any case and with a slash after it, and its own answer to an OPTIONS.
+
+  A request with two `Content-Type` lines is a 415 under all three, whatever the lines say: Node keeps the first of two and `@hono/node-server` hands on both, so left to each the same request was run under Express and Fastify and refused under Hono. A request line that gives the address whole (`POST http://host/graphql`) and one whose path ends at a `#` are answered as the path they name.
+
+  What still differs is each framework's own: the words of a 404 and of a 500, `; charset=utf-8` after `application/json` under Express and Fastify, an `ETag` under Express, `/%67raphql`, which Express does not take for the address, and an address with a step that goes nowhere (`/./graphql`), which only what serves Hono works out. The list is not complete: a `Host` that is no host name is a 400 from `@hono/node-server` alone, and no test holds that. The Express route answers where the path it is mounted at ends in `/graphql`, and in an app that lists a body parser ahead of it, it uses what that parser left of a body sent as JSON. Text or bytes a parser left (`express.text()`, `express.raw()`) are read as UTF-8 and parsed by the route.
+
+  A 422 for names a request does not have now says the first eight of them and then how many more, on Hono as well: `8 more not named here: only the first 8 names a request does not have are listed`, as an issue with an empty path. Every name said back, a body of 102,400 bytes of short names was answered with 1,027,952. An answer is now at most twice the names it says back and under 2,000 bytes more.
+
+  Served by a server of your own, an Express or Fastify app should have the `closing` listener a created project's `src/listen.ts` takes from its `src/timeout.ts`. A body that is refused is let run out unread so that its answer can be read, and without that listener it is read and dropped for as long as the client sends it: until Node's `requestTimeout`, and with no limit on a Fastify instance that was given none. The generated comments say so.
+
+  New in `@formationjs/api-express` and `@formationjs/api-fastify`: `emitGraphRoutes`, with the input the Hono one takes. New in `@formationjs/server-kit`: `GraphRoutesInput`, that input's type, and `nodeBodyOf` with `nodeBodyImport`, the lines that read a JSON body off Node's request, which Fastify's resource routes are written with as before. `@formationjs/api-hono` exports `GraphRoutesInput` from the kit. The registry lists `graph` beside `hono`, `express` and `fastify`. The schema of `formation.config.json` says so in the words under `graphql`.
+
+### Patch Changes
+
+- b94d2af: A failure is a 500 whatever it carries, under every framework. A repository, `identify` or an audit sink can reject with an error that has a `status`, a `statusCode`, `headers` or a `code`, as errors from HTTP clients and SDKs often do. Both frameworks read those off an error they are handed. A 403 from a service behind this one was answered as this service's 403, on Express with the headers the error carried, and on Fastify with the error's own message as the body and nothing written for the operator. On Fastify, an error with the code of Fastify's own refusal of a `Content-Type` made the route that answers GraphQL ask the graph a second time.
+
+  Every generated route on both frameworks now runs inside `contained`: a resource's routes, the route that answers GraphQL, and the app module's own route for who is calling. What failed is written to standard error by the route, as it is. The framework is handed a plain `Error("Internal Server Error")` in its place, with no status, no headers, no code and no cause, and answers it as it answers any failure. That holds in the app formation generates and in an app of your own that mounts the routes with no error handler of formation's. It costs a second entry on standard error: the framework, or the generated Fastify error handler, writes down the error it was handed after the route has written what failed. What the frameworks refuse themselves, before a route is asked, is answered as before. Run `formation sync` to take it.
+
+  Hono reads one thing off an error: a `getResponse` method, which its own `HTTPException` has, and answers with what the method returns. Every Hono app formation generates (a resource's routes, the route that answers GraphQL, and the app module) now sets `onError`: the failure is written to standard error and answered `500 Internal Server Error`, as Hono answers any other error. An `HTTPException` thrown on purpose from a repository or from `identify` is therefore a 500 too. Refuse by what the handlers return, not by what is thrown. Routes mounted in a Hono app of your own answer their own failures, so an `onError` of that app is no longer asked about them.
+
+  A failure that cannot be printed is still contained. A value can fail when `console.error` prints it (`util.inspect.custom`), and that second error left the route in place of the plain one, with whatever status it carried. The write is guarded, and the route writes that it failed with something that could not be printed.
+
+  On Express, a resource's routes read a body that an app-wide `express.raw()` left as bytes. Taken for a parsed body, a create was answered 422 and a PATCH was answered 200 with the change dropped. This is in 0.7.0 and earlier, in an app of your own that lists `express.raw()` ahead of the routes; the generated app has no such parser.
+
+  A resource's routes read a request's `Content-Type` from the header lines as they arrived, on Express and on Fastify. A request with two such lines is now a 415 and its body is not read, for a JSON body and for a file of records, where the first line was believed before. A project on Hono served by `@hono/node-server` already answered that way.
+
+  On Express, a file of records is taken for bytes by `ArrayBuffer.isView` and not by `instanceof Uint8Array`. Under another set of globals, as in a test under jsdom, Node's `Buffer` is no instance of that `Uint8Array`, so every file was read as empty: a full-stack project created with `--api express` failed its own import test. The routes now name `ArrayBuffer`, so a resource may no longer be called that: it is refused with the other names the generated modules use.
+
+  New in `@formationjs/server-kit`: `contained`, `CONTAINED` and `FAILED_MESSAGE`, the lines a route is kept inside and the message of the error it hands on, `answeredOnHono`, the lines a Hono app is given, and `contentTypeOf` with `CONTENT_TYPE_OF`, the lines that read a `Content-Type` sent once.
+
+- Updated dependencies [9bc999f]
+- Updated dependencies [820c588]
+- Updated dependencies [674ae71]
+- Updated dependencies [0def977]
+- Updated dependencies [b94d2af]
+- Updated dependencies [b94d2af]
+- Updated dependencies [aab3da7]
+- Updated dependencies [5f45fb1]
+- Updated dependencies [3699f69]
+- Updated dependencies [acbc9bd]
+- Updated dependencies [87b5862]
+- Updated dependencies [87b5862]
+  - @formationjs/resource@0.6.0
+  - @formationjs/server-kit@0.6.0
+
 ## 0.4.0
 
 ### Minor Changes

@@ -1,5 +1,28 @@
 # create-formation
 
+## 0.1.9
+
+### Patch Changes
+
+- Updated dependencies [f5e13ee]
+- Updated dependencies [7e546f9]
+- Updated dependencies [9bc999f]
+- Updated dependencies [820c588]
+- Updated dependencies [674ae71]
+- Updated dependencies [7e096f2]
+- Updated dependencies [cdd744f]
+- Updated dependencies [0def977]
+- Updated dependencies [319e29b]
+- Updated dependencies [380e774]
+- Updated dependencies [b94d2af]
+- Updated dependencies [aab3da7]
+- Updated dependencies [7744cc2]
+- Updated dependencies [89e2779]
+- Updated dependencies [3699f69]
+- Updated dependencies [acbc9bd]
+- Updated dependencies [87b5862]
+  - @formationjs/cli@0.8.0
+
 ## 0.1.8
 
 ### Patch Changes
