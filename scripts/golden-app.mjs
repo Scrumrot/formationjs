@@ -42,6 +42,7 @@ import {
   inBrowser,
   lookFaults,
   makeFault,
+  plantBrowserFault,
   withMessagesFollowed,
   withNoticesFollowed,
   withRepliesHanded,
@@ -2232,6 +2233,11 @@ const noticesFault = (directory, fault, position, prepare = () => {}) =>
     prepare(copy);
     makeFault(directory, fault, { copy, tool });
 
+    if (PLANTING) {
+      console.log(`${directory}, with ${fault.name}: can be made, and compiles`);
+      return;
+    }
+
     const tested = spawnSync(process.execPath, [tool("vitest", "vitest.mjs"), "run"], {
       cwd: copy,
       encoding: "utf8",
@@ -2273,9 +2279,26 @@ const noticesFault = (directory, fault, position, prepare = () => {}) =>
     );
   });
 
+/**
+ * What is done with one fault, where a run only plants (`PLANTING`): a fault
+ * that cannot be made, or that does not compile, is said and the run goes on
+ * to the next, so that one run names every such fault and not the first.
+ */
+const planted = (made) => {
+  try {
+    made();
+  } catch (error) {
+    console.error(`\nFAILED: ${error instanceof Error ? error.message : String(error)}`);
+    process.exitCode = 1;
+  }
+};
+
 /** The same, where the fault is one this run is to make: see `part`. */
 const checkFault = (directory, fault, position, prepare) => {
-  if (inPart(position)) noticesFault(directory, fault, position, prepare);
+  if (!inPart(position)) return;
+  if (PLANTING) return planted(() => noticesFault(directory, fault, position, prepare));
+
+  noticesFault(directory, fault, position, prepare);
 };
 
 // ---- What only a browser notices ---------------------------------------------------
@@ -2682,8 +2705,17 @@ const HAS_TO_ASK = {
 const plantedForBrowser = (directory, fault, position) => {
   if (!inPart(position)) return;
 
-  inCopyOf(directory, `browser-fault-${position + 1}`, (project) =>
-    checkBrowserFault(directory, fault, project),
+  if (!PLANTING) {
+    return inCopyOf(directory, `browser-fault-${position + 1}`, (project) =>
+      checkBrowserFault(directory, fault, project),
+    );
+  }
+
+  planted(() =>
+    inCopyOf(directory, `browser-fault-${position + 1}`, (project) => {
+      plantBrowserFault(directory, fault, project);
+      console.log(`${directory}, with ${fault.name}: can be made, and compiles`);
+    }),
   );
 };
 
@@ -3423,12 +3455,33 @@ if (parts.length > 1 || part.at > part.of || (parts.length === 1 && only.length 
   );
 }
 
+// With GOLDEN_FAULTS=plant in the environment, every fault of the apps named
+// is made and nothing is run on it: each app is created again, each fault is
+// planted in a copy of it, and the copy is compiled. That is all.
+//
+//   GOLDEN_FAULTS=plant node scripts/golden-app.mjs golden-app-oidc
+//
+// It is for a change to an emitter or a template, before the journeys: a fault
+// is one text put in the place of another, and a statement the generator now
+// writes differently is a fault that can no longer be made. A journey says so
+// where it gets to that fault, which may be an hour in, and this says it of
+// every one in minutes. It notices nothing, so it holds nothing: what a push
+// waits for is still the journey.
+const PLANTING = process.env.GOLDEN_FAULTS === "plant";
+
+if (PLANTING && parts.length > 0) {
+  throw new Error("GOLDEN_FAULTS=plant makes every fault of an app: name no part with it.");
+}
+
+/** Whether this run goes through the app itself: its first part does, and one that only plants does not. */
+const itself = part.at === 1 && !PLANTING;
+
 /**
  * Whether a fault is one this run makes, by the number it has in its app. Every
  * number is in one part and in no other, so a fault that is added is in one too,
  * and nobody has to put it there.
  */
-const inPart = (position) => position % part.of === part.at - 1;
+const inPart = (position) => PLANTING || position % part.of === part.at - 1;
 const unknown = only.filter((asked) => !apps.some((app) => app.directory.endsWith(`/${asked}`)));
 
 if (unknown.length > 0) {
@@ -3521,7 +3574,7 @@ apps
     }
 
     // The rest is asked of the app itself, by whoever has its first part.
-    if (part.at > 1) return;
+    if (!itself) return;
 
     ["typecheck", "test", "build"].forEach((script) =>
       execSync(`pnpm --filter ${name} run ${script}`, inherit),
@@ -3756,7 +3809,7 @@ const overPostgres = async (directory, databaseUrl) => {
   }
 };
 
-if (chosen(apps[0].directory) && part.at === 1) {
+if (chosen(apps[0].directory) && itself) {
   if (process.env.GOLDEN_DATABASE_URL !== undefined) {
     await overPostgres(apps[0].directory, process.env.GOLDEN_DATABASE_URL);
   } else if (process.env.CI !== undefined) {
@@ -3938,8 +3991,8 @@ BY_FRAMEWORK.filter(chosen).forEach((directory) =>
 (chosen(KIT_SIGNED) ? frameFaults : []).forEach((fault, position) =>
   checkFault(KIT_SIGNED, fault, 700 + position),
 );
-if (chosen(KIT_SIGNED) && part.at === 1) besideCertificate(KIT_SIGNED);
-if (chosen(CACHED) && part.at === 1) besideAChat(CACHED);
+if (chosen(KIT_SIGNED) && itself) besideCertificate(KIT_SIGNED);
+if (chosen(CACHED) && itself) besideAChat(CACHED);
 // And in the whole apps on Express and on Fastify: see the notes over
 // `onExpressFaults`. Numbered from eight hundred. Then each API asking nobody.
 [
@@ -3957,5 +4010,5 @@ if (chosen(CACHED) && part.at === 1) besideAChat(CACHED);
         );
       }),
     );
-    if (part.at === 1) besideNobody(directory, api);
+    if (itself) besideNobody(directory, api);
   });
