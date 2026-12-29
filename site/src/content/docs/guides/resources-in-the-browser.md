@@ -168,7 +168,9 @@ What the page does:
   picked, a key that is a uuid has no control, since it is nothing a person types, and one
   that is text or a number has a box for exactly that key. That is so where the other list
   is refused, and past 200 records where the label is not text. A uuid that points at
-  nothing has no control either.
+  nothing has no control either. Where a search fails while the page is open, the combobox
+  takes a key typed or pasted. From 0.8.1 text there that is no uuid is said beside the
+  box, "Must be a uuid", and is not sent.
 - **It narrows to a range.** There is a "from" and a "to" for each field the routes take a
   range of. A number is typed. A day is picked from the browser's own date input, and so
   is a point in time, as the day of whoever is looking.
@@ -298,7 +300,9 @@ on and what it costs.
 "2 new", or "2 new, 1 changed" where the records carry an `updatedAt`. Refresh, beside it,
 asks for the list again, with the same filters, order and place. Nothing is put among the
 rows by itself, so no row moves under somebody's pointer. What was made on the page itself
-is not counted. If the page cannot follow, it says so after the second failure.
+is not counted. From 0.8.1 the page keeps the newest thousand it was told of, and says
+"1000+ new" where there are as many. If the page cannot follow, it says so after the
+second failure.
 
 **A screen of your own** that shows records as they arrive is written with the hook
 `use<Name>Follow` (from 0.8.0), which is in the resource's folder. A conversation is this
@@ -338,7 +342,13 @@ const following = useMessageFollow({
   `enabled: false`), `waiting` or `ended`. `waiting` tries again by itself: as long after
   as a full service says, and otherwise after 1, 2, 4 and up to 30 seconds. `ended` is a
   refusal the routes would repeat, or a callback of yours that threw. It has `because`, and
-  `again()` to try once more.
+  `again()` to try once more. It stays ended until `again()` is called or it begins anew,
+  from 0.8.1 also where the tab is hidden and shown. In 0.8.0 that tried again.
+- **What it remembers is bounded** (from 0.8.1). Once it has caught up, each new
+  connection, at least one every quarter of an hour, goes on with the keys of the newest
+  20,000 records it told and lets the others go. Given `onChanged`, it keeps those of the
+  20,000 changed last as well. In 0.8.0 it kept the key of every record since the page
+  was opened.
 
 Outside React, call the client's `follow` yourself. It reads with `fetch`, so it works in
 Node too. One call is one connection. A reply of `ended` or `cut` carries `after`, the place

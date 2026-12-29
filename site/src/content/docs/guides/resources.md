@@ -271,7 +271,8 @@ filters, the order and the two ways to ask for the next page.
   `Content-Type: application/json`, with or without a `charset`. The one other type is
   `text/csv`, which sends a [file of records](#a-file-of-records-taken-in) where a create
   is sent. A request with no `Content-Type` is refused, and so is one with two of them
-  (from 0.8.0) or a type that ends in `+json`. This can stop a script that worked before:
+  (from 0.8.0, and from 0.8.1 by a route written in Rust, which believed the first) or a
+  type that ends in `+json`. This can stop a script that worked before:
   `curl -d` alone sends a form's type, so add `-H "Content-Type: application/json"`. The
   typed client already sends it.
 - **400** `{ "error": "malformed" }`: the request said its body is JSON, and it is not.
@@ -422,7 +423,12 @@ project is running:
   changes, which is the one for development. A migration that deletes data is not applied
   by itself (from 0.8.0). The service says which file it is and what would go, applies
   nothing, and waits: for you to run `npm run migrate` in another terminal, or to make the
-  file the rename it may have been and save it. It is then back by itself.
+  file the rename it may have been and save it. It is then back by itself. In a project
+  created from 0.8.1 on it goes by the statements as well as by the `DESTROYS DATA` lines:
+  a file that drops a table or a column, truncates or deletes rows waits, whatever its
+  comments say, and only `npm run migrate` runs it. So for a rename, take those lines out
+  last. A migration of your own that writes over data in another way waits where a line of
+  it starts `-- DESTROYS DATA`.
 - **With `DATABASE_URL` set, and under `npm start`**, starting the server sets up a
   database that has no tables at all: it applies every migration by itself, since there is
   nothing in it to lose. A database that has tables is left alone. There, nothing is
@@ -434,8 +440,10 @@ deletes data at once, and one created earlier applies nothing by itself, until i
 `formation upgrade`. To see a migration before it is written, run
 `npx formation sync --diff`: it prints the migration whole and writes nothing.
 
-A migration that fails is named by its file and line, with what Postgres said (from
-0.8.0). None of that file is applied. Correct it and run it again.
+A migration that fails is named by its file, with what Postgres said (from 0.8.0). Its
+line is there where Postgres says where, which it does for a word out of place and not for
+what it finds as a statement runs, such as a table that is there already. None of that
+file is applied. Correct it and run it again.
 
 A migration is the one generated file that is yours. It is written once, no run writes it
 again, and you correct it by editing it. What formation is unsure of is a comment above
@@ -944,10 +952,11 @@ an agent generates code with. Create the project with `--mcp tools`, or add
 - **`tools/list` answers anyone who reaches the endpoint:** the names of the resources and
   the shape of their records, as `/openapi.json` does.
 - **The service answers no web page there.** A request with an `Origin` or a
-  `Sec-Fetch-Site` header is answered 403. In version 0.8.0 this does not hold in a whole
-  app, where `web-server.js` serves the pages and passes calls on: it leaves both headers
-  out, so a page of the app's own can call `/api/mcp`. Such a call reaches only what the
-  same person already reaches through the routes.
+  `Sec-Fetch-Site` header is answered 403. In a whole app a browser reaches the service
+  through what serves the pages (`src/front.ts`), which hands neither header on. So it
+  answers the same 403 itself, at `/api/mcp` (from 0.8.1). A project made by 0.8.0 has a
+  page of the app's own answered there, held to what the same person reaches through the
+  routes, until `formation upgrade` brings the new `src/front.ts`.
 - **The protocol versions are `2025-11-25` and `2025-06-18`.** An older client cannot
   connect. Nothing is kept between requests, so there is no session and no stream: a `GET`
   is answered 405.

@@ -204,9 +204,11 @@ Both answer through the handlers of the routes, so every rule above holds there 
   before any record is read.
 - **[`POST /mcp`](/formationjs/guides/resources/#tools-for-an-agent-beside-the-routes)**
   has no tool that changes or deletes a record. A request that carries `Origin` or
-  `Sec-Fetch-Site`, which a browser writes, is answered `403` by the service. In version
-  0.8.0 a whole app's own web server leaves the two out when it passes a call on, so there
-  a page of the app can reach it, held to the same access rules.
+  `Sec-Fetch-Site`, which a browser writes, is answered `403` by the service. A whole
+  app's own web server hands neither on when it passes a call on, so from 0.8.1 it answers
+  that `403` itself, at `/api/mcp`. In a project made by 0.8.0 a page of the app can reach
+  the tools there, held to the same access rules, until `formation upgrade` brings the new
+  `src/front.ts`.
 
 ## What they may learn
 

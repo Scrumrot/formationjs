@@ -234,8 +234,8 @@ stamps `created_at` as the database did (`dump/server-filled`).
   says where, `--table` which tables). A schema is yours from then on: one that is there
   already is never replaced without `--force`.
 - **The lines to run next are printed.** There is a `formation add` line for each schema,
-  with the `--key` and `--plural` it needs. They are in the order to run them: a table
-  comes after the tables it points at.
+  with the `--key`, the `--plural` and (from 0.8.1) the `--name` it needs. They are in the
+  order to run them: a table comes after the tables it points at.
 
 Plain SQL only (`pg_dump`'s default format, not `-Fc`), up to 32 MiB and 1,000 tables.
 Views, functions, triggers and indexes are passed over.

@@ -564,7 +564,9 @@ is the full answer.
 `.formation/manifest.json`, so the rule holds for your teammates too.
 
 Files are formatted with your project's own Prettier configuration, so your formatter
-leaves them as they were. Two runs in one directory take turns: a second waits up to ten
+leaves them as they were. It is found as Prettier finds it, beside the file or in a folder
+above, and one that is a module (`prettier.config.mjs`) is run. Two runs in one directory
+take turns: a second waits up to ten
 seconds for the first, then fails and says which run is in the way.
 
 ## Not built yet

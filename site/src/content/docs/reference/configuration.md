@@ -132,8 +132,16 @@ refuses is in [Resources](/formationjs/guides/resources/#graphql-beside-the-rout
 
 A new project gets the key, the files and the package in one run with `--graphql graph` or
 `--mcp tools`. In a project that exists, `sync` writes no `package.json`, so it warns
-`graphql/package-missing` until the package is there. With either key set, no resource may
-be served at that address: give one whose plural is `graphql` or `mcp` another `plural`.
+`graphql/package-missing` until the package is there. From 0.8.1 it says so too where the
+package is listed under `devDependencies` only, since a created service's image is
+installed without those. With either key set, no resource may be served at that address:
+give one whose plural is `graphql` or `mcp` another `plural`. In a `fullstack` project
+what serves the app answers a page's call to `/api/mcp` with a 403 whether or not the
+project has the tools (from 0.8.1), so a resource whose plural is `mcp` needs another
+there in any case.
+
+With `"graphql"` set, a project where no resource has a `read`, or none has a `list`,
+compiles from 0.8.1. In 0.8.0 its `graph.ts` did not pass the project's own typecheck.
 
 ## `web`
 
@@ -237,7 +245,7 @@ Each entry is a schema and what is generated for it:
 | `library`    | what the schema is written in: `zod`, `json-schema` or `openapi`. Read off the file when left out                    |
 | `select`     | for a JSON Schema or OpenAPI file that holds several schemas: which one, by name or JSON pointer                     |
 | `export`     | for a Zod module: which export holds the schema                                                                      |
-| `name`       | the resource's name. Default: derived from the schema                                                                |
+| `name`       | the resource's name, taken as it is given. Default: after the schema, [as below](#how-a-resource-is-named)           |
 | `key`        | the field that identifies a record. Default `id`, added as a uuid when the schema has none                           |
 | `plural`     | the plural, when adding an s is wrong (`People`)                                                                     |
 | `label`      | from 0.5.0: the field a record is shown by where another record points at it. Default: see below                     |
@@ -250,7 +258,35 @@ Each entry is a schema and what is generated for it:
 | `layout`     | from 0.7.0: where the fields go in the form, the table and a record's page. See [`layout`](#layout)                  |
 
 Two resources may not share a name (give one another `name`) or a folder (give one another
-`plural`). The message says which to change.
+`plural`). The message says which to change. From 0.8.1 a resource's folder may not be the
+migrations directory or hold it, which is refused at its `plural`, and `server.migrations`
+may not be `server.out` or hold it.
+
+#### How a resource is named
+
+A `name` is taken as it is given. Left out, the resource is named after its schema: the
+name `select` picks it by, its export or its `title`, with a `Schema` at the end left off.
+So `orderSchema` and a schema titled `Order Schema` are both an `Order`.
+
+A `Form` at the end is kept (from 0.8.1). A schema titled `Consent Form` is the resource
+`ConsentForm`, at `/consent-forms`, in a table of its own. Until 0.8.1 the word was left
+off, so the same schema was a `Consent`.
+
+A project that was synced before 0.8.1 and has such a resource is not renamed unasked.
+`sync`, `add` and `upgrade` stop at the entry with `project/config-invalid` and write
+nothing, until the entry says which name is meant:
+
+- `"name": "Consent"` leaves everything as it is.
+- `"plural": "ConsentForms"` has the new folder, path and table made and the old ones
+  removed, with every row in the old table.
+
+It is asked once. A run that goes through writes what it called each resource into
+`.formation/manifest.json`, as `resources`, and a project whose record has that list is not
+stopped. A name that changes there was changed by you, and the migration warns of the table
+as it does for any rename. In a project whose record has no list yet, a run also stops
+where it finds a `Consent` and a `Consent Form` and the project has one folder or table for
+the two: one of them is new, and nothing says which. The message says what to write for
+each case.
 
 `label` is for a record that another record points at. Say an order holds the key of a
 customer. The order's page then shows the customer's `name` and not the key, because
@@ -259,13 +295,15 @@ out, it is the first of `name`, `title`, `label` and `displayName` that is requi
 and with none of those a record is shown by its key. One that names no such field stops
 the run (`resource/label-unusable`).
 
-`formation add` for a schema already in the list writes its entry again from that run's
-flags. A flag left out goes back to its default: an entry that had
-`"operations": ["list", "read"]` has all five again unless `--operations list,read` is
-given again. The entry keeps its `access`, `records`, `moves`, `follow`, `wake` and
-`layout`. It loses its `label`, which no flag of `add` sets, and the run does not say so:
-write it in again by hand. To change one key of an entry, edit the file and run
-`npx formation sync`.
+`formation add` for a schema already in the list changes the options its flags name and
+keeps the rest of the entry (from 0.8.1). The run says what it kept, as
+`project/entry-kept`. To take an option out, edit the file and run `npx formation sync`.
+
+Before 0.8.1 it wrote the entry again from that run's flags, and a flag left out went back
+to its default: an entry that had `"operations": ["list", "read"]` had all five again
+unless `--operations list,read` was given again, a `plural` left out moved the resource to
+another table, and a `label` was lost with nothing said. The entry kept its `access`,
+`records`, `moves`, `follow`, `wake` and `layout`.
 
 ### Removing a resource
 
@@ -277,7 +315,8 @@ The rows go when that migration is run.
 In a project created from the `service` or `fullstack` template, `npm run dev` with no
 `DATABASE_URL` keeps its records in an embedded database, and runs each new migration as
 soon as the file is written. From 0.8.0 one that deletes data waits: the service says
-which file it is and what would go, and applies it once you run `npm run migrate`. In a
+which file it is and what would go, and applies it once you run `npm run migrate`. From
+0.8.1 it goes by the file's statements as well as by its `DESTROYS DATA` lines. In a
 project created by 0.7.0 it is run at once, so stop `npm run dev` before the sync there.
 
 To see what would go before anything does, take the entry out and run
