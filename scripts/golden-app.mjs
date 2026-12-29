@@ -2852,6 +2852,47 @@ const crossSiteFaults = [
   ),
 ];
 
+// ---- What serves the app, by two rules of its own ----------------------------------
+//
+// Two that are the front's and nobody else's, each with one test written for
+// it, which has to be among the ones that fail.
+//
+// The service's tools are for a program. The service tells a page from one by
+// two headers, and the front sends neither on, so the front keeps that rule
+// itself: left off, every page's request arrives at the tools as a program's.
+//
+// And a visit to an address under the build's own folder is the app's page: a
+// resource called Asset has its records there. Without that, a record's
+// address is a 404 on a reload, in a new tab and from a link.
+//
+// Made in the app that goes by a certificate, beside the other faults of what
+// serves an app.
+
+const frontFaults = [
+  {
+    // Asked of an address that is not the tools', so that the rule is still
+    // called, and refuses nothing.
+    name: "a request to the service's tools handed on to it, whoever sent it",
+    file: "src/front.ts",
+    from: '    if (toolsFromAPage(request.url ?? "/", request.rawHeaders)) {\n',
+    to: '    if (toolsFromAPage("/", request.rawHeaders)) {\n',
+    caught: [
+      "answers a request to the service's tools that a browser sent itself, 403 in the tools' own words, and the service is never asked",
+    ],
+  },
+  {
+    // As it was: nothing under the build's folder is a page, whoever asks.
+    // What a request wants is still read, so that the fault compiles.
+    name: "a visit to a record of a resource called Asset answered as a file that is not there",
+    file: "src/front.ts",
+    from: '  return accept.includes("text/html") || (!path.startsWith(LASTING) && extname(path) === "")\n',
+    to: '  return !path.startsWith(LASTING) && (accept.includes("text/html") || extname(path) === "")\n',
+    caught: [
+      "is the app's page for a browser visiting an address under the build's own folder, where a resource called Asset has its pages",
+    ],
+  },
+];
+
 // ---- The whole app, on Express and on Fastify ---------------------------------------
 //
 // The services on Express and on Fastify have their faults planted above, and
@@ -3936,6 +3977,11 @@ GRAPH_BARE.filter(chosen).forEach((directory, at) => {
 // above, so that adding one there moves none of these.
 (chosen(CERTIFIED) ? crossSiteFaults : []).forEach((fault, position) =>
   checkFault(CERTIFIED, fault, 100 + position),
+);
+// And the two of what serves it: see the note over `frontFaults`. Numbered
+// from a hundred and fifty, so that adding one above moves neither.
+(chosen(CERTIFIED) ? frontFaults : []).forEach((fault, position) =>
+  checkFault(CERTIFIED, fault, 150 + position),
 );
 // And the two of them that are a framework's, under each, as it was created.
 // Where the app answers GraphQL, a query from another site comes in by the
