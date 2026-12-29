@@ -3,6 +3,7 @@ import { promises as fs } from "node:fs";
 import { dirname, join, parse, resolve } from "node:path";
 
 import { attempt, codeOf } from "./cause.js";
+import { onPath } from "./on-path.js";
 
 /**
  * Formatting generated Rust, the way the project it goes into formats its own.
@@ -83,9 +84,22 @@ type Ran =
   | Readonly<{ kind: "absent" }>
   | Readonly<{ kind: "failed"; message: string }>;
 
-const run = (content: string, edition: string, cwd: string): Promise<Ran> =>
+/**
+ * `rustfmt`, started in a folder of the project by its whole path
+ * (`on-path.ts`): by name, a `rustfmt.exe` lying in that folder was the one
+ * Windows started.
+ */
+const run = async (content: string, edition: string, cwd: string): Promise<Ran> => {
+  const rustfmt = await onPath("rustfmt");
+
+  return rustfmt.kind === "absent"
+    ? { kind: "absent" }
+    : started(rustfmt.path, content, edition, cwd);
+};
+
+const started = (rustfmt: string, content: string, edition: string, cwd: string): Promise<Ran> =>
   new Promise((resolve) => {
-    const child = spawn("rustfmt", ["--edition", edition, "--emit", "stdout"], {
+    const child = spawn(rustfmt, ["--edition", edition, "--emit", "stdout"], {
       cwd,
       stdio: ["pipe", "pipe", "pipe"],
     });
