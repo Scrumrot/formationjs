@@ -53,7 +53,8 @@ See [Writing a schema](/formationjs/guides/schemas/).
 A list that can be followed sends a caller the records it has and then each new one, on
 one connection that stays open (server-sent events). A resource asks for it with
 `"follow": true` in its entry in `formation.config.json`, and the typed client reads it
-with `client.follow`. It tells of new records only, not of changes or deletes. See
+with `client.follow`. From 0.8.0 it also tells of records that change, to a caller who
+asks. It does not tell of deletes. See
 [Configuration](/formationjs/reference/configuration/#follow-and-wake).
 
 <span id="formation-config-json"></span>
@@ -98,6 +99,22 @@ A numbered SQL file that changes the database's tables to match the schemas, suc
 `migrations/0002_create_notes.sql`. `formation sync` writes one when a schema change
 changes a table. It is written once, it is yours to edit, and no run writes it again. See
 [Projects](/formationjs/guides/projects/).
+
+### Moves
+
+Which word of a record's state may follow which, such as `submitted` after `draft`. A
+schema lists them on the field with `"x-formation-moves"`, and the service holds every
+write to them. As a key of a resource's entry in `formation.config.json`, `moves` says who
+may make one:
+
+```json
+"moves": { "approved": ["approver"] }
+```
+
+Only a caller with the role `approver` may move a record to `approved`. From 0.8.0, with a
+TypeScript API. See
+[Writing a schema](/formationjs/guides/schemas/#a-field-that-is-a-records-state) and
+[Configuration](/formationjs/reference/configuration/#moves).
 
 ### Overlay
 
@@ -153,8 +170,8 @@ It means two things.
 
 One kind of record, such as a task or a customer, and everything formation writes to serve
 it: the routes, the validation, the table and, in an app, the form and the pages. A new
-project starts with one resource, `tasks`, made from `schemas/task.json`. See
-[Resources](/formationjs/guides/resources/).
+project starts with one resource, `tasks`, made from `schemas/task.json`, unless it is
+created with `--resources`. See [Resources](/formationjs/guides/resources/).
 
 ### Schema
 
@@ -200,7 +217,8 @@ font.
 "theme": { "mode": "dark", "primary": "#0b6e4f" }
 ```
 
-It works with MUI only. See [Configuration](/formationjs/reference/configuration/#theme).
+It works with MUI and, from 0.8.0, with shadcn/ui, where the second colour changes nothing.
+See [Configuration](/formationjs/reference/configuration/#theme).
 
 ### Wake
 
@@ -259,7 +277,9 @@ applies the shared files with the local [overlay](#overlay) over them. See
 
 Model Context Protocol: the way a coding agent is given extra tools. `@formationjs/mcp`
 is an MCP server, a program the agent starts that offers it formation's commands as tools.
-See [From an AI agent](/formationjs/guides/agents/).
+See [From an AI agent](/formationjs/guides/agents/). A created service can have one of its
+own as well, for its records (from 0.8.0): see
+[Resources](/formationjs/guides/resources/#tools-for-an-agent-beside-the-routes).
 
 ### OpenID Connect
 

@@ -4,7 +4,7 @@ description: Every command of the formation command-line tool, as the tool itsel
 ---
 
 What follows is what `npx formation --help` and each command's own `--help` print, for
-version 0.7.0. Nobody wrote this page: `scripts/check-docs.mjs --write` did, from the
+version 0.8.0. Nobody wrote this page: `scripts/check-docs.mjs --write` did, from the
 tool, and the site's checks fail when the two differ.
 
 ## `formation`
@@ -28,11 +28,14 @@ Commands:
                                        its first resource generated
   check-template [options] <template>  check a template before anybody creates
                                        from it: every combination of its options
-                                       is put together and generated from, and
-                                       each project is read for a file imported
-                                       and not there, a package imported and not
-                                       listed, and a variable formation does not
-                                       have. Writes nothing
+                                       is put together, generated from and
+                                       formatted as create does it, and each
+                                       project is read for a file imported and
+                                       not there, a package imported and not
+                                       listed, a name taken from a generated
+                                       file that does not export it, and a
+                                       variable formation does not have. Writes
+                                       nothing
   sync [options]                       regenerate every resource in
                                        formation.config.json and the app that
                                        mounts them, and write a migration when a
@@ -91,7 +94,7 @@ Commands:
                                        TypeSafe (api.typesafe.ai), with the key
                                        in TYPESAFE_API_KEY. No other command
                                        reads what it says
-  describe                             print what this CLI can generate, as
+  describe [options]                   print what this CLI can generate, as
                                        JSON: commands, flags, choices, outputs
   wizard                               pick a stack interactively, then generate
                                        and print the equivalent command
@@ -118,20 +121,27 @@ Options:
                              openapi); inferred
   --framework <id>           target framework (default: "react")
   --syntax <ts|js>           output syntax (default: "ts")
-  --select <name|#/pointer>  document inputs: which schema to generate from
+  --select <name|#/pointer>  for a JSON Schema or OpenAPI file that holds
+                             several schemas: the one to generate from, by its
+                             name (Pet) or a pointer (#/components/schemas/Pet)
   --export <name>            Zod inputs: which export holds the schema
   --name <Name>              base name for the form, default derived from the
                              schema
-  --tests <runners>          comma-separated test runners (default: [])
+  --tests <runners>          comma-separated test runners for the form: vitest,
+                             jest. Neither is built yet, so each is refused. A
+                             browser's run is of a whole app: see create
   --out <dir>                directory the form's folder is created in (default:
                              "./src/components/forms")
   --force                    overwrite files that were edited after formation
                              wrote them (default: false)
   --dry-run                  run the whole pipeline and report, but write
                              nothing (default: false)
+  --verbose                  list the files that are as they were too, which are
+                             otherwise counted, and every note (default: false)
   --diff                     a dry run that also shows the lines each file would
-                             lose and gain, new SQL whole and first; writes
-                             nothing (default: false)
+                             lose and gain. A new migration is shown whole,
+                             before the other files. Writes nothing (default:
+                             false)
   --json                     print one JSON document describing the run (files
                              included) and nothing else (default: false)
   -h, --help                 display help for command
@@ -177,7 +187,9 @@ Options:
                              --web-out as well
   --schema <id>              what the input is written in (zod, json-schema,
                              openapi); inferred
-  --select <name|#/pointer>  document inputs: which schema to generate from
+  --select <name|#/pointer>  for a JSON Schema or OpenAPI file that holds
+                             several schemas: the one to generate from, by its
+                             name (Pet) or a pointer (#/components/schemas/Pet)
   --export <name>            Zod inputs: which export holds the schema
   --name <Name>              the resource's name, default derived from the
                              schema
@@ -186,7 +198,7 @@ Options:
   --plural <Name>            the plural, when adding an s is wrong (Person:
                              People)
   --operations <list>        comma-separated subset of
-                             list,read,create,update,delete (default: [])
+                             list,read,create,update,delete. Left out, all five
   --out <dir>                directory the resource's folder is created in
                              (default: "./src/server")
   --web-out <dir>            beside --api axum only: directory the folder of the
@@ -217,9 +229,12 @@ Options:
                              wrote them (default: false)
   --dry-run                  run the whole pipeline and report, but write
                              nothing (default: false)
+  --verbose                  list the files that are as they were too, which are
+                             otherwise counted, and every note (default: false)
   --diff                     a dry run that also shows the lines each file would
-                             lose and gain, new SQL whole and first; writes
-                             nothing (default: false)
+                             lose and gain. A new migration is shown whole,
+                             before the other files. Writes nothing (default:
+                             false)
   --json                     print one JSON document describing the run (files
                              included) and nothing else (default: false)
   -h, --help                 display help for command
@@ -233,28 +248,74 @@ Usage: formation create [options] <directory>
 start a new project from a template, with its first resource generated
 
 Arguments:
-  directory        where the new project goes; created if it is not there
+  directory            where the new project goes; created if it is not there
 
 Options:
-  --template <id>  what kind of project: service, rust-service for Rust,
-                   fullstack or rust-fullstack for either with a React app in
-                   front of it, rust-fullstack-single for the Rust one as a
-                   single container that serves its own app, or the directory of
-                   a template of your own (./my-template) (default: "service")
-  --api <id>       what answers HTTP, where the template leaves it open (hono,
-                   express, fastify)
-  --auth <id>      how the service finds out who is calling, where the template
-                   leaves it open (none, oidc, client-certificate)
-  --name <name>    the package name, by npm's rules for a new package; default
-                   the directory's name
-  --cli <range>    the version range of @formationjs/cli the project depends on
-  --force          write into a directory that already has files in it,
-                   replacing files of the same name (default: false)
-  --dry-run        run the whole pipeline and report, but write nothing
-                   (default: false)
-  --json           print one JSON document describing the run (files included)
-                   and nothing else (default: false)
-  -h, --help       display help for command
+  --template <id>      what kind of project: service, rust-service for Rust,
+                       fullstack or rust-fullstack for either with a React app
+                       in front of it, rust-fullstack-single for the Rust one as
+                       a single container that serves its own app, or the
+                       directory of a template of your own (./my-template)
+                       (default: "service")
+  --api <id>           what answers HTTP, where the template leaves it open
+                       (hono, express, fastify)
+  --auth <id>          how the service finds out who is calling, where the
+                       template leaves it open (none, oidc, client-certificate)
+  --ui <id>            what draws the app, where the template leaves it open
+                       (mui, shadcn), written as "ui" under "web" in the config.
+                       For fullstack, rust-fullstack and rust-fullstack-single.
+                       shadcn is shadcn/ui on Tailwind, its components written
+                       into src/components/ui (web/src/components/ui in a
+                       project in Rust) as files of the project. Left out, mui
+  --tests <id>         a run of the whole app in a browser, for a template that
+                       has one (none, playwright): npm run test:e2e then opens
+                       every page, makes, changes and removes a record of each
+                       resource, in light, in dark and at a phone's width. For
+                       the templates with an app, fullstack and the two over a
+                       Rust service (there after a cargo build, in web/),
+                       whichever way it asks who is calling: with --auth oidc
+                       the run signs somebody in at the development provider,
+                       and with client-certificate it stands in for the proxy.
+                       Left out, or none, the project has no such tests and
+                       downloads no browser
+  --data <id>          what the app's pages read and write through, for a
+                       template with a web app (none, tanstack-query): one cache
+                       for whoever is looking, written as "data" under "web" in
+                       the config, with its package listed in package.json. Left
+                       out, or none, each page keeps what it was answered
+  --graphql <id>       a second surface beside the routes, for an API a graph is
+                       built beside (none, graph): reads answered at POST
+                       /graphql, written as "graphql" under "server" in the
+                       config, with its package listed in package.json. Left
+                       out, or none, the routes are the one surface
+  --mcp <id>           tools for an agent beside the routes, for an API they are
+                       built beside (none, tools): the service's own MCP
+                       endpoint at POST /mcp, a tool to list, read and create
+                       for each resource, through the handlers the routes ask,
+                       written as "mcp" under "server" in the config. No package
+                       is added. Left out, or none, there is no such endpoint
+  --resources <files>  comma-separated JSON Schema or OpenAPI documents the
+                       project begins with (thread.json,message.json), each a
+                       resource, in place of the template's example task. Each
+                       is copied into schemas/ and listed in
+                       formation.config.json in the order given, and the first
+                       migration makes their tables. A schema whose field points
+                       at another (x-formation-references) may come before or
+                       after it, and both have to be given. For formation's own
+                       templates. Left out, the project begins with the task
+  --name <name>        the package name, by npm's rules for a new package;
+                       default the directory's name
+  --cli <range>        the version range of @formationjs/cli the project depends
+                       on
+  --force              write into a directory that already has files in it,
+                       replacing files of the same name (default: false)
+  --dry-run            run the whole pipeline and report, but write nothing
+                       (default: false)
+  --verbose            list the files that are as they were too, which are
+                       otherwise counted, and every note (default: false)
+  --json               print one JSON document describing the run (files
+                       included) and nothing else (default: false)
+  -h, --help           display help for command
 ```
 
 ## `formation check-template`
@@ -263,9 +324,10 @@ Options:
 Usage: formation check-template [options] <template>
 
 check a template before anybody creates from it: every combination of its
-options is put together and generated from, and each project is read for a file
-imported and not there, a package imported and not listed, and a variable
-formation does not have. Writes nothing
+options is put together, generated from and formatted as create does it, and
+each project is read for a file imported and not there, a package imported and
+not listed, a name taken from a generated file that does not export it, and a
+variable formation does not have. Writes nothing
 
 Arguments:
   template       the directory of a template (./my-template), or the id of one
@@ -295,8 +357,11 @@ Options:
               (default: false)
   --dry-run   run the whole pipeline and report, but write nothing (default:
               false)
-  --diff      a dry run that also shows the lines each file would lose and gain,
-              new SQL whole and first; writes nothing (default: false)
+  --verbose   list the files that are as they were too, which are otherwise
+              counted, and every note (default: false)
+  --diff      a dry run that also shows the lines each file would lose and gain.
+              A new migration is shown whole, before the other files. Writes
+              nothing (default: false)
   --json      print one JSON document describing the run (files included) and
               nothing else (default: false)
   -h, --help  display help for command
@@ -323,12 +388,16 @@ Options:
   --db <id>          what stores records (postgres), or none
   --ui <id>          what draws pages (mui, mui@7, shadcn), or none
   --state <id>       what holds a form's values, or none for no forms
-  --out <directory>  the folder to generate into, default src/formation
+  --out <directory>  the folder to generate into. Left out, formation inside the
+                     app's source folder: src/formation where there is a src,
+                     formation where there is none
   --dry-run          run the whole pipeline and report, but write nothing
                      (default: false)
+  --verbose          list the files that are as they were too, which are
+                     otherwise counted, and every note (default: false)
   --diff             a dry run that also shows the lines each file would lose
-                     and gain, new SQL whole and first; writes nothing (default:
-                     false)
+                     and gain. A new migration is shown whole, before the other
+                     files. Writes nothing (default: false)
   --json             print one JSON document describing the run (files included)
                      and nothing else (default: false)
   -h, --help         display help for command
@@ -354,12 +423,15 @@ Arguments:
 Options:
   --out <dir>     the directory the schemas are written in (default: "schemas")
   --table <list>  comma-separated tables to write a schema for, each by its name
-                  or schema.name. Default every table (default: [])
+                  or schema.name. Left out, every table
   --force         replace schemas that are there already (default: false)
   --dry-run       run the whole pipeline and report, but write nothing (default:
                   false)
+  --verbose       list the files that are as they were too, which are otherwise
+                  counted, and every note (default: false)
   --diff          a dry run that also shows the lines each file would lose and
-                  gain, new SQL whole and first; writes nothing (default: false)
+                  gain. A new migration is shown whole, before the other files.
+                  Writes nothing (default: false)
   --json          print one JSON document describing the run (files included)
                   and nothing else (default: false)
   -h, --help      display help for command
@@ -377,8 +449,12 @@ template's version put beside it
 
 Options:
   --template <id>     the template the project was created from, where its
-                      record does not say: one created before version 0.4, or
-                      from the directory of a template of your own
+                      record does not say: one created before version 0.4, and,
+                      each time, a template of your own, by its directory
+  --change-template   with --template: the project goes by that template from
+                      now on, where it was created from another. Without this,
+                      another template than the one on record is refused
+                      (default: false)
   --from <directory>  a fresh project made with the version that created this
                       one, to merge from where an edited file's first text is
                       not in the project's git history
@@ -388,9 +464,11 @@ Options:
                       Never a file of the template's (default: false)
   --dry-run           run the whole pipeline and report, but write nothing
                       (default: false)
+  --verbose           list the files that are as they were too, which are
+                      otherwise counted, and every note (default: false)
   --diff              a dry run that also shows the lines each file would lose
-                      and gain, new SQL whole and first; writes nothing
-                      (default: false)
+                      and gain. A new migration is shown whole, before the other
+                      files. Writes nothing (default: false)
   --json              print one JSON document describing the run (files
                       included) and nothing else (default: false)
   -h, --help          display help for command
@@ -411,7 +489,9 @@ Arguments:
 Options:
   --schema <id>              what the input is written in (zod, json-schema,
                              openapi); inferred
-  --select <name|#/pointer>  document inputs: which schema to generate from
+  --select <name|#/pointer>  for a JSON Schema or OpenAPI file that holds
+                             several schemas: the one to generate from, by its
+                             name (Pet) or a pointer (#/components/schemas/Pet)
   --export <name>            Zod inputs: which export holds the schema
   --name <Name>              the resource's name, default derived from the
                              schema
@@ -420,31 +500,35 @@ Options:
   --plural <Name>            the plural, when adding an s is wrong (Person:
                              People)
   --operations <list>        comma-separated subset of
-                             list,read,create,update,delete (default: [])
+                             list,read,create,update,delete. Left out, all five
   --all                      document inputs: add every schema in the document
                              that can be a resource, and say which were passed
                              over (default: false)
   --except <list>            with --all: comma-separated names of schemas to
-                             leave out (default: [])
-  --like <resource>          copy from a resource already in the config, by its
-                             name, what a schema does not say: its label,
-                             operations, access, records, follow and layout.
-                             Never its schema, name, plural or key, and never a
-                             wake it asked for. A flag given here wins over what
-                             is copied, and a copied part that names a field
-                             this schema does not have is refused, not dropped
+                             leave out
+  --like <resource>          the name of a resource already in the config.
+                             Copies the parts of its entry that a schema does
+                             not say: its label, operations, access, records,
+                             moves, follow and layout. Never its schema, name,
+                             plural or key, and never a wake it asked for. A
+                             flag given here wins over what is copied, and a
+                             copied part that names a field this schema does not
+                             have is refused, not dropped
   --without <list>           with --like: comma-separated parts not to copy
-                             (label, operations, access, records, follow,
+                             (label, operations, access, records, moves, follow,
                              layout, or one part of it: layout.form,
-                             layout.given, layout.list, layout.details)
-                             (default: [])
+                             layout.given, layout.list, layout.details,
+                             layout.detailsBlank)
   --force                    overwrite files that were edited after formation
                              wrote them (default: false)
   --dry-run                  run the whole pipeline and report, but write
                              nothing (default: false)
+  --verbose                  list the files that are as they were too, which are
+                             otherwise counted, and every note (default: false)
   --diff                     a dry run that also shows the lines each file would
-                             lose and gain, new SQL whole and first; writes
-                             nothing (default: false)
+                             lose and gain. A new migration is shown whole,
+                             before the other files. Writes nothing (default:
+                             false)
   --json                     print one JSON document describing the run (files
                              included) and nothing else (default: false)
   -h, --help                 display help for command
@@ -470,7 +554,9 @@ Arguments:
 Options:
   --schema <id>              what the input is written in (zod, json-schema,
                              openapi); inferred
-  --select <name|#/pointer>  document inputs: which schema to read
+  --select <name|#/pointer>  for a JSON Schema or OpenAPI file that holds
+                             several schemas: the one to read, by its name (Pet)
+                             or a pointer (#/components/schemas/Pet)
   --export <name>            Zod inputs: which export holds the schema
   --name <Name>              the resource's name, default derived from the
                              schema
@@ -493,6 +579,8 @@ Usage: formation describe [options]
 print what this CLI can generate, as JSON: commands, flags, choices, outputs
 
 Options:
+  --json      taken for callers that add it to every command: describe prints
+              JSON either way (default: false)
   -h, --help  display help for command
 ```
 

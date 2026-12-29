@@ -118,8 +118,9 @@ The form above is the smallest size. The same schema can go further.
 - **A whole project.** `npx create-formation` writes a project that runs: the service or
   the app, its tests, a Dockerfile, compose, CI, Kubernetes manifests and Terraform for
   AWS. In it, `formation add` takes a schema and writes the routes and the table for that
-  resource and, where the project has an app, the form and a list page. [Getting started](/formationjs/getting-started/) walks
-  through it.
+  resource and, where the project has an app, the form and a list page. A project can also
+  begin with schemas you have (from 0.8.0). [Getting started](/formationjs/getting-started/)
+  walks through it.
 - **Sign-in, and who may do what.** A project can be created with sign-in. It either checks
   tokens from an OpenID Connect provider (a sign-in service that speaks that standard), or
   trusts a client certificate that a proxy in front of the service has already checked.
@@ -133,11 +134,11 @@ an app that is already there, and changes no file that was there.
 
 ## Where it stands
 
-formation is pre-alpha. Version 0.7.0 is on npm, the ninth release. Each page says what
+formation is pre-alpha. Version 0.8.0 is on npm, the tenth release. Each page says what
 was actually run, and what was not.
 
-Between releases, what a command writes can change: 0.7.0 changed the first lines of every
-generated file. Code that is already written does not depend on formation, so it goes on
+Between releases, what a command writes can change: 0.8.0 changed what is generated for
+shadcn/ui. Code that is already written does not depend on formation, so it goes on
 working as it is.
 
 The source is on [GitHub](https://github.com/Scrumrot/formationjs), under the MIT licence.

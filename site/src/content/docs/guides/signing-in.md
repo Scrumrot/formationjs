@@ -189,6 +189,34 @@ The rest, with every case `sync` refuses, is in
 [formation's README](https://github.com/Scrumrot/formationjs#who-may-call-it).
 [Writing a schema](/formationjs/guides/schemas/) is about the schema's side of it.
 
+## Who may make a move
+
+A record can have a [state](/formationjs/guides/schemas/#a-field-that-is-a-records-state),
+such as an expense that is submitted and then approved. The schema says which word may
+follow which. From 0.8.0 the config can say who may make each move, by the word moved to:
+
+```json
+{
+  "schema": "schemas/expense.json",
+  "access": { "read": "signed-in", "write": "signed-in" },
+  "moves": { "approved": ["approver"], "rejected": ["approver"] }
+}
+```
+
+- **A grant is `"signed-in"` or a list of roles.** It is asked besides the rule for an
+  update, and besides `records` where there is one. A word with no grant asks nothing more
+  than an update does.
+- **A caller who may not make the move** is answered `401` or `403`.
+- **A move the schema does not list** is answered `409` whoever asks, before any grant is
+  looked at.
+- **The app leaves out the button** for a move the viewer may not make. The service decides.
+- **A grant is by the word moved to,** and not by the pair. Whoever may move a record to
+  `draft` may do so from every word that lists it.
+
+`sync` refuses a `moves` that would do nothing or could not hold, with
+`project/moves-unusable`: in a project with no `auth`, on a resource with no such field or
+no `update`, for a word no move leads to, and where `access` opens `update` to `"anyone"`.
+
 ## A write from another site
 
 A page on any website can make a visitor's browser send a request to an address it knows.
@@ -397,7 +425,9 @@ against those every caller would be refused: leave the setting out there.
 - **When a token runs out**, the next request is answered `401`, and the app goes back to
   asking the viewer to sign in. What they had typed into a form is lost.
 - **Sign out** forgets the token and ends the provider's own sign-in too, where the provider
-  says how.
+  says how. From 0.8.0 it reaches every tab of the app in the same browser: each stops
+  showing records and forgets its token. The service is told nothing. A token somebody has
+  copied is taken until it runs out.
 
 ### What is checked about a token
 

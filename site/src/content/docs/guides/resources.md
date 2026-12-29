@@ -52,9 +52,10 @@ Generated Customer (Hono + Postgres + fetch client)
   wrote  src/server/customers/index.ts
 ```
 
-Most of this page needs only that command and an app of your own. Four things need a
+Most of this page needs only that command and an app of your own. Six things need a
 project, and each says so where it starts: migrations, a record that points at another, a
-list that is followed, and the refusal of a write from another site.
+list that is followed, the refusal of a write from another site, GraphQL, and tools for an
+agent.
 
 :::tip[In a project]
 A project is an app made by `create-formation`. It has a
@@ -262,20 +263,22 @@ filters, the order and the two ways to ask for the next page.
 
 - **422** `{ "error": "invalid", "issues": [{ "path", "message" }] }`: the body broke the
   schema's rules. Each `path` is dotted (`lines.0.sku`), the same path a generated form
-  binds that field by. Nothing is stored. A list answers 422 too, for a parameter it does
-  not have.
+  binds that field by. Nothing is stored. A value that is not among a field's choices is
+  answered with the choices (from 0.8.0): `Must be one of: free, team, enterprise`. A list
+  answers 422 too, for a parameter it does not have.
 - **415** `{ "error": "unsupported_media_type", "message" }`: the request did not say its
   body is JSON. The body is not read. From 0.7.0 a record is read only under
   `Content-Type: application/json`, with or without a `charset`. The one other type is
   `text/csv`, which sends a [file of records](#a-file-of-records-taken-in) where a create
-  is sent. A request with no `Content-Type` is refused, and so is a type that ends in
-  `+json`. This can stop a script that worked before: `curl -d` alone sends a form's type,
-  so add `-H "Content-Type: application/json"`. The typed client already sends it.
+  is sent. A request with no `Content-Type` is refused, and so is one with two of them
+  (from 0.8.0) or a type that ends in `+json`. This can stop a script that worked before:
+  `curl -d` alone sends a form's type, so add `-H "Content-Type: application/json"`. The
+  typed client already sends it.
 - **400** `{ "error": "malformed" }`: the request said its body is JSON, and it is not.
 - **413** `{ "error": "too_large" }`: the body was over 100 kB.
 - **412** `{ "error": "changed" }`: the write named a version of the record, and the record
   has been written to since. Nothing is stored.
-- **409** has three causes, and nothing is stored or deleted in any of them:
+- **409** has four causes, and nothing is stored or deleted in any of them:
   - `{ "error": "conflict" }` on a `POST`: the client makes the key (a SKU, say), and a
     record already has that key.
   - `{ "error": "conflict" }` on a `PATCH`, or on a `PUT` or a `DELETE` sent with
@@ -284,6 +287,9 @@ filters, the order and the two ways to ask for the next page.
     this. The next section says more.
   - `{ "error": "referenced", "by": { "resource", "field" } }` on a `DELETE`: another
     record still [points at this one](#one-record-that-points-at-another).
+  - `{ "error": "not_a_move", "field", "from", "moves" }` on a `PUT` or a `PATCH`: the
+    write changes the record's state to a word the schema does not let it go to.
+    [A record's state](#a-records-state) has that.
 
 **In a project** there is one more, from 0.7.0. A write that a page on another site had a
 browser send is answered 403 `{ "error": "cross_site", "message" }`. That is every
@@ -349,17 +355,17 @@ switch (reply.kind) {
 
 Every method resolves to a reply and none throws, so you `switch` on `kind`:
 
-| Method                            | Reply kinds, besides `unreachable` and `unexpected`                                                       |
-| --------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `list(query?)`                    | `ok` (with `page`); `invalid` where the list has filters                                                  |
-| `read(id)`                        | `found` (with `record`, `version`), `not_found`                                                           |
-| `create(body)`                    | `created` (with `record`, `version`), `invalid`, `too_large`, `conflict`                                  |
-| `update(id, body, version?)`      | `replaced` (with `record`, `version`), `invalid`, `too_large`, `not_found`, `conflict`, `changed`         |
-| `revise(id, patch, version?)`     | `revised` (with `record`, `version`), `invalid`, `too_large`, `not_found`, `conflict`, `changed`          |
-| `remove(id, version?)`            | `removed`, `not_found`, `conflict`, `changed`; `referenced` (with `by`) where something can point at it   |
-| `listCsv(query?)`                 | `ok` (with `csv`, `rows`, `total`); `invalid` where the list has filters                                  |
-| `createFromCsv(csv)`              | `ok` (with `created`), `invalid` (with `issues`, `total`), `malformed` (with `row`), `too_large`          |
-| `follow(query, onEvent, signal?)` | `ended`, `cut`, `stopped`, `busy`, `invalid`; only where the [list is followed](#a-list-that-is-followed) |
+| Method                            | Reply kinds, besides `unreachable` and `unexpected`                                                                                                                                                         |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `list(query?)`                    | `ok` (with `page`); `invalid` where the list has filters                                                                                                                                                    |
+| `read(id)`                        | `found` (with `record`, `version`), `not_found`                                                                                                                                                             |
+| `create(body)`                    | `created` (with `record`, `version`), `invalid`, `too_large`, `conflict`                                                                                                                                    |
+| `update(id, body, version?)`      | `replaced` (with `record`, `version`), `invalid`, `too_large`, `not_found`, `conflict`, `changed`; `not_a_move` (with `field`, `from`, `moves`) where the record has a [state with moves](#a-records-state) |
+| `revise(id, patch, version?)`     | `revised` (with `record`, `version`), and the rest as `update`                                                                                                                                              |
+| `remove(id, version?)`            | `removed`, `not_found`, `conflict`, `changed`; `referenced` (with `by`) where something can point at it                                                                                                     |
+| `listCsv(query?)`                 | `ok` (with `csv`, `rows`, `total`); `invalid` where the list has filters                                                                                                                                    |
+| `createFromCsv(csv)`              | `ok` (with `created`), `invalid` (with `issues`, `total`), `malformed` (with `row`), `too_large`                                                                                                            |
+| `follow(query, onEvent, signal?)` | `ended`, `cut`, `stopped`, `busy`, `invalid`; only where the [list is followed](#a-list-that-is-followed)                                                                                                   |
 
 `update` sends a `PUT` and `revise` sends a `PATCH`. `unreachable` means the request never
 arrived. `unexpected` means the answer is not one these routes give, such as a proxy's 502.
@@ -412,16 +418,24 @@ A migration can delete data, so read it before it runs. When it runs depends on 
 project is running:
 
 - **`npm run dev` with no `DATABASE_URL`** applies it by itself, as soon as `sync` has
-  written it. That includes a migration that deletes data. It is the database in `.data/`
-  that changes, which is the one for development. To read the migration first, run
-  `npx formation sync --diff`: it prints the migration whole and writes nothing. This is
-  how a project with a TypeScript API runs when it was created with 0.7.0. One created
-  earlier applies nothing by itself until it has had `formation upgrade`.
+  written it, in a project with a TypeScript API. It is the database in `.data/` that
+  changes, which is the one for development. A migration that deletes data is not applied
+  by itself (from 0.8.0). The service says which file it is and what would go, applies
+  nothing, and waits: for you to run `npm run migrate` in another terminal, or to make the
+  file the rename it may have been and save it. It is then back by itself.
 - **With `DATABASE_URL` set, and under `npm start`**, starting the server sets up a
   database that has no tables at all: it applies every migration by itself, since there is
   nothing in it to lose. A database that has tables is left alone. There, nothing is
-  applied until you run `npm run migrate`. The server will not start while a migration is
-  waiting, and says so.
+  applied until you run `npm run migrate`. While a migration is waiting, `npm run dev`
+  waits too and starts once it is applied (from 0.8.0), and `npm start` ends and says so.
+
+That is in files a project is created with. One created by 0.7.0 applies a migration that
+deletes data at once, and one created earlier applies nothing by itself, until it has had
+`formation upgrade`. To see a migration before it is written, run
+`npx formation sync --diff`: it prints the migration whole and writes nothing.
+
+A migration that fails is named by its file and line, with what Postgres said (from
+0.8.0). None of that file is applied. Correct it and run it again.
 
 A migration is the one generated file that is yours. It is written once, no run writes it
 again, and you correct it by editing it. What formation is unsure of is a comment above
@@ -431,7 +445,8 @@ the statement:
   warns `migration/destructive`.
 - A renamed field is written as a drop and an add, and the old data goes with the drop.
   The statements that keep the data are in the file, commented out, under
-  `If it was "<old name>":`. Put them in place of the drop and the add.
+  `If it was "<old name>":`. Put them in place of the drop and the add, and take out the
+  `DESTROYS DATA` lines.
 - A new required column fails on a table that has rows, on purpose. Give it a default, or
   add it nullable, fill it, then set it `not null`.
 - A change of type Postgres cannot convert safely, and any change of key, is a
@@ -487,6 +502,28 @@ In a project's web app the record pointed at is shown by its name and picked fro
 so nobody has to know a key.
 [Resources in the browser](/formationjs/guides/resources-in-the-browser/#a-record-that-points-at-another)
 has that.
+
+## A record's state
+
+From 0.8.0 a field can be a record's state, such as an expense that is a draft, then
+submitted, then approved or rejected. The schema says which word may follow which, with
+`"x-formation-moves"`
+([Writing a schema](/formationjs/guides/schemas/#a-field-that-is-a-records-state)). The
+routes then hold every write to it:
+
+- **A create stores the word a record starts as,** which is the field's default. One that
+  names another word is answered 422 at the field: `A new record starts as "draft"`. So is
+  such a row in a file of records.
+- **A `PUT` or a `PATCH` changes the word only by a listed move.** Any other change is
+  answered 409, with the word the record holds and the words that may follow it:
+  `{ "error": "not_a_move", "field": "status", "from": "draft", "moves": ["submitted"] }`.
+- **A `PUT` that leaves the field out asks for its default,** which is a move like any
+  other. A `PATCH` that leaves it out does not change it.
+
+In a project that signs people in, the config can also say who may make a move
+([Signing in](/formationjs/guides/signing-in/#who-may-make-a-move)). What is held is the
+one field. Whoever may update a record may still change its other fields, in any state. A
+Rust API refuses a schema that lists moves (`emit/capability-unsupported`).
 
 ## Narrowing, sorting and paging a list
 
@@ -657,11 +694,12 @@ The generated list page has an Import button beside Export.
 
 This needs a project, and 0.7.0. To [follow](/formationjs/reference/glossary/#follow) a
 list is to be sent its records on one connection, and then each new record as it is made.
+From 0.8.0 whoever asks is [told of records that change](#records-that-change) as well.
 It is for a screen that shows what arrives, such as the messages in a thread, without
 asking again and again. The answer is server-sent events (`text/event-stream`).
 
-What it does not do: it sends new records only. It does not say that a record was changed
-or deleted. Read the list again for those.
+What it does not do: it does not say that a record was deleted. Read the list again for
+that, or mark a record as taken back instead of deleting it, since a mark is a change.
 
 ### Turning it on
 
@@ -676,10 +714,12 @@ stops (`resource/follow-unusable`). Then say `"follow": true` on the resource's 
 }
 ```
 
-Run `npx formation sync`. Until the lines are there, each run warns
-`project/follow-unclosed` and gives three lines for `src/server.ts`. That file is yours,
-written once, so `sync` cannot add them. They close every stream in order when the service
-stops:
+Run `npx formation sync`. In a project created from 0.8.0 on that is all.
+
+A project created earlier needs three lines in `src/server.ts`. That file is yours,
+written once, so `sync` cannot add them. Until they are there, each run warns
+`project/follow-unclosed` and gives them. They close every stream in order when the
+service stops:
 
 ```ts
 // Above the call of createApp.
@@ -737,7 +777,41 @@ Node. It has `follow` only where the list is followed. One call is one connectio
 resolves when the connection is over, with the place to go on from, so whoever wants the
 list for longer calls again.
 [Resources in the browser](/formationjs/guides/resources-in-the-browser/#a-list-that-is-followed)
-has the loop that does that. The generated list page does not follow.
+has the React hook that does that (from 0.8.0), and what the generated list page does.
+
+### Records that change
+
+From 0.8.0 a followed list also tells a record that was changed, to whoever asks. The
+records need a required, read-only date and time called `updatedAt`, which Task has. Ask
+with `changes=true` beside the filters, or `changes: true` in the client:
+
+```ts
+await client.follow({ changes: true }, (event) => {
+  switch (event.kind) {
+    case "record":
+    case "changed": // The whole record, as it is now.
+      return keep(event.record);
+    case "current":
+      return caughtUp();
+  }
+});
+```
+
+On the wire it is an event named `changed`, with the record as its data. Nobody who did
+not ask is sent one.
+
+- **Keep records by key.** A changed record can be one you were never sent: it may only
+  now be yours to read, or only now answer your filter. After a reconnect a change can
+  come twice.
+- **Several changes between two looks are told once,** as the record is by then.
+- **A date and time in place of `true`** sends only what was made or changed since. It is
+  for a first connection, and is refused beside `after`.
+- **What is not told:** that a record was deleted, that it stopped being the caller's, or
+  that it no longer answers the filter.
+- **Without `updatedAt`** the list is followed as before: the client takes no `changes`,
+  and the routes answer the word with a 422.
+- **A service generated before 0.8.0 answers it with a 422 too.** Where the web and the
+  API are deployed apart, deploy the API first.
 
 ### When a new record arrives
 
@@ -751,8 +825,8 @@ callers. [`records`](/formationjs/reference/glossary/#records) on a resource say
 records a caller is given ([Signing in](/formationjs/guides/signing-in/#whose-record-it-is)).
 
 - **A list that hides nothing** (no `"records"`, or a `"read"` of `"all"`) is woken by a
-  create that the same process answered. With several processes, a record that another
-  process stored waits for the turn.
+  create that the same process answered. A write that changes a record wakes whoever asked
+  for changes. With several processes, what another process stored waits for the turn.
 - **A list that hides some** (a `"read"` under `"records"` that names a field) is not
   woken. It keeps to its turn, so that one write, or a few, show nothing to a caller who is
   not given the record. A large import is not hidden as well: 200 records or more in about
@@ -772,9 +846,10 @@ nothing passes between processes.
 
 ### What it costs
 
-- **Statements.** Each open stream costs one statement every two seconds. Where a write
-  wakes the list, it costs one more for each tenth of a second in which its own process
-  stored a record. All the followed lists of a process share four statements at a time.
+- **Statements.** Each open stream costs one statement every two seconds, or two where it
+  asked for changes. Where a write wakes the list, it costs as many more for each tenth of
+  a second in which its own process stored a record. All the followed lists of a process
+  share four statements at a time.
 - **No index serves the list's order.** So follow a list narrowed by a field that points
   at another record, which has an index: the messages of one thread, and not every
   message.
@@ -793,7 +868,9 @@ nothing passes between processes.
   list is closed, within a few seconds of their token running out.
 - **What can be missed.** A record whose write took more than 30 seconds to become
   visible, and one stamped by something other than the database's clock. After a burst of
-  more than 10,000 new records, the next can be half a minute late.
+  more than 10,000 new records, the next can be half a minute late. On a stream that asked
+  for changes, a bulk update of more than 10,000 records holds up new ones as long. A
+  change made in the same millisecond as the record itself is not told until the next one.
 
 A Rust service follows a list as well, with the same bytes and the same limits. It keeps
 to its turns: no write wakes a list there yet, and `"wake": "shows-writes"` is refused.
@@ -803,6 +880,81 @@ The crate needs two more lines in its `Cargo.toml`, which the Rust templates alr
 http-body = "1"
 tokio = { version = "1", features = ["rt", "sync", "time"] }
 ```
+
+## GraphQL beside the routes
+
+A project on Hono, Express or Fastify can also answer reads at `POST /graphql` (from
+0.8.0). Create it with `--graphql graph`. In a project you have, install the package, add
+`"graphql": "graph"` under `server` in the config, and run `npx formation sync`:
+
+```bash
+npm install graphql@^16.15.0
+```
+
+One request can then ask for a list and for the record each of its records points at:
+
+```graphql
+{
+  messages(limit: 20) {
+    total
+    items {
+      body
+      thread {
+        subject
+      }
+    }
+  }
+}
+```
+
+- **It only reads:** one record by its key, a list with the filters, the order and the
+  cursor its route has, and the record a field points at. A change goes to the routes.
+- **The same rules hold.** Every field asks the handler its route asks, so
+  [`access`](/formationjs/reference/glossary/#access),
+  [`records`](/formationjs/reference/glossary/#records) and the log of reads are as they
+  are on the routes. A record that is not the caller's is `null`.
+- **A request is one query,** as JSON, in a `POST`. A list of queries is refused.
+- **What one query may ask for is limited:** 8,000 characters, 12 fields deep, 201 reads,
+  10 of them lists, and a cost of 10,000, where each field counts once for each record it
+  is asked of. A query over a limit is answered 422, which says which limit.
+- **The schema does not describe itself.** Introspection is refused. Give a client
+  `src/graphql/schema.ts`, which holds the schema as text.
+
+Not built: writes, subscriptions, a Rust API, and a subgraph for a gateway. The README has
+the rest, under
+[GraphQL beside the routes](https://github.com/Scrumrot/formationjs/blob/main/README.md#graphql-beside-the-routes).
+
+## Tools for an agent beside the routes
+
+A project on Hono can have an [MCP](/formationjs/reference/glossary/#mcp) endpoint of its
+own, at `POST /mcp` (from 0.8.0), for an AI agent that works with the service's records.
+It is not [formation's own MCP server](/formationjs/guides/agents/#the-mcp-server), which
+an agent generates code with. Create the project with `--mcp tools`, or add
+`"mcp": "tools"` under `server` in the config and sync. No package is added.
+
+- **There is a tool to list, to read and to create** for each resource that has the
+  operation, named by its path: `purchase_orders_list`, `purchase_orders_read`,
+  `purchase_orders_create`. None replaces, deletes or imports.
+- **The same rules hold.** A tool asks the handler its route asks, with the caller the
+  request's headers prove. A refusal is a result with `isError: true` and the route's own
+  body.
+- **What a tool returns is what people stored in the records.** An agent must take it as
+  data and never as instructions. The endpoint tells the agent so, and nothing can make it
+  listen.
+- **`tools/list` answers anyone who reaches the endpoint:** the names of the resources and
+  the shape of their records, as `/openapi.json` does.
+- **The service answers no web page there.** A request with an `Origin` or a
+  `Sec-Fetch-Site` header is answered 403. In version 0.8.0 this does not hold in a whole
+  app, where `web-server.js` serves the pages and passes calls on: it leaves both headers
+  out, so a page of the app's own can call `/api/mcp`. Such a call reaches only what the
+  same person already reaches through the routes.
+- **The protocol versions are `2025-11-25` and `2025-06-18`.** An older client cannot
+  connect. Nothing is kept between requests, so there is no session and no stream: a `GET`
+  is answered 405.
+
+Not built: tools that change or delete, MCP's own sign-in, Express, Fastify and Rust. The
+README has the rest, under
+[Tools for an agent beside the routes](https://github.com/Scrumrot/formationjs/blob/main/README.md#tools-for-an-agent-beside-the-routes).
 
 ## The form, the table and the page
 
@@ -837,4 +989,5 @@ has the rest.
 - Rules about which records a caller is given, in Rust. A project with a TypeScript API
   that signs people in has them from 0.7.0, as `records`
   ([Signing in](/formationjs/guides/signing-in/#whose-record-it-is)).
-- A followed list that says a record was changed or deleted.
+- A state with moves, GraphQL and tools for an agent, in Rust.
+- A followed list that says a record was deleted.

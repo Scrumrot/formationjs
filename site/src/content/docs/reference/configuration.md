@@ -103,6 +103,8 @@ under `web` needs `client` under `server`, and `logs` is for a Rust project only
 | `logs`       | a Rust project only: how a route says why it answered 500. `stderr` (the default) or `tracing`                                                                                                                                     |
 | `audit`      | what is put on record: `writes` (the default) or `reads-and-writes`. See [Who changed what](/formationjs/guides/who-changed-what/)                                                                                                 |
 | `imports`    | the extension a relative import in a generated file ends in. `js` where TypeScript runs with `"module": "NodeNext"`, `ts` for a program Node runs unbuilt. Left out, imports have no extension                                     |
+| `graphql`    | from 0.8.0: `graph` to answer reads at `POST /graphql` as well, or `none` (the default). See [`graphql` and `mcp`](#graphql-and-mcp)                                                                                               |
+| `mcp`        | from 0.8.0: `tools` to give the service tools for an AI agent at `POST /mcp`, or `none` (the default). See [`graphql` and `mcp`](#graphql-and-mcp)                                                                                 |
 
 Values for `api`, `db` and `client` have to be ones formation's
 [registry](/formationjs/reference/glossary/#registry) marks `available`. The registry is
@@ -111,11 +113,27 @@ shows it.
 
 `openapi` has to be a plain path: segments of letters, digits, `.`, `-`, `_` or `~`, no
 trailing slash. Where `app` is set, it may not be `/health`, may not be at or under a
-resource's path, and in a project with `auth` set may not be `/whoami`.
+resource's path, and in a project with `auth` set may not be `/whoami`. With `graphql` or
+`mcp` set it may not be that one's address.
 
 Take `app` out and the module is not deleted. It stays where it is, formation stops
 writing it, and the run says so. The file is yours from then on, and you mount each new
 resource in it by hand.
+
+### `graphql` and `mcp`
+
+Each adds one address beside the routes, and both need `app`. What each answers and
+refuses is in [Resources](/formationjs/guides/resources/#graphql-beside-the-routes).
+
+| Key and value        | The API it needs             | What is written                                                         | What you install               |
+| -------------------- | ---------------------------- | ----------------------------------------------------------------------- | ------------------------------ |
+| `"graphql": "graph"` | `hono`, `express`, `fastify` | `schema.ts`, `graph.ts`, `routes.ts` in a `graphql` folder beside `app` | `npm install graphql@^16.15.0` |
+| `"mcp": "tools"`     | `hono`                       | `tools.ts`, `routes.ts` in an `mcp` folder beside `app`                 | nothing                        |
+
+A new project gets the key, the files and the package in one run with `--graphql graph` or
+`--mcp tools`. In a project that exists, `sync` writes no `package.json`, so it warns
+`graphql/package-missing` until the package is there. With either key set, no resource may
+be served at that address: give one whose plural is `graphql` or `mcp` another `plural`.
 
 ## `web`
 
@@ -125,7 +143,8 @@ resource in it by hand.
 | `state` | what holds a form's values: `zustand`, `formstand`, `react-hook-form` or `tanstack-form`. Given, each resource gets its form. Needs `server.api` |
 | `list`  | `table`, or `page` for the table and the page records are managed on. Needs `server.client`                                                      |
 | `app`   | a `.tsx` module that lists every resource's page, with each resource's access rules, for an app to mount. Needs `list` to be `page`              |
-| `theme` | from 0.7.0: what the app looks like, as six values. Needs `app`, and `ui` to be MUI. See [`theme`](#theme)                                       |
+| `theme` | from 0.7.0: what the app looks like, as six values. Needs `app`. See [`theme`](#theme)                                                           |
+| `data`  | from 0.8.0: `tanstack-query` for one cache the pages read and write through. Needs `list` to be `page`, and `app`. See [`data`](#data)           |
 | `out`   | a Rust project only, and required there: the folder each resource's TypeScript goes in, such as `web/src/resources`                              |
 
 At least one of `state` and `list` is needed. A resource gets what it can use: one with no
@@ -138,6 +157,10 @@ refused. In a Rust project `out` must be a folder apart from `server.out` and
 The project has to be able to compile what is written: React, the UI library and JSX. The
 `fullstack` template has them. The `service` template does not, so adding `web` to one
 means adding those by hand. Take the section out and the next `sync` removes what it wrote.
+
+`ui` says what the generated components are drawn with. The rest of a created app (its
+frame, its stylesheet, its packages) is of the kit it was created with, by `--ui`. To
+change this key later leaves those as they were.
 
 ### `theme`
 
@@ -166,24 +189,43 @@ no generated file is edited for it.
 | `density`   | `comfortable` or `compact`, which is smaller controls with less room between them. Left out, `comfortable` |
 | `font`      | a font family as CSS writes one. No font is fetched or bundled, so name one the reader's machine has       |
 
-Every key may be left out, and one left out is MUI's own.
+Every key may be left out, and one left out is the UI library's own. It works with MUI
+and, from 0.8.0, with `shadcn`.
 
-- **It is for MUI only.** It needs `app` under `web`, and `ui` to be `mui`, `mui@7` or
-  `mui@9`. With `shadcn` the key is refused: that kit's colours and corners are the CSS
-  variables of a stylesheet the app owns, which formation does not write.
 - **What is written.** `sync` writes `theme.ts` beside the module `app` names, and writes
-  it again on every run. So change the values here and not that file.
-- **On a dark page** a colour too dark for text to be read in is written as the nearest
-  lighter one that can be read.
+  it again on every run. So change the values here and not that file. With MUI it exports
+  MUI's theme. With `shadcn` it exports `applyTheme`, which sets the kit's `dark` class and
+  CSS variables on the page.
+- **A colour that could not be seen is moved to one that can.** With MUI, on a dark page, a
+  colour too dark for text to be read in is written as the nearest lighter one that can be
+  read. With `shadcn`, on a light page and a dark one, a button is filled with the nearest
+  colour that stands out from the page by 3 to 1, and a link is written in the nearest that
+  can be read.
+- **With `shadcn`, `secondary` changes nothing,** and the run says so
+  (`project/theme-unused`). Every colour but `primary` is in the app's own stylesheet.
 - **A new project has it.** One created from `fullstack`, `rust-fullstack` or
   `rust-fullstack-single` starts with `"theme": { "mode": "light" }`.
-- **A project created before 0.7.0 takes two steps.** Add the key and run
+- **A project on MUI created before 0.7.0 takes two steps.** Add the key and run
   `npx formation sync`. Then, once, in `src/web/main.tsx` (`web/src/web/main.tsx` in a
   Rust project), which is your file: import `ThemeProvider` from `@mui/material` and
   `theme` from `./theme`, and put `<ThemeProvider theme={theme}>` round `<CssBaseline />`
   and `<App />`.
 - **Take the key out** and `theme.ts` is removed with it, so take that import out as
   well.
+
+### `data`
+
+With `"data": "tanstack-query"` the generated pages read and write through one cache, so a
+change made on one page is known to the next.
+[Projects](/formationjs/guides/projects/#one-cache-for-the-pages) says what it holds and
+when it is emptied.
+
+- **What is written.** `queries.ts` in each resource's folder, and `data.tsx` beside the
+  module `app` names.
+- **What you install.** `@tanstack/react-query@^5.108.9`. A project created with
+  `--data tanstack-query` lists it already. In any other, the run warns
+  `project/data-uninstalled` and gives the command until it is listed.
+- **`redux-toolkit`** is known by name and not built. A config that asks for it is refused.
 
 ## `resources`
 
@@ -202,6 +244,7 @@ Each entry is a schema and what is generated for it:
 | `operations` | a list, a subset of `list`, `read`, `create`, `update`, `delete`. Default: all five                                  |
 | `access`     | who may do what, in a project whose `auth` is not `none`. See [`access`](#access)                                    |
 | `records`    | from 0.7.0: which of its records a caller is given. See [`records`](#records)                                        |
+| `moves`      | from 0.8.0: who may move a record to which word of its state. See [`moves`](#moves)                                  |
 | `follow`     | from 0.7.0: `true` to let a caller stay connected to the list and be sent new records. See [below](#follow-and-wake) |
 | `wake`       | from 0.7.0, beside `follow` only: `never` or `shows-writes`. See [below](#follow-and-wake)                           |
 | `layout`     | from 0.7.0: where the fields go in the form, the table and a record's page. See [`layout`](#layout)                  |
@@ -219,9 +262,10 @@ the run (`resource/label-unusable`).
 `formation add` for a schema already in the list writes its entry again from that run's
 flags. A flag left out goes back to its default: an entry that had
 `"operations": ["list", "read"]` has all five again unless `--operations list,read` is
-given again. The entry keeps its `access`, `records`, `follow`, `wake` and `layout`. It
-loses its `label`, which no flag of `add` sets, and the run does not say so: write it in
-again by hand. To change one key of an entry, edit the file and run `npx formation sync`.
+given again. The entry keeps its `access`, `records`, `moves`, `follow`, `wake` and
+`layout`. It loses its `label`, which no flag of `add` sets, and the run does not say so:
+write it in again by hand. To change one key of an entry, edit the file and run
+`npx formation sync`.
 
 ### Removing a resource
 
@@ -230,10 +274,11 @@ next sync delete the resource's generated files and write a migration that drops
 table, with every row in it. The run warns `migration/destructive` and names the file.
 The rows go when that migration is run.
 
-In a project created from the `service` or `fullstack` template, that can be at once.
-`npm run dev` with no `DATABASE_URL` keeps its records in an embedded database, and runs
-each new migration as soon as the file is written, one that deletes data included. So
-stop `npm run dev` before the sync if you want to read the migration first.
+In a project created from the `service` or `fullstack` template, `npm run dev` with no
+`DATABASE_URL` keeps its records in an embedded database, and runs each new migration as
+soon as the file is written. From 0.8.0 one that deletes data waits: the service says
+which file it is and what would go, and applies it once you run `npm run migrate`. In a
+project created by 0.7.0 it is run at once, so stop `npm run dev` before the sync there.
 
 To see what would go before anything does, take the entry out and run
 `npx formation sync --dry-run`, which writes nothing.
@@ -312,6 +357,31 @@ What it does and what it does not:
 
 [Signing in](/formationjs/guides/signing-in/) has the rest.
 
+### `moves`
+
+From 0.8.0 a schema can say which word of a record's state may follow which
+([Writing a schema](/formationjs/guides/schemas/#a-field-that-is-a-records-state)). `moves`
+says who may make a move, by the word moved to:
+
+```json
+{
+  "schema": "schemas/expense.json",
+  "access": { "read": "signed-in", "write": "signed-in" },
+  "moves": { "approved": ["approver"], "rejected": ["approver"] }
+}
+```
+
+Here anybody signed in may submit an expense, and only a caller with the role `approver`
+may approve or reject one. Each key is a word of the field, and each value is
+`"signed-in"` or a list of roles.
+
+- **It is asked besides the rule for an update.** A word that is not named asks nothing
+  more than that.
+- **The schema says which moves there are,** and that is held with or without this key.
+- **It is refused as `project/moves-unusable`** with `auth` set to `none`, on a resource
+  whose schema lists no moves or that has no `update`, for a word no move leads to, and
+  where `access` opens `update` to `"anyone"`.
+
 ### `follow` and `wake`
 
 `"follow": true` lets a caller follow the resource's list. The caller stays connected, is
@@ -324,13 +394,17 @@ typed client reads it with `client.follow`.
 { "schema": "schemas/message.json", "follow": true }
 ```
 
-- **New records only.** A change to a record, or a delete, is not sent.
+- **A record that changes is sent to whoever asks** (from 0.8.0), where the schema has a
+  required, read-only `updatedAt`: `changes=true` beside the list's filters, or
+  `client.follow({ changes: true }, onEvent)`. A delete is never sent.
+- **The generated list page says what is new** (from 0.8.0), and the resource gets a React
+  hook, `use<Name>Follow`, for a screen of your own.
 - **The list has to be in the order its records were made.** The schema needs a required,
   read-only date and time that the server stamps, such as `createdAt`. Without one the run
   stops (`resource/follow-unusable`). The resource also needs its `list` operation.
-- **A TypeScript project needs three lines in `src/server.ts`**, so that the streams are
-  closed when the server stops. `sync` prints them, as the warning
-  `project/follow-unclosed`, until they are there.
+- **A TypeScript project created before 0.8.0 needs three lines in `src/server.ts`**, so
+  that the streams are closed when the server stops. `sync` prints them, as the warning
+  `project/follow-unclosed`, until they are there. A newer project has them.
 
 `wake` goes beside `"follow": true` and nowhere else. Most projects leave it out.
 
@@ -339,7 +413,7 @@ wait early, so the new record is sent within about a tenth of a second. Left out
 is settled by whether the list hides records from anybody who may list it:
 
 - **A list that hides none** (no `records`, or a `read` of `"all"`) is woken by a create
-  in the same process.
+  in the same process, and by a change for whoever asked for changes.
 - **A list that hides some** (a `read` under `records` that names a field) is not woken.
   It keeps to its two seconds, so one write, or a few, show nothing to a caller who is
   not given them. A large import (200 records or more in about half a minute) can still
@@ -408,6 +482,8 @@ is those of them that take a whole row. Columns become one on a narrow screen.
   sections, in the schema's order, and the run says which fields those are
   (`project/layout-unplaced`). So a field added to the schema later shows up in the form
   with nothing done.
+- **A field `list` or `details` does not name is not shown there.** From 0.8.0 the run says
+  which those are, under the same code, for each field a client sends.
 - **Only top-level fields are placed.** A group or a list is placed whole, by its name.
 - **A wrong name is refused**, as `project/config-invalid` at its place in the config,
   with the names that can be used. So is a field named twice.

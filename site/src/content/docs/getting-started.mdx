@@ -36,6 +36,11 @@ axum, `rust-fullstack` puts a React app in front of the Rust one, and in
 `rust-fullstack-single` the Rust service serves the React app itself, as one program in one
 image. [Templates](/formationjs/reference/templates/) compares them.
 
+If you have schemas already, a project can begin with them in place of Task (from 0.8.0):
+`--resources thread.json,message.json` on the first command does that.
+[Projects](/formationjs/guides/projects/#begin-with-your-own-schemas) says what such a file
+may be. This page goes on with Task.
+
 ## Add a resource
 
 A [resource](/formationjs/reference/glossary/#resource) is a kind of record: its form, its
@@ -143,10 +148,13 @@ To change a resource, edit its schema and run `npm run sync`.
 the schemas and the config. Where a database table has to change, it also writes a
 migration for the change.
 
-:::caution[A migration can delete data, and `npm run dev` applies it at once]
 While `npm run dev` is running on the embedded database, a migration is applied as soon as
-it is written. That includes one that drops a column and everything in it, and one that
-drops a whole table and every row in it.
+it is written, and the service starts again. A page that is open in the browser waits for
+it, and then has the new field without being loaded again.
+
+:::caution[A migration can delete data]
+One that does is not applied by itself (from 0.8.0). `npm run dev` says which file it is
+and what would go, applies nothing, and waits for you.
 
 These changes write such a migration:
 
@@ -161,8 +169,12 @@ These changes write such a migration:
   same.
 - **Taking a resource out of `formation.config.json`** drops its table.
 
-Before you make any of these changes, stop `npm run dev` with Ctrl-C. Then nothing is
-applied until you have read the migration and started `npm run dev` again.
+While it waits, the service answers nothing. Read the file, and then do one of two things:
+
+- **If the data is to go**, run `npm run migrate` in another terminal.
+- **If you renamed a field**, change the file to say so, as below, and save it.
+
+Either way the service is back by itself.
 :::
 
 ```bash
@@ -176,8 +188,9 @@ One that deletes data says so in the run's output and at the top of the file, un
 
 **If you renamed a field**, the file holds the statements that keep the data. They are
 commented out, under `If it was "<the old column>":`. Delete the `add column` statement and
-the `drop column` statement, and take the `--` off those lines. For `name` renamed to
-`fullName` in the customer schema, the statements left to run are:
+the `drop column` statement, and take the `--` off those lines. Then take out the
+`DESTROYS DATA:` line and what is listed under it, since the file no longer does that. For
+`name` renamed to `fullName` in the customer schema, the statements left to run are:
 
 ```sql
 alter table "customers" rename column "name" to "full_name";
@@ -185,30 +198,31 @@ alter table "customers" rename constraint "customers_name_min_length" to "custom
 alter table "customers" rename constraint "customers_name_max_length" to "customers_full_name_max_length";
 ```
 
-If you stopped `npm run dev`, start it again. It applies the migration as it starts:
+Save the file, and `npm run dev` applies it and starts the service. If you had stopped
+`npm run dev`, start it again: it applies the migration as it starts.
 
-```bash
-npm run dev
-```
-
-Four more things about a migration:
+Five more things about a migration:
 
 - **One that was applied before you read it.** A migration you correct after it was
   applied is not applied again. On the embedded database the way back deletes every record
   in it: stop `npm run dev`, correct the migration, delete the `.data/` folder, and start
   `npm run dev` again. That start makes the database afresh from the migrations.
-- **One that fails.** The service stops and prints what Postgres said. Correct the file
-  and save it, and the service starts again. A new required field does this on a table
-  that has rows, because they have no value for it. A comment above the statement says
-  what to change.
-- **A database of your own.** With `DATABASE_URL` set, and under `npm start`, the service
-  sets up an empty database by itself and never changes one that has tables. With a
-  migration waiting it stops and says to run `npm run migrate`. Do not run
-  `npm run migrate` beside `npm run dev` on the embedded database: a database in a folder
-  belongs to one process at a time.
-- **A project created before 0.7.0.** Its `npm run dev` does not apply a migration by
-  itself until the project is upgraded ([Projects](/formationjs/guides/projects/)). There,
-  stop `npm run dev`, run `npm run migrate`, and start it again.
+- **One that fails.** The service stops, names the file and the line, and prints what
+  Postgres said. Correct the file and save it, and the service starts again. A new
+  required field does this on a table that has rows, because they have no value for it. A
+  comment above the statement says what to change.
+- **A database of your own.** With `DATABASE_URL` set, the service sets up an empty
+  database by itself and never changes one that has tables. With a migration waiting,
+  `npm run dev` waits until you have run `npm run migrate` and is then back by itself, and
+  `npm start` ends and says to run it.
+- **One process at a time.** Run `npm run migrate` beside `npm run dev` on the embedded
+  database only when `npm run dev` says that it is waiting. A database in a folder belongs
+  to one process.
+- **A project created earlier.** It keeps the files it was created with until it is
+  upgraded ([Projects](/formationjs/guides/projects/#taking-a-newer-template)).
+  One created by 0.7.0 applies a migration that deletes data at once, so stop
+  `npm run dev` before a change that writes one. One created before 0.7.0 applies none by
+  itself: stop `npm run dev`, run `npm run migrate`, and start it again.
 
 ### If you have edited a generated file
 
@@ -251,7 +265,7 @@ The formation commands on this page are run with the released version every time
 site is built.
 
 With version 0.7.0, on 24 December 2026, on Windows with Node 22.24, the formation
-commands were also run in a new project made for this page: the project created, the
+commands this page gave then were also run in a new project: the project created, the
 customer schema added, `name` renamed to `fullName` and the migration read, and a generated
 file edited, with `sync` refusing to write over it and showing the lines. `npm install` and
 `npm run dev` were not part of that run. That `npm run dev` applies a migration by itself

@@ -39,7 +39,9 @@ Reading leaves no entry, unless you ask for it ([Reads, too](#reads-too)). `/hea
 The code that keeps the log wraps the generated
 [handlers](/formationjs/reference/glossary/#handlers), the code that decides what each route
 answers, and writes down the answer they gave. So the log is the same under every framework,
-and in the Rust templates too.
+and in the Rust templates too. A tool an agent calls
+([from 0.8.0](/formationjs/guides/resources/#tools-for-an-agent-beside-the-routes)) goes
+through the same handlers, so a record it creates leaves the same entry.
 
 ## One entry
 
@@ -178,17 +180,16 @@ Three things help when reading what a search finds:
   };
   ```
 
-  Then hand it over. The line in `src/server.ts` that reads
+  Then hand it over. In `src/server.ts` the call of `createApp` has `undefined` in that
+  place. Write `audit` there:
 
   ```ts
-  createApp(postgresRepositories(database.client), INFO, identify),
+  createApp(postgresRepositories(database.client), INFO, identify, audit, {
+    leaving: leaving.signal,
+  }),
   ```
 
-  becomes
-
-  ```ts
-  createApp(postgresRepositories(database.client), INFO, identify, audit),
-  ```
+  In a project created before 0.8.0 the call ends at `identify`, and `audit` goes after it.
 
   The entry that is handed over has no `log` and no `at`: the function that prints adds
   those, which is why the example adds them too. The function is waited for before the

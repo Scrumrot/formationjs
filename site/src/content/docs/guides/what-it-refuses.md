@@ -1,12 +1,12 @@
 ---
 title: What a generated app refuses
-description: What a project created by formation 0.7.0 refuses and how each caller is answered, what it leaves to whoever runs it, and how the refusals are checked.
+description: What a project created by formation 0.8.0 refuses and how each caller is answered, what it leaves to whoever runs it, and how the refusals are checked.
 sidebar:
   order: 6.5
 ---
 
 Sooner or later somebody asks whether the app is secure. This page does not say yes. It
-lists what a project created by formation 0.7.0 refuses and how the caller is answered,
+lists what a project created by formation 0.8.0 refuses and how the caller is answered,
 what the project leaves to you, and how the refusals are checked. With it, the question can be
 answered about your own deployment, by somebody who knows that deployment.
 
@@ -129,6 +129,21 @@ The rule is not a check made before the database is asked. In Postgres it is a c
 every statement over the resource's rows. That includes the statement that counts them and
 the statements that write.
 
+### A record's state
+
+From 0.8.0 a schema can say which word of a record's
+[state](/formationjs/guides/schemas/#a-field-that-is-a-records-state) may follow which, and
+the config who may make a move. It needs a TypeScript API.
+
+| What is refused                                                         | How the caller is answered                                                                     | Explained in                                                      |
+| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| A new record at any word but the one a record starts as                 | `422` at that field. So is such a row in a file of records                                     | [Resources](/formationjs/guides/resources/#a-records-state)       |
+| A change to a word the schema does not let come next                    | `409` with `{ "error": "not_a_move" }`, the word the record holds and the ones that may follow | [Resources](/formationjs/guides/resources/#a-records-state)       |
+| A move the schema lists, by a caller the config's `moves` does not name | `401` or `403`                                                                                 | [Signing in](/formationjs/guides/signing-in/#who-may-make-a-move) |
+
+Only the one field is held. `approved` does not close a record: whoever may update it may
+still change its other fields.
+
 ## What they may send
 
 | What is refused                                                                                  | How the caller is answered                                                                                                                              | Explained in                                                                                                             |
@@ -173,12 +188,25 @@ referrer, and ask for HTTPS (`Strict-Transport-Security`). What serves the page 
 nothing a request names on the disk. The README has this under Serving the app.
 
 A [followed](/formationjs/reference/glossary/#follow) list, one sent live as records are
-created, has limits of its own. One process holds 200 open streams of a resource and
-answers `503` past that. Where the resource asks who is calling, it also holds 6 for one
-caller it knows and answers `429` past that. A caller it does not know has no count of
-their own, so in a project created with `--auth none` the 200 is the only limit. Each of
-those answers says when to try again (`Retry-After`), and a stream ends after a quarter of
-an hour.
+created and changed, has limits of its own. One process holds 200 open streams of a
+resource and answers `503` past that. Where the resource asks who is calling, it also holds
+6 for one caller it knows and answers `429` past that. A caller it does not know has no
+count of their own, so in a project created with `--auth none` the 200 is the only limit.
+Each of those answers says when to try again (`Retry-After`), and a stream ends after a
+quarter of an hour.
+
+Two more addresses can be there, each only where the project asked for it (from 0.8.0).
+Both answer through the handlers of the routes, so every rule above holds there too.
+
+- **[`POST /graphql`](/formationjs/guides/resources/#graphql-beside-the-routes)** only
+  reads. A mutation, a list of queries and a question about the schema itself are refused.
+  So is a query over a limit on its length, its depth, its reads or its cost, with a `422`,
+  before any record is read.
+- **[`POST /mcp`](/formationjs/guides/resources/#tools-for-an-agent-beside-the-routes)**
+  has no tool that changes or deletes a record. A request that carries `Origin` or
+  `Sec-Fetch-Site`, which a browser writes, is answered `403` by the service. In version
+  0.8.0 a whole app's own web server leaves the two out when it passes a call on, so there
+  a page of the app can reach it, held to the same access rules.
 
 ## What they may learn
 
@@ -195,7 +223,8 @@ A refusal tells the caller that they were refused, and little else.
 
 Some addresses answer anyone, on purpose. `/health` does. So does `/openapi.json`, which
 describes every route and says which of them ask who is calling. In a project that asks,
-so does `/whoami`. The shape of the API is not a secret.
+so does `/whoami`. Where the project has tools for an agent, so does their list. The shape
+of the API is not a secret.
 
 ## What is kept
 
@@ -410,7 +439,7 @@ been asked at all.
 and not only the ones somebody thought to write down. The laws run with formation's other
 tests, and
 [`laws/README.md`](https://github.com/Scrumrot/formationjs/blob/main/laws/README.md) lists
-them. Six bear on this page:
+them. Seven bear on this page:
 
 | Law                  | What it holds                                                                                                                             |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
@@ -420,6 +449,7 @@ them. Six bear on this page:
 | `keeping.test.ts`    | Which records a caller is given is asked in every statement over a resource's rows, with the caller in a parameter of their own           |
 | `arriving.test.ts`   | What a request's headers say is data in the log and never more: one line, an id made by the service, an address taken from the connection |
 | `following.test.ts`  | A followed list asks again who is calling before it sends what it found, and what its followers make the process remember is bounded      |
+| `moving.test.ts`     | A record's state is written only as the schema's moves allow                                                                              |
 
 **Faults planted on purpose.** A test that has never failed has shown nothing. So
 [`scripts/golden-app.mjs`](https://github.com/Scrumrot/formationjs/blob/main/scripts/golden-app.mjs)
