@@ -47,6 +47,8 @@ export type {
   HandoverListCsvReply,
   HandoverFollowEvent,
   HandoverFollowReply,
+  HandoverFollowOnEvent,
+  HandoverFollowOnReply,
   HandoverReadReply,
   HandoverCreateReply,
   HandoverImportReply,

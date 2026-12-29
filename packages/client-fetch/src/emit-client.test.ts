@@ -1671,3 +1671,62 @@ describe("a client for a resource whose state has moves", () => {
     });
   });
 });
+
+// How it behaves over more than one connection is `examples/golden-api/src/followed-on.test.ts`'s.
+describe("a list followed for as long as a program runs", () => {
+  const stamp = (name: string): FieldNode => ({
+    ...field(name, { kind: "date", time: true, encoding: "iso-string" }),
+    readOnly: true,
+  });
+  const followed = (...fields: readonly FieldNode[]): ClientAdapterOutput =>
+    adapt([field("total", text), stamp("createdAt"), ...fields], { follow: true });
+  const sourceOf = ({ files }: ClientAdapterOutput): string => files[0]?.content ?? "";
+
+  it("has `followOn` where the list is followed, and nothing of it where it is not", () => {
+    const plain = adapt([field("total", text), stamp("createdAt")]);
+    const added = ["OrderFollowOnEvent", "OrderFollowOnReply"];
+
+    expect(sourceOf(followed())).toContain("followOn: (query, onEvent, signal");
+    expect(followed().publicTypes).toEqual(expect.arrayContaining(added));
+    expect(sourceOf(plain)).not.toMatch(/followOn|followedOn|afterFollowing|FOLLOW_/);
+    expect(plain.publicTypes.filter((name) => added.includes(name))).toEqual([]);
+  });
+
+  it("tells changes where the records say when they were changed, and not otherwise", () => {
+    const [plain, changing] = [sourceOf(followed()), sourceOf(followed(stamp("updatedAt")))];
+    const told = (source: string): string =>
+      between(source, "export type OrderFollowOnEvent =", "/**");
+
+    expect(told(plain)).not.toContain('"changed"');
+    expect(told(changing)).toContain('"changed"');
+    // Where now is, by the order that is followed; and where to begin, by the way it is asked.
+    expect(plain).toContain('sort: { by: "createdAt", descending: true }');
+    expect(plain).toContain('"createdAt.from": laterOf(');
+    expect(changing).toContain('sort: { by: "updatedAt", descending: true }');
+    expect(changing).toContain("changes: since ?? true");
+    expect(changing).not.toContain("laterOf");
+  });
+
+  it("is left out, and not spoken of, where the list cannot be asked for from a moment on", () => {
+    // A field of its own has the parameter that would say since when.
+    const taken = sourceOf(followed(field("createdAt.from", text)));
+
+    expect(taken).toContain("follow: async (query, onEvent, signal)");
+    expect(taken).not.toMatch(/followOn|followedOn|FOLLOW_NEWEST/);
+    // Changes are asked for by a word of their own, and need no such parameter.
+    expect(sourceOf(followed(field("createdAt.from", text), stamp("updatedAt")))).toContain(
+      "followOn: (",
+    );
+  });
+});
+
+describe("the headers of a request", () => {
+  it("are waited for where a function makes them, in every call, with the body written first", () => {
+    const source = client([field("total", text)]);
+    const call = between(source, "const call = async (", "return {\nlist:");
+
+    expect(source.split("options.headers()")).toHaveLength(3);
+    expect(source.split("await options.headers()")).toHaveLength(3);
+    expect(call.indexOf("JSON.stringify(body)")).toBeLessThan(call.indexOf("options.headers()"));
+  });
+});

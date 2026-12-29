@@ -46,6 +46,8 @@ export type {
   SpendDecisionListCsvReply,
   SpendDecisionFollowEvent,
   SpendDecisionFollowReply,
+  SpendDecisionFollowOnEvent,
+  SpendDecisionFollowOnReply,
   SpendDecisionReadReply,
   SpendDecisionCreateReply,
   SpendDecisionImportReply,

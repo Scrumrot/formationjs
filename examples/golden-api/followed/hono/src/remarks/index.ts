@@ -53,6 +53,8 @@ export type {
   RemarkListCsvReply,
   RemarkFollowEvent,
   RemarkFollowReply,
+  RemarkFollowOnEvent,
+  RemarkFollowOnReply,
   RemarkCreateReply,
   RemarkImportReply,
   RemarkUpdateReply,

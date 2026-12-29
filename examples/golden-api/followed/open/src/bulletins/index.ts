@@ -48,6 +48,8 @@ export type {
   BulletinListCsvReply,
   BulletinFollowEvent,
   BulletinFollowReply,
+  BulletinFollowOnEvent,
+  BulletinFollowOnReply,
   BulletinCreateReply,
   BulletinImportReply,
   BulletinUpdateReply,

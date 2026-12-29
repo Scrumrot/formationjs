@@ -46,6 +46,8 @@ export type {
   MessageListCsvReply,
   MessageFollowEvent,
   MessageFollowReply,
+  MessageFollowOnEvent,
+  MessageFollowOnReply,
   MessageCreateReply,
   MessageImportReply,
 } from "./client";

@@ -35,12 +35,12 @@
     "packages/project/TEMPLATES.md#The manifest": "196dc75013b75bbd"
   },
   "guides/resources-in-the-browser.md": {
-    "README.md#The server side": "1915a72b6b2c7433",
-    "skills/formation/reference/server.md#Generate an entity's server side": "2ee3803ebe4af2f2"
+    "README.md#The server side": "174521bcfe4aac68",
+    "skills/formation/reference/server.md#Generate an entity's server side": "5ffd48a9e7acc1e3"
   },
   "guides/resources.md": {
-    "README.md#The server side": "1915a72b6b2c7433",
-    "skills/formation/reference/server.md#Generate an entity's server side": "2ee3803ebe4af2f2"
+    "README.md#The server side": "174521bcfe4aac68",
+    "skills/formation/reference/server.md#Generate an entity's server side": "5ffd48a9e7acc1e3"
   },
   "guides/schemas.md": {
     "skills/formation/reference/schema.md#Shape the schema, not the output": "d969544fd2046c9d",
@@ -71,10 +71,10 @@
   "index.mdx": {},
   "reference/commands.md": {},
   "reference/configuration.md": {
-    "skills/formation/reference/config.md#The config file": "00dda0575d68e7d7"
+    "skills/formation/reference/config.md#The config file": "0a9bf84060e8bcad"
   },
   "reference/glossary.md": {
-    "skills/formation/reference/config.md#The config file": "00dda0575d68e7d7"
+    "skills/formation/reference/config.md#The config file": "0a9bf84060e8bcad"
   },
   "reference/stacks.md": {},
   "reference/templates.md": {

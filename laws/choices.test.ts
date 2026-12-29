@@ -128,6 +128,8 @@ const methodsOf = (client: string): readonly Readonly<{ name: string; writes: bo
         (followed &&
           ts.isCallExpression(node) &&
           ts.isIdentifier(node.expression) &&
+          // `followOn` makes a client of its own to follow with. Making one sends nothing.
+          !/^create\w+Client$/.test(node.expression.text) &&
           sends(declared.get(node.expression.text) ?? source.endOfFileToken, false)),
     );
   // The client is the last object the module's factory hands back whose
@@ -161,13 +163,13 @@ const readingMethods = (client: string): readonly string[] =>
     .map(({ name }) => name);
 
 /**
- * The two reads that are no answer a page keeps, and so are not asked
- * through a cache: a file of the list for somebody to save, and a list that
- * is followed, which is a stream. Named here, so that a third method that
- * reads has to be asked through the cache or be added to this by somebody
- * who meant it.
+ * The reads that are no answer a page keeps, and so are not asked through a
+ * cache: a file of the list for somebody to save, and a list that is followed,
+ * which is a stream, on one connection or on as many as a program needs. Named
+ * here, so that another method that reads has to be asked through the cache or
+ * be added to this by somebody who meant it.
  */
-const NOT_KEPT: readonly string[] = ["listCsv", "follow"];
+const NOT_KEPT: readonly string[] = ["listCsv", "follow", "followOn"];
 
 /** The methods a module of queries hands back asked through the cache. */
 const askedMethods = (queries: string): readonly string[] =>
@@ -443,7 +445,7 @@ describe("a choice changes what it is about, and nothing else", () => {
 
   it("with a cache, every method of the client that reads is asked through it, but a file to save and a list that is followed", async () => {
     // What the reading of a client finds in one that does everything and is
-    // followed, so that the two exceptions are ones a client has.
+    // followed, so that the exceptions are ones a client has.
     const followed = await made(
       {
         ...TASK,
@@ -461,6 +463,7 @@ describe("a choice changes what it is about, and nothing else", () => {
       "list",
       "listCsv",
       "follow",
+      "followOn",
       "read",
     ]);
     expect(askedMethods(files?.get(QUERIES) ?? "")).toEqual(["list", "read"]);

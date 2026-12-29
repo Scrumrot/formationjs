@@ -51,6 +51,8 @@ export type {
   MemoListCsvReply,
   MemoFollowEvent,
   MemoFollowReply,
+  MemoFollowOnEvent,
+  MemoFollowOnReply,
   MemoCreateReply,
   MemoImportReply,
   MemoUpdateReply,
