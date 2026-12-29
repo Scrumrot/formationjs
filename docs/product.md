@@ -1736,6 +1736,8 @@ sync` writes two modules in an `mcp` folder beside the app module and the app mo
     which is what a rebound name is to a browser. No page is a client of this endpoint,
     so the tools refuse every request a browser marks. This is how MCP's rule about
     `Origin` is met. The cost: a client that runs in a web page cannot call it.
+    The front of a `fullstack` project hands neither header on, so it keeps this rule
+    itself, at `/api/mcp` (from 0.8.1).
   - A caller the handler cannot identify is a tool's error on HTTP 200 with the
     challenge, as on the graph. MCP's OAuth discovery is not built.
   - A list is handed its parameters and eight names more at the most, so a body of

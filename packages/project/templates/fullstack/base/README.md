@@ -1136,6 +1136,12 @@ and hands on neither, so the service behind it is told nothing of where a reques
 from, and takes what the front took. The service keeps the rule all the same, for
 whatever reaches it directly.
 
+One path is stricter. `/api/mcp` is where the service's tools for an agent are, once
+`"mcp": "tools"` is in `formation.config.json`, and no page is a client of them, this
+app's own among them. The tools refuse a request that carries either header, and behind
+the front neither arrives. So the front refuses it, with the same `403`
+(`toolsFromAPage` in `src/front.ts`).
+
 While developing, the browser asks Vite's server, which passes `/api` on as the browser
 sent it, `Host` included (`vite.config.ts` says why `changeOrigin` is left unset). So a
 write from the app on `npm run dev` passes, and one from a page on another port of this
@@ -1518,7 +1524,8 @@ It does four things.
   disk. A file the build named after its contents (`/assets/…`) may be kept by a browser
   for good; the page is fetched again each time. A path that is no file is answered with
   the page, because `/tasks` is a page only the app knows. A file that is missing is
-  answered 404.
+  answered 404. Under `/assets/` only a browser visiting an address (its `Accept` names
+  `text/html`) is given the page, so a resource called Asset has its records there too.
 - **Hands `/api` to the service**, with the `/api` taken off, at `API_URL`. One origin for
   both halves, as while developing: no CORS, and the service needs no address a browser
   can reach. When the service does not answer, the browser is told 502, and the app

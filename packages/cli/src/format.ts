@@ -1,7 +1,7 @@
 import { basename, relative } from "node:path";
 
 import type { Diagnostic, GeneratedFile } from "@formationjs/core";
-import { format, getFileInfo, resolveConfig, resolveConfigFile } from "prettier";
+import { clearConfigCache, format, getFileInfo, resolveConfig, resolveConfigFile } from "prettier";
 
 import { attempt, messageOf } from "./cause.js";
 import { formatRust } from "./rustfmt.js";
@@ -186,6 +186,14 @@ export const formatFiles = async (
   files: readonly Unformatted[],
   cwd: string,
 ): Promise<FormattedFiles> => {
+  // As the configuration is now. Prettier keeps what it found for as long as
+  // the process lives, "there is none" included, and the MCP server is one
+  // process for many runs: a `.prettierrc` added after its first run was
+  // ignored until it was started again, and the files it wrote by then were
+  // ones the project's own Prettier rewrites. Only a configuration that is a
+  // module stays as it was first read, since Node keeps what it imported.
+  await clearConfigCache();
+
   // The crate manifests this very run is writing, by where each will be: a
   // project being created has its edition nowhere else yet.
   const manifests = Object.fromEntries(

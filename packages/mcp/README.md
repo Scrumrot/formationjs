@@ -26,7 +26,11 @@ is `written`, `unchanged`, `planned` or `removed`, and a failure is a result wit
   path that leaves through a junction or a symbolic link is outside, however it is spelt.
   That is asked of every file a run would write and not only of the folders it was given,
   so a link beneath one of them is found too: such a run writes nothing and says which
-  file it was (`run/outside`).
+  file it was (`run/outside`). One thing is read from above the directory: Prettier looks
+  for its configuration beside a file and in every folder above it, and one that is a
+  module is run, by a dry run too. A configuration that is added or changed while the server
+  runs is used by the next run (from 0.8.1), except a module that was already loaded: for
+  that, start the server again.
 - **A project below that directory.** `add_resource` and `sync_project` take an optional
   `directory`: the project's, relative to the server's. Left out, it is the server's own.
   The result of `create_project` has a `directory` field with the value to pass, and the
@@ -34,7 +38,9 @@ is `written`, `unchanged`, `planned` or `removed`, and a failure is a result wit
 - **Only the arguments a tool has.** Any other is refused with problem `usage` and code
   `stack/unknown-option` before anything is run or written (from 0.8.0). The message names it,
   lists the ones there are and says which was likely meant: the run that writes nothing is
-  `write: false`, and a call with `dryRun: true` used to be a run that wrote.
+  `write: false`, and a call with `dryRun: true` used to be a run that wrote. An argument of
+  the wrong kind, and a required one left out, are refused the same way (from 0.8.1). One
+  name is not refused: `__proto__` is dropped before a tool is asked, and changes nothing.
 - **One run at a time.** The tool calls of one turn are queued and run in turn, since runs
   in one directory read and write the same config, snapshot and manifest.
 - **A project's name.** The `name` of `create_project` has to follow npm's rules for the

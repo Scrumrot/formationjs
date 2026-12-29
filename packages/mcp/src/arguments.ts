@@ -11,12 +11,18 @@ import { z } from "zod";
  * no tool has is refused before the tool does anything, as an unknown key of
  * `formation.config.json` or of a template's manifest is.
  *
- * It is refused here and not by a strict schema. The SDK answers a strict
- * schema's refusal as a tool result, so a caller could read it, but as a bare
- * string that begins "MCP error -32602", where every failure of a tool is
- * promised to be a run with a `problem`. So the schema a call is held to lets
- * the argument through to `refusedArguments`, and the one a client is shown
- * (`additionalProperties`) says that nothing else is taken.
+ * An argument of the wrong kind, and a required one left out, are refused
+ * here too, and none of it by the schema the SDK holds a call to. The SDK
+ * answers what its schema refuses as a tool result, so a caller could read
+ * it, but as a bare string that begins "MCP error -32602", where every
+ * failure of a tool is promised to be a run with a `problem`. So the schema a
+ * call is held to there takes any object, the one a client is shown says
+ * what the tool takes, and `heldTo` holds the call to that.
+ *
+ * One name is refused by nobody: `__proto__`. The SDK reads a call through
+ * zod, which leaves a key of that name out of what it hands on, so it is
+ * gone before any of this is asked. The value goes nowhere, and the run is
+ * the one that would have been without it.
  */
 
 /**
@@ -46,6 +52,8 @@ const meantBy = (name: string, known: readonly string[]): string | undefined => 
   return nearest === undefined ? undefined : `For ${jsonText(name)}, did you mean "${nearest}"?`;
 };
 
+const NOTHING_DONE = "Nothing was run and nothing was written.";
+
 /** What is wrong with a call's arguments by their names alone, or nothing. */
 const unknownArguments = (args: unknown, shape: z.ZodRawShape): string | undefined => {
   const known = Object.keys(shape);
@@ -61,41 +69,72 @@ const unknownArguments = (args: unknown, shape: z.ZodRawShape): string | undefin
         `Unknown argument${unknown.length === 1 ? "" : "s"} ${unknown.map((name) => jsonText(name)).join(", ")}.`,
         known.length === 0 ? "This tool takes none." : `Known here: ${known.join(", ")}.`,
         ...unknown.flatMap((name) => meantBy(name, known) ?? []),
-        "Nothing was run and nothing was written.",
+        NOTHING_DONE,
       ].join(" ");
 };
 
-/** The schema of a tool that takes these arguments and no others. */
-export const argumentsOf = (shape: z.ZodRawShape): z.ZodType =>
-  z
-    .looseObject(shape)
-    .check(
-      // Only where the SDK is about to refuse the call for something else, and
-      // the tool will not be asked. A misspelt `schema` is also a `schema`
-      // that is missing, and "missing" alone does not say why.
-      z.refine(() => false, {
-        when: ({ issues, value }) =>
-          issues.length > 0 && unknownArguments(value, shape) !== undefined,
-        error: ({ input }) => unknownArguments(input, shape),
-      }),
-    )
-    .meta({ additionalProperties: false });
+/** What is wrong with each argument the tool has, by the kind of its value or for want of one. */
+const wrongKinds = (args: unknown, issues: readonly z.core.$ZodIssue[]): readonly string[] =>
+  issues.map(({ path: [name, ...inside], message }) => {
+    const argument = jsonText(String(name ?? ""));
+    const given = typeof args === "object" && args !== null && Object.hasOwn(args, name ?? "");
 
-/** The run a call with an argument the tool does not have is answered with, or nothing where it has them all. */
-export const refusedArguments = (
+    if (!given) return `The argument ${argument} is required and was not given. ${NOTHING_DONE}`;
+
+    // An entry of a list, by its place from nought.
+    const where = inside.length === 0 ? "" : ` at ${inside.map(String).join(".")}`;
+
+    return `The argument ${argument} is not of the kind it takes${where}. ${message}. ${NOTHING_DONE}`;
+  });
+
+/**
+ * The schema the SDK holds a call to: any object. What a client is shown is
+ * the tool's own, with nothing else taken. It is said as metadata, which is
+ * what a listing prints and nothing is held to.
+ */
+export const argumentsOf = (shape: z.ZodRawShape): z.ZodType => {
+  const { $schema: _, ...shown } = z.toJSONSchema(z.object(shape), { io: "input" });
+
+  return z.looseObject({}).meta({ ...shown, additionalProperties: false });
+};
+
+export type Held<Shape extends z.ZodRawShape> =
+  | Readonly<{ kind: "taken"; args: z.infer<z.ZodObject<Shape>> }>
+  /** The run a call with other arguments than the tool's is answered with. */
+  | Readonly<{ kind: "refused"; run: RunResult }>;
+
+/**
+ * A call's arguments held to a tool's. Everything wrong with them is said at
+ * once, the names first: a misspelt `schema` is also a `schema` that is
+ * missing, and "missing" alone does not say why.
+ */
+export const heldTo = <Shape extends z.ZodRawShape>(
   command: RunResult["command"],
   args: unknown,
-  shape: z.ZodRawShape,
-): RunResult | undefined => {
-  const message = unknownArguments(args, shape);
+  shape: Shape,
+): Held<Shape> => {
+  const unknown = unknownArguments(args, shape);
+  const read = z.object(shape).safeParse(args);
 
-  return message === undefined
-    ? undefined
-    : {
-        ok: false,
-        command,
-        files: [],
-        problem: "usage",
-        diagnostics: [{ severity: "error", code: "stack/unknown-option", message }],
-      };
+  if (unknown === undefined && read.success) return { kind: "taken", args: read.data };
+
+  const messages = [
+    ...(unknown === undefined ? [] : [unknown]),
+    ...(read.success ? [] : wrongKinds(args, read.error.issues)),
+  ];
+
+  return {
+    kind: "refused",
+    run: {
+      ok: false,
+      command,
+      files: [],
+      problem: "usage",
+      diagnostics: messages.map((message) => ({
+        severity: "error",
+        code: "stack/unknown-option",
+        message,
+      })),
+    },
+  };
 };

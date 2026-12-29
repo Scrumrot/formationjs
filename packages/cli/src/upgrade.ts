@@ -1121,7 +1121,16 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
     source.value.below,
   );
 
-  if (read.kind === "failed") return failedRun(identity, "bug", read.diagnostics);
+  // Whose fault it is follows from whose template it is, as for a file that
+  // does not parse below: a link or a name that leads out of the project, in
+  // a template of somebody's own, is its author's to mend and no bug here.
+  if (read.kind === "failed") {
+    return failedRun(
+      identity,
+      isTemplatePath(source.value.name) ? "usage" : "bug",
+      read.diagnostics,
+    );
+  }
 
   // As the create wrote them: with the package of each key it wrote the
   // config with listed. Without this the template's manifest would be one

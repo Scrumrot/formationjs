@@ -133,7 +133,9 @@ written in. A file of a kind the formatter does not know is written as it stands
 
 A path segment that begins with an underscore is written with a dot: `_gitignore` becomes
 `.gitignore`, `_github/workflows/ci.yml` becomes `.github/workflows/ci.yml`. npm leaves a
-`.gitignore` out of a published package, and this is how a template keeps one.
+`.gitignore` out of a published package, and this is how a template keeps one. What the
+name becomes is what is held to [the rules below](#what-is-refused-and-why): `_.` would be
+`..`, and is refused.
 
 ## A README a choice adds to
 
@@ -728,9 +730,16 @@ message names the file or the key.
   documents (`.json`, `.yaml`, `.yml`). A Zod schema is a module, and reading one runs it.
   In your own project that is your code. In a template it is a stranger's.
 - **A path that leaves.** `out`, `app`, `migrations` and each `schema` are relative, are
-  written with forward slashes, and have no `..`, no drive and no leading slash.
+  written with forward slashes, and have no `..`, no drive and no leading slash. From 0.8.1
+  they are held to the names in the next rule too.
+- **A file whose name is not one place inside the project** (from 0.8.1). The name asked
+  about is the one it would be written under. No part of it is `.` or `..`, or holds a
+  backslash or a colon, or ends in a dot or a space, or is a name Windows keeps for a device
+  (`aux.ts`), or has the shape of a Windows short name (`git~1`). It is refused on every
+  system, since a template is checked on one and used on another.
 - **A link.** A link in a layer is followed by whoever reads it, and what it leads to
-  would be copied into the project. The template's own directory may be reached through a
+  would be copied into the project. So is a layer that is a link, and an option's directory
+  that is one (from 0.8.1). The template's own directory may be reached through a
   link, which is how a package manager keeps one.
 - **A file that is not text.** Every file is rendered and written as UTF-8 text. An image
   would not come out as it went in, so it is named and refused rather than written wrong.
@@ -744,7 +753,9 @@ message names the file or the key.
   `auth`, `ui` and `tests` name an option you may not offer yet, except that a layer in `api`
   or `auth` is then refused by the rule above. So is a `node_modules` beside `base`.
 - **What an install or git leaves in a layer**: a `node_modules` or a `.git` inside `base` or
-  a choice's directory (from 0.8.0). All of it would go into every project.
+  a choice's directory (from 0.8.0). All of it would go into every project. From 0.8.1 the
+  two are refused however they are spelt: `_GIT/hooks` is a repository's hooks on a disk that
+  ignores case, and git runs what is there.
 - **A file that does not parse**, since every file is formatted ([above](#what-a-template-is)).
   From 0.8.0 the message names the file and its layer.
 - **A Markdown file whose blocks do not fit**: a block for a place the file under it

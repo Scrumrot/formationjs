@@ -230,7 +230,8 @@ every note a `sync` that changed nothing only counts. `--json` always has all of
 
 Three details keep that rule from misfiring. Generated files are formatted with your
 project's own Prettier configuration, `.editorconfig` included, so your formatter leaves
-them as they were written. A JSON file counts as edited only when the value it holds has
+them as they were written. It is found as Prettier finds it, beside the file or in a folder
+above, and one that is a module (`prettier.config.mjs`) is run. A JSON file counts as edited only when the value it holds has
 changed, not when something re-flowed it. And runs in one directory take turns: a run holds
 `.formation/lock` while it works, and a second one waits up to ten seconds for it before
 it fails and says which run is in the way.
@@ -2688,7 +2689,10 @@ protocol's own client):
   the project's rule against writes from another site, which stands in front of `/mcp`
   as it does every route, lets a request from the service's own origin through, and a
   rebound name is that origin to a browser. So an MCP client that runs in a web page
-  cannot call the endpoint directly.
+  cannot call the endpoint directly. In a `fullstack` project a browser reaches the
+  service through what serves the app (`src/front.ts`), which hands neither header on.
+  So it answers the same 403 itself, at `/api/mcp` (from 0.8.1; before, the tools
+  answered a page of the app's own origin there).
 - What an agent sends is read as hostile: names every object has (`__proto__`,
   `constructor`) as arguments and as tool names, arguments nested thousands deep, an id
   or a method of the wrong kind, a numeric id too large to be said back as it was sent, text with a null byte, a name sent twice in the JSON
@@ -3857,7 +3861,9 @@ Three things make the generators usable without a person in the loop:
   of `create_project` names the value to pass. Nothing leaves the directory the server was
   started in: a schema, an output directory, a project's directory, and every path a
   project's `formation.config.json` names are refused when they lead outside it, as
-  written or through a link. An argument a tool does not have is refused before the tool
+  written or through a link. One thing is read from above it: Prettier looks for its
+  configuration beside a file and in every folder above, and a configuration that is a
+  module is run, by a dry run too. An argument a tool does not have is refused before the tool
   does anything, with the ones it has and the one likely meant (from 0.8.0), so a misspelt
   `write` is never a run that writes. Runs in one server take turns.
 

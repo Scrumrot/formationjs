@@ -1,5 +1,5 @@
-import { lstat, readFile, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, readFile, readdir, realpath } from "node:fs/promises";
+import { isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { Diagnostic, GeneratedFile, Outcome } from "@formationjs/core";
@@ -8,6 +8,8 @@ import { failed, ok, withoutByteOrderMark } from "@formationjs/core";
 import { blockNames, finished, hasBlocks, strangers, withBlocks } from "./blocks.js";
 import type { ProjectConfig } from "./config.js";
 import { withStarterAccess } from "./config.js";
+import type { Kept, Landing } from "./landing.js";
+import { landing, published } from "./landing.js";
 
 /**
  * Project templates: the part of a new project that is decided once rather
@@ -810,8 +812,12 @@ type Found = Readonly<{
   path: string;
   /** A link and not a file of the template's own. */
   link: boolean;
-  /** What an install or git left there (`LEFT_THERE`), named and not looked into. */
-  left?: string;
+  /**
+   * Why it is no file of a project, where its name says so (`landing`):
+   * what an install or git left there, or a name that is not one place
+   * inside the project. Named and not looked into.
+   */
+  refused?: Exclude<Landing, Readonly<{ kind: "inside" }>>;
 }>;
 
 /**
@@ -825,23 +831,47 @@ type Found = Readonly<{
  * began with somebody else's `node_modules`, and its first install went on
  * top of it.
  */
-const LEFT_THERE: Readonly<Record<string, string>> = {
+const LEFT_THERE: Readonly<Record<Kept, string>> = {
   node_modules:
     "what an install left there. To have the packages at hand while you write, install them in a folder above the template's",
   ".git": "a git repository's own record. Keep the repository in the template's folder or above it",
 };
+
+/**
+ * What each of them is to a project, said of a name that is not spelt as the
+ * folder is. Nobody's install left a `Node_Modules` and no checkout a
+ * `_GIT`: such a name is written to reach the folder on a disk that ignores
+ * case, and what it reaches is what the message has to say.
+ */
+const REACHED: Readonly<Record<Kept, string>> = {
+  node_modules: "where an install puts the packages a project runs",
+  ".git": "a git repository's own record, where a file among its hooks is one git runs",
+};
+
+/**
+ * A name as a message shows it: quoted, and a character nobody can see as
+ * the escape it is. A name is refused for holding one (`landing`), and shown
+ * as it looks it would be the name it imitates.
+ */
+const shown = (name: string): string =>
+  JSON.stringify(name).replace(
+    /[^\x20-\x7e]/g,
+    (one) => `\\u${one.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
 
 /** Everything under a directory that is not a directory. */
 const filesUnder = async (directory: string, prefix = ""): Promise<readonly Found[]> => {
   const entries = await readdir(directory, { withFileTypes: true });
   const nested = await Promise.all(
     entries.map((entry) => {
-      const name = published(entry.name);
+      const lands = landing(published(entry.name));
 
       // One finding for the folder, and its thousands of files are not read.
       // A link by the name, or the `.git` file of a worktree, is no better.
-      if (Object.hasOwn(LEFT_THERE, name)) {
-        return Promise.resolve([{ path: `${prefix}${entry.name}`, link: false, left: name }]);
+      // Nor is anything under a name that leads out of the project looked
+      // at: what is there is not the template's to write, whatever it is.
+      if (lands.kind !== "inside") {
+        return Promise.resolve([{ path: `${prefix}${entry.name}`, link: false, refused: lands }]);
       }
 
       return entry.isDirectory()
@@ -861,15 +891,77 @@ const isDirectory = async (path: string): Promise<boolean> =>
   );
 
 /**
- * npm leaves `.gitignore` out of a published package (it is read as the
- * package's own ignore file), so a template cannot ship one under that name.
- * A leading underscore stands for the dot.
+ * What is said of a link, wherever in a template it is: a file in a layer, a
+ * layer, or the folder of an option. `name` is the link, from the template's
+ * directory.
  */
-const published = (path: string): string =>
-  path
-    .split("/")
-    .map((segment) => (segment.startsWith("_") ? `.${segment.slice(1)}` : segment))
-    .join("/");
+export const linkProblem = (name: string, source: string): Diagnostic =>
+  invalidTemplate(
+    `"${name}" is a link. A template holds files of its own: a link is followed to wherever it leads, and what is there would be copied into the project.`,
+    source,
+  );
+
+type Place =
+  | Readonly<{ kind: "absent" }>
+  | Readonly<{ kind: "directory" }>
+  /** `name` is the first name on the way that is a link, from the template's directory. */
+  | Readonly<{ kind: "link"; name: string }>
+  | Readonly<{ kind: "elsewhere" }>;
+
+/**
+ * What stands where a layer would be, asked of every name on the way to it.
+ *
+ * `lstat` does not follow the last name of a path and follows every one
+ * before it. Asked of `auth/oidc` alone it answered "a directory of its own"
+ * for one behind an `auth` that was a link to anywhere on the machine, and
+ * the folder there was read into the project as the layer. So each name is
+ * asked in turn, and the first link is the answer.
+ *
+ * And then where the directory really is, with everything on the way
+ * followed, against where the template really is. A name that is a link
+ * has been refused by then. This is for a layer that is not spelt as a
+ * folder of the template at all (`api/../../elsewhere`, from a choice the
+ * CLI would not have let through), and for whatever a system has that leads
+ * elsewhere and is no link to `lstat`. The template's own directory may be
+ * reached through a link, so it is followed too and not compared as spelt.
+ *
+ * A layer spelt with a name that is no name of a folder (`..` among them)
+ * is refused for the spelling, before the disk is asked anything: it may
+ * well come back to a folder of the template (`api/express/../../base`),
+ * and it is still not the layer an option and a choice name.
+ */
+const placeOf = async (root: string, layer: string): Promise<Place> => {
+  if (landing(layer).kind !== "inside") return { kind: "elsewhere" };
+
+  const names = layer.split("/");
+  const kinds = await Promise.all(
+    names.map((_, at) =>
+      lstat(join(root, ...names.slice(0, at + 1))).then(
+        (stats) => (stats.isSymbolicLink() ? "link" : stats.isDirectory() ? "directory" : "other"),
+        () => "absent" as const,
+      ),
+    ),
+  );
+  const link = kinds.indexOf("link");
+
+  if (link !== -1) return { kind: "link", name: names.slice(0, link + 1).join("/") };
+  if (kinds.some((kind) => kind !== "directory")) return { kind: "absent" };
+
+  const [realRoot, realLayer] = await Promise.all([
+    realpath(root).catch(() => undefined),
+    realpath(join(root, layer)).catch(() => undefined),
+  ]);
+
+  if (realRoot === undefined || realLayer === undefined) return { kind: "elsewhere" };
+
+  const from = relative(realRoot, realLayer);
+
+  // Beneath it, and not the directory itself: the template is not a layer
+  // of its own. Absolute is what `relative` answers across two drives.
+  return from === "" || from === ".." || from.startsWith(`..${sep}`) || isAbsolute(from)
+    ? { kind: "elsewhere" }
+    : { kind: "directory" };
+};
 
 /**
  * A variable's value as it is written into a file, which depends on the kind
@@ -999,10 +1091,19 @@ type Layer = Readonly<{ files: readonly GeneratedFile[]; problems: readonly Diag
  * nothing: a choice that is the base as it stands has no file to put in one,
  * and an empty directory is not something a repository or a package keeps.
  *
- * Four things a layer may not hold, and each is reported with the file's
+ * A layer that is a link, or is reached through one, is refused whole and
+ * by the link's name, and so is one that is not beneath the template's
+ * directory (`placeOf`).
+ *
+ * Five things a layer may not hold, and each is reported with the file's
  * name rather than passed over.
  *
- * - What an install or git left in it (`LEFT_THERE`).
+ * - What an install or git left in it (`LEFT_THERE`), and a name that a disk
+ *   reads as either folder (`REACHED`).
+ * - A name that is not one place inside the project (`landing`). A leading
+ *   underscore is written as a dot, so a folder named `_.` is the folder
+ *   above: a template's file was written outside the project it was
+ *   creating, and nothing that read the project afterwards showed it.
  * - A link. It is followed by whoever reads it, so a template with a link to
  *   somewhere else on the machine would copy what is there into the project,
  *   and from there into a repository.
@@ -1033,30 +1134,59 @@ const readLayer = async (
   under?: string,
 ): Promise<Layer> => {
   const directory = join(root, layer);
+  const place = await placeOf(root, layer);
 
-  if (!(await isDirectory(directory))) return { files: [], problems: [] };
+  switch (place.kind) {
+    case "absent":
+      return { files: [], problems: [] };
+    case "link":
+      return { files: [], problems: [linkProblem(place.name, join(root, place.name))] };
+    case "elsewhere":
+      return {
+        files: [],
+        problems: [
+          invalidTemplate(
+            `The layer "${layer}" is not a folder beneath the template's own directory. A layer is a folder of the template that an option and a choice name, and nothing is read from anywhere else.`,
+            root,
+          ),
+        ],
+      };
+    case "directory":
+      break;
+  }
 
   const read = await Promise.all(
     (await filesUnder(directory)).map(async (found) => {
       const source = join(directory, found.path);
+      const name = `${layer}/${found.path}`;
 
-      if (found.left !== undefined) {
-        return {
-          problem: invalidTemplate(
-            `"${layer}/${found.path}" would be written into every project the layer is part of, and it is ${LEFT_THERE[found.left] ?? ""}. Delete it from the layer.`,
-            source,
-          ),
-        };
+      // Before the file is opened: a name that is refused is refused for
+      // where it would be written, and what it holds changes nothing.
+      switch (found.refused?.kind) {
+        case undefined:
+          break;
+        case "kept": {
+          const { name: kept, segment } = found.refused;
+
+          return {
+            problem: invalidTemplate(
+              segment === kept
+                ? `"${name}" would be written into every project the layer is part of, and it is ${LEFT_THERE[kept]}. Delete it from the layer.`
+                : `"${name}" would be written into every project the layer is part of as ${shown(segment)}, which is the folder "${kept}" to a disk that ignores case: ${REACHED[kept]}. Delete it from the layer.`,
+              source,
+            ),
+          };
+        }
+        case "outside":
+          return {
+            problem: invalidTemplate(
+              `"${name}" cannot be written into a project: its name there, ${shown(found.refused.segment)}, ${found.refused.why}. Rename it or delete it from the layer.`,
+              source,
+            ),
+          };
       }
 
-      if (found.link) {
-        return {
-          problem: invalidTemplate(
-            `"${layer}/${found.path}" is a link. A template holds files of its own: a link is followed to wherever it leads, and what is there would be copied into the project.`,
-            source,
-          ),
-        };
-      }
+      if (found.link) return { problem: linkProblem(name, source) };
 
       const text = textOf(await readFile(source));
 
@@ -1190,7 +1320,9 @@ export const layerFileOf = async (
     [...below, { root }].flatMap((base: Pick<TemplateBase, "root" | "under">) =>
       layersFor(choices).map(async (layer) => {
         const directory = join(base.root, layer);
-        const files = (await isDirectory(directory)) ? await filesUnder(directory) : [];
+        // As a layer is read: one that is a link has no file of a project in it.
+        const files =
+          (await placeOf(base.root, layer)).kind === "directory" ? await filesUnder(directory) : [];
 
         return files.flatMap((found) => {
           const written = published(found.path);
@@ -1289,7 +1421,17 @@ export const readTemplate = async (
       readLayer(base.root, layer, variables, manifestsIn(folders), base.under),
     ),
   );
-  const problems = layers.flatMap((layer) => layer.problems);
+  // Each said once. A link that an option's folder is stands in the way of
+  // every layer under it, the choice's and the one for the choice beside
+  // another, and is one thing to mend.
+  const problems = layers
+    .flatMap((layer) => layer.problems)
+    .filter(
+      (problem, at, all) =>
+        all.findIndex(
+          (other) => other.message === problem.message && other.source === problem.source,
+        ) === at,
+    );
 
   if (problems.length > 0) return failed(problems);
 

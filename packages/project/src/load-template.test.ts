@@ -198,6 +198,59 @@ describe("a template's manifest", () => {
     expect(places(withServer({ out: "src/..resources", app: "src/app.v2.ts" }))).toEqual([]);
   });
 
+  // A path of the config is where formation writes what it generates, so one
+  // that named git's record had the app module written as a hook
+  // (`"app": ".GIT/hooks/pre-commit"`) and the resources into an install's
+  // folder, by a template that held no such file for anybody to find.
+  it("holds every path out of git's record and an install's packages, and to names that are one place", () => {
+    const withServer = (server: Readonly<Record<string, string>>) => ({
+      ...manifest,
+      config: { ...manifest.config, server: { ...manifest.config.server, ...server } },
+    });
+
+    expect(problems(withServer({ app: ".GIT/hooks/pre-commit" }))).toEqual([
+      [
+        "config.server.app",
+        '"app" is ".GIT/hooks/pre-commit", which is in the folder ".git" of a project, however it is spelt. That is git\'s own record and "node_modules" is an install\'s: a template has nothing written in either.',
+      ],
+    ]);
+    expect(problems(withServer({ migrations: "git~1/hooks" }))).toEqual([
+      [
+        "config.server.migrations",
+        '"migrations" is "git~1/hooks", and "git~1" has the shape of the short name Windows also knows a file by ("git~1" is the folder .git), so it can be another file than the one it names.',
+      ],
+    ]);
+
+    const refused = [
+      ".git/hooks",
+      "./.git/hooks",
+      "_git/../.Git/hooks",
+      "src/Node_Modules/zod",
+      "node_modules",
+      ".git::$INDEX_ALLOCATION/hooks",
+      "src/aux",
+      "src/resources.",
+    ];
+
+    expect(refused.map((path) => [path, places(withServer({ out: path }))])).toEqual(
+      refused.map((path) => [path, ["config.server.out"]]),
+    );
+    expect(
+      places({
+        ...manifest,
+        config: { ...manifest.config, web: { ui: "mui", out: "web/NODE_MODULES/x" } },
+      }),
+    ).toContain("config.web.out");
+
+    // The spellings of a folder that have always been taken still are, and
+    // so is a name that only begins as one of the two.
+    const taken = ["./src/resources", "src/resources/", ".github/generated", "git/out", "."];
+
+    expect(taken.map((path) => [path, places(withServer({ out: path }))])).toEqual(
+      taken.map((path) => [path, []]),
+    );
+  });
+
   it("takes a starter schema only as a document, which is read and never run", () => {
     const withSchema = (entry: Readonly<Record<string, string>>) => ({
       ...manifest,
@@ -473,6 +526,56 @@ describe("a template in a directory", () => {
         '"base/schemas" is a link. A template holds files of its own: a link is followed to wherever it leads, and what is there would be copied into the project.',
       ]);
     }));
+
+  // A link among the folders of the options is one nothing looked at: the
+  // check asked for directories and passed everything else over, and the
+  // reading asked only what the last name of `auth/oidc` was, which is a
+  // directory of its own behind a linked `auth`. So a template somebody else
+  // wrote read a folder of the machine's into the project, with a choice
+  // named after the folder it wanted.
+  it("refuses an option's folder that is a link, and a choice's, before a project is asked for", () => {
+    const withAuth = {
+      ...manifest,
+      config: { ...manifest.config, server: { ...manifest.config.server, auth: "none" } },
+      options: { api: ["hono", "express"], auth: ["none", "documents"] },
+    };
+
+    return inTemplate(
+      {
+        ...whole,
+        [TEMPLATE_FILE]: JSON.stringify(withAuth),
+        "../outside/documents/SECRET.md": "outside the template\n",
+        "../elsewhere/README.md": "also outside\n",
+      },
+      async (root) => {
+        expect(await loadProblems(root)).toEqual([]);
+
+        await symlink(join(root, "..", "outside"), join(root, "auth"), "junction");
+        expect(await loadProblems(root)).toEqual([
+          '"auth" is a link. A template holds files of its own: a link is followed to wherever it leads, and what is there would be copied into the project.',
+        ]);
+
+        // And one further down: the option's folder is the template's own,
+        // and the choice in it is not.
+        await rm(join(root, "auth"));
+        await rm(join(root, "api", "express"), { recursive: true });
+        await symlink(join(root, "..", "elsewhere"), join(root, "api", "express"), "junction");
+        expect(await loadProblems(root)).toEqual([
+          '"api/express" is a link. A template holds files of its own: a link is followed to wherever it leads, and what is there would be copied into the project.',
+        ]);
+      },
+    );
+  });
+
+  it("says of a base that is a link that it is one", () =>
+    inTemplate({ ...whole, "../kept/schemas/task.json": "{}" }, async (root) => {
+      await rm(join(root, "base"), { recursive: true });
+      await symlink(join(root, "..", "kept"), join(root, "base"), "junction");
+
+      expect((await loadProblems(root))[0]).toBe(
+        '"base" is a link. A template holds files of its own: a link is followed to wherever it leads, and what is there would be copied into the project.',
+      );
+    }));
 });
 
 describe("a template's files", () => {
@@ -491,6 +594,181 @@ describe("a template's files", () => {
       // Only the layers a project gets are read: Hono's project has one link in it.
       expect((await readTemplate(root, variables, { api: "hono" })).diagnostics).toHaveLength(1);
     }));
+
+  it("are not read through a link that an option's folder is, or that a layer is", () =>
+    inTemplate(
+      {
+        ...whole,
+        "../outside/documents/SECRET.md": "outside the template\n",
+        "../outside/documents/deep/id_rsa.txt": "also outside\n",
+        "../elsewhere/README.md": "a layer kept somewhere else\n",
+      },
+      async (root) => {
+        const said = async (choices: Readonly<Record<string, string>>): Promise<unknown> => {
+          const read = await readTemplate(root, variables, choices);
+
+          // The paths where it was read, so that a file from outside shows.
+          return read.kind === "ok"
+            ? read.value.map((file) => file.path)
+            : read.diagnostics.map((diagnostic) => [diagnostic.message, diagnostic.source]);
+        };
+        const LINK =
+          "A template holds files of its own: a link is followed to wherever it leads, and what is there would be copied into the project.";
+
+        // The option's folder, with a choice named after the folder wanted.
+        await symlink(join(root, "..", "outside"), join(root, "auth"), "junction");
+        expect(await said({ api: "hono", auth: "documents" })).toEqual([
+          [`"auth" is a link. ${LINK}`, join(root, "auth")],
+        ]);
+        // Only where the layer is one the project gets.
+        expect(await said({ api: "hono" })).toEqual(["README.md", "schemas/task.json"]);
+
+        // The layer itself. It used to be passed over without a word, which
+        // was the base alone where a choice had been asked for.
+        await rm(join(root, "api", "express"), { recursive: true });
+        await symlink(join(root, "..", "elsewhere"), join(root, "api", "express"), "junction");
+        expect(await said({ api: "express" })).toEqual([
+          [`"api/express" is a link. ${LINK}`, join(root, "api", "express")],
+        ]);
+      },
+    ));
+
+  // `choices` is a value anybody can hand `readTemplate`, as `under` is. The
+  // CLI holds a choice to the names the manifest lists; whoever calls this
+  // with another gets no file from outside the template for it.
+  it("are read from beneath the template's directory only, whatever a choice is called", () =>
+    inTemplate(
+      { ...whole, "../outside/SECRET.md": "outside the template\n", "api/README.md": "x" },
+      async (root) => {
+        const said = async (api: string): Promise<unknown> => {
+          const read = await readTemplate(root, variables, { api });
+
+          return read.kind === "ok"
+            ? read.value.map((file) => file.path)
+            : read.diagnostics.map((diagnostic) => diagnostic.message);
+        };
+        const refused = (layer: string): readonly string[] => [
+          `The layer "${layer}" is not a folder beneath the template's own directory. A layer is a folder of the template that an option and a choice name, and nothing is read from anywhere else.`,
+        ];
+
+        expect(await said("../../outside")).toEqual(refused("api/../../outside"));
+        // The template's own directory is not a layer of itself either.
+        expect(await said("..")).toEqual(refused("api/.."));
+        expect(await said("express/../../base")).toEqual(refused("api/express/../../base"));
+        // What is beneath it is read as it was.
+        expect(await said("express")).toEqual(["README.md", "schemas/task.json"]);
+        expect(await said("nothing-there")).toEqual(["README.md", "schemas/task.json"]);
+      },
+    ));
+
+  // A leading underscore is written as a dot, so `_.` is `..`: a template's
+  // file was written above the project, and `check-template` called the
+  // template sound. And `.git` was looked for by that spelling alone, so
+  // `_GIT/hooks/pre-commit` went into the repository of a project on a disk
+  // that ignores case, where git runs it and `git status` does not show it.
+  it("are written inside the project, each at the path it names: a name that leads out, or that a disk reads as another, is refused by the file's own name", () =>
+    inTemplate(
+      {
+        ...whole,
+        "base/_./ESCAPED.txt": "x\n",
+        "base/src/_./_./_./far/ESCAPED.txt": "x\n",
+        "api/express/_GIT/hooks/pre-commit": "#!/bin/sh\n",
+        "api/express/web/Node_Modules/zod/index.js": "",
+        "api/express/git~1/hooks/pre-commit": "#!/bin/sh\n",
+      },
+      async (root) => {
+        const read = await readTemplate(root, variables, { api: "express" });
+
+        expect(read.kind).toBe("failed");
+        expect(
+          read.diagnostics.map((diagnostic) => [
+            diagnostic.code,
+            diagnostic.message,
+            diagnostic.source,
+          ]),
+        ).toEqual([
+          [
+            "project/template-invalid",
+            '"base/_." cannot be written into a project: its name there, "..", is the folder above, so the file would be written outside the project. Rename it or delete it from the layer.',
+            join(root, "base", "_."),
+          ],
+          [
+            "project/template-invalid",
+            '"base/src/_." cannot be written into a project: its name there, "..", is the folder above, so the file would be written outside the project. Rename it or delete it from the layer.',
+            join(root, "base", "src", "_."),
+          ],
+          [
+            "project/template-invalid",
+            '"api/express/_GIT" would be written into every project the layer is part of as ".GIT", which is the folder ".git" to a disk that ignores case: a git repository\'s own record, where a file among its hooks is one git runs. Delete it from the layer.',
+            join(root, "api", "express", "_GIT"),
+          ],
+          [
+            "project/template-invalid",
+            '"api/express/git~1" cannot be written into a project: its name there, "git~1", has the shape of the short name Windows also knows a file by ("git~1" is the folder .git), so it can be another file than the one it names. Rename it or delete it from the layer.',
+            join(root, "api", "express", "git~1"),
+          ],
+          [
+            "project/template-invalid",
+            '"api/express/web/Node_Modules" would be written into every project the layer is part of as "Node_Modules", which is the folder "node_modules" to a disk that ignores case: where an install puts the packages a project runs. Delete it from the layer.',
+            join(root, "api", "express", "web", "Node_Modules"),
+          ],
+        ]);
+        // Only the layers a project gets are read, as for a link.
+        expect((await readTemplate(root, variables, { api: "hono" })).diagnostics).toHaveLength(2);
+      },
+    ));
+
+  it("are written inside the folder a part is placed under, and a name that leads out of it is refused there too", () =>
+    inDirectory(async (directory) => {
+      const part = join(directory, "part");
+      const mine = join(directory, "mine");
+
+      await mkdir(join(part, "base", "_."), { recursive: true });
+      await mkdir(join(mine, "base"), { recursive: true });
+      // One folder up from `web` is still the project. It is refused all
+      // the same: the next is not, and a path is recorded as it is spelt.
+      await writeFile(join(part, "base", "_.", "beside.txt"), "x\n");
+      await writeFile(join(mine, "base", "README.md"), "# {{name}}\n");
+
+      const read = await readTemplate(mine, variables, {}, [
+        { name: "the app part", root: part, under: "web" },
+      ]);
+
+      expect(read.diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
+        '"base/_." cannot be written into a project: its name there, "..", is the folder above, so the file would be written outside the project. Rename it or delete it from the layer.',
+      ]);
+    }));
+
+  it("keep the names a project is made of, a dot for an underscore among them", () =>
+    inTemplate(
+      {
+        ...whole,
+        "base/_gitignore": "node_modules\n",
+        "base/_github/workflows/ci.yml": "on: push\n",
+        "base/_gitattributes": "* text=auto\n",
+        "base/git/notes.md": "",
+        "base/src/routes/[id].tsx": "",
+        "base/docs/Design notes.md": "",
+        "base/..drafts/order.json": "{}",
+      },
+      async (root) => {
+        const read = await readTemplate(root, variables, { api: "hono" });
+
+        expect(read.kind === "ok" ? read.value.map((file) => file.path) : read.diagnostics).toEqual(
+          [
+            "..drafts/order.json",
+            ".gitattributes",
+            ".github/workflows/ci.yml",
+            ".gitignore",
+            "README.md",
+            "docs/Design notes.md",
+            "git/notes.md",
+            "schemas/task.json",
+            "src/routes/[id].tsx",
+          ],
+        );
+      },
+    ));
 
   it("are never an install's or git's, which is said once for the folder", () =>
     inTemplate(

@@ -10,6 +10,7 @@ import { text } from "node:stream/consumers";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import {
+  NOT_FOR_A_PAGE,
   SENT_ON,
   answerTo,
   front,
@@ -19,6 +20,7 @@ import {
   sendingOn,
   sentOn,
   stoppedWithin,
+  toolsFromAPage,
 } from "../src/front";
 import type { BuiltApp, FrontSettings } from "../src/front";
 import { listeningFrom, sentOnFrom, speaksTo, unusable } from "../src/front-settings";
@@ -270,8 +272,51 @@ describe("which answer a request gets", () => {
     // A script answered with a page fails in the browser as a script that
     // does not parse. Answered 404 it fails as what it is.
     expect(kind("GET", "/assets/index-old999.js")).toBe("missing");
-    expect(kind("GET", "/assets/index-old999.js", "text/html")).toBe("missing");
     expect(kind("GET", "/favicon.ico", "image/avif,image/webp,*/*")).toBe("missing");
+  });
+
+  // The build's folder is `/assets/`, and so is where a resource called Asset
+  // has its pages: the list at `/assets`, a record at `/assets/<key>`. Under
+  // that folder nothing used to be a page, whatever was asked, so a record's
+  // address answered 404 on a reload, in a new tab and from a link, in the
+  // built app and never while developing (Vite answers it with the page).
+  it("is the app's page for a browser visiting an address under the build's own folder, where a resource called Asset has its pages", () => {
+    const visiting = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
+    const visited = [
+      "/assets",
+      "/assets/3f0c9a52-6d1e-4c57-9b1a-0d2f6a1c7e55",
+      "/assets/41",
+      "/assets/41?tab=notes",
+      "/assets/new",
+      // A key with a dot in it, as `/files/report.final` is a page above.
+      "/assets/srv-01.example.com",
+      "/assets/report.final",
+      "/assets/a%20key/with%2Fa%20slash",
+    ];
+
+    expect(visited.map((url) => [url, kind("GET", url, visiting)])).toEqual(
+      visited.map((url) => [url, "page"]),
+    );
+    expect(kind("HEAD", "/assets/41", visiting)).toBe("page");
+    // A file the build left is still that file, to a visit as to anything.
+    expect(kind("GET", "/assets/index-abc123.js", visiting)).toBe("file");
+  });
+
+  it("is still nothing under the build's folder for whatever loads a file: a script, a stylesheet, a picture, something that names no kind", () => {
+    // What a browser says it wants when a page loads each, and none says HTML.
+    const loading = [
+      "",
+      "*/*",
+      "text/css,*/*;q=0.1",
+      "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+      "application/json",
+    ];
+    const gone = ["/assets/index-old999.js", "/assets/index-old999.css", "/assets/41", "/assets/"];
+    const asked = gone.flatMap((url) => loading.map((accept) => [url, accept] as const));
+
+    expect(asked.map(([url, accept]) => [url, accept, kind("GET", url, accept)])).toEqual(
+      asked.map(([url, accept]) => [url, accept, "missing"]),
+    );
   });
 
   it("never looks anywhere a request points to", () => {
@@ -304,6 +349,92 @@ describe("which answer a request gets", () => {
   it("is its own health, which says nothing of the service's", () => {
     expect(kind("GET", "/health")).toBe("health");
     expect(answerTo(app, "GET", "/api/health")).toEqual({ kind: "passed", path: "/health" });
+  });
+});
+
+// The service's tools for an agent (`"mcp": "tools"`, at `/mcp`) answer no
+// request that carries `Origin` or `Sec-Fetch-Site`: no page is a client of
+// them. Those are the two headers this server reads and leaves behind, so
+// behind it the service's rule never fired, and a page of the app's own
+// origin, or one under a name made to point at it, could call the tools at
+// `/api/mcp`. Whether a request is such a one is asked here.
+describe("whether a request is one to the tools from a browser", () => {
+  const sameOrigin = ["Host", "app.example", "Origin", "https://app.example"];
+  const fetched = ["Host", "app.example", "Sec-Fetch-Site", "same-origin"];
+
+  it("is one that carries either header a browser writes, whatever the header says", () => {
+    const said: readonly (readonly string[])[] = [
+      // The app's own page, as a browser writes it.
+      [...sameOrigin, "Sec-Fetch-Site", "same-origin", "Content-Type", "application/json"],
+      // A name made to point at this address: the browser takes it for the same.
+      ["Host", "evil.example", "Origin", "http://evil.example", "Sec-Fetch-Site", "same-origin"],
+      // One of the two is enough, and so is one that says nothing.
+      sameOrigin,
+      fetched,
+      ["Host", "app.example", "Sec-Fetch-Site", "none"],
+      ["Host", "app.example", "Origin", "null"],
+      ["Host", "app.example", "origin", ""],
+      ["Host", "app.example", "SEC-FETCH-SITE", "cross-site"],
+    ];
+
+    expect(said.map((raw) => toolsFromAPage("/api/mcp", raw))).toEqual(said.map(() => true));
+  });
+
+  it("is not one that a program sent, which is who the tools are for", () => {
+    const programs: readonly (readonly string[])[] = [
+      [],
+      ["Host", "app.example", "Content-Type", "application/json", "Authorization", "Bearer x"],
+      // A header that says the word in its value, or only begins as one of the two.
+      ["Host", "app.example", "X-Note", "origin", "Origin-Trial", "x", "Sec-Fetch-Mode", "cors"],
+    ];
+
+    expect(programs.map((raw) => toolsFromAPage("/api/mcp", raw))).toEqual(
+      programs.map(() => false),
+    );
+  });
+
+  it("is one however the address of the tools is spelt, for a service that may read the spelling as the address", () => {
+    const spelt = [
+      "/api/mcp",
+      "/api/mcp/",
+      "/api/mcp?session=1",
+      "/api/mcp/anything/under/it",
+      "/api/MCP",
+      "/api/Mcp/",
+      "/api//mcp",
+      "/api/./mcp",
+      "/api/tasks/../mcp",
+      "/api/%6dcp",
+      "/api/%6Dcp",
+      "/api/mcp%2Fmessages",
+      "/api/\\mcp",
+      "/api/mcp#x",
+    ];
+
+    expect(spelt.map((url) => [url, toolsFromAPage(url, fetched)])).toEqual(
+      spelt.map((url) => [url, true]),
+    );
+  });
+
+  it("is no other request: the app's own pages go on asking the service everything else", () => {
+    const others = [
+      "/api/tasks",
+      "/api/tasks/mcp",
+      "/api/tasks?next=/mcp",
+      "/api/mcps",
+      "/api/mcp-notes/1",
+      "/api/graphql",
+      "/api",
+      // And nothing of the app's own, which the service is never asked.
+      "/mcp",
+      "/tasks/mcp",
+      "/apiary/mcp",
+      "/api/%zz/mcp",
+    ];
+
+    expect(others.map((url) => [url, toolsFromAPage(url, fetched)])).toEqual(
+      others.map((url) => [url, false]),
+    );
   });
 });
 
@@ -1257,6 +1388,62 @@ describe("the front, asked over HTTP", () => {
     // A read is anybody's to ask: what it is answered is the service's to say.
     expect((await sent("GET", { "sec-fetch-site": "cross-site" })).status).toBe(200);
     expect(asked()).toBe(5);
+  });
+
+  // The front keeps the rule of the service's tools, in the service's
+  // words, because the two headers the service would go by stop here. A
+  // page of this very origin is refused as much as any other: the tools are
+  // no page's to call.
+  it("answers a request to the service's tools that a browser sent itself, 403 in the tools' own words, and the service is never asked", async () => {
+    const { at, asked } = await watched();
+    const host = new URL(at).host;
+    const message = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+    const sent = async (
+      path: string,
+      method: string,
+      headers: Readonly<Record<string, string>>,
+    ): Promise<Readonly<{ status: number; body: unknown; kept: string | null }>> => {
+      const answer = await fetch(`${at}${path}`, {
+        method,
+        headers: { "content-type": "application/json", ...headers },
+        ...(method === "POST" ? { body: message } : {}),
+      });
+
+      return {
+        status: answer.status,
+        body: await answer.json(),
+        kept: answer.headers.get("cache-control"),
+      };
+    };
+    const refused = { status: 403, body: NOT_FOR_A_PAGE, kept: "no-store" };
+
+    // The app's own page, and a page under a name made to point here.
+    expect(
+      await sent("/api/mcp", "POST", { origin: `http://${host}`, "sec-fetch-site": "same-origin" }),
+    ).toEqual(refused);
+    expect(await sent("/api/mcp", "POST", { "sec-fetch-site": "same-origin" })).toEqual(refused);
+    expect(await sent("/api/mcp", "POST", { origin: `http://${host}` })).toEqual(refused);
+    // By any method, and however the address is spelt.
+    expect(await sent("/api/mcp", "GET", { "sec-fetch-site": "none" })).toEqual(refused);
+    expect(await sent("/api/MCP/", "POST", { "sec-fetch-site": "same-origin" })).toEqual(refused);
+    expect(NOT_FOR_A_PAGE.error.message).toContain("not for a page in a browser");
+    expect(asked()).toBe(0);
+
+    // A program is who the tools are for, and is handed on as it always was.
+    const program = await sent("/api/mcp", "POST", {});
+
+    expect(program.status).toBe(200);
+    expect(program.body).toMatchObject({ method: "POST", url: "/mcp", body: message });
+    // And the same page goes on asking the service for everything else.
+    expect(
+      (
+        await sent("/api/tasks", "POST", {
+          origin: `http://${host}`,
+          "sec-fetch-site": "same-origin",
+        })
+      ).status,
+    ).toBe(200);
+    expect(asked()).toBe(2);
   });
 
   it("hands back the service's refusals as they are", async () => {

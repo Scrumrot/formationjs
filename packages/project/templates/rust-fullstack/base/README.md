@@ -574,7 +574,8 @@ It does four things.
   disk. A file the build named after its contents (`/assets/…`) may be kept by a browser
   for good; the page is fetched again each time. A path that is no file is answered with
   the page, because `/tasks` is a page only the app knows. A file that is missing is
-  answered 404.
+  answered 404. Under `/assets/` only a browser visiting an address (its `Accept` names
+  `text/html`) is given the page, so a resource called Asset has its records there too.
 - **Hands `/api` to the service**, with the `/api` taken off, at `API_URL`. One origin for
   both halves, as while developing: no CORS, and the service needs no address a browser
   can reach. When the service does not answer, the browser is told 502, and the app
