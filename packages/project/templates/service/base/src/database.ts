@@ -1109,10 +1109,11 @@ type Refusal = Error & Readonly<{ detail?: unknown; hint?: unknown; position?: u
  * run had already done. The driver's own error names no file, and its stack is
  * the driver's and this module's.
  *
- * It says where for what it finds wrong in the text of a statement: a word out
- * of place, a column nobody has. For what it finds while a statement runs (a
- * null in a column that takes none, a row that breaks a check) it does not,
- * and then no line is given.
+ * It says where for what it finds before it runs a statement: a word out of
+ * place, a function or a type nobody has. For what it finds as one runs (a
+ * table that is there already, a column to drop that is not, a null in a column
+ * that takes none, a row that breaks a check) it does not, and then no line is
+ * given.
  *
  * `before` is how much of the script was put in front of the file, which
  * Postgres counts too when it says where. It counts characters, where a string
@@ -1427,13 +1428,41 @@ export type Destroying = Readonly<{
 
 /**
  * How `formation sync` writes, at the top of a migration that deletes data,
- * that it does. One written by hand is held to by the same line, if it has it.
+ * that it does. One written by hand is held to by the same words, in capitals
+ * or not, with what goes on their line or under it. For a statement that the
+ * reading below does not see, they are the one way to say so.
  */
-const DESTROYS = /^-- DESTROYS DATA:[ \t]*\r?\n((?:--   .*(?:\r?\n|$))*)/m;
+const DESTROYS = /^[ \t]*--[ \t]*DESTROYS DATA\b:?(.*(?:\r?\n|$)(?:--   .*(?:\r?\n|$))*)/im;
 
 /** What it covers, blank or as one word, with every line break left where it is. */
 const blank = (text: string): string => text.replace(/[^\n]/g, " ");
 const word = (text: string): string => ` ${text.slice(1, -1).replace(/[^\n]/g, "_")} `;
+
+/** A letter as Postgres has it in a name: everything that is not ASCII is one. */
+const LETTER = String.raw`A-Za-z_\u0080-\uffff`;
+
+/** A comment between its two marks, which may hold what is given besides. */
+const comment = (besides: string): string => String.raw`/\*(?:[^*/]|\*(?!/)|/(?!\*)${besides})*\*/`;
+
+/**
+ * What is in a migration and is no word of its statements: a comment, a `$$`
+ * body, a string, a quoted name. Each ends where Postgres ends it. One that
+ * went on for longer here would hide the statement after it.
+ */
+const COVERED = new RegExp(
+  [
+    // A carriage return ends one of these as a line feed does.
+    String.raw`--[^\r\n]*`,
+    // Postgres lets one of these hold another. This looks three deep.
+    comment(`|${comment(`|${comment("")}`)}`),
+    // Not where the first `$` is part of a name, which may have one in it.
+    String.raw`(?<![${LETTER}\d$])\$(?<tag>(?:[${LETTER}][${LETTER}\d]*)?)\$[\s\S]*?\$\k<tag>\$`,
+    String.raw`\b[eE]'(?:[^'\\]|\\[\s\S])*'`,
+    `'[^']*(?:''[^']*)*'`,
+    `"[^"]*(?:""[^"]*)*"`,
+  ].join("|"),
+  "g",
+);
 
 /**
  * A migration with nothing in it but its statements: each comment is spaces,
@@ -1441,29 +1470,54 @@ const word = (text: string): string => ` ${text.slice(1, -1).replace(/[^\n]/g, "
  * long as it was, so a place in one is the same place in the other.
  */
 const statementsOf = (sql: string): string =>
-  sql.replace(
-    /--[^\n]*|\/\*[\s\S]*?\*\/|(?<![\w$])\$([A-Za-z_]\w*)?\$[\s\S]*?\$\1\$|\b[eE]'(?:[^'\\]|\\[\s\S])*'|'[^']*(?:''[^']*)*'|"[^"]*(?:""[^"]*)*"/g,
-    (part) => (part.startsWith("--") || part.startsWith("/*") ? blank(part) : word(part)),
+  sql.replace(COVERED, (part) =>
+    part.startsWith("--") || part.startsWith("/*") ? blank(part) : word(part),
   );
 
-/** What deletes rows, or a table with its rows, wherever it is in a migration's statements. */
+/**
+ * What deletes rows, or a table with its rows, wherever it is in a migration's
+ * statements. A type and a collation are here for the columns that are of
+ * them, which go with one that is dropped with `cascade`.
+ */
 const DELETES =
-  /\bdrop\s+(?:foreign\s+)?(?:table|schema|owned)\b|\bdrop\s+(?:type|domain|extension)\b[^;]*\bcascade\b|(?<=^|;)\s*truncate\b|\bdelete\s+from\b|\bthen\s+delete\b/gi;
+  /\bdrop\s+(?:foreign\s+)?(?:table|schema|owned)\b|\bdrop\s+(?:type|domain|extension|collation)\b[^;]*\bcascade\b|(?<=^|;)\s*truncate\b|\bdelete\s+from\b|\bthen\s+delete\b/gi;
 
 /** A change of a table, or of a type that columns may have, up to its end. */
 const ALTERS = /\balter\s+(?:foreign\s+)?(?:table|type)\b[^;]*/gi;
 
-/** What such a change drops of a column that stays: its default, say. No data goes with it. */
-const KEEPS =
-  /\balter\s+(?:column\s+)?[^\s,;()]+\s+drop\s+(?:default|not\s+null|expression|identity)\b/gi;
+/** What such a change drops of a column that stays, in words that may name a column as well. */
+const KEEPS = /\balter\s+(?:column\s+)?[^\s,;()]+\s+drop\s+(?:expression|identity)\b/gi;
 
-/** Any other drop in one is of a column, with the word `column` or without it. */
-const DROPS = /\bdrop\s+(?!constraint\b)/gi;
+/**
+ * Any other drop in one is of a column, with the word `column` or without it.
+ * A rule, a default and `not null` are not, and those words name a column only
+ * in quotes.
+ */
+const DROPS = /\bdrop\b(?!\s+(?:constraint|default|not\s+null)\b)/gi;
 
-/** A block that runs where it stands, and what in the body of one deletes. */
+/** A block that runs where it stands. */
 const RUNS = /(?<=^|;)\s*do\b[^;]*/gi;
-const DELETES_THERE =
-  /\bdrop\s+(?:foreign\s+)?(?:table|column|schema|owned)\b|\btruncate\b|\bdelete\s+from\b/gi;
+
+/**
+ * What deletes in the body of one besides. The body is read as it is written,
+ * strings too, since `execute` runs a string. So a truncate counts wherever it
+ * is, and the drop of a column whose `alter table` is in another string.
+ */
+const DELETES_THERE = /\bdrop\s+column\b|\btruncate\b/gi;
+
+/** Where each of these starts in a text, past the space in front of it. */
+const startsOf = (what: RegExp, text: string): readonly number[] =>
+  Array.from(text.matchAll(what)).map(
+    (found) => found.index + (/^\s*/.exec(found[0])?.[0].length ?? 0),
+  );
+
+/** Where statements delete. */
+const deletionsIn = (statements: string): readonly number[] => [
+  ...startsOf(DELETES, statements),
+  ...Array.from(statements.matchAll(ALTERS)).flatMap((change) =>
+    startsOf(DROPS, change[0].replace(KEEPS, blank)).map((at) => change.index + at),
+  ),
+];
 
 /**
  * The lines of a migration whose statements delete data, whatever its comments
@@ -1472,25 +1526,21 @@ const DELETES_THERE =
  * drop is still in, and nobody has said yet that the data may go.
  *
  * It reads statements and runs none, so it is not the whole of what could
- * delete: a function called for what it does, and an `update` that writes over
- * what was there, are not seen. Where it is wrong the other way, a file waits
- * for `npm run migrate` that did not have to.
+ * delete. Not seen are an `update` that writes over what was there, a function
+ * called for what it does, and a statement a block puts together from pieces.
+ * Where it is wrong the other way, a file waits for `npm run migrate` that did
+ * not have to.
  */
 const deletingLines = (sql: string): readonly number[] => {
   const statements = statementsOf(sql);
-  const starts = (found: RegExpMatchArray): number =>
-    (found.index ?? 0) + (/^\s*/.exec(found[0])?.[0].length ?? 0);
-  const inEach = (each: RegExp, found: (text: string, at: number) => string, what: RegExp) =>
-    Array.from(statements.matchAll(each)).flatMap((one) =>
-      Array.from(found(one[0], one.index).matchAll(what)).map(
-        (deleting) => one.index + starts(deleting),
-      ),
-    );
   const places = [
-    ...Array.from(statements.matchAll(DELETES)).map(starts),
-    ...inEach(ALTERS, (text) => text.replace(KEEPS, blank), DROPS),
-    // As it is written: the body is a string to Postgres until it runs.
-    ...inEach(RUNS, (text, at) => sql.slice(at, at + text.length), DELETES_THERE),
+    ...deletionsIn(statements),
+    ...Array.from(statements.matchAll(RUNS)).flatMap((block) => {
+      // As it is written: the body is a string to Postgres until it runs.
+      const body = sql.slice(block.index, block.index + block[0].length);
+
+      return [...deletionsIn(body), ...startsOf(DELETES_THERE, body)].map((at) => block.index + at);
+    }),
   ];
 
   return Array.from(new Set(places.map((at) => lineAt(sql.slice(0, at))))).sort((a, b) => a - b);
@@ -1539,7 +1589,7 @@ export const destroyingNotice = (
   "Read it in migrations/. To have it applied as it is, run: npm run migrate",
   ...(destroying.some(({ rename }) => rename)
     ? [
-        'If the field was renamed: put the statements it lists under "If it was" in the place of the add and the drop, take out its DESTROYS DATA lines, and save it. It is applied once both are done, and the data kept.',
+        'If the field was renamed: put the statements it lists under "If it was" in the place of the add and the drop, and take out its DESTROYS DATA lines last. It is applied at that save, and the data kept.',
       ]
     : []),
 ];
@@ -1554,6 +1604,7 @@ export type KeptData =
  * Applies what a database has not had, as `migrate` does, and nothing at all
  * where one of those files deletes data. For `npm run dev`, which nobody
  * asked to migrate anything. `naming` is told what is about to be applied.
+ * It makes no extension for pgAudit, which an embedded Postgres does not have.
  *
  * The files are listed and read once, inside the lock, and what is asked
  * whether it deletes is what is then applied. Asked first and handed to

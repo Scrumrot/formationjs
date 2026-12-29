@@ -885,9 +885,10 @@ embedded database, and starts the API again when `sync` writes one. From 0.8.0 a
 that deletes data is not applied there by itself. The service says which file it is and what
 would go, and waits: for `npm run migrate`, or for the file to be made the rename it may
 have been. From 0.8.1 it goes by the statements as well as by the `DESTROYS DATA` lines, so a
-file saved with those lines out and the drop still in waits too. With `DATABASE_URL` set, `npm run dev` waits for `npm run migrate` too (before
-0.8.0 it ended), and in both cases the API is back by itself. A page of a full-stack app that
-is open meanwhile waits with it, and has the new field without being loaded again.
+file saved with those lines out and the drop still in waits too. With `DATABASE_URL` set,
+`npm run dev` waits for `npm run migrate` too (before 0.8.0 it ended), and in both cases the
+API is back by itself. A page of a full-stack app that is open meanwhile waits with it, and
+has the new field without being loaded again.
 
 Two tests are behind it. For a series of schema changes, a database migrated step by step
 is compared, catalog to catalog in a real Postgres, with one created fresh from the final

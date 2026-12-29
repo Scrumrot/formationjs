@@ -640,16 +640,21 @@ and, where Postgres says where, the line. Saving a corrected file starts it agai
 **A migration that deletes data waits for you**, there too. With one pending, `npm run dev`
 applies nothing, says which file it is and what would go, and lets the database go. If you
 renamed the field, put the file's own statements for that in the place of the add and the
-drop, take out its `DESTROYS DATA` lines and save it: it is then applied, and the data kept.
-If the data is to go, run `npm run migrate` in another terminal. Either way the API is back
-by itself. At any other time do not run `npm run migrate` beside `npm run dev` on the
+drop, and take out its `DESTROYS DATA` lines last: at that save it is applied, and the data
+kept. If the data is to go, run `npm run migrate` in another terminal. Either way the API is
+back by itself. At any other time do not run `npm run migrate` beside `npm run dev` on the
 embedded database: a database in a folder is one process's at a time.
 
-A file waits while it says `DESTROYS DATA`, and while a statement in it drops a table or a
-column, truncates, or deletes rows, whatever its comments say. So the order you edit it in
-does not matter, and taking out the header alone applies nothing. `npm run migrate` is the
-one way to have such a statement run. The statements are read and not run: an `update` that
-writes over what was there, or a function that deletes when it is called, is not seen.
+A file waits while a line of it starts `-- DESTROYS DATA`, and while a statement in it drops
+a table or a column, truncates, or deletes rows, whatever its comments say. So taking out
+the header alone applies nothing, and `npm run migrate` is the one way to have such a
+statement run. Take the header out last all the same. A file with neither the header nor the
+drop is applied as it is at that save: before the rename is in it, that leaves what was
+written in the old column, and the file is not applied again.
+
+The statements are read and not run. An `update` that writes over what was there, or a
+function that deletes when it is called, is not seen. Start a migration of your own that has
+one with `-- DESTROYS DATA`, and it waits too.
 
 With `DATABASE_URL` set, `npm run dev` changes nothing that `npm start` would not. With
 migrations pending it waits, where `npm start` ends: run `npm run migrate` with the same
@@ -696,9 +701,10 @@ A run that something other than a migration stopped says so in one line and exit
 connection lost, the session ended from the other side, or a statement stopped by a
 limit on how long it may wait for a lock or run (`lock_timeout`, `statement_timeout`). A
 migration that fails is reported by the name of its file, with everything Postgres said of
-it. Its line is there where Postgres says where: for a mistake in a statement's text, and
-not for what only the rows show, such as a null in a column that takes none, or a row that
-breaks a check.
+it. Its line is there where Postgres says where, which it does for a word out of place, or
+for a function or a type that is not there. It gives no place for what it finds as a
+statement runs: a table that is there already, a column to drop that is not, a null in a
+column that takes none, or a row that breaks a check.
 
 ## Who is calling
 

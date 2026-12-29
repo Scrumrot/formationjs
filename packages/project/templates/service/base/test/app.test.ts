@@ -5397,8 +5397,8 @@ describe("migrations", () => {
 });
 
 // Whoever wrote the migration is who reads this, and what they need is the file
-// and, where Postgres says where, the line. The driver's own error names neither, and its stack is of files
-// nobody here wrote.
+// and, where Postgres says where, the line. The driver's own error names
+// neither, and its stack is of files nobody here wrote.
 describe("a migration that Postgres refuses", () => {
   const failureOf = (running: Promise<unknown>): Promise<unknown> =>
     running.then(
@@ -5820,10 +5820,11 @@ describe("a start that migrates the embedded database", () => {
 // and applied at once it would have lost what the field held before anybody could
 // choose.
 describe("a start that waits for a migration", () => {
+  const HEADER = '-- DESTROYS DATA:\n--   the column "body" of "notes"\n--\n';
+
+  /** What `formation sync` writes for a field that was given another name. */
   const RENAMED = [
-    "-- DESTROYS DATA:",
-    '--   the column "body" of "notes"',
-    "--",
+    HEADER.trimEnd(),
     "-- Read what is below before applying this.",
     '-- If it was "body" that was renamed:',
     '--   alter table "notes" rename column "body" to "text";',
@@ -5868,7 +5869,7 @@ describe("a start that waits for a migration", () => {
   it("is for each that has a statement that deletes, whatever its comments say", () => {
     const deleting: readonly (readonly [sql: string, line: number])[] = [
       [HEADLESS, 5],
-      ["-- destroys data:\n--   the table x\nDROP TABLE IF EXISTS x;\n", 3],
+      ["-- It is not used.\n\nDROP TABLE IF EXISTS x;\n", 3],
       ["alter table notes\n  add title text,\n  drop body;\n", 3],
       ['alter table "a;b" drop/* now */column"body";\n', 1],
       ["alter table notes drop constraint notes_body_min, drop column body;\n", 1],
@@ -5877,14 +5878,84 @@ describe("a start that waits for a migration", () => {
       ["drop type mood cascade;\n", 1],
       ["select 1;\ntruncate notes;\n", 2],
       ["with old as (select 1) delete\nfrom notes;\n", 1],
+      ["drop collation plain cascade;\n", 1],
       ["select 1;\ndo $$\nbegin\n  drop table notes;\nend $$;\n", 4],
       ["select 'it''s -- here';\ndrop schema old cascade;\n", 2],
+      // In a block it goes by the same statements, and by those it runs as text.
+      ["do $$\nbegin\n  alter table notes drop body;\nend $$;\n", 3],
+      ["do $$ begin\n  execute format('alter table %I drop %I', 'notes', 'body');\nend $$;\n", 2],
+      ["do $$ begin\n  merge into notes using old on true when matched then delete;\nend $$;\n", 2],
+      ["do $$ begin\n  drop type mood cascade;\nend $$;\n", 2],
+      ["do $$ begin\n  if true then truncate notes; end if;\nend $$;\n", 2],
+      [
+        "do $$ declare\n  how text := 'drop column body';\nbegin execute 'alter table notes ' || how; end $$;\n",
+        2,
+      ],
     ];
 
     expect(destroyingAmong(texts(deleting.map(([sql]) => sql))).map(({ what }) => what)).toEqual(
       deleting.map(([, line]) => [`data on line ${line}`]),
     );
     expect(destroyingAmong(texts([HEADLESS]))[0]?.rename).toBe(true);
+  });
+
+  // A comment that ends earlier for Postgres than it did here, and a name that
+  // was taken for the start of a body, each hid the statement behind it. The file
+  // is run at the end, since it is Postgres that says where each of them ends.
+  it("is for one with a statement that only Postgres's own reading of a file finds", () => {
+    const hiding = [
+      // A carriage return alone ends the comment.
+      "-- ours\rdrop table one;",
+      // The first end is of the comment inside, and an apostrophe comes after it.
+      "/* was /* once */ ours, don't ask */ drop table two; -- it's gone",
+      // A letter that is not ASCII is one, and a `$` may be in a name.
+      "select 1 as \u00e9$$; drop table three; select 2 as \u00e9$$;",
+    ].join("\n");
+
+    return inDirectory(
+      {
+        "0001_three.sql":
+          "create table one (id text);\ncreate table two (id text);\ncreate table three (id text);\n",
+      },
+      async (database, directory) => {
+        await migrate(database, directory);
+        await writeFile(join(directory, "0002_gone.sql"), hiding);
+
+        const left = (): Promise<readonly unknown[]> =>
+          database.client
+            .query(
+              "select to_regclass('one') as a, to_regclass('two') as b, to_regclass('three') as c",
+            )
+            .then(({ rows }) => rows);
+
+        expect(await migrateKeepingData(database, directory, () => {})).toMatchObject({
+          kind: "left",
+          destroying: [{ what: ["data on line 1", "data on line 2", "data on line 3"] }],
+        });
+        expect(await left()).toEqual([{ a: "one", b: "two", c: "three" }]);
+
+        expect(await migrate(database, directory)).toEqual(["0002_gone.sql"]);
+        expect(await left()).toEqual([{ a: null, b: null, c: null }]);
+      },
+    );
+  });
+
+  // An `update` that writes over what was there is not seen in the statements.
+  // Whoever writes one by hand says so with the same words, and need not know
+  // how `formation sync` sets them.
+  it("is for one written by hand that says so, however the words are set", () => {
+    const over = "update notes set body = null;\n";
+    const saying: readonly (readonly [header: string, what: readonly string[]])[] = [
+      ["-- DESTROYS DATA: what every note says\n", ["what every note says"]],
+      ["-- Destroys data: the body\n--   and the title\n", ["the body", "and the title"]],
+      ["  --destroys data\r\n--   what every note says\r\n", ["what every note says"]],
+      ["-- DESTROYS DATA\n", []],
+    ];
+
+    expect(
+      destroyingAmong(texts(saying.map(([header]) => `${header}${over}`))).map(({ what }) => what),
+    ).toEqual(saying.map(([, what]) => what));
+    expect(destroyingAmong(texts([over, `-- DESTROYS DATABASES\n${over}`]))).toEqual([]);
   });
 
   it("is for none that only names such a statement, or drops what holds no data", () => {
@@ -5895,6 +5966,10 @@ describe("a start that waits for a migration", () => {
       'alter table "drop column" add "drop table" text;\n',
       'alter table notes drop constraint "notes_body_min";\ndrop index "notes_body";\n',
       'alter table notes alter column "body" drop default;\nalter table notes alter body drop not null;\n',
+      "alter table notes drop  constraint notes_body_min, alter body drop\n  not null;\n",
+      "alter table notes alter body drop identity if exists;\n",
+      "do $$ begin alter table notes alter column body drop default; end $$;\n",
+      "do $$ begin execute 'alter table notes alter ' || 'body' || ' drop not null'; end $$;\n",
       "alter table notes add foreign key (of) references other (id) on delete cascade;\n",
       "create trigger kept after delete on notes execute function said();\n",
       "create function gone() returns void language sql as $f$ delete from notes; $f$;\n",
@@ -5920,6 +5995,12 @@ describe("a start that waits for a migration", () => {
       };
 
       expect(await saved(RENAMED)).toMatchObject({ kind: "left", pending: ["0002_renamed.sql"] });
+      // Its header holds it whatever its statements are by now, which is why the
+      // notice says to take that out last.
+      expect(await saved(`${HEADER}${MADE_A_RENAME}`)).toMatchObject({
+        kind: "left",
+        pending: ["0002_renamed.sql"],
+      });
       expect(await saved(HEADLESS)).toEqual({
         kind: "left",
         pending: ["0002_renamed.sql"],
@@ -5981,6 +6062,9 @@ describe("a start that waits for a migration", () => {
     expect(said[1]).toContain("0003_more.sql");
     expect(said[2]).toContain("npm run migrate");
     expect(said[3]).toContain('"If it was"');
+    // Last, since a file with neither those lines nor the drop in it is applied
+    // as it is: saved so before the rename is in, it leaves the data behind.
+    expect(said[3]).toContain("take out its DESTROYS DATA lines last");
     expect(destroyingNotice([{ ...renamed, rename: false }], [renamed.name])).toEqual([
       said[0],
       said[2],

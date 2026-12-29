@@ -489,6 +489,28 @@ describe("the moves of a Zod schema, said as what JSON has no form for", () => {
     ]);
   });
 
+  // JSON leaves `undefined` out as it does a function, and it is likelier: it is
+  // what a name that is misspelt gives. The word went with its list, so a
+  // record never left it, or a misspelt word was never asked about.
+  it("is refused for a word whose list is undefined, which was left out with the word", async () => {
+    const unlisted = (word: string): readonly (readonly [string, string])[] => [
+      [
+        "schema/keyword-unusable",
+        `${SAID}"${word}" is not followed by a list of text. A word that nothing may follow is left out, or given an empty list.`,
+      ],
+    ];
+
+    expect(
+      await saidOf(
+        "moves-missing",
+        '({ draft: ({ submitted: ["approved"] } as Record<string, string[]>)["submited"] })',
+      ),
+    ).toEqual(unlisted("draft"));
+    expect(await saidOf("moves-misspelt", '{ draft: ["submitted"], aproved: undefined }')).toEqual(
+      unlisted("aproved"),
+    );
+  });
+
   it("is refused for a key that is a symbol, which was left out with its list", async () => {
     expect(
       await saidOf("moves-key", '{ draft: ["submitted"], [Symbol("submitted")]: ["approved"] }'),
@@ -518,6 +540,58 @@ describe("the moves of a Zod schema, said as what JSON has no form for", () => {
     expect(await saidOf("moves-none", "{}")).toEqual([["read", "[]"]]);
     // And not said is no keyword at all.
     expect(await saidOf("moves-unsaid", "undefined")).toEqual([["read", undefined]]);
+    // What `import * as MOVES from "./moves.mjs"` gives: a table with a symbol
+    // among its keys that nobody wrote, and that is not enumerable.
+    expect(
+      await saidOf(
+        "moves-module",
+        'Object.defineProperty({ draft: ["submitted"] }, Symbol.toStringTag, { value: "Module" })',
+      ),
+    ).toEqual([["read", pairs]]);
+  });
+
+  // The other keywords hold a word each, and a wrong word of either is refused.
+  // What JSON leaves out took the keyword with it, so nobody refused anything:
+  // the server filled no field and the reference was plain text.
+  it("is refused under the other keywords too, and under one that is misspelt", async () => {
+    const codesOf = (name: string, metadata: string): Promise<readonly (readonly string[])[]> =>
+      inScratch(
+        name,
+        [
+          'import { z } from "zod";',
+          "",
+          "export const Claim = z.object({",
+          "  title: z.string().min(1),",
+          `  by: z.string().readonly().meta(${metadata} as never),`,
+          "});",
+          "",
+        ].join("\n"),
+        async (file) => {
+          const read = await fromZodModule(file);
+
+          return read.kind === "failed"
+            ? read.diagnostics.map((diagnostic) => [diagnostic.code, diagnostic.message])
+            : [["read", JSON.stringify(fieldOf(read.value.form, "by").caller)]];
+        },
+      );
+    const [caller, symbol, reference, misspelt, right] = await Promise.all([
+      codesOf("caller-function", '{ "x-formation-caller": () => "creator" }'),
+      codesOf("caller-symbol", '{ "x-formation-caller": Symbol("creator") }'),
+      codesOf("reference-function", '{ "x-formation-references": () => "Customer" }'),
+      codesOf("misspelt-function", '{ "x-formation-mvoes": () => ({}) }'),
+      codesOf("caller-word", '{ "x-formation-caller": "creator" }'),
+    ]);
+
+    expect([caller, symbol, reference].map((said) => said.map(([code]) => code))).toEqual([
+      ["schema/keyword-unusable"],
+      ["schema/keyword-unusable"],
+      ["schema/keyword-unusable"],
+    ]);
+    expect(caller[0]?.[1]).toContain('here it is ["a function"]');
+    expect(symbol[0]?.[1]).toContain('here it is ["a symbol"]');
+    expect(reference[0]?.[1]).toContain('here it is ["a function"]');
+    expect(misspelt.map(([code]) => code)).toEqual(["schema/keyword-unknown"]);
+    expect(right).toEqual([["read", '"creator"']]);
   });
 });
 

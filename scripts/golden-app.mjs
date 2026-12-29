@@ -2174,9 +2174,9 @@ const pageFaults = [
     // A renamed field is written as a drop and an add. Applied before anybody has
     // read it, what the field held is gone.
     name: "a migration that deletes data, applied by npm run dev with nobody asked",
-    file: "src/server.ts",
-    from: "  if (destroying.length > 0) {\n",
-    to: "  if (destroying.length > pending.length) {\n",
+    file: "src/database.ts",
+    from: '      if (destroying.length > 0) return { kind: "left", pending, destroying };\n',
+    to: '      if (destroying.length > pending.length) return { kind: "left", pending, destroying };\n',
   },
   {
     // `tsx watch` starts the service again when a file changes, and running the
