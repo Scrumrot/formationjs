@@ -1304,6 +1304,29 @@ const readLayer = async (
 };
 
 /**
+ * The paths among a project's that are one file where a disk ignores case
+ * (`compared`), each such place with every spelling of it.
+ *
+ * A layer replaces a file by its path as it is spelt, so `src/App.ts` in one
+ * layer left `src/app.ts` in another where it was and the project was given
+ * both. On a disk that keeps case that is two files. On Windows and on a Mac
+ * it is one, holding whichever was written last, and recorded as two. Only
+ * whole paths are compared: `Lib/a.ts` and `lib/b.ts` are two files in one
+ * folder there, and nothing is written over.
+ */
+const onePlace = (paths: readonly string[]): readonly (readonly string[])[] =>
+  [...new Set(paths.map(compared))]
+    .map((place) => paths.filter((path) => compared(path) === place).sort())
+    .filter((spelt) => spelt.length > 1)
+    .sort(([left = ""], [right = ""]) => (left < right ? -1 : 1));
+
+/** `"a", "b" and "c"`. */
+const listed = (paths: readonly string[]): string =>
+  [paths.slice(0, -1).map(shown).join(", "), shown(paths[paths.length - 1] ?? "")]
+    .filter((part) => part !== "")
+    .join(" and ");
+
+/**
  * One layer laid over what is there so far: its files replace, except the one
  * that merges, and except a Markdown file that is blocks, whose lines go
  * into the file below it (`withBlocks`).
@@ -1547,6 +1570,19 @@ export const readTemplate = async (
   );
 
   if (laid.problems.length > 0) return failed(laid.problems);
+
+  const doubled = onePlace(laid.files.map(({ path }) => path));
+
+  if (doubled.length > 0) {
+    return failed(
+      doubled.map((paths) =>
+        invalidTemplate(
+          `The template writes ${listed(paths)}, which are one file on a disk that does not tell capitals from small letters, as on Windows and on a Mac: one would be written over the other there. Spell them the same, so that the one replaces the other, or give one another name.`,
+          root,
+        ),
+      ),
+    );
+  }
 
   // And the marks taken out of every Markdown file, which is the last thing
   // that happens to one: a project's README has no trace of how it was put

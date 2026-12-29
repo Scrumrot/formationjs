@@ -738,6 +738,10 @@ message names the file or the key.
   backslash or a colon, or ends in a dot or a space, or is a name Windows keeps for a device
   (`aux.ts`), or has the shape of a Windows short name (`git~1`). It is refused on every
   system, since a template is checked on one and used on another.
+- **Two files that differ only by capitals** (from 0.8.2), such as `src/app.ts` in `base` and
+  `src/App.ts` in a choice's directory. A layer replaces a file by its path as it is spelt,
+  so a project was given both. On Windows and on a Mac they are one file, which held
+  whichever was written last. Spell them the same, or give one another name.
 - **A link.** A link in a layer is followed by whoever reads it, and what it leads to
   would be copied into the project. So is a layer that is a link, and an option's directory
   that is one (from 0.8.1). The template's own directory may be reached through a
