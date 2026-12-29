@@ -1,5 +1,15 @@
 # @formationjs/ui-kit
 
+## 0.4.1
+
+### Patch Changes
+
+- Updated dependencies [d646591]
+- Updated dependencies [c881c62]
+- Updated dependencies [d6001f3]
+- Updated dependencies [70e0977]
+  - @formationjs/core@0.7.1
+
 ## 0.4.0
 
 ### Minor Changes
