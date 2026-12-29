@@ -1,3 +1,5 @@
+import { unusedName } from "@formationjs/core";
+
 import { quoted } from "./sayings.js";
 
 /**
@@ -163,6 +165,130 @@ const grantText = (grant: PageGrant): string => {
 const rulesName = (name: string): string =>
   `${name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toUpperCase()}_OPEN_TO`;
 
+/** What the module calls what it declares for one page. */
+type PageNames = Readonly<{
+  /** The component drawn at the page's address: `PurchaseOrderPage`. */
+  page: string;
+  /** The one drawn at a record's: `PurchaseOrderRecordPage`. */
+  record: string;
+  /** `PURCHASE_ORDER_OPEN_TO` */
+  rules: string;
+  /** `PURCHASE_ORDER_THEIRS` */
+  theirs: string;
+  /** `PURCHASE_ORDER_MOVES` */
+  moves: string;
+}>;
+
+/** A page with what is declared for it named: what the rest of this file writes from. */
+type NamedPage = AppPageInput & Readonly<{ names: PageNames }>;
+
+/** What the module says itself, whatever its pages are. */
+const OWN_NAMES: readonly string[] = [
+  "useMemo",
+  "MouseEvent",
+  "ReactElement",
+  "Api",
+  "Viewer",
+  "Navigation",
+  "PageProps",
+  "RecordPageProps",
+  "AppPage",
+  "Grant",
+  "authentication",
+  "callerPath",
+  "allows",
+  "theirs",
+  "whose",
+  "pages",
+];
+
+/** Every name a page's imports put in scope, whether or not this page's all are written. */
+const importedFor = (page: AppPageInput): readonly string[] => [
+  page.page.component,
+  page.client.factory,
+  ...(page.client.record === undefined ? [] : [page.client.record]),
+  ...(page.client.through === undefined ? [] : [page.client.through.name]),
+  ...(page.record === undefined ? [] : [page.record.component]),
+];
+
+/** How each name is made from a resource's, and what it is made into where something has it. */
+const NAMED: Readonly<
+  Record<
+    keyof PageNames,
+    Readonly<{ wanted: (name: string) => string; next: (name: string) => string }>
+  >
+> = {
+  page: { wanted: (name) => `${name}Page`, next: (name) => name.replace(/Page$/, "AppPage") },
+  record: {
+    wanted: (name) => `${name}RecordPage`,
+    next: (name) => name.replace(/RecordPage$/, "OneRecordPage"),
+  },
+  rules: { wanted: rulesName, next: (name) => `${name}_` },
+  theirs: {
+    wanted: (name) => rulesName(name).replace(/_OPEN_TO$/, "_THEIRS"),
+    next: (name) => `${name}_`,
+  },
+  moves: {
+    wanted: (name) => rulesName(name).replace(/_OPEN_TO$/, "_MOVES"),
+    next: (name) => `${name}_`,
+  },
+};
+
+/** One kind of name for every page in turn, each round what is in scope and those before it. */
+const namedRound = (
+  kind: keyof PageNames,
+  pages: readonly AppPageInput[],
+  taken: readonly string[],
+): readonly string[] =>
+  pages.reduce<readonly string[]>(
+    (names, page) => [
+      ...names,
+      unusedName(NAMED[kind].wanted(page.name), [...taken, ...names], NAMED[kind].next),
+    ],
+    [],
+  );
+
+/**
+ * Every page with the names of what is declared for it, none of which is said
+ * by anything else in the module.
+ *
+ * A page is drawn by `<Name>Page`, and that draws `<Name>ListPage`, which is
+ * imported. So the page of a `TaskList` had the name of a `Task`'s list page,
+ * and the module that imports the one and declares the other did not compile.
+ * What is imported keeps its name, which the resource's folder exports. What
+ * is declared here is seen by nobody else, so it gives way.
+ *
+ * The pages are named before the pages for one record, so where an `Order`
+ * and an `OrderRecord` both want `OrderRecordPage` it is the page that has it.
+ */
+const withNames = (
+  pages: readonly AppPageInput[],
+  data: AppPagesData | undefined,
+): readonly NamedPage[] => {
+  const scope = [
+    ...OWN_NAMES,
+    ...(data === undefined ? [] : [data.provider, data.cache]),
+    ...pages.flatMap(importedFor),
+  ];
+  const page = namedRound("page", pages, scope);
+  const record = namedRound("record", pages, [...scope, ...page]);
+  // In capitals, which nothing above is. Each kind has an ending of its own.
+  const rules = namedRound("rules", pages, scope);
+  const theirs = namedRound("theirs", pages, scope);
+  const moves = namedRound("moves", pages, scope);
+
+  return pages.map((one, index) => ({
+    ...one,
+    names: {
+      page: page[index] ?? "",
+      record: record[index] ?? "",
+      rules: rules[index] ?? "",
+      theirs: theirs[index] ?? "",
+      moves: moves[index] ?? "",
+    },
+  }));
+};
+
 /** Which of a page's buttons answers to which operation's rule. */
 const BUTTONS: Readonly<Record<keyof AppPageInput["page"]["can"], PageOperation>> = {
   create: "create",
@@ -178,7 +304,7 @@ const at = (object: string, key: string): string =>
  * The lines that make a client of a page's resource, bound to `name`. With
  * `through`, one that asks what it reads through the cache in scope.
  */
-const madeClient = (page: AppPageInput, name: string, through?: string): readonly string[] => {
+const madeClient = (page: NamedPage, name: string, through?: string): readonly string[] => {
   const made = `${page.client.factory}({ url: \`\${api.url}${page.path ?? `/${page.slug}`}\`, fetch: api.fetch })`;
 
   return [
@@ -190,7 +316,7 @@ const madeClient = (page: AppPageInput, name: string, through?: string): readonl
 };
 
 /** `PurchaseOrder` → `purchaseOrderClient`. */
-const clientName = (page: AppPageInput): string =>
+const clientName = (page: NamedPage): string =>
   `${page.name.charAt(0).toLowerCase()}${page.name.slice(1)}Client`;
 
 /**
@@ -199,9 +325,9 @@ const clientName = (page: AppPageInput): string =>
  * there is no client to hand it.
  */
 const relatedOf = (
-  page: AppPageInput,
-  pages: readonly AppPageInput[],
-): readonly Readonly<{ field: string; to: AppPageInput }>[] =>
+  page: NamedPage,
+  pages: readonly NamedPage[],
+): readonly Readonly<{ field: string; to: NamedPage }>[] =>
   (page.related ?? []).flatMap((related) => {
     const to = pages.find((candidate) => candidate.name === related.to);
 
@@ -209,7 +335,7 @@ const relatedOf = (
   });
 
 /** The clients of the other resources a page's records point at: its own where it points at itself. */
-const othersOf = (page: AppPageInput, pages: readonly AppPageInput[]): readonly AppPageInput[] =>
+const othersOf = (page: NamedPage, pages: readonly NamedPage[]): readonly NamedPage[] =>
   relatedOf(page, pages)
     .map(({ to }) => to)
     // By name: the page for one record is asked about as a page with fewer
@@ -221,8 +347,8 @@ const othersOf = (page: AppPageInput, pages: readonly AppPageInput[]): readonly 
  * the page is then handed its own client a second time, reading through it.
  */
 const pointsAtItself = (
-  page: AppPageInput,
-  pages: readonly AppPageInput[],
+  page: NamedPage,
+  pages: readonly NamedPage[],
   data: AppPagesData | undefined,
 ): boolean =>
   data !== undefined &&
@@ -231,16 +357,16 @@ const pointsAtItself = (
 
 /** Whether a page is handed any client that reads through the app's cache. */
 const readsThrough = (
-  page: AppPageInput,
-  pages: readonly AppPageInput[],
+  page: NamedPage,
+  pages: readonly NamedPage[],
   data: AppPagesData | undefined,
 ): boolean =>
   data !== undefined && relatedOf(page, pages).some(({ to }) => to.client.through !== undefined);
 
 /** The lines that make a page its client, which the list's page and the record's both begin with. */
 const clientOf = (
-  page: AppPageInput,
-  pages: readonly AppPageInput[] = [],
+  page: NamedPage,
+  pages: readonly NamedPage[] = [],
   data?: AppPagesData,
 ): readonly string[] => [
   "  // Made when the API it calls changes and not on every render: a new client",
@@ -272,8 +398,8 @@ const clientOf = (
 
 /** `const related` for a page, or nothing where its records point at no page here. */
 const relatedProp = (
-  page: AppPageInput,
-  pages: readonly AppPageInput[],
+  page: NamedPage,
+  pages: readonly NamedPage[],
   data?: AppPagesData,
 ): readonly string[] => {
   const related = relatedOf(page, pages);
@@ -305,25 +431,11 @@ const relatedProp = (
 };
 
 /** Whether a page links to another resource's page for one record, and so needs `navigation`. */
-const linksOut = (page: AppPageInput, pages: readonly AppPageInput[]): boolean =>
+const linksOut = (page: NamedPage, pages: readonly NamedPage[]): boolean =>
   relatedOf(page, pages).some(({ to }) => to.record !== undefined);
 
-/**
- * What the component for one record of a page is called: `OrderRecordPage`.
- * With a second name for where a resource called `OrderRecord` has a page of
- * its own, which is then the one of that name.
- */
-const recordName = (page: AppPageInput, pages: readonly AppPageInput[]): string => {
-  const free = (words: string): string =>
-    pages.some(({ name }) => name === `${page.name}${words}`)
-      ? free(`One${words}`)
-      : `${page.name}${words}Page`;
-
-  return free("Record");
-};
-
 /** A page as its page for one record is made from it: with the fields that page takes something for. */
-const ofRecord = (page: AppPageInput): AppPageInput => {
+const ofRecord = (page: NamedPage): NamedPage => {
   const taken = page.record?.related;
 
   return taken === undefined
@@ -349,15 +461,15 @@ const provided = (data: AppPagesData | undefined, drawn: readonly string[]): rea
 
 /** The component drawn at one record's address: the resource's own page for one, handed the key and the way back. */
 const recordOf = (
-  page: AppPageInput,
-  pages: readonly AppPageInput[],
+  page: NamedPage,
+  pages: readonly NamedPage[],
   data: AppPagesData | undefined,
 ): readonly string[] =>
   page.record === undefined
     ? []
     : [
         // Who is looking is whose the cache is, and who may make a move.
-        `const ${recordName(page, pages)} = ({ api, ${data === undefined && !hintsMoves(page) ? "" : "viewer, "}id, navigation }: RecordPageProps): ReactElement => {`,
+        `const ${page.names.record} = ({ api, ${data === undefined && !hintsMoves(page) ? "" : "viewer, "}id, navigation }: RecordPageProps): ReactElement => {`,
         ...clientOf(ofRecord(page), pages, data),
         "  return (",
         ...provided(data, [
@@ -374,17 +486,14 @@ const recordOf = (
         "",
       ];
 
-const buttonsOf = (page: AppPageInput): readonly (keyof typeof BUTTONS)[] =>
+const buttonsOf = (page: NamedPage): readonly (keyof typeof BUTTONS)[] =>
   (Object.keys(BUTTONS) as readonly (keyof typeof BUTTONS)[]).filter(
     (button) => page.page.can[button] && page.access?.[BUTTONS[button]] !== undefined,
   );
 
-/** `PurchaseOrder` → `PURCHASE_ORDER_THEIRS`. */
-const theirsName = (name: string): string => rulesName(name).replace(/_OPEN_TO$/, "_THEIRS");
-
 /** What the record is asked for a button, or nothing where every record answers alike. */
 const askedOf = (
-  page: AppPageInput,
+  page: NamedPage,
   button: keyof typeof BUTTONS,
 ): "update" | "delete" | undefined => {
   const operation = BUTTONS[button];
@@ -396,18 +505,15 @@ const askedOf = (
     : undefined;
 };
 
-/** `PurchaseOrder` → `PURCHASE_ORDER_MOVES`. */
-const movesName = (name: string): string => rulesName(name).replace(/_OPEN_TO$/, "_MOVES");
-
 /**
  * Whether a page's page for one record is told which moves the viewer may
  * make: where it makes moves, in a project that says who may update.
  */
-const hintsMoves = (page: AppPageInput): boolean =>
+const hintsMoves = (page: NamedPage): boolean =>
   page.record?.moves !== undefined && page.access?.update !== undefined;
 
 /** Whether a move is also asked of the record: whose it is to change, as an Edit button is. */
-const movesAskRecord = (page: AppPageInput): boolean =>
+const movesAskRecord = (page: NamedPage): boolean =>
   hintsMoves(page) && page.client.record !== undefined && page.theirs?.update !== undefined;
 
 /**
@@ -415,7 +521,7 @@ const movesAskRecord = (page: AppPageInput): boolean =>
  * for a button of the list's page, and for the moves of the page for one
  * record, which are changes to it and are asked as Edit is.
  */
-const askedOperations = (page: AppPageInput): readonly ("update" | "delete")[] =>
+const askedOperations = (page: NamedPage): readonly ("update" | "delete")[] =>
   (["update", "delete"] as const).filter(
     (operation) =>
       buttonsOf(page).some((button) => askedOf(page, button) === operation) ||
@@ -423,14 +529,14 @@ const askedOperations = (page: AppPageInput): readonly ("update" | "delete")[] =
   );
 
 /** Whether anything a page offers is offered by what the record says. */
-const asksRecords = (page: AppPageInput): boolean => askedOperations(page).length > 0;
+const asksRecords = (page: NamedPage): boolean => askedOperations(page).length > 0;
 
-const theirsOf = (page: AppPageInput): readonly string[] =>
+const theirsOf = (page: NamedPage): readonly string[] =>
   !asksRecords(page)
     ? []
     : [
         `/** Whose one of the ${page.title} page's records is to change, as the service asks it of the record it holds. */`,
-        `const ${theirsName(page.name)} = {`,
+        `const ${page.names.theirs} = {`,
         ...askedOperations(page).map(
           (operation) =>
             `  ${operation}: (record: ${page.client.record ?? ""}, subject: string): boolean => ${page.theirs?.[operation] ?? ""},`,
@@ -440,7 +546,7 @@ const theirsOf = (page: AppPageInput): readonly string[] =>
       ];
 
 /** The grants on a page's moves, written out: nothing where no move asks more than the update does. */
-const movesOf = (page: AppPageInput): readonly string[] => {
+const movesOf = (page: NamedPage): readonly string[] => {
   const grants = hintsMoves(page) ? (page.record?.moves?.grants ?? []) : [];
 
   return grants.length === 0
@@ -452,7 +558,7 @@ const movesOf = (page: AppPageInput): readonly string[] => {
         ' * "moves". A list and not an object keyed by the words: a word is the',
         " * schema's text, and some texts are no key of an object written out.",
         " */",
-        `const ${movesName(page.name)}: readonly Readonly<{ to: string; grant: Grant }>[] = [`,
+        `const ${page.names.moves}: readonly Readonly<{ to: string; grant: Grant }>[] = [`,
         ...grants.map(({ to, grant }) => `  { to: ${quoted(to)}, grant: ${grantText(grant)} },`),
         "];",
         "",
@@ -460,26 +566,26 @@ const movesOf = (page: AppPageInput): readonly string[] => {
 };
 
 /** `may` for a page's page for one record, or nothing where it is told nothing. */
-const mayMove = (page: AppPageInput): readonly string[] =>
+const mayMove = (page: NamedPage): readonly string[] =>
   !hintsMoves(page)
     ? []
     : [
         "      // Which moves are offered, and no more than that: the routes hold the",
         "      // same rules, and are what keeps anyone out.",
         "      may={{",
-        `        edit: allows(viewer, ${rulesName(page.name)}.update)${
-          movesAskRecord(page) ? ` && theirs(viewer, ${theirsName(page.name)}.update)` : ""
+        `        edit: allows(viewer, ${page.names.rules}.update)${
+          movesAskRecord(page) ? ` && theirs(viewer, ${page.names.theirs}.update)` : ""
         },`,
         ...((page.record?.moves?.grants ?? []).length === 0
           ? []
           : [
               "        // A word no grant names asks nothing more than the update does.",
-              `        move: (to) => ${movesName(page.name)}.every((move) => move.to !== to || allows(viewer, move.grant)),`,
+              `        move: (to) => ${page.names.moves}.every((move) => move.to !== to || allows(viewer, move.grant)),`,
             ]),
         "      }}",
       ];
 
-const rulesOf = (page: AppPageInput): readonly string[] => {
+const rulesOf = (page: NamedPage): readonly string[] => {
   const access = page.access;
 
   if (access === undefined) return [];
@@ -492,7 +598,7 @@ const rulesOf = (page: AppPageInput): readonly string[] => {
 
   return [
     `/** Who each thing the ${page.title} page does is open to, as formation.config.json has it. */`,
-    `const ${rulesName(page.name)} = {`,
+    `const ${page.names.rules} = {`,
     ...entries,
     `} as const satisfies Readonly<Record<string, Grant>>;`,
     "",
@@ -500,16 +606,15 @@ const rulesOf = (page: AppPageInput): readonly string[] => {
 };
 
 /** Whether a page is drawn anew when somebody else is looking (`AppPageInput.followed`). */
-const perViewer = (page: AppPageInput): boolean =>
-  page.followed === true && page.access !== undefined;
+const perViewer = (page: NamedPage): boolean => page.followed === true && page.access !== undefined;
 
 const componentOf = (
-  page: AppPageInput,
-  pages: readonly AppPageInput[],
+  page: NamedPage,
+  pages: readonly NamedPage[],
   data: AppPagesData | undefined,
 ): readonly string[] => {
   const buttons = buttonsOf(page);
-  const rules = rulesName(page.name);
+  const rules = page.names.rules;
 
   const related = relatedProp(page, pages, data);
   const taken = [
@@ -529,7 +634,7 @@ const componentOf = (
     ...rulesOf(page),
     ...theirsOf(page),
     ...movesOf(page),
-    `const ${page.name}Page = ({ ${taken.join(", ")} }: PageProps): ReactElement => {`,
+    `const ${page.names.page} = ({ ${taken.join(", ")} }: PageProps): ReactElement => {`,
     ...clientOf(page, pages, data),
     ...(bare && data === undefined
       ? [`  return <${page.page.component}${key} client={client} />;`]
@@ -557,7 +662,7 @@ const componentOf = (
                       return `        ${button}: allows(viewer, ${rules}.${BUTTONS[button]})${
                         asked === undefined
                           ? ""
-                          : ` && theirs(viewer, ${theirsName(page.name)}.${asked})`
+                          : ` && theirs(viewer, ${page.names.theirs}.${asked})`
                       },`;
                     }),
                     "      }}",
@@ -584,22 +689,22 @@ const componentOf = (
   ];
 };
 
-const entryOf = (page: AppPageInput, pages: readonly AppPageInput[]): readonly string[] => [
+const entryOf = (page: NamedPage): readonly string[] => [
   "  {",
   `    path: ${quoted(`/${page.slug}`)},`,
   `    title: ${quoted(page.title)},`,
   page.access?.list === undefined
     ? "    shownTo: () => true,"
-    : `    shownTo: (viewer) => allows(viewer, ${rulesName(page.name)}.list),`,
-  `    Page: ${page.name}Page,`,
+    : `    shownTo: (viewer) => allows(viewer, ${page.names.rules}.list),`,
+  `    Page: ${page.names.page},`,
   ...(page.record === undefined
     ? []
     : [
         "    record: {",
         page.access?.read === undefined
           ? "      shownTo: () => true,"
-          : `      shownTo: (viewer) => allows(viewer, ${rulesName(page.name)}.read),`,
-        `      Page: ${recordName(page, pages)},`,
+          : `      shownTo: (viewer) => allows(viewer, ${page.names.rules}.read),`,
+        `      Page: ${page.names.record},`,
         "    },",
       ]),
   "  },",
@@ -607,20 +712,20 @@ const entryOf = (page: AppPageInput, pages: readonly AppPageInput[]): readonly s
 
 /** The module's text, not yet formatted. */
 export const emitAppPages = (input: AppPagesInput): string => {
-  const guarded = input.pages.some((page) => page.access !== undefined);
+  const { data } = input;
+  const drawn = withNames(input.pages, data);
+  const guarded = drawn.some((page) => page.access !== undefined);
   // The resources some page is handed a client of that reads through the
   // app's cache: each one's function for that is imported once.
   const through =
-    input.data === undefined
+    data === undefined
       ? []
-      : input.pages.filter(
+      : drawn.filter(
           (page) =>
             page.client.through !== undefined &&
-            input.pages.some((from) =>
-              relatedOf(from, input.pages).some(({ to }) => to.name === page.name),
-            ),
+            drawn.some((from) => relatedOf(from, drawn).some(({ to }) => to.name === page.name)),
         );
-  const imports = input.pages
+  const imports = drawn
     .flatMap((page) => [
       ...(through.includes(page)
         ? [
@@ -638,18 +743,17 @@ export const emitAppPages = (input: AppPagesInput): string => {
     ])
     .sort();
 
-  const { data } = input;
   // A path the comments can name: one this app has, and not another project's.
   const example = input.pages[0]?.slug ?? "orders";
 
   return [
-    ...(input.pages.length === 0 ? [] : ['import { useMemo } from "react";']),
+    ...(drawn.length === 0 ? [] : ['import { useMemo } from "react";']),
     'import type { MouseEvent, ReactElement } from "react";',
     "",
     // The module beside this one, before the resources': it is the app's.
     // Only where a page is drawn under it: an import nothing uses does not
     // compile in a project that is strict about them.
-    ...(data === undefined || input.pages.length === 0
+    ...(data === undefined || drawn.length === 0
       ? []
       : [
           `import { ${[data.provider, ...(through.length === 0 ? [] : [data.cache])].join(", ")} } from ${quoted(data.from)};`,
@@ -766,7 +870,7 @@ export const emitAppPages = (input: AppPagesInput): string => {
           "",
         ]
       : []),
-    ...(input.pages.some(asksRecords)
+    ...(drawn.some(asksRecords)
       ? [
           "/**",
           " * Whether a record is this viewer's to change, as a question for a page to",
@@ -782,7 +886,7 @@ export const emitAppPages = (input: AppPagesInput): string => {
           "",
         ]
       : []),
-    ...(input.pages.some(perViewer)
+    ...(drawn.some(perViewer)
       ? [
           "/**",
           " * Who is looking, as a page's key: one that follows its list is drawn anew",
@@ -794,10 +898,10 @@ export const emitAppPages = (input: AppPagesInput): string => {
           "",
         ]
       : []),
-    ...input.pages.flatMap((page) => componentOf(page, input.pages, data)),
+    ...drawn.flatMap((page) => componentOf(page, drawn, data)),
     "/** In the order formation.config.json lists its resources, which is the navigation's order. */",
     "export const pages: readonly AppPage[] = [",
-    ...input.pages.flatMap((page) => entryOf(page, input.pages)),
+    ...drawn.flatMap((page) => entryOf(page)),
     "];",
     "",
   ].join("\n");

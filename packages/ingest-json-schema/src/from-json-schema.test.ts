@@ -1,6 +1,7 @@
 import type { FieldNode, FormIR } from "@formationjs/core";
 import { describe, expect, it } from "vitest";
 
+import type { JsonSchemaIngestOptions } from "./from-json-schema.js";
 import { fromJsonSchema } from "./from-json-schema.js";
 
 const ingest = (document: unknown, select?: string): FormIR => {
@@ -3028,6 +3029,51 @@ describe("choosing the schema", () => {
       "Signup",
       "Order",
     ]);
+  });
+
+  // The suffix is taken off because the component of a form is `<Name>Form`.
+  // A resource has a table, a path and a type under its name, and one called
+  // Consent Form is not one called Consent.
+  describe("read as a resource's", () => {
+    const named = (title: string, options: JsonSchemaIngestOptions = {}): string => {
+      const outcome = fromJsonSchema(
+        { ...object({ a: { type: "string" } }), title },
+        { record: true, ...options },
+      );
+
+      return outcome.kind === "ok" ? outcome.value.name : "";
+    };
+
+    it("keeps a Form its title ends in", () => {
+      expect(
+        ["Consent Form", "ConsentForm", "consent_form", "Form", "Platform"].map((title) =>
+          named(title),
+        ),
+      ).toEqual(["ConsentForm", "ConsentForm", "ConsentForm", "Form", "Platform"]);
+    });
+
+    it("leaves off a Schema, which says what the document is and not what is stored", () => {
+      expect(
+        ["Order Schema", "orderSchema", "Consent Form Schema", "Schema"].map((title) =>
+          named(title),
+        ),
+      ).toEqual(["Order", "Order", "ConsentForm", "Schema"]);
+    });
+
+    it("takes a name it is given whole", () => {
+      expect(
+        ["ConsentForm", "OrderSchema", "consent form"].map((name) => named("Anything", { name })),
+      ).toEqual(["ConsentForm", "OrderSchema", "ConsentForm"]);
+    });
+
+    it("reads the name a module exports it by as the schema's own", () => {
+      expect(
+        ["consentFormSchema", "consentForm", "orderSchema"].map((exportedAs) =>
+          named("Anything", { exportedAs }),
+        ),
+      ).toEqual(["ConsentForm", "ConsentForm", "Order"]);
+      expect(named("Anything", { exportedAs: "orderSchema", name: "Purchase" })).toBe("Purchase");
+    });
   });
 
   it("fails on a root that is not an object, since a form needs fields", () => {

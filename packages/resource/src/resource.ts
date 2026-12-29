@@ -1221,7 +1221,11 @@ const referenceOf = (
   const name = nameOf(field);
   const asked = pascalCase(stated.resource);
   const known = [self, ...(others ?? []).filter((other) => other.name !== self.name)];
-  const to = known.find((candidate) => candidate.name === asked);
+  // By the title it has, too, where that ends in Schema: the resource's own
+  // name leaves that off, and one that is named so all the same comes first.
+  const to =
+    known.find((candidate) => candidate.name === asked) ??
+    known.find((candidate) => `${candidate.name}Schema` === asked);
   const refuse = (message: string) => ({ diagnostics: [unreferable(message, field.path)] });
 
   if (to === undefined) {

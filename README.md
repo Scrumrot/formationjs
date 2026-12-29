@@ -3659,9 +3659,12 @@ What the Rust target leaves out, it refuses by name:
   no default).
 
 `--select`, `--export`, `--schema`, `--dry-run` and `--force` mean what they mean for
-`generate`. `--name` names the resource, and the record type is exported under it, so a
-name the generated modules already use for something else (`Record`, `Response`,
-`Promise`, `Date`, `Row`, `SqlClient`; the whole list is `RESERVED_NAMES` in
+`generate`. `--name` names the resource, and is taken as it is given. Left out, the
+resource is named after its schema, with a `Schema` at the end left off. A `Form` at the
+end stays (from 0.8.1): a schema titled `Consent Form` is the resource `ConsentForm`,
+where `generate` makes the form `ConsentForm` of it. The record type is exported under
+the name, so a name the generated modules already use for something else (`Record`,
+`Response`, `Promise`, `Date`, `Row`, `SqlClient`; the whole list is `RESERVED_NAMES` in
 [`packages/resource/src/reserved.ts`](./packages/resource/src/reserved.ts)) is refused
 with `resource/name-reserved`. A `--plural` with no letter from a to z and no digit in it
 (`顧客`) is refused with `resource/plural-unusable`: the folder and the path are made of

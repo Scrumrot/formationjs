@@ -74,7 +74,7 @@ export const heldToFormation = (
 ): Readonly<{ schemas: readonly SchemaHeld[]; diagnostics: readonly Diagnostic[] }> => {
   const read: readonly Read[] = schemas.map((schema) => ({
     schema,
-    form: fromJsonSchema(schema.document),
+    form: fromJsonSchema(schema.document, { record: true }),
   }));
   const planned = read.map(({ schema, form }) => {
     const target =

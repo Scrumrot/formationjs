@@ -232,6 +232,30 @@ const inScratch = async <T>(
   }
 };
 
+describe("the name of a Zod schema", () => {
+  const source = [
+    'import { z } from "zod";',
+    "",
+    "export const consentForm = z.object({ name: z.string() });",
+    "",
+  ].join("\n");
+
+  it("keeps the Form its export ends in where it is a resource's, and a given one whole", () =>
+    inScratch("named", source, async (file) => {
+      const named = async (options: Parameters<typeof fromZodModule>[1]) => {
+        const read = await fromZodModule(file, options);
+
+        return read.kind === "ok" ? read.value.form.name : "";
+      };
+
+      expect(await named({ record: true })).toBe("ConsentForm");
+      expect(await named({ record: true, name: "OrderSchema" })).toBe("OrderSchema");
+      // A form's component adds its own.
+      expect(await named({})).toBe("Consent");
+      expect(await named({ name: "ConsentForm" })).toBe("Consent");
+    }));
+});
+
 describe("a list of a Zod schema whose items may be null", () => {
   const source = [
     'import { z } from "zod";',

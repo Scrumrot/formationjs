@@ -1,5 +1,5 @@
 import type { FormBindings, StateAdapterInput } from "@formationjs/core";
-import { collectBindings } from "@formationjs/core";
+import { collectBindings, unusedName } from "@formationjs/core";
 import type { Checked, Usage } from "@formationjs/state-kit";
 import {
   checkedSchema,
@@ -54,8 +54,21 @@ import { BLANKS } from "./names.js";
  * React's lifecycle.
  */
 
+/** react-hook-form's type for the values of any form at all. */
+const ANY_VALUES = "FieldValues";
+
+/**
+ * What the module calls that type: its own name, unless the form has it. A
+ * form's working values are `<Name>Values`, so a form called Field exports a
+ * `FieldValues`, and the module imported the one and declared the other. The
+ * form's keeps its name, which an app imports, and the library's gives way.
+ * The library's other types end in no word a form's own do.
+ */
+const anyValues = (names: FormNames): string =>
+  unusedName(ANY_VALUES, [names.valuesType], (name) => `HookForm${name}`);
+
 /** Which of react-hook-form's exports the module uses, so none is imported unused. */
-const libraryImports = (usage: Usage, given: boolean): string => {
+const libraryImports = (usage: Usage, given: boolean, names: FormNames): string => {
   const values = [
     "createFormControl",
     ...(usage.list || usage.variant || given ? ["get"] : []),
@@ -66,7 +79,12 @@ const libraryImports = (usage: Usage, given: boolean): string => {
     // reads its length and a union its tag.
     ...(usage.control || usage.list || usage.variant ? ["useWatch"] : []),
   ];
-  const types = ["FieldValues", "Resolver", "UseFormReturn"];
+  const any = anyValues(names);
+  const types = [
+    any === ANY_VALUES ? ANY_VALUES : `${ANY_VALUES} as ${any}`,
+    "Resolver",
+    "UseFormReturn",
+  ];
 
   return [...values, ...types.map((name) => `type ${name}`)]
     .sort((a, b) => a.replace("type ", "").localeCompare(b.replace("type ", "")))
@@ -146,7 +164,7 @@ export const ${names.instance}: typeof ${names.made} = {
 // take this module's own path unions instead and address the same form by
 // plain string. So does the form hook, for the two keys form-level errors are
 // filed under, which are not field paths either.
-const untyped = ${names.instance} as unknown as Omit<UseFormReturn<FieldValues>, "formState">;
+const untyped = ${names.instance} as unknown as Omit<UseFormReturn<${anyValues(names)}>, "formState">;
 
 // react-hook-form nests errors by path. At a container's path the entry may be
 // the errors of the fields beneath it rather than an error of its own, so a
@@ -547,7 +565,7 @@ export const emitForm = (input: StateAdapterInput, names: FormNames): string => 
 
   return `import { zodResolver } from "@hookform/resolvers/zod";
 ${when(fromReact.length > 0, `import { ${fromReact.join(", ")} } from "react";\n`)}import {
-  ${libraryImports(usage, given)},
+  ${libraryImports(usage, given, names)},
 } from "react-hook-form";
 import ${when(!checked.callsZod, "type ")}{ z } from "zod";
 

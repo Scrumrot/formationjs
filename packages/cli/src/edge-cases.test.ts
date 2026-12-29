@@ -4,9 +4,11 @@ import { join } from "node:path";
 
 import type { Outcome } from "@formationjs/core";
 import type { Stack } from "@formationjs/registry";
+import { reactHookFormAdapter } from "@formationjs/state-react-hook-form";
 import ts from "typescript";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { saidTwice } from "../../framework-react/src/said-twice.test-kit.js";
 import { parseDocument } from "./parse-document.js";
 import { generateForm } from "./pipeline.js";
 import { generateProject } from "./project.js";
@@ -373,5 +375,35 @@ describe("the name an authored schema is known by", () => {
     expect(reexport("delete", "profileSchema", '"./s"')).toBe(
       'export { delete as profileSchema } from "./s";\n',
     );
+  });
+
+  // `export const profileForm = z.object(...)` is read as Profile, and the
+  // form's own module calls react-hook-form's object `profileForm`.
+  it("is no name the form's own module declares", () => {
+    const written = (exportName: string): string =>
+      reactHookFormAdapter({
+        form: {
+          name: "Profile",
+          fields: [
+            {
+              path: ["name"],
+              label: "Name",
+              optional: false,
+              nullable: false,
+              shape: { kind: "string" },
+            },
+          ],
+          diagnostics: [],
+        },
+        schemaModule: "schema",
+        schemaExport: schemaExportFor(exportName, "Profile"),
+      }).files[0]?.content ?? "";
+
+    ["profileForm", "profileFormSchema", "profileSchema", "signup"].forEach((exportName) => {
+      const module = written(exportName);
+
+      expect(module).toContain("export const profileForm: ");
+      expect(saidTwice(module, "form.ts")).toEqual([]);
+    });
   });
 });

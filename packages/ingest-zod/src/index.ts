@@ -29,6 +29,8 @@ export type ZodIngestOptions = Readonly<{
   exportName?: string;
   /** Overrides the name derived from the export. */
   name?: string;
+  /** Set where the schema is read as a resource and not as one form: see `JsonSchemaIngestOptions`. */
+  record?: true;
 }>;
 
 export type ZodIngestResult = Readonly<{
@@ -431,11 +433,12 @@ export const fromZodModule = async (
   const ingestOptions: JsonSchemaIngestOptions = {
     // A default export has no name of its own, so the file's name stands in:
     // `profile.ts` → `ProfileForm`.
-    name:
-      options.name ??
-      (picked.exportName === "default"
+    exportedAs:
+      picked.exportName === "default"
         ? basename(schemaFile, extname(schemaFile))
-        : picked.exportName),
+        : picked.exportName,
+    ...(options.name === undefined ? {} : { name: options.name }),
+    ...(options.record === undefined ? {} : { record: options.record }),
     source: schemaFile,
   };
   const outcome = fromJsonSchema(converted.document, ingestOptions);

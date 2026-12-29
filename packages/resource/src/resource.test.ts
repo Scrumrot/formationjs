@@ -2,7 +2,7 @@ import type { FieldNode, FieldShape, FormIR } from "@formationjs/core";
 import { describe, expect, it } from "vitest";
 
 import { RESERVED_NAMES } from "./reserved.js";
-import type { Resource, ResourceOptions } from "./resource.js";
+import type { ReferenceTarget, Resource, ResourceOptions } from "./resource.js";
 import {
   AFTER_PARAMETER,
   CALLER_SUBJECT_MAX,
@@ -1622,6 +1622,24 @@ describe("one record that points at another", () => {
     expect(
       ["PurchaseOrder", "purchase-order", "purchase_order", "purchase order"].map(named),
     ).toEqual(["PurchaseOrder", "PurchaseOrder", "PurchaseOrder", "PurchaseOrder"]);
+  });
+
+  // A resource's name leaves off the Schema its title ends in, and a field
+  // that points at it by that title points at it.
+  it("finds a resource by a title that ends in Schema, unless one is named so", () => {
+    const order = referenceTarget(resource([field("note", text)], {}, "Order"));
+    const schema = referenceTarget(resource([field("note", text)], {}, "OrderSchema"));
+    const found = (others: readonly ReferenceTarget[]) =>
+      resource(
+        [field("orderId", uuid, { references: { resource: "Order Schema" } })],
+        {
+          others,
+        },
+        "Line",
+      ).references[0]?.to.name;
+
+    expect(found([order])).toBe("Order");
+    expect(found([order, schema])).toBe("OrderSchema");
   });
 
   it("lets a record point at one of its own kind, with no other resource known", () => {

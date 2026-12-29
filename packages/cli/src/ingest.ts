@@ -19,7 +19,9 @@ import { importSpecifier } from "./import-specifier.js";
 
 /**
  * Reading a schema file into FormIR, with the validator module that goes with
- * it, for any generator that starts from a schema.
+ * it, for the generators that make a resource of it. It is read as one
+ * (`record`): a resource may be called a Consent Form, and a form may not be
+ * called `ConsentFormForm`.
  *
  * `pipeline.ts` holds the same two routes inline, for forms. They are written
  * out again here rather than lifted from there so that the resource command
@@ -87,6 +89,7 @@ const ingestZod = async (request: IngestRequest): Promise<Outcome<IngestedSchema
   const outcome = await fromZodModule(request.schemaPath, {
     ...(request.exportName === undefined ? {} : { exportName: request.exportName }),
     ...(request.name === undefined ? {} : { name: request.name }),
+    record: true,
   });
 
   if (outcome.kind === "failed") return outcome;
@@ -166,6 +169,7 @@ const ingestDocument = async (request: IngestRequest): Promise<Outcome<IngestedS
     source: request.schemaPath,
     ...(request.select === undefined ? {} : { select: request.select }),
     ...(request.name === undefined ? {} : { name: request.name }),
+    record: true,
   });
 
   if (outcome.kind === "failed") return outcome;
