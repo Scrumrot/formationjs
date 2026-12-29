@@ -393,10 +393,37 @@ export const forget = async (
   const kept = Object.fromEntries(
     Object.entries(manifest.files).filter(([key]) => !keys.includes(key)),
   );
+  // Off the list of the template's files too. An upgrade keeps on it a file
+  // it is about to remove, so that one it could not remove is found there by
+  // the next run, and takes it off here once the file is gone.
+  const template =
+    manifest.template === undefined
+      ? undefined
+      : {
+          ...manifest.template,
+          files: manifest.template.files.filter((key) => !keys.includes(key)),
+        };
 
-  if (Object.keys(kept).length === Object.keys(manifest.files).length) return;
+  if (
+    Object.keys(kept).length === Object.keys(manifest.files).length &&
+    template?.files.length === manifest.template?.files.length
+  ) {
+    return;
+  }
 
-  await commit([{ destination: path, content: serialized({ ...manifest, files: kept }) }], disk);
+  await commit(
+    [
+      {
+        destination: path,
+        content: serialized({
+          ...manifest,
+          files: kept,
+          ...(template === undefined ? {} : { template }),
+        }),
+      },
+    ],
+    disk,
+  );
 };
 
 export const deliver = async (request: DeliverRequest, disk: Disk = fs): Promise<Delivery> => {

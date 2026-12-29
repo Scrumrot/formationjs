@@ -319,6 +319,11 @@ const generateAndReport = async (
 
   printDiagnostics(notes(outcome.diagnostics));
 
+  // What the schema has that no form is made of. Said last by a run that goes
+  // through, and by one that is refused before what refused it: whoever
+  // decides whether to pass --force is deciding about these fields too, and a
+  // refused run that left them out (0.8.0) said nothing of them at all.
+  const leftOut = matters(outcome.diagnostics);
   const form = outcome.value;
   const destinationOf = (file: GeneratedFile): string => join(outDir, form.folder, file.path);
   // Formatting is not cosmetic here: the printers emit parseable-but-unindented
@@ -335,7 +340,7 @@ const generateAndReport = async (
   // could not be applied. Either way the diagnostics say which and whose it
   // is to fix, and nothing is written.
   if (formatted.kind !== "formatted") {
-    printDiagnostics(formatted.diagnostics);
+    printDiagnostics(matters([...leftOut, ...formatted.diagnostics]));
     return 1;
   }
 
@@ -351,6 +356,7 @@ const generateAndReport = async (
   const plan = planWrites(pending, parseManifest(await readText(manifestPath)), options.force);
 
   if (plan.kind === "blocked") {
+    printDiagnostics(leftOut);
     complain(
       pc.red(
         `Refusing to overwrite ${plan.edited.length === 1 ? "a file" : "files"} changed since formation wrote ${plan.edited.length === 1 ? "it" : "them"}:`,
@@ -399,7 +405,7 @@ const generateAndReport = async (
   // The line holds the schema's path as it was given, and a file's name is
   // somebody else's text.
   say(pc.dim(seenCommand(stackToCommand(schemaArgument, stack, options.out))));
-  printDiagnostics(matters(outcome.diagnostics));
+  printDiagnostics(leftOut);
 
   return 0;
 };

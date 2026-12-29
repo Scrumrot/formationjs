@@ -388,7 +388,7 @@ describe("a project that answers GraphQL", () => {
 
       expect(ran.ok).toBe(false);
       expect(errors(ran).map((diagnostic) => diagnostic.message)).toEqual([
-        'graphql "graph" is built beside --api hono, express or fastify, where it answers reads and the record a reference points at. Beside --api axum it is on the roadmap but not implemented yet.',
+        'graphql "graph" is built beside "api" hono, express or fastify, where it answers reads and the record a reference points at. Beside "api" axum it is on the roadmap but not implemented yet.',
       ]);
     }));
 });

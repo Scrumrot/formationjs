@@ -896,7 +896,8 @@ What is the template's and what is the project's:
 - **A file edited on both sides** is merged, a `package.json` by name and any other by line. Where
   one line changed on both sides the project's file is left as it was, with the template's text
   in `.formation/upgrade/`. Deleting that copy settles it (from 0.8.0): the file is not spoken of
-  again until your template changes it once more.
+  again until your template changes it once more. A clone the copy was never committed to has the
+  conflict open still (from 0.8.1).
 - **`formation.config.json` is the project's from the day it is created.** A change to the
   `config` in your manifest reaches new projects only. One that existing projects need is theirs
   to make by hand, so say so where you announce the change.

@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import { copyFrom, entryLike, likeParts } from "./like.js";
 import type { AddOptions } from "./project.js";
-import { executeAdd } from "./project.js";
+import { executeAdd, executeSync } from "./project.js";
 import type { RunResult } from "./run.js";
 
 type Entry = Readonly<Record<string, unknown>>;
@@ -81,6 +81,8 @@ const DECISION = {
 type Bench = Readonly<{
   add: (name: string, options?: Partial<AddOptions>) => Promise<RunResult>;
   config: () => Promise<Readonly<{ resources: readonly ResourceEntry[] }>>;
+  /** An entry written into the config by hand, after the ones that are there, and a sync. */
+  sync: (entry: Entry) => Promise<RunResult>;
 }>;
 
 /** A project that is a config and its schemas: what is asked here needs no template. */
@@ -118,6 +120,14 @@ const inBench = async (
         JSON.parse(await readFile(join(root, "formation.config.json"), "utf8")) as Awaited<
           ReturnType<Bench["config"]>
         >,
+      sync: async (entry) => {
+        const path = join(root, "formation.config.json");
+        const held = JSON.parse(await readFile(path, "utf8")) as { resources: readonly Entry[] };
+
+        await writeFile(path, JSON.stringify({ ...held, resources: [...held.resources, entry] }));
+
+        return executeSync({ force: false, dryRun: false }, root);
+      },
     });
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -303,6 +313,57 @@ describe("adding a resource like one the config has", () => {
 
       expect(run.ok).toBe(false);
       expect(said(run)).toContain('add "records" to it');
+    }));
+
+  // "Add "records" to it" is said of an entry `add` did not write and has no
+  // flag for, at a place in the config that is not there.
+  it("says of a new entry refused for want of records that it was not written, and how to write it", () =>
+    inBench(async (bench) => {
+      const before = await bench.config();
+      const run = await bench.add("late-choice", {});
+      const byHand = run.diagnostics.filter(({ message }) => message.includes("by hand"));
+
+      expect(run.ok).toBe(false);
+      expect(run.diagnostics.map(({ code }) => code)).toContain("project/records-unusable");
+      expect(await bench.config()).toEqual(before);
+      expect(byHand).toHaveLength(1);
+      expect(byHand[0]).toMatchObject({ severity: "info" });
+      expect(byHand[0]?.message).toContain("Nothing was written");
+      expect(byHand[0]?.message).toContain('add has no flag for "records"');
+      expect(byHand[0]?.message).toContain("then run formation sync");
+
+      // The entry it gives, with the key it asks for put in, is one sync takes.
+      const given = JSON.parse(
+        byHand[0]?.message.split("\n").find((line) => line.trim().startsWith("{")) ?? "",
+      ) as { schema: string };
+
+      expect(given).toMatchObject({ schema: "schemas/late-choice.json" });
+      expect(given).toHaveProperty("access");
+
+      const synced = await bench.sync({ ...given, records: { read: "all", write: "all" } });
+
+      expect(synced.ok, said(synced)).toBe(true);
+    }));
+
+  it("does not say it of an entry that is there, nor of a refusal a flag answers", () =>
+    inBench(async (bench) => {
+      const present = { schema: "schemas/late-choice.json", access: THREAD.access };
+
+      // Written by hand, with the key it lacks: the path in the refusal is a real one.
+      await bench.sync(present);
+
+      const again = await bench.add("late-choice", { operations: ["list"] });
+      const named = await bench.add("memo", { plural: "Threads" });
+
+      expect(again.ok).toBe(false);
+      expect(said(again)).toContain('add "records" to it');
+      expect(said(again)).not.toContain("by hand");
+      // Two in one folder: refused at the new entry too, and --plural is the way on.
+      expect(named.ok).toBe(false);
+      expect(named.diagnostics.map(({ path = [] }) => path.slice(0, 2).join("."))).toContain(
+        "resources.3",
+      );
+      expect(said(named)).not.toContain("by hand");
     }));
 
   it("copies into each that fits of a whole document, and says why the others were passed over", () =>

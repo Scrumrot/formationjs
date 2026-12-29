@@ -289,7 +289,7 @@ describe("a project with tools for an agent", () => {
 
         expect(ran.ok).toBe(false);
         expect(errors(ran).map((diagnostic) => diagnostic.message)).toEqual([
-          `mcp "tools" is built beside --api hono, where an agent lists, reads and creates records through the handlers the routes ask. Beside --api ${api} it is on the roadmap but not implemented yet.`,
+          `mcp "tools" is built beside "api" hono, where an agent lists, reads and creates records through the handlers the routes ask. Beside "api" ${api} it is on the roadmap but not implemented yet.`,
         ]);
       }),
   );
@@ -300,7 +300,7 @@ describe("a project with tools for an agent", () => {
 
       expect(ran.ok).toBe(false);
       expect(errors(ran).map((diagnostic) => diagnostic.message)).toEqual([
-        'mcp "tools" is built beside --api hono, where an agent lists, reads and creates records through the handlers the routes ask. Beside --api axum it is on the roadmap but not implemented yet.',
+        'mcp "tools" is built beside "api" hono, where an agent lists, reads and creates records through the handlers the routes ask. Beside "api" axum it is on the roadmap but not implemented yet.',
       ]);
     }));
 });

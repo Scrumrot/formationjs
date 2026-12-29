@@ -40,6 +40,7 @@ import type {
 } from "@formationjs/project";
 import {
   CONFIG_FILE,
+  RESOURCE_KEYS,
   STARTER_ACCESS,
   builtIn,
   chooseOptions,
@@ -63,6 +64,7 @@ import type {
   CallerAuthId,
   DatabaseId,
   SchemaLibraryId,
+  ServerSelection,
   ServerStack,
 } from "@formationjs/registry";
 import {
@@ -1707,6 +1709,23 @@ type Asked = Readonly<{
   path: readonly string[];
 }>;
 
+/** What each option of a server is called in a config. A key missing here is one a mistake could not be put at. */
+const SERVER_KEY_OF: Readonly<Record<keyof ServerSelection, keyof ProjectConfig["server"]>> = {
+  api: "api",
+  database: "db",
+  client: "client",
+  auth: "auth",
+  graphql: "graphql",
+  mcp: "mcp",
+};
+
+/**
+ * A message of the registry's in a config's words. It names the options by
+ * their flags, and neither `sync` nor `add` has them: there each is a key.
+ */
+const inConfigWords = (message: string): string =>
+  message.replace(/--(api|db|client|auth)\b/g, '"$1"');
+
 /**
  * Everything about a project that is not a resource, held to the config's
  * rules. Apart from `generateProject` so that `add --all` can ask one schema
@@ -1735,7 +1754,12 @@ const settleProject = async (
     // Reported as the config's problem, at the key that holds it: in a project
     // there are no flags to have got wrong.
     return failed(
-      resolution.diagnostics.map((diagnostic) => invalidConfig(diagnostic.message, ["server"])),
+      resolution.problems.map(({ option, diagnostic }) =>
+        invalidConfig(
+          inConfigWords(diagnostic.message),
+          option === undefined ? ["server"] : ["server", SERVER_KEY_OF[option]],
+        ),
+      ),
     );
   }
 
@@ -2026,6 +2050,55 @@ const settleProject = async (
 };
 
 /**
+ * What a resource's folder and the migrations directory would share, as the
+ * config's problem.
+ *
+ * A migration is written once and is the project's from then on: a runner
+ * reads that directory, and nothing in it is ever removed by a run. A resource
+ * written into it leaves its modules there for good, and its `table.sql`, a
+ * second `create table`, beside the migrations that made the table. `adopt`
+ * keeps the migrations in the folder the resources are in, so there it took no
+ * more than a resource called Migration.
+ *
+ * Compared with case set aside, since a disk that does so has the two as one.
+ */
+const amongMigrations = (
+  config: ProjectConfig,
+  root: string,
+  entries: readonly Entry[],
+): readonly Diagnostic[] => {
+  const { migrations, out } = config.server;
+
+  if (migrations === undefined) return [];
+
+  const placeOf = (...path: readonly string[]): string => resolve(root, ...path).toLowerCase();
+  const kept = placeOf(migrations);
+
+  // No resource's name is at fault then, and no other name moves one out.
+  if (holds(kept, placeOf(out))) {
+    return [
+      invalidConfig(
+        `"migrations" under "server" (${JSON.stringify(posixPath(migrations))}) is or holds "out" under "server" (${JSON.stringify(posixPath(out))}), the directory each resource's folder is written in. Nothing in or under the migrations directory is ever removed by a run, and what applies them reads it, so no resource can be written there. Give each a directory of its own, such as "src/resources" and "migrations".`,
+        ["server", "migrations"],
+      ),
+    ];
+  }
+
+  return entries.flatMap(({ index, resource }) => {
+    const folder = placeOf(out, resource.folder);
+
+    return holds(folder, kept)
+      ? [
+          invalidConfig(
+            `"${resource.name}" would be written into "${posixPath(out)}/${resource.folder}", which ${folder === kept ? "is" : "holds"} the directory "migrations" under "server" names (${JSON.stringify(posixPath(migrations))}). What applies migrations reads that directory, and nothing there is ever removed by a run. Give the resource a different "plural".`,
+            ["resources", String(index), "plural"],
+          ),
+        ]
+      : [];
+  });
+};
+
+/**
  * Every resource in the config, and the module that mounts them.
  *
  * `schemaRoot` is where the config's schema paths are resolved from. It is the
@@ -2086,6 +2159,7 @@ export const generateProject = async (
     ...diagnostics,
     ...clashes,
     ...taken,
+    ...amongMigrations(config, root, entries),
     ...(server.graphql === undefined || config.server.app === undefined
       ? []
       : graphAnsweredTwice(
@@ -3437,6 +3511,109 @@ const entriesToAdd = async (
   });
 };
 
+/** The keys of an entry a flag of `add` writes. The rest are written by hand, or copied by `--like`. */
+const BY_FLAG: ReadonlySet<string> = new Set([
+  "schema",
+  "library",
+  "select",
+  "export",
+  "name",
+  "key",
+  "plural",
+  "operations",
+] satisfies readonly (keyof ResourceEntry)[]);
+
+/**
+ * What an entry that was there already kept, since no flag of this run named
+ * it. Said, because the run was asked about one key of it and the others
+ * decide the table and who may write to it.
+ */
+const keptSaid = (
+  before: ProjectConfig,
+  added: readonly ResourceEntry[],
+  source: string,
+): readonly Diagnostic[] =>
+  before.resources.flatMap((existing, index) => {
+    const entry = added.find((one) => sameResource(existing, one));
+    const kept =
+      entry === undefined
+        ? []
+        : RESOURCE_KEYS.filter(
+            (key) =>
+              existing[key] !== undefined &&
+              entry[key] === undefined &&
+              // Goes with the `follow` it is said of: see `withResource`.
+              !(key === "wake" && entry.follow !== undefined),
+          );
+
+    return kept.length === 0
+      ? []
+      : [
+          {
+            severity: "info" as const,
+            code: "project/entry-kept" as const,
+            message: `"${legible(existing.schema)}" is in the config already, and what this run did not name is as the entry had it: ${kept
+              .map((key) => {
+                const value = existing[key];
+
+                // A name is short and says which table it is. A rule or a layout is read in the file.
+                return typeof value === "string"
+                  ? `"${key}" (${JSON.stringify(value)})`
+                  : `"${key}"`;
+              })
+              .join(
+                ", ",
+              )}. A flag changes the one it names, and any of them is changed or taken out in ${source}, then formation sync.`,
+            path: ["resources", String(index)],
+          },
+        ];
+  });
+
+/**
+ * After a refusal of a new entry: that it was not written, and how to write it.
+ *
+ * A refusal says which key of the entry to add or change, and puts it at the
+ * entry's place in the config. For a key no flag writes ("records", which a
+ * resource that points at hidden records has to have) that is advice `add`
+ * cannot be given, at a place that is not in the file. So the entry is given,
+ * as it would have been written, for whoever goes on by hand.
+ */
+const byHandSaid = (
+  before: ProjectConfig,
+  config: ProjectConfig,
+  diagnostics: readonly Diagnostic[],
+  liked: boolean,
+): readonly Diagnostic[] => {
+  const refused = config.resources.flatMap((entry, index) => {
+    const keys = diagnostics.flatMap(({ severity, path = [] }) =>
+      severity === "error" &&
+      path[0] === "resources" &&
+      path[1] === String(index) &&
+      path[2] !== undefined &&
+      !BY_FLAG.has(path[2])
+        ? [path[2]]
+        : [],
+    );
+
+    return keys.length === 0 || before.resources.some((one) => sameResource(one, entry))
+      ? []
+      : [{ entry, keys }];
+  });
+  const keys = [...new Set(refused.flatMap((one) => one.keys))].map((key) => `"${key}"`);
+
+  return refused.length === 0
+    ? []
+    : [
+        {
+          severity: "info",
+          code: "project/schema-passed-over",
+          message: `Nothing was written, so ${CONFIG_FILE} has no such ${refused.length === 1 ? "entry" : "entries"} yet, and add has no flag for ${keys.join(" or ")}. Write ${refused.length === 1 ? "it" : "each"} under "resources" by hand, with ${keys.join(" and ")} as the refusal says, then run formation sync${liked ? "" : ", or copy the rules of a resource that has some that fit with --like"}:\n${refused
+            .map(({ entry }) => `  ${JSON.stringify(entry)}`)
+            .join("\n")}`,
+        },
+      ];
+};
+
 const addResource = async (
   schemaArgument: string,
   options: AddOptions,
@@ -3544,6 +3721,7 @@ const addResource = async (
               copiedRefused(like.from, like.copied, project.diagnostics, at, options.without ?? []),
             )
             .slice(0, 1)),
+      ...byHandSaid(parsed.value, config, project.diagnostics, like !== undefined),
       // Each schema was fine by itself, so unless something was wrong before
       // this run, it is two of them together. The message above then asks for
       // a key of a config entry that was never written.
@@ -3587,6 +3765,7 @@ const addResource = async (
               places.length === 1 ? (places[0] ?? ["resources"]) : ["resources"],
             ),
           ]),
+      ...keptSaid(parsed.value, added, CONFIG_FILE),
       ...started,
       ...project.diagnostics,
     ],

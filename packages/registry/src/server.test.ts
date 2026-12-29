@@ -229,6 +229,33 @@ describe("resolving the server half of a stack", () => {
     ]);
   });
 
+  // A flag's name and a config's key are the caller's words, so what is given
+  // is the option: the one to change, and not the one it cannot stand beside.
+  it("says which option each problem is about, in the order the problems are given", () => {
+    const about = (selection: Parameters<typeof resolveServer>[0]): readonly unknown[] => {
+      const resolution = resolveServer(selection);
+
+      if (resolution.kind !== "invalid") return ["nothing wrong"];
+
+      expect(resolution.problems.map(({ diagnostic }) => diagnostic)).toEqual(
+        resolution.diagnostics,
+      );
+
+      return resolution.problems.map(({ option }) => option);
+    };
+
+    expect(
+      about({ mcp: "a", graphql: "b", auth: "c", client: "d", database: "e", api: "f" }),
+    ).toEqual(["api", "database", "client", "auth", "graphql", "mcp"]);
+    expect(about({ api: "hono", database: "mysql" })).toEqual(["database"]);
+    expect(about({ api: "axum", graphql: "graph" })).toEqual(["graphql"]);
+    expect(about({ api: "express", mcp: "tools" })).toEqual(["mcp"]);
+    expect(about({ database: "postgres", client: "fetch" })).toEqual(["client"]);
+    expect(about({ database: "postgres", auth: "oidc" })).toEqual(["auth"]);
+    // Nothing asked for is no one option's fault.
+    expect(about({})).toEqual([undefined]);
+  });
+
   it("lists every surface for an agent with the frameworks it is built for: one, beside Hono", () => {
     expect(agentSurfaceIds).toEqual(["none", "tools"]);
     expect(

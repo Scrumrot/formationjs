@@ -91,8 +91,78 @@ describe("syncing a project", () => {
       // The config's to fix, like one that does not parse, and not a schema's.
       expect(synced.problem).toBe("usage");
       expect(synced.diagnostics[0]?.code).toBe("project/config-invalid");
-      expect(synced.diagnostics[0]?.path).toEqual(["server"]);
+      expect(synced.diagnostics[0]?.path).toEqual(["server", "api"]);
       expect(synced.diagnostics[0]?.message).toContain('Unknown API framework "koa"');
+    }));
+
+  // Each failure carries a path to the key at fault, and a program goes by it.
+  // Every one of these was at "server", which is the whole section.
+  it('says a word under "server" that it does not know at the key that holds it', () =>
+    inProject(async ({ root, read }) => {
+      const config = JSON.parse((await read("formation.config.json")) ?? "{}") as {
+        server: Readonly<Record<string, unknown>>;
+      };
+      const at = async (server: Readonly<Record<string, unknown>>): Promise<readonly string[]> => {
+        await writeFile(
+          join(root, "formation.config.json"),
+          JSON.stringify({ ...config, server: { ...config.server, ...server } }),
+          "utf8",
+        );
+
+        const synced = await executeSync({ ...run, dryRun: true }, root);
+
+        expect(synced).toMatchObject({ ok: false, problem: "usage", files: [] });
+        expect(errors(synced).map(({ code }) => code)).toEqual(
+          errors(synced).map(() => "project/config-invalid"),
+        );
+
+        return errors(synced).map(({ path = [] }) => path.join("."));
+      };
+      // One at a time: they share the one config file.
+      const wrong = [
+        await at({ mcp: "tool" }),
+        await at({ graphql: "grap" }),
+        await at({ api: "koa" }),
+        await at({ db: "mongo" }),
+        await at({ auth: "basic" }),
+        await at({ client: "axios" }),
+      ];
+
+      expect(wrong).toEqual([
+        ["server.mcp"],
+        ["server.graphql"],
+        ["server.api"],
+        ["server.db"],
+        ["server.auth"],
+        ["server.client"],
+      ]);
+      // Two at once, each at its own.
+      expect(await at({ mcp: "tool", db: "mongo" })).toEqual(["server.db", "server.mcp"]);
+      // A word that is known and is not built beside the framework there is: at
+      // the key that asks for it, and not at the framework's.
+      expect(await at({ api: "express", mcp: "tools" })).toEqual(["server.mcp"]);
+      expect(await at({ api: "axum", graphql: "graph" })).toEqual(["server.graphql"]);
+    }));
+
+  it("says what needs routes at its own key, in a project that has none", () =>
+    inDirectory(async (root) => {
+      const at = async (server: Readonly<Record<string, unknown>>): Promise<readonly string[]> => {
+        await writeFile(
+          join(root, "formation.config.json"),
+          JSON.stringify({ server: { out: "src/resources", ...server }, resources: [] }),
+          "utf8",
+        );
+
+        const synced = await executeSync({ ...run, dryRun: true }, root);
+
+        expect(synced.ok).toBe(false);
+
+        return errors(synced).map(({ path = [] }) => path.join("."));
+      };
+
+      expect(await at({ auth: "oidc" })).toEqual(["server.auth"]);
+      expect(await at({ client: "fetch", db: "postgres" })).toEqual(["server.client"]);
+      expect(await at({ mcp: "tools" })).toEqual(["server.mcp"]);
     }));
 
   it("says so when there is no project here", () =>
@@ -345,6 +415,113 @@ describe("names across a project", () => {
         ["server", "openapi"],
       ]);
     }));
+
+  // The registry names an option by its flag, and sync has no such flag to give.
+  it("names the keys to change in such a refusal, and no flag of another command", () =>
+    inProject(async (project) => {
+      await reconfigure(project, (config) => ({
+        ...config,
+        server: { ...config.server, api: "express", mcp: "tools" },
+      }));
+
+      const synced = await executeSync({ ...run, dryRun: true }, project.root);
+
+      expect(said(synced)).toContain('mcp "tools" is built beside "api" hono');
+      expect(said(synced)).toContain('Beside "api" express it is on the roadmap');
+      expect(said(synced)).not.toContain("--");
+    }));
+
+  // A migration runner reads a directory, and nothing a run wrote there is ever
+  // removed. A resource called Migration, beside migrations kept in the
+  // resources' own folder (which is where `adopt` puts them), was written
+  // into it: ten modules and a second `create table` among the migrations.
+  describe("a resource's folder and the migrations directory", () => {
+    const beside = async (
+      project: Project,
+      server: Readonly<Record<string, unknown>>,
+      entry: Readonly<Record<string, unknown>> = {},
+    ): Promise<RunResult> => {
+      await withSchema(project.root, "migration.json", "Migration", "step");
+      await reconfigure(project, (config) => ({
+        server: { ...config.server, ...server },
+        resources: [
+          { schema: "schemas/task.json" },
+          { schema: "schemas/migration.json", ...entry },
+        ],
+      }));
+
+      return executeSync({ ...run, dryRun: true }, project.root);
+    };
+    const refusals = (result: RunResult): readonly (readonly [string, string])[] =>
+      errors(result).map(({ code, path = [] }) => [code, path.join(".")] as const);
+
+    it("refuses the resource whose folder is that directory, at its plural", () =>
+      inProject(async (project) => {
+        const synced = await beside(project, { migrations: "src/resources/migrations" });
+
+        expect(synced).toMatchObject({ ok: false, problem: "usage", files: [] });
+        expect(refusals(synced)).toEqual([["project/config-invalid", "resources.1.plural"]]);
+        expect(said(synced)).toContain(
+          '"Migration" would be written into "src/resources/migrations"',
+        );
+        expect(said(synced)).toContain('"migrations" under "server"');
+        expect(said(synced)).toContain('a different "plural"');
+      }));
+
+    it("refuses it however the two are spelt, and whichever holds the other", () =>
+      inProject(async (project) => {
+        // One at a time: they share the one config file.
+        const cased = await beside(project, { migrations: "src/resources/Migrations" });
+        const dotted = await beside(project, { migrations: "./src/../src/resources/migrations/" });
+        const within = await beside(project, { migrations: "src/resources/migrations/sql" });
+        const around = await beside(project, { migrations: "src/resources" }, { plural: "Steps" });
+        const named = await beside(
+          project,
+          { migrations: "src/resources/steps" },
+          { plural: "Steps" },
+        );
+
+        expect([cased, dotted, within, named].map(refusals)).toEqual([
+          [["project/config-invalid", "resources.1.plural"]],
+          [["project/config-invalid", "resources.1.plural"]],
+          [["project/config-invalid", "resources.1.plural"]],
+          [["project/config-invalid", "resources.1.plural"]],
+        ]);
+        expect(said(within)).toContain("holds");
+        // Every resource is in the migrations then, and no plural moves one out:
+        // said once, of the two directories.
+        expect(refusals(around)).toEqual([["project/config-invalid", "server.migrations"]]);
+        expect(said(around)).toContain('"out" under "server"');
+        expect(said(around)).not.toContain('"plural"');
+      }));
+
+    it("lets the migrations be kept in the resources' folder, and a resource be called Migration, where the two are apart", () =>
+      inProject(async (project) => {
+        // As `adopt` lays a project out, with no resource of that name.
+        const adopted = await beside(
+          project,
+          { migrations: "src/resources/migrations" },
+          { plural: "Steps" },
+        );
+        // As `create` does, with one.
+        const created = await beside(project, { migrations: "migrations" });
+        // A folder whose name only begins like the directory's.
+        const longer = await beside(project, { migrations: "src/resources/migration" });
+        // And a project that keeps no migrations has no such directory.
+        const none = await beside(project, { migrations: undefined, db: undefined });
+
+        expect(
+          [adopted, created, longer, none].map((synced) => [synced.ok, refusals(synced)]),
+        ).toEqual([
+          [true, []],
+          [true, []],
+          [true, []],
+          [true, []],
+        ]);
+        expect(paths(created)).toContain("src/resources/migrations/table.sql");
+        expect(paths(adopted)).toContain("src/resources/steps/table.sql");
+      }));
+  });
 });
 
 describe("a run confined to a directory", () => {

@@ -217,6 +217,45 @@ export const jsonChanges = (
   return [{ at, from, to }];
 };
 
+/** How much of a value a line of a list has room for, and how much of that comes before where two differ. */
+const SHOWN = 100;
+const LEAD = 40;
+const CUT = "...";
+
+/**
+ * A value of a JSON file, short enough to be read in a list. `beside` is the
+ * value the same line shows with it: what it was, beside what it is.
+ *
+ * One that is too long is cut, and cut at its end only where that is where the
+ * two differ. A script of 111 characters that gained a flag after the last of
+ * them was shown as the same 97 twice, so the one line an upgrade from 0.7.0
+ * had to say of a `package.json` said nothing. So what is shown starts a
+ * little before the first character that differs, at the same place in both,
+ * and the cut at the front is marked as the one at the end is.
+ *
+ * From its start where the two differ in the first half of what there is room
+ * for: the start is what says which value it is, and is not given up for
+ * nothing.
+ */
+export const shownValue = (value: Json | undefined, beside?: Json): string => {
+  const text = JSON.stringify(value);
+
+  if (text.length <= SHOWN) return text;
+
+  // With nothing beside it there is nowhere it differs, and its start is what is shown.
+  const other = beside === undefined ? "" : JSON.stringify(beside);
+  const shared = Math.min(text.length, other.length);
+  // Where one is the beginning of the other, they differ where it ends.
+  const differs =
+    Array.from({ length: shared }, (_, at) => at).find((at) => text[at] !== other[at]) ?? shared;
+  const start = differs <= SHOWN / 2 ? 0 : differs - LEAD;
+  const front = start === 0 ? "" : CUT;
+  const rest = text.slice(start);
+  const room = SHOWN - front.length;
+
+  return `${front}${rest.length <= room ? rest : `${rest.slice(0, room - CUT.length)}${CUT}`}`;
+};
+
 /** The program that writes the rest of a project, as the package it is. */
 const CLI_PACKAGE = "@formationjs/cli";
 

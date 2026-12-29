@@ -247,9 +247,27 @@ export type ServerStack = Readonly<{
   mcp?: ServedAgentSurfaceId;
 }>;
 
+/**
+ * One thing wrong with a selection, and the option it is about: the one to
+ * change, and not the one it cannot stand beside. Absent where nothing was
+ * asked for at all, which is no one option's fault.
+ *
+ * The diagnostic itself names no place. What an option is called is the
+ * caller's to say: a flag of a command, or a key of a project's config.
+ */
+export type ServerProblem = Readonly<{
+  option?: keyof ServerSelection;
+  diagnostic: Diagnostic;
+}>;
+
 export type ServerResolution =
   | Readonly<{ kind: "valid"; server: ServerStack }>
-  | Readonly<{ kind: "invalid"; diagnostics: readonly Diagnostic[] }>;
+  | Readonly<{
+      kind: "invalid";
+      diagnostics: readonly Diagnostic[];
+      /** The same, in the same order, each with the option it is about. */
+      problems: readonly ServerProblem[];
+    }>;
 
 type Lookup<Id extends string> =
   | Readonly<{ kind: "absent" }>
@@ -295,6 +313,16 @@ const pick = <Id extends string>(
 const oneOf = (ids: readonly string[]): string =>
   ids.length < 2 ? ids.join("") : `${ids.slice(0, -1).join(", ")} or ${ids.at(-1) ?? ""}`;
 
+const invalid = (problems: readonly ServerProblem[]): ServerResolution => ({
+  kind: "invalid",
+  diagnostics: problems.map(({ diagnostic }) => diagnostic),
+  problems,
+});
+
+/** Options that are each fine and cannot stand together, as the problem of the one to change. */
+const incompatible = (option: keyof ServerSelection, message: string): ServerResolution =>
+  invalid([{ option, diagnostic: { severity: "error", code: "stack/incompatible", message } }]);
+
 export const resolveServer = (selection: ServerSelection): ServerResolution => {
   const api = pick(
     "API framework",
@@ -309,11 +337,22 @@ export const resolveServer = (selection: ServerSelection): ServerResolution => {
   const graphql = pick("graphql", selection.graphql, graphIds, (id) => graphs[id].status);
   // And as its key is: "mcp" is the word a config holds.
   const mcp = pick("mcp", selection.mcp, agentSurfaceIds, (id) => agentSurfaces[id].status);
-  const problems = [api, database, client, auth, graphql, mcp].flatMap((lookup) =>
-    lookup.kind === "problem" ? [lookup.problem] : [],
-  );
+  // Exhaustive, so that an option added to a selection is asked about here.
+  const looked: Readonly<Record<keyof ServerSelection, Lookup<string>>> = {
+    api,
+    database,
+    client,
+    auth,
+    graphql,
+    mcp,
+  };
+  const problems = (Object.keys(looked) as readonly (keyof ServerSelection)[]).flatMap((option) => {
+    const lookup = looked[option];
 
-  if (problems.length > 0) return { kind: "invalid", diagnostics: problems };
+    return lookup.kind === "problem" ? [{ option, diagnostic: lookup.problem }] : [];
+  });
+
+  if (problems.length > 0) return invalid(problems);
 
   // A graph is served beside a framework's routes, and is written for one
   // framework at a time. Said by name, with what is built, so that it reads as
@@ -323,19 +362,12 @@ export const resolveServer = (selection: ServerSelection): ServerResolution => {
     const built = graphs[graphql.id].frameworks;
 
     if (api.kind !== "found" || !built.includes(api.id)) {
-      return {
-        kind: "invalid",
-        diagnostics: [
-          {
-            severity: "error",
-            code: "stack/incompatible",
-            message:
-              api.kind === "found"
-                ? `graphql "${graphql.id}" is built beside --api ${oneOf(built)}, where it answers reads and the record a reference points at. Beside --api ${api.id} it is on the roadmap but not implemented yet.`
-                : `graphql "${graphql.id}" is served beside a service's routes, through the handlers they ask, so it needs --api ${oneOf(built)} beside it.`,
-          },
-        ],
-      };
+      return incompatible(
+        "graphql",
+        api.kind === "found"
+          ? `graphql "${graphql.id}" is built beside --api ${oneOf(built)}, where it answers reads and the record a reference points at. Beside --api ${api.id} it is on the roadmap but not implemented yet.`
+          : `graphql "${graphql.id}" is served beside a service's routes, through the handlers they ask, so it needs --api ${oneOf(built)} beside it.`,
+      );
     }
   }
 
@@ -346,19 +378,12 @@ export const resolveServer = (selection: ServerSelection): ServerResolution => {
     const built = agentSurfaces[mcp.id].frameworks;
 
     if (api.kind !== "found" || !built.includes(api.id)) {
-      return {
-        kind: "invalid",
-        diagnostics: [
-          {
-            severity: "error",
-            code: "stack/incompatible",
-            message:
-              api.kind === "found"
-                ? `mcp "${mcp.id}" is built beside --api ${oneOf(built)}, where an agent lists, reads and creates records through the handlers the routes ask. Beside --api ${api.id} it is on the roadmap but not implemented yet.`
-                : `mcp "${mcp.id}" is served beside a service's routes, through the handlers they ask, so it needs --api ${oneOf(built)} beside it.`,
-          },
-        ],
-      };
+      return incompatible(
+        "mcp",
+        api.kind === "found"
+          ? `mcp "${mcp.id}" is built beside --api ${oneOf(built)}, where an agent lists, reads and creates records through the handlers the routes ask. Beside --api ${api.id} it is on the roadmap but not implemented yet.`
+          : `mcp "${mcp.id}" is served beside a service's routes, through the handlers they ask, so it needs --api ${oneOf(built)} beside it.`,
+      );
     }
   }
 
@@ -368,31 +393,19 @@ export const resolveServer = (selection: ServerSelection): ServerResolution => {
   // beside a database and no API has been asked for by somebody who meant to
   // have routes, and is told so.
   if (client.kind === "found" && api.kind !== "found" && database.kind === "found") {
-    return {
-      kind: "invalid",
-      diagnostics: [
-        {
-          severity: "error",
-          code: "stack/incompatible",
-          message: `A client calls routes, so --client needs --api (${apiFrameworkIds.join(", ")}) beside it.`,
-        },
-      ],
-    };
+    return incompatible(
+      "client",
+      `A client calls routes, so --client needs --api (${apiFrameworkIds.join(", ")}) beside it.`,
+    );
   }
 
   // It is the routes that ask who is calling. With none generated there is
   // nothing for a way of identifying callers to be generated into.
   if (auth.kind === "found" && auth.id !== "none" && api.kind !== "found") {
-    return {
-      kind: "invalid",
-      diagnostics: [
-        {
-          severity: "error",
-          code: "stack/incompatible",
-          message: `It is the routes that ask who is calling, so --auth ${auth.id} needs --api (${apiFrameworkIds.join(", ")}) beside it.`,
-        },
-      ],
-    };
+    return incompatible(
+      "auth",
+      `It is the routes that ask who is calling, so --auth ${auth.id} needs --api (${apiFrameworkIds.join(", ")}) beside it.`,
+    );
   }
 
   // What exists for TypeScript and not yet for another language is said here,
@@ -400,7 +413,7 @@ export const resolveServer = (selection: ServerSelection): ServerResolution => {
   const language = api.kind === "found" ? apiFrameworks[api.id].language : "typescript";
   const lacking = [
     ...(database.kind === "found" && !databases[database.id].languages.includes(language)
-      ? [`--db ${database.id}`]
+      ? [{ option: "database" as const, flag: `--db ${database.id}` }]
       : []),
     // A client is not among them, whatever the language. It is TypeScript
     // and calls routes over HTTP, which are the same routes whichever language
@@ -410,34 +423,27 @@ export const resolveServer = (selection: ServerSelection): ServerResolution => {
     // (`out` under `web`), since a folder of Rust is no place for it, and not
     // a question of what exists.
     ...(auth.kind === "found" && !auths[auth.id].languages.includes(language)
-      ? [`--auth ${auth.id}`]
+      ? [{ option: "auth" as const, flag: `--auth ${auth.id}` }]
       : []),
   ];
 
   if (api.kind === "found" && lacking.length > 0) {
-    return {
-      kind: "invalid",
-      diagnostics: [
-        {
-          severity: "error",
-          code: "stack/incompatible",
-          message: `${apiFrameworks[api.id].label} services do not have ${lacking.join(" or ")} yet.`,
-        },
-      ],
-    };
+    return incompatible(
+      lacking[0]?.option ?? "api",
+      `${apiFrameworks[api.id].label} services do not have ${lacking.map(({ flag }) => flag).join(" or ")} yet.`,
+    );
   }
 
   if (api.kind !== "found" && database.kind !== "found" && client.kind !== "found") {
-    return {
-      kind: "invalid",
-      diagnostics: [
-        {
+    return invalid([
+      {
+        diagnostic: {
           severity: "error",
           code: "stack/unknown-option",
           message: `Nothing to generate: pass --api (${apiFrameworkIds.join(", ")}), --db (${databaseIds.join(", ")}), or both.`,
         },
-      ],
-    };
+      },
+    ]);
   }
 
   return {

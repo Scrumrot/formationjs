@@ -381,6 +381,12 @@ record from a request body (`NewPet` beside `Pet`), so look with `--dry-run` fir
 those out with `--except NewPet,PetUpdate`. Entries that are in the config already are left
 as they are, so the same command run again adds what the document has gained since.
 
+Adding one schema that is in the config already changes the options its flags name. The
+rest of the entry stays as it was, and the run says what it kept (from 0.8.1; before, a
+`plural`, `name`, `key`, `label` or `operations` that was not given again was dropped, and
+a dropped `plural` moved the resource to another table). To take one out, edit the config
+and run `formation sync`.
+
 A new kind of record is often one the project has settled already: the same people may do
 the same things with it, and it is laid out the same way. `--like` copies that from a
 resource the config has:
@@ -1495,6 +1501,8 @@ points at hidden records; hidden records under a key a client chooses or a whole
 that counts up, either of which would tell of them; and a resource that points at hidden
 records and states no `"records"` of its own (the sentence offers the field as `"read"`
 only where the field can be the rule; `"access"` is held after, once the rule is stated).
+`add` has no flag for `"records"`, so where it refuses a new entry for the want of them it
+gives the entry to write into the config by hand (from 0.8.1).
 
 It also refuses `"access"` that is wider than the hidden records it reaches. Whether a
 caller is given the record a field points at is asked of that record's `"records"`, never
@@ -2070,7 +2078,10 @@ file nobody edited is replaced. One edited here and changed there is merged, a
 is left as it was, with the template's version in `.formation/upgrade/` beside it. Carry
 over what is wanted and delete that copy. While the copy is there every upgrade says so
 again. Once it is gone the conflict is settled (from 0.8.0): the run is quiet about the file
-until the template changes it, and the next merge starts from the text you were shown. What
+until the template changes it, and the next merge starts from the text you were shown.
+Gone means deleted, in this checkout or in a commit (from 0.8.1). A clone that never had
+the copy, since it was not committed, has the conflict open: the run puts the copy back
+and says so. What
 the project deleted stays deleted, and a file it would merge has to be committed first, so
 that what it did can be read (`git diff`) and undone. Merging needs the text formation
 first wrote. It is looked for in the project's own git history, and where it was never
@@ -2089,7 +2100,8 @@ project's: it stays unless `--cli` says another, and the run says so when that r
 leaves out the version you are upgrading with. What a merged file was merged from, and
 the text of each copy put beside a file, is kept in `.formation/merged-from.json`, and the
 next upgrade needs it. Commit it, with
-`.formation/manifest.json`.
+`.formation/manifest.json`, and with any copy in `.formation/upgrade/` you have not dealt
+with yet.
 
 What a created project is made of is fetched from three places, and each is named once,
 where a build can say otherwise: the image it starts from (`--build-arg NODE_IMAGE=...`,
