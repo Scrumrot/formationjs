@@ -146,9 +146,11 @@ It puts together a project for every combination of the template's options and r
 one for four faults: a file that is imported and not there, a package that is imported
 and not listed, a name taken from a generated file that does not export it, and a variable
 formation does not have. From 0.8.0 it also finds what `create` would stop at, such as a
-file that does not parse or a folder that is no option
-([Projects](/formationjs/guides/projects/#a-template-of-your-own)). It writes nothing and
-compiles nothing.
+file that does not parse or a folder that is no option. From 0.8.1 it refuses a template
+that could write outside its project or have a program run: a file named `..` or `HEAD`,
+a `.git` by any spelling, a Rust toolchain named by its path
+([Projects](/formationjs/guides/projects/#a-template-of-your-own) has the list). It writes
+nothing and compiles nothing.
 
 ```bash
 npx formation check-template service

@@ -79,7 +79,9 @@ begin with, and `ui`, `tests`, `data`, `graphql` and `mcp`. Each is the flag of 
 
 An argument a tool does not have is refused before anything runs (from 0.8.0), as problem
 `usage` with the code `stack/unknown-option`. The message lists the ones the tool has and
-says which was likely meant. There is no `dryRun`: it is `write: false`.
+says which was likely meant. There is no `dryRun`: it is `write: false`. An argument of
+the wrong kind, or a required one left out, is answered the same way from 0.8.1. From an
+older server it is a bare text that begins `MCP error -32602`.
 
 - **It writes files and reports each one's path and size, not its text.** Handing the
   generated code back to the model would spend the tokens the generator saved. Pass

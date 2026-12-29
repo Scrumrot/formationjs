@@ -376,7 +376,10 @@ In Zod the same key goes in `.meta()`:
 customerId: z.uuid().meta({ "x-formation-references": "Customer" }),
 ```
 
-The value is the other resource's name, as its schema is named. It is read in a project,
+The value is the other resource's name, as its schema is named. Its schema's title does
+too, also where the resource is named without the title's last word: a schema titled
+`Order Schema` is the resource `Order`, and a field may point at it by either (from 0.8.1).
+It is read in a project,
 where `formation.config.json` lists both schemas, and the field is held to three things:
 
 - the project has a resource of that name;
@@ -488,7 +491,8 @@ The field is held to these, and refused with `resource/moves-unusable` otherwise
 - its default is one of those words, and it may not be null;
 - it is not read-only, and is not filled with who is calling;
 - every key and every listed word is one of the field's, and no word lists itself or lists
-  one twice;
+  one twice. From 0.8.1 that is asked of a key whose list is empty too (`"aproved": []`),
+  which was dropped without a word;
 - it is the only such field of the resource.
 
 The moves hold that one field and nothing else of the record. `approved` does not close a

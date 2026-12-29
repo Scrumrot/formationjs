@@ -171,7 +171,9 @@ It means two things.
 One kind of record, such as a task or a customer, and everything formation writes to serve
 it: the routes, the validation, the table and, in an app, the form and the pages. A new
 project starts with one resource, `tasks`, made from `schemas/task.json`, unless it is
-created with `--resources`. See [Resources](/formationjs/guides/resources/).
+created with `--resources`. A resource is named by its entry's `name`, or else after its
+schema ([Configuration](/formationjs/reference/configuration/#how-a-resource-is-named)).
+See [Resources](/formationjs/guides/resources/).
 
 ### Schema
 

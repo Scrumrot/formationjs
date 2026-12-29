@@ -141,11 +141,24 @@ npx create-formation@latest my-chat --template fullstack --resources thread.json
 ```
 
 - **Each file is one resource,** as JSON Schema or OpenAPI (`.json`, `.yaml` or `.yml`),
-  with commas between the files. Each is copied into `schemas/` and listed in
+  with commas between the files. From 0.8.1 the flag may be given once for each file as
+  well: 0.8.0 kept only the last. Each is copied into `schemas/` and listed in
   `formation.config.json` in the order you gave, and the first migration makes their
   tables.
+- **A resource is named by its schema's `title`,** or by its file where the schema has
+  none (from 0.8.1): `purchase-order.json` gives a `PurchaseOrder`. The run says so
+  (`project/resource-named`), and the name is written into the config. Before 0.8.1 such a
+  schema became a resource called `Generated`, with nothing said. Where neither the title
+  nor the file gives a name (`2024.json`), the run is refused: give the schema a `title`.
+- **`create` has no flag for one resource's name, plural or key.** Its `--name` is the
+  package's. Change the schema, or create without it and `formation add` it afterwards.
 - **A schema that points at another** (`x-formation-references`) may come before or after
   it. Give both.
+- **The project's README speaks of your resource** and not of a task. From 0.8.1 its
+  examples have the names your schemas and the project really have. In a project 0.8.0
+  made, some were wrong: a `SubTask` was read at `/sub-sub tasks`, and a project called
+  `tasks-api` had `kubectl` commands for `tickets-api`. The word task is left in a few of
+  the template's own tests, which ask a stand-in at `/tasks` and no resource.
 - **What it does not take** is refused as `project/resources-unusable`, with nothing
   written: a file that is not there, a Zod module, two resources of one name, a document
   that holds several schemas, and a template of your own. For a Zod module or a document
@@ -231,6 +244,12 @@ it stops at, nothing may run off the screen sideways, text has to stand out by a
 4.5 to 1, and every control has to have a name. It does not measure text over a picture,
 and `test/browser/look.ts` lists what else it cannot. In a project that asks who is
 calling it signs in at the development provider, or stands in for the proxy.
+
+From 0.8.1 the run goes by what a record's page shows. Where `layout.details` names the
+fields it looks for the text of those and of no other. It moves a record only where the
+resource has `update`, which is where the page has the buttons. And it fills in a field
+that may have one of several shapes (`oneOf`). The run of 0.8.0 failed for all three, with
+nothing wrong in the app.
 [Templates](/formationjs/reference/templates/#a-browsers-run-of-the-app) has that by
 template.
 
@@ -375,7 +394,9 @@ column, and a renamed field is written as a drop and an add. Such a file says
 `DESTROYS DATA` at its top, and `npm run dev` does not apply it (from 0.8.0). It says which
 file it is and what would go, and waits, with the API stopped. Read the file. If the data
 is to go, run `npm run migrate` in another terminal. If you renamed a field, make the file
-the rename and save it.
+the rename and save it. In a project created from 0.8.1 on the file waits for as long as
+it has a statement that deletes, whatever its comments say, so take the `DESTROYS DATA`
+lines out last.
 [Resources](/formationjs/guides/resources/#the-table-and-migrations) says how.
 
 To change a resource, change its schema and run:
@@ -398,14 +419,15 @@ on the embedded database.
   resource's generated files. An edited one is left, with a warning. It also writes a
   migration that drops the table and every record in it. Nothing is dropped until the
   migration is applied, which here waits for you, so read it first.
-- **`add` for a schema already in the config writes its entry again, and can drop a
-  table.** A `--plural` given the first time and left out the second is gone, and the
-  resource moves folder and table: the migration drops the old table and its records.
-  `name`, `key`, `plural` and `operations` are what this run's flags say, also where you
-  had written them in the config by hand. So a resource you had limited to list, read and
-  create gets update and delete back. A `label` is dropped. `access`, `records`, `moves`,
-  `follow`, `wake` and `layout` stay. To change an entry, do not run `add` again: edit the
-  config and run `npm run sync`.
+- **`add` for a schema already in the config changes what its flags name and keeps the
+  rest of the entry** (from 0.8.1). The run says what it kept (`project/entry-kept`). To
+  take an option out, edit the config and run `npm run sync`.
+- **Before 0.8.1 it wrote the entry again, and could drop a table.** A `--plural` given
+  the first time and left out the second was gone, and the resource moved folder and
+  table: the migration dropped the old table and its records. `name`, `key` and
+  `operations` were what that run's flags said, also where you had written them in the
+  config by hand, and a `label` was dropped. With an older formation, change an entry in
+  the config and run `npm run sync`.
 - **The server never migrates a database that has tables.** Starting it sets up an empty
   database. With migrations pending it says to run `npm run migrate`, and ends, or waits
   under `npm run dev`. The one exception is `npm run dev` on the embedded database, above.
@@ -926,7 +948,10 @@ npm run sync
   whose `DataProvider` every generated page is drawn under.
 - **The API is asked every time a page is shown.** What the cache holds is drawn while the
   answer is on its way. Until it arrives, View, Edit and Remove on a list's rows are
-  disabled.
+  disabled. So are the buttons on a record's page that move the record along
+  ([`x-formation-moves`](/formationjs/guides/schemas/#a-field-that-is-a-records-state)),
+  from 0.8.1. In 0.8.0 a press there sent the version the cache held, and the routes
+  decided as for the caller who pressed.
 - **A write makes every answer the pages hold stale,** so each page on the screen asks
   again, and the rest ask when they are next shown.
 - **A cache is one caller's.** It is emptied when somebody signs out, and what it holds is
@@ -960,6 +985,11 @@ npx @formationjs/cli@latest upgrade
   beside it in `.formation/upgrade/`, and the run names the file. Take from it what you
   want and delete that copy. That settles it (from 0.8.0): the next run says so once, and
   the file is not mentioned again until the template changes it once more.
+- **Settled means the copy was deleted, here or in a commit** (from 0.8.1). To have it
+  settled in every clone, run the upgrade once more after deleting the copy and commit
+  what it writes. In a clone of a project that never committed the copy, nothing says it
+  was deleted: the conflict is open, and the run puts the copy back and says so. One
+  settled under 0.8.0 whose copy no commit has is asked about once more.
 - **What you deleted stays deleted.**
 - **A schema your config lists is never removed** (from 0.8.0), also where the template no
   longer has it.
@@ -976,17 +1006,70 @@ npx @formationjs/cli@latest upgrade
 
 Nothing is fetched. The programs an upgrade runs are git and, where there is Rust,
 `rustfmt`. The sync it ends with also runs the modules it reads: a Zod schema with what it
-imports, and a Prettier configuration that is a module. In 0.8.0 that includes one the
-same upgrade has just changed, so read what a template of somebody else's brings before
-you upgrade to it. Afterwards run `npm install` and the tests.
+imports, and a Prettier configuration that is a module. From 0.8.1 neither is run as the
+same upgrade changed it. A Zod schema the template changed stays as it was, with the
+template's version in `.formation/upgrade/`, and a Prettier configuration is gone by from
+the next run on. Only a file that a schema imports is run as the upgrade left it. In 0.8.0
+both were run as just changed, so with that version read what a template of somebody
+else's brings before you upgrade to it. Afterwards run `npm install` and the tests.
 
-Commit `.formation/merged-from.json` once an upgrade has written it. It holds what each
-merged file was merged from and the text of each copy you were shown, and the next upgrade
-works from it.
+Commit `.formation/merged-from.json` once an upgrade has written it, with
+`.formation/manifest.json` and any copy in `.formation/upgrade/` you have not dealt with
+yet. It holds what each merged file was merged from and the text of each copy you were
+shown, and the next upgrade works from it.
 
 A project created before 0.4 has no record of its template. Say it once:
 `upgrade --template fullstack`. One created from a template of your own is told where that
 is [each time](#bring-projects-up-to-a-changed-template).
+
+### Moving a project to 0.8.1
+
+0.8.1 is fixes. Four of them ask something of a project that is there already, and the
+rest arrive with an upgrade or a sync.
+
+**A resource whose schema's name ends in `Form` is asked about, once.** A schema titled
+`Consent Form` was the resource `Consent`. It is now `ConsentForm`, at `/consent-forms`,
+in a table of its own. Nothing is renamed unasked: `sync`, `add` and `upgrade` stop at the
+entry with `project/config-invalid` and write nothing, until the entry in
+`formation.config.json` says which you mean. `"name": "Consent"` leaves everything as it
+is. `"plural": "ConsentForms"` has the new folder, path and table made and the old ones
+removed, with every row in the old table. The run that goes through writes what it called
+each resource into `.formation/manifest.json` (`resources`), and a project whose record
+has that list is not stopped again. Commit the record as before.
+
+**With Zustand, a Zod schema exported as `profileForm` is `profileSchema` in the form's
+folder,** as it has been for one exported as `Profile`. Change the import where you take
+the schema from that folder. With the other three libraries such a form did not compile.
+
+**A template of your own is held to more.** One with a file whose name is not one place
+inside the project, a `HEAD`, or a toolchain named by its path is refused from this
+release. `formation check-template` names each one, and
+[A template of your own](#a-template-of-your-own) says what the names are.
+
+**A project whose migrations directory is, or holds, the directory its resources are
+written in is refused,** and so is a resource whose folder would be the migrations
+directory. One that 0.8.0 wrote so keeps its tables by moving its migrations and not by
+another `plural`. The refusal says how.
+
+**After an `upgrade`,** from the template's files:
+
+- `npm run dev` goes by a migration's statements as well as its `DESTROYS DATA` lines.
+- In a `fullstack` project, what serves the app answers a page's call to `/api/mcp` with
+  the tools' own 403, and gives a browser the app at an address under `/assets/`, where a
+  resource called Asset has its records.
+- The project's tests wait up to five seconds for what they ask the app to draw
+  (`test/jsdom.setup.ts`), where they gave up after one.
+- A config or a schema saved with a byte order mark is read by the project's tests, its
+  browser run and `npm run dev` as `formation` reads it.
+- A Rust project is built on the image `rust:1-slim` names today.
+
+**After a `sync`,** from the generated files:
+
+- A route written in Rust answers a request with two `Content-Type` lines 415, as the
+  TypeScript ones do.
+- A resource called `Task List` beside a `Task`, `Refusal`, `Graph` or `Query`, and a form
+  called `Field` or `Of`, compile. Each met a name the generated code uses for something
+  else.
 
 ### Moving an older project to 0.8.0
 
@@ -1192,6 +1275,28 @@ parse, a folder beside `base` that is no option (`auths/`), a `node_modules` or 
 inside a layer, and a template with no `package.json`. It writes nothing and runs nothing,
 so then create a project from the template and run its tests.
 
+From 0.8.1 a template is refused for more, by `create`, `upgrade` and the check alike,
+with the file's name and nothing written:
+
+- **A file whose name is not one place inside the project.** The name asked about is the
+  one it would be written under, so a folder `_.` is `..`. No part of it is `.` or `..`,
+  holds a backslash or a colon, ends in a dot or a space, is a name Windows keeps for a
+  device (`aux.ts`), or has the shape of a Windows short name (`git~1`). It is refused on
+  every system, since a template is checked on one and used on another.
+- **`.git` and `node_modules` however they are spelt.** `_GIT/hooks` is a repository's
+  hooks on a disk that ignores case, and git runs what is there. The same goes for a
+  file formation writes: `Formation.Config.json` is the config on such a disk.
+- **A file that has a program run by being there.** A `rust-toolchain.toml` that names a
+  toolchain by its path, since formation starts the `rustfmt` of the toolchain named
+  there: name a channel. And a file called `HEAD`, since with three more beside it git
+  takes the folder for a repository and runs what its `config` names.
+- **A file with a NUL character in it,** which is not text. A text can write the
+  character as an escape.
+- **A link among the option folders,** as a link in a layer was already.
+
+0.8.0 wrote the first two outside the project or into its repository, and its check
+called such a template sound.
+
 ### Bring projects up to a changed template
 
 A change to your template reaches a project when somebody runs `upgrade` in it, with its
@@ -1209,7 +1314,13 @@ npx @formationjs/cli@latest upgrade --template ../api-template
   edited them, so read a dry run first. If you change your template's label, every project
   needs the flag once.
 - **`formation.config.json` is not changed.** A change to `config` in your manifest reaches
-  new projects only.
+  new projects only. From 0.8.1 a template that holds a `formation.config.json`, or
+  anything under `.formation/`, is refused by `upgrade` as it is by `create`.
+- **A module of yours that the project's config lists as a schema is left as it was**
+  (from 0.8.1), with your version in `.formation/upgrade/`. The sync an upgrade ends in
+  would run it before anybody there had read it.
+- **A conflict is settled in every clone** once the upgrade has been run again after the
+  copy was deleted, and what it wrote is committed (from 0.8.1).
 
 [TEMPLATES.md](https://github.com/Scrumrot/formationjs/blob/main/packages/project/TEMPLATES.md)
 is the full guide, and ships in `@formationjs/project` beside the templates.
