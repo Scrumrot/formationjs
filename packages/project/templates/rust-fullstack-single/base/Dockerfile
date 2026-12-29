@@ -51,7 +51,7 @@
 # a user of its own, in which case the `RUN useradd` below goes and `USER`
 # names that one's number. The image the app is built on has to have Node,
 # npm and a shell, and is left behind with everything else it holds.
-ARG RUST_IMAGE=rust:1-slim@sha256:9661b9df5b6092be9e844f4a91cf2182038138797ce54c1fde98b704c88650ff
+ARG RUST_IMAGE=rust:1-slim@sha256:80ef3a39857119e38e07dec5b547e64e0834a0454a94786fd3b4addf82d18f97
 ARG NODE_IMAGE=node:26-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e
 ARG RUNTIME_IMAGE=debian:stable-slim@sha256:09afc6087a444deec19abd798c3329eb75ced50e45e37455e4fe638ef4bc84db
 
