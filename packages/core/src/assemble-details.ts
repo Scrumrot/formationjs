@@ -1,8 +1,10 @@
 import type { DetailsPart, UiAdapter } from "./adapters.js";
+import type { AlternativeField, ListField, VariantField } from "./bindings.js";
+import { alternativeFieldOf, rowField, variantFieldOf } from "./bindings.js";
 import type { DateFormat } from "./cell.js";
 import { absent, cellOf, dateFormatSetup, lastSegment, reasonFor } from "./cell.js";
 import type { ComponentIR, ComponentModule, Expr, ImportMap } from "./component-ir.js";
-import { array, binary, lit, member, ref, undefinedExpr } from "./component-ir.js";
+import { array, binary, call, lit, member, ref, text, undefinedExpr } from "./component-ir.js";
 import type { FieldNode, FieldShape, StringFormat } from "./form-ir.js";
 import { pointedComponent, relatedContent, relatedFields, relatedProp } from "./related.js";
 
@@ -16,6 +18,10 @@ import { pointedComponent, relatedContent, relatedFields, relatedProp } from "./
  * whole component, so a group is drawn under its own name and a list item by
  * item. A value is the same text in both, because both read it through
  * `cellOf`.
+ *
+ * A value that may have one of several shapes is drawn as the one it has, and
+ * read by the readers the form's picker is made with (`variantFieldOf`,
+ * `alternativeFieldOf`): what somebody could fill in, somebody can read back.
  *
  * Like the table, the component draws and nothing else. It is handed a record
  * and has no idea where it came from: a page that already holds the row and
@@ -208,8 +214,22 @@ const anyShown = (parts: readonly DetailsPart[]): Expr | undefined => {
   return tests.length < parts.length ? undefined : anyOf(tests);
 };
 
+/**
+ * When any of some parts is drawn, for a record that leaves out its blanks.
+ * One that shows them has parts on a condition too, one for each shape a
+ * value may have, and there it is never in question that something is drawn.
+ */
+const blankable = (parts: readonly DetailsPart[], hides: boolean): Expr | undefined =>
+  hides ? anyShown(parts) : undefined;
+
 /** A field as it is once it is known to hold something, which is how it is drawn there. */
 const asHeld = (field: FieldNode): FieldNode => ({ ...field, optional: false, nullable: false });
+
+/** A part on one more condition, asked before whatever condition it has of its own. */
+const heldOn = (test: Expr, part: DetailsPart): DetailsPart =>
+  part.kind === "held"
+    ? { kind: "held", present: binary("&&", test, part.present), part: part.part }
+    : { kind: "held", present: test, part };
 
 const heldPart = (present: Expr | undefined, part: DetailsPart): DetailsPart =>
   present === undefined ? part : { kind: "held", present, part };
@@ -277,7 +297,7 @@ const NOTHING_UNDER: Readonly<Record<"group" | "list", string>> = {
 /**
  * Why a list is not shown, from what it is a list of. The `default` arm is
  * the shapes that never reach here: a group is drawn, and a value with a line
- * of its own is too.
+ * of its own is too. A union that reaches here is one no form can draw either.
  */
 const listReason = (of: FieldShape): string => {
   switch (of.kind) {
@@ -297,18 +317,131 @@ const listReason = (of: FieldShape): string => {
 };
 
 /**
- * A list, item by item. What an item is decides how: a line of text for a
- * value that has one, parts of its own for a group. A list of lists, of
- * unions or of files has no way to be drawn yet, and is reported.
+ * The parts of a value a property tells the shape of: for each shape, which
+ * one it is and then that shape's fields, all of it on the property holding
+ * that shape's word. Nothing is read outside its own test, which is also what
+ * tells the compiler that the value has the field.
+ *
+ * Which shape it is, is said first and in the form's words. Two shapes may
+ * have the same fields, and one may have none, and the fields alone would
+ * then not say it.
  */
-const listOf = (
-  field: FieldNode,
-  of: FieldShape,
+const shapesOf = (
+  { discriminator, variants }: VariantField,
   access: Expr,
   wire: boolean,
   depth: number,
   hides: boolean,
 ): Walked => {
+  const walked = together(
+    variants.map((variant): Walked => {
+      const named: DetailsPart = {
+        kind: "entries",
+        entries: [
+          {
+            term: variant.discriminatorLabel,
+            value: lit(variant.label),
+            content: text(variant.label),
+          },
+        ],
+      };
+      const fields = walk(variant.fields, access, wire, depth, hides);
+      const inside = whole({ ...fields, parts: merged([named, ...fields.parts]) });
+      const test = binary("===", member(access, discriminator), lit(variant.tag));
+
+      return { ...inside, parts: inside.parts.map((part) => heldOn(test, part)) };
+    }),
+  );
+
+  // A field two shapes both have is at one path, and is left out once.
+  return {
+    ...walked,
+    omitted: walked.omitted.filter(
+      (entry, place, all) =>
+        all.findIndex(
+          (other) =>
+            other.reason === entry.reason &&
+            other.field.path.join(".") === entry.field.path.join("."),
+        ) === place,
+    ),
+  };
+};
+
+/**
+ * A value that is a word or a list: the word beside the field's name, or the
+ * list under it. A list the schema gave a name of its own is under both, the
+ * field's and then the list's, since two fields may each hold a list of one
+ * name ("Named roles", under who may read and under who may write).
+ *
+ * One whose list cannot be drawn is left out whole. Drawn for its words
+ * alone, a record that holds the list would read as one that holds nothing.
+ */
+const wordOrListOf = (
+  { field, words, list }: AlternativeField,
+  access: Expr,
+  wire: boolean,
+  depth: number,
+  hides: boolean,
+): Walked => {
+  const listed = listOf(list, access, wire, depth, hides);
+
+  if (listed.parts.length === 0) return listed;
+
+  const isList = call(ref("Array.isArray"), [access]);
+  const word = cellOf(
+    { ...(hides ? asHeld(field) : field), shape: { kind: "enum", options: words } },
+    access,
+    wire,
+    ABSENT,
+  );
+  const underName = (part: DetailsPart): DetailsPart =>
+    list.label === field.label
+      ? part
+      : part.kind === "held"
+        ? { ...part, part: underName(part.part) }
+        : { kind: "group", heading: field.label, parts: [part] };
+
+  return {
+    ...listed,
+    parts: [
+      ...(word === undefined
+        ? []
+        : [
+            {
+              kind: "entries" as const,
+              entries: [
+                {
+                  term: field.label,
+                  value: word.cell,
+                  // Neither a word nor a list is not a list: where blanks are
+                  // shown, the word's place is where "not set" is said.
+                  present: (hides ? thereTests(field, access) : []).reduceRight<Expr>(
+                    (rest, test) => binary("&&", test, rest),
+                    binary("===", isList, lit(false)),
+                  ),
+                },
+              ],
+            },
+          ]),
+      ...listed.parts.map((part) => heldOn(isList, underName(part))),
+    ],
+  };
+};
+
+/**
+ * A list, item by item. What an item is decides how: a line of text for a
+ * value that has one, parts of its own for a group and for a value of one of
+ * several shapes. A list of lists or of files has no way to be drawn yet, and
+ * is reported.
+ */
+const listOf = (
+  field: ListField,
+  access: Expr,
+  wire: boolean,
+  depth: number,
+  hides: boolean,
+): Walked => {
+  const { of } = field.shape;
   const item = itemAt(depth);
   // An absent list and an empty one are told apart by nobody reading a record.
   const items =
@@ -324,23 +457,43 @@ const listOf = (
       each,
     });
 
+  const inParts = (inside: Walked, present: Expr | undefined): Walked => ({
+    ...inside,
+    parts: [
+      part({
+        kind: "parts",
+        parts: inside.parts,
+        ...(present === undefined ? {} : { present }),
+      }),
+    ],
+  });
+
   if (of.kind === "object") {
     const inside = whole(walk(of.fields, ref(item), wire, depth + 1, hides));
 
-    if (hides && inside.parts.length === 0) return nothingUnder(field, inside);
+    return hides && inside.parts.length === 0
+      ? nothingUnder(field, inside)
+      : inParts(
+          { ...inside, parts: hides ? underHeld(inside.parts) : inside.parts },
+          blankable(inside.parts, hides),
+        );
+  }
 
-    const present = anyShown(inside.parts);
+  // The item as a field of its own, called what the form's row is called.
+  const row = rowField(field);
+  const variants = variantFieldOf(row);
 
-    return {
-      ...inside,
-      parts: [
-        part({
-          kind: "parts",
-          parts: underHeld(inside.parts),
-          ...(present === undefined ? {} : { present }),
-        }),
-      ],
-    };
+  // Never blank, whatever it holds: which shape it is, is something to say.
+  if (variants !== undefined) {
+    return inParts(shapesOf(variants, ref(item), wire, depth + 1, hides), undefined);
+  }
+
+  const alternative = alternativeFieldOf(row);
+
+  if (alternative !== undefined) {
+    const inside = whole(wordOrListOf(alternative, ref(item), wire, depth + 1, hides));
+
+    return inside.parts.length === 0 ? inside : inParts(inside, blankable(inside.parts, hides));
   }
 
   // An item is always there: a list holds no gaps. So the field it is read as
@@ -424,13 +577,41 @@ const walk = (
                 kind: "group",
                 heading: field.label,
                 ...(there === undefined ? {} : { present: there }),
-                parts: underHeld(inside.parts),
+                parts: hides ? underHeld(inside.parts) : inside.parts,
               }),
             ],
           };
         }
         case "array":
-          return listOf(field, field.shape.of, access, wire, depth, hides);
+          return listOf({ ...field, shape: field.shape }, access, wire, depth, hides);
+        case "union": {
+          const variants = variantFieldOf(field);
+          const alternative = alternativeFieldOf(field);
+
+          if (alternative !== undefined) {
+            return wordOrListOf(alternative, access, wire, depth, hides);
+          }
+
+          // Told apart by nothing, it has no picker in the form either.
+          if (variants === undefined) return omit(field, reasonFor(field));
+
+          const there = allOf(thereTests(field, access));
+          const inside = shapesOf(variants, access, wire, depth, hides);
+
+          return {
+            ...inside,
+            parts: [
+              // One that is there always says which shape it is, so its being
+              // there is all that is asked before its name is drawn.
+              heldPart(hides ? there : undefined, {
+                kind: "group",
+                heading: field.label,
+                ...(hides || there === undefined ? {} : { present: there }),
+                parts: inside.parts,
+              }),
+            ],
+          };
+        }
         default:
           return omit(field, reasonFor(field));
       }
@@ -472,10 +653,10 @@ const walkSections = (
             ...inside,
             parts: [
               // A title over nothing goes with what was under it.
-              heldPart(anyShown(inside.parts), {
+              heldPart(blankable(inside.parts, hides), {
                 kind: "group",
                 heading: section.title,
-                parts: underHeld(inside.parts.map(settled)),
+                parts: hides ? underHeld(inside.parts.map(settled)) : inside.parts.map(settled),
               }),
             ],
           };
@@ -543,7 +724,7 @@ export const assembleDetails = (input: DetailsInput, ui: UiAdapter): AssembledDe
       ? walk(fields, ref(RECORD), input.record.wire, 0, hides, shownAs)
       : walkSections(input, input.sections, shownAs),
   );
-  const present = anyShown(walked.parts);
+  const present = blankable(walked.parts, hides);
   const record = input.record.type;
   const related = pointing.length > 0;
 

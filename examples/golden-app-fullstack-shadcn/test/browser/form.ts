@@ -66,7 +66,8 @@ export type Typed = Readonly<{ field: string; word: string }>;
  * The text a body holds as a person would read it back: a line of it, and not
  * a choice, a date or a key, which are shown as something else. Only of a
  * field its schema says is text. One that may have one of several shapes says
- * so in place of a type, and no page that shows a record draws it.
+ * so in place of a type: a page draws it, and a word it holds as it is may be
+ * a choice, which is shown by its label.
  */
 export const wordsOf = (body: Body): readonly Typed[] => {
   const { properties } = schemaOf(body);
@@ -331,7 +332,7 @@ const fillParts = async (
   );
 };
 
-/** Fills in one field, or each part of one that has parts. Answers with the text it typed that a page which shows the record draws. */
+/** Fills in one field, or each part of one that has parts. Answers with the text it typed. */
 const fillField = async (
   page: Page,
   form: Locator,
@@ -354,7 +355,9 @@ const fillField = async (
 
     const shape = shapeOf(said, value);
 
-    await fillParts(
+    // A page that shows the record draws the shape it has, so what is typed
+    // here is looked for as any other field's is.
+    return fillParts(
       page,
       form,
       resource,
@@ -363,10 +366,6 @@ const fillField = async (
       shape,
       await pickShape(page, box, value),
     );
-
-    // It is held to what the service answers, and not read back: a page that
-    // shows a record leaves out a field that may have one of several shapes.
-    return [];
   }
 
   const control = await controlFor(form, path, names);

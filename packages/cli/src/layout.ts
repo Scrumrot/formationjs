@@ -236,7 +236,8 @@ export const listColumnsOf = (
  * The fields a record read on its own shows, or what is wrong with the
  * choice of them. It shows what a table cannot (a list, a group that may be
  * absent), so what is refused is what it has no way to draw either: a
- * secret, a union, a file. `sent` is as `listColumnsOf` has it.
+ * secret, a file, a value whose several shapes nothing tells apart. `sent` is
+ * as `listColumnsOf` has it.
  */
 export const detailsShownOf = (
   details: readonly string[],

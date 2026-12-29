@@ -60,6 +60,12 @@ export type Variant = Readonly<{
   /** The value the discriminator holds for this branch. */
   tag: string | number;
   label: string;
+  /**
+   * What the discriminator itself is called in this branch. A form has no use
+   * for it, since the picker goes by the union's own name; a record read on
+   * its own says it beside `label`.
+   */
+  discriminatorLabel: string;
   /** The branch's other fields. The discriminator is bound by the union, not as a field. */
   fields: readonly FieldNode[];
 }>;
@@ -94,12 +100,13 @@ export const variantFieldOf = (field: FieldNode): VariantField | undefined => {
         ? pin.shape.options[0]
         : undefined;
 
-    return option === undefined
+    return pin === undefined || option === undefined
       ? []
       : [
           {
             tag: option.value,
             label: option.label,
+            discriminatorLabel: pin.label,
             fields: fields.filter((child) => child !== pin),
           },
         ];
