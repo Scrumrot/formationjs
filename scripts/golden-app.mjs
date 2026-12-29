@@ -848,33 +848,59 @@ const answeringTools = (directory) => {
  * code is the README's, taken out of it, so that what a person copies is what is held
  * to compile. The project's tests are run with it there, first in the navigation.
  */
-const addOwnPage = (directory) => {
+const ownPageCode = (directory) => {
   const readme = readFileSync(join(directory, "README.md"), "utf8");
   const section = readme.split("\n### A page of your own\n")[1]?.split(/\n##+ /)[0] ?? "";
-  const [page, imports, list, ...more] = [...section.matchAll(/```tsx\n([\s\S]*?)```/g)].map(
-    ([, code]) => code,
-  );
+  const [page, imports, list, recordPage, recordList, ...more] = [
+    ...section.matchAll(/```tsx\n([\s\S]*?)```/g),
+  ].map(([, code]) => code);
+
+  if (recordList === undefined || more.length > 0) {
+    throw new Error(
+      "The README's section on a page of one's own no longer has its five pieces of code.",
+    );
+  }
+
+  return { page, imports, list, recordPage, recordList };
+};
+
+/** `src/web/App.tsx` with a page of the project's own imported and a list of pages of its own. */
+const withOwnPages = (directory, imports, list) => {
   const app = join(directory, "src", "web", "App.tsx");
   const written = readFileSync(app, "utf8");
   const importing = 'import { authentication, pages } from "./pages";\n';
   const firstOfItsOwn = 'const TITLE = "';
 
-  if (list === undefined || more.length > 0) {
-    throw new Error(
-      "The README's section on a page of one's own no longer has its three pieces of code.",
-    );
-  }
   if ([importing, firstOfItsOwn].some((text) => written.split(text).length !== 2)) {
     throw new Error("src/web/App.tsx no longer has the lines the README says to change.");
   }
 
-  writeFileSync(join(directory, "src", "web", "FirstPage.tsx"), page);
   writeFileSync(
     app,
     written
       .replace(importing, () => imports)
       .replace(firstOfItsOwn, () => `${list}\n${firstOfItsOwn}`),
   );
+};
+
+const addOwnPage = (directory) => {
+  const { page, imports, list } = ownPageCode(directory);
+
+  writeFileSync(join(directory, "src", "web", "FirstPage.tsx"), page);
+  withOwnPages(directory, imports, list);
+};
+
+/**
+ * A page of the app's own in place of the generated page for one record, the README's
+ * code again. "Import it as `FirstPage` is imported" is done as it is said: the same
+ * two lines, with the other page's name. The project's tests then ask of this page
+ * what they ask of the one it replaced, which is the README's claim about it.
+ */
+const addOwnRecordPage = (directory) => {
+  const { imports, recordPage, recordList } = ownPageCode(directory);
+
+  writeFileSync(join(directory, "src", "web", "RecordPage.tsx"), recordPage);
+  withOwnPages(directory, imports.replaceAll("FirstPage", "RecordPage"), recordList);
 };
 
 const variants = [
@@ -886,6 +912,19 @@ const variants = [
     in: (directory) => [FULL_STACK, KIT, CERTIFIED].includes(directory),
     steps: (project) => {
       addOwnPage(project.copy);
+      project.typecheck();
+      project.test();
+    },
+  },
+  {
+    // The README's other page of one's own: the one for a single record, in place of
+    // the generated one. The tests of the app's frame ask of whatever page is there
+    // for a link back, for nothing left loading, and for what is said where no record
+    // is, so a README whose page lacked one of the three fails here.
+    name: "a-record-page-of-its-own",
+    in: (directory) => [FULL_STACK, KIT, CERTIFIED].includes(directory),
+    steps: (project) => {
+      addOwnRecordPage(project.copy);
       project.typecheck();
       project.test();
     },
