@@ -8,10 +8,9 @@ import {
   closedWithin,
   databasePasswordFrom,
   databaseUrlIsEmpty,
-  destroyingAmong,
   destroyingNotice,
   inALine,
-  migrate,
+  migrateKeepingData,
   migratedByHand,
   migratesEmbedded,
   migrationStatus,
@@ -93,19 +92,17 @@ const { serving } = settings;
 type Found = SetUp & Readonly<{ said?: readonly string[] }>;
 
 // The start of `npm run dev`, on the embedded database. It names the files
-// first: nobody typed a command to have them applied. Where one of them says
-// that it deletes data none is applied, and it is left for somebody to read
-// (`destroyingAmong`, in `./database`).
-const migrateEmbedded = async (database: Database, pending: readonly string[]): Promise<Found> => {
-  const destroying = await destroyingAmong(MIGRATIONS, pending);
+// first: nobody typed a command to have them applied. Where one of them
+// deletes data none is applied, and it is left for somebody to read
+// (`migrateKeepingData`, in `./database`).
+const migrateEmbedded = async (database: Database): Promise<Found> => {
+  const found = await migrateKeepingData(database, MIGRATIONS, (pending) =>
+    applyingNotice(pending).forEach((line) => console.log(line)),
+  );
 
-  if (destroying.length > 0) {
-    return { kind: "left", pending, said: destroyingNotice(destroying, pending) };
-  }
-
-  applyingNotice(pending).forEach((line) => console.log(line));
-
-  return { kind: "set-up", applied: await migrate(database, MIGRATIONS) };
+  return found.kind === "left"
+    ? { ...found, said: destroyingNotice(found.destroying, found.pending) }
+    : found;
 };
 
 // A database nothing has been applied to is set up without being asked: there
@@ -116,7 +113,7 @@ const migrateEmbedded = async (database: Database, pending: readonly string[]): 
 //
 // There is one exception, and it is `npm run dev` with no DATABASE_URL. The
 // embedded database of a project being worked on has its pending migrations
-// applied, unless one says that it deletes data. `formation sync` writes one
+// applied, unless one deletes data. `formation sync` writes one
 // while the server runs, and a server that stopped over it would have to be
 // brought back by hand after every change to a schema. `npm run dev` asks for
 // that by name (`--migrate-embedded`, in package.json), `tsx` starts this
@@ -146,7 +143,7 @@ const upToDate = async (database: Database): Promise<Found> => {
   return status.fresh
     ? setUp(database, MIGRATIONS)
     : migratesEmbedded(process.argv)
-      ? migrateEmbedded(database, status.pending)
+      ? migrateEmbedded(database)
       : { kind: "left", pending: status.pending };
 };
 

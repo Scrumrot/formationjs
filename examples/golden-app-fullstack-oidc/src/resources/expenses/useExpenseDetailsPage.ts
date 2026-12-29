@@ -200,6 +200,30 @@ export const useExpenseDetailsPage = ({ client, id, may }: ExpenseDetailsPageOpt
 
   const mine = moving?.id === id ? moving : undefined;
 
+  // What the cache held for this expense as the page came to it, where the
+  // routes were being asked then: what a page was answered before this one
+  // was opened, and whoever is looking now may not be who that was. It is
+  // drawn meanwhile, and no move is made from it (`busy`, at the foot): a
+  // move names the version an answer came with, and this one the routes have
+  // not given this page. As on the list's page, where what acts on a row is
+  // withheld from the rows the cache held.
+  const [opening, setOpening] = useState<Readonly<{ id: string; held: Reply | undefined }>>({
+    id,
+    held: held.asking ? held.reply : undefined,
+  });
+
+  // Noted as this render finds it. Under another key the page has come to
+  // another expense. And once the cache holds another answer, or the routes
+  // are no longer being asked, what it holds is what this page was given: a
+  // later question about the same expense takes no button from anybody.
+  if (opening.id !== id) {
+    setOpening({ id, held: held.asking ? held.reply : undefined });
+  } else if (opening.held !== undefined && (!held.asking || held.reply !== opening.held)) {
+    setOpening({ id, held: undefined });
+  }
+
+  const unanswered = opening.id === id && opening.held !== undefined;
+
   // Which answer the cache held when a move was answered, noted by the first
   // render after it. Nothing else can say: the answer arrives outside a
   // render, where what the cache holds is not to be read.
@@ -258,7 +282,8 @@ export const useExpenseDetailsPage = ({ client, id, may }: ExpenseDetailsPageOpt
    */
   const make = (to: Word): void => {
     // Nothing to move, or a move is under way: a second press asks nothing.
-    if (drawn === undefined || mine?.to !== undefined) return;
+    // Nor does a press on what the cache held before the routes answered.
+    if (drawn === undefined || mine?.to !== undefined || unanswered) return;
 
     // What was last answered goes with it: it is still what the page draws.
     const begun: Moving = { id, to, said: undefined, made: mine?.made };
@@ -346,8 +371,12 @@ export const useExpenseDetailsPage = ({ client, id, may }: ExpenseDetailsPageOpt
     moves,
     /** The word a move is under way to, or `undefined`. */
     moving: mine?.to,
-    /** Whether a press would ask nothing, because a move is under way. */
-    busy: mine?.to !== undefined,
+    /**
+     * Whether a press would ask nothing: a move is under way, or what is
+     * drawn is what the cache held as the page came to it, and the routes
+     * have not answered this page yet.
+     */
+    busy: mine?.to !== undefined || unanswered,
     /** What the last move says, where it was made and the expense is still as it left it. */
     moved: outcome?.kind === "moved" ? outcome.text : undefined,
     /** What is said of the last move, where it was not made. */

@@ -516,11 +516,24 @@ const DAY: Rule = {
 };
 
 /**
+ * A uuid, as the routes read one, in either case. The control that holds one
+ * picks a record and holds its key, and takes what is typed for the key once
+ * a question of its own was refused. What is typed there may be part of a
+ * name, which sent as it is the routes refuse of the whole request.
+ */
+const UUID: Rule = {
+  holds: (held) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(held),
+  says: "Must be a uuid",
+};
+
+/**
  * The controls that can hold something that cannot be asked for, each with
  * the rule it is held to. One that is not here takes whatever it holds: any
- * text is something to look for, and a choice is picked from what there is.
+ * other text is something to look for, and a choice is picked from what there is.
  */
 const RULES: Readonly<Partial<Record<Narrowed, Rule>>> = {
+  threadId: UUID,
+  questionId: UUID,
   "createdAt.from": DAY,
   "createdAt.to": DAY,
 };
@@ -840,12 +853,14 @@ export const usePickupListPage = ({ client, pageSize, related = {} }: PickupList
       threadId: {
         value: view.narrowing.threadId,
         setValue: (value: string): void => hold("threadId", value),
+        error: wrongIn(view.narrowing, "threadId"),
         // What it is picked from, and `undefined` where there is nothing to pick from.
         from: pointed.threadId.offers,
       },
       questionId: {
         value: view.narrowing.questionId,
         setValue: (value: string): void => hold("questionId", value),
+        error: wrongIn(view.narrowing, "questionId"),
         // What it is picked from, and `undefined` where there is nothing to pick from.
         from: pointed.questionId.offers,
       },

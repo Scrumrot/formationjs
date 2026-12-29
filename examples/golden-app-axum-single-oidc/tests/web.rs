@@ -735,14 +735,44 @@ async fn nothing_on_the_disk_is_reached_by_a_request_beside_the_app_or_in_it() {
     }
 }
 
+// A resource called Asset has its list at `/assets` and each record at
+// `/assets/<key>`, which is the folder the build keeps its files in. A
+// browser that goes to one says it wants HTML and is given the app: it was
+// answered 404, on a reload, in a new tab and from a link.
+#[tokio::test]
+async fn a_visit_under_the_builds_own_folder_is_the_page() {
+    for target in [
+        "/assets",
+        "/assets/3f0c9a52-6d1e-4c57-9b1a-0d2f6a1c7e55",
+        "/assets/41?tab=notes",
+        "/assets/report.final",
+    ] {
+        let answer = get_from(site(), target, AS_PAGE).await;
+
+        assert_eq!(answer.status, StatusCode::OK, "{target}");
+        assert!(
+            answer.text().contains("<div id=\"root\"></div>"),
+            "{target}"
+        );
+        // Never kept, as the page is nowhere: only a file the build named
+        // is, and this is none.
+        assert_eq!(answer.header("cache-control"), Some("no-store"));
+    }
+}
+
 #[tokio::test]
 async fn a_file_that_is_missing_is_404_and_not_the_page() {
     for (target, lines) in [
         ("/assets/app-0000.js", &[][..]),
-        ("/assets/app-0000.js", AS_PAGE),
-        ("/assets/no-such-page", AS_PAGE),
+        // As a page loads a script, a stylesheet and a picture: none says
+        // it wants HTML, and under the build's folder none is the page.
+        ("/assets/app-0000.js", &[("accept", "*/*")][..]),
+        ("/assets/no-such-page", &[("accept", "*/*")][..]),
         ("/logo.png", &[("accept", "image/*")][..]),
-        ("/tasks/../assets/gone.css", AS_PAGE),
+        (
+            "/tasks/../assets/gone.css",
+            &[("accept", "text/css,*/*;q=0.1")][..],
+        ),
         // The compressed copy is not a file of its own.
         ("/assets/app-1a2b.js.gz", &[][..]),
     ] {

@@ -1,9 +1,6 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-
 import type { Locator, Page } from "@playwright/test";
 
-import { PROJECT, configured } from "./project";
+import { configured, written } from "./project";
 
 // Filling a resource's form as a person does: by what each control is called.
 // The values are the resource's own example, so this knows how to use a kind
@@ -19,13 +16,17 @@ export const LEFT_OUT: readonly string[] = [];
 
 export type Body = Readonly<Record<string, unknown>>;
 
-/** A part of a JSON Schema, as far as a field's title and its choices are read from it. */
+/** A part of a JSON Schema, as far as a field's title, its choices and the shapes it may have are read from it. */
 type Said = Readonly<{
+  type?: string | readonly string[];
   title?: string;
   format?: string;
+  const?: unknown;
   enum?: readonly unknown[];
   properties?: Readonly<Record<string, Said>>;
   items?: Said;
+  oneOf?: readonly Said[];
+  anyOf?: readonly Said[];
 }>;
 
 /** Does one thing after another: a form is filled a control at a time. */
@@ -41,29 +42,46 @@ export const inTurn = <Item>(
 const schemas: readonly Said[] = (
   configured<Readonly<{ resources?: readonly Readonly<{ schema?: string }>[] }>>().resources ?? []
 ).flatMap(({ schema }) =>
-  schema !== undefined && schema.endsWith(".json")
-    ? [JSON.parse(readFileSync(join(PROJECT, schema), "utf8")) as Said]
-    : [],
+  schema !== undefined && schema.endsWith(".json") ? [written(schema) as Said] : [],
 );
 
-/** The schema whose fields are the ones a body has: the resource's, whatever it is called. */
-export const schemaOf = (body: Body): Said =>
-  schemas.find(({ properties }) =>
-    Object.keys(body).every((field) => properties?.[field] !== undefined),
-  ) ?? {};
+/** The one of some schemas that has every field a value has. */
+const thatHas = (among: readonly Said[], value: object): Said | undefined =>
+  among.find(({ properties }) =>
+    Object.keys(value).every((field) => properties?.[field] !== undefined),
+  );
 
-/** The text a body holds as a person would read it back: a line of it, and not a choice, a date or a key, which are shown as something else. */
-export const wordsOf = (body: Body): readonly string[] => {
+/** The schema whose fields are the ones a body has: the resource's, whatever it is called. */
+export const schemaOf = (body: Body): Said => thatHas(schemas, body) ?? {};
+
+/**
+ * Text a person would read back, beside the top-level field it is of: a part
+ * of a group or an item of a list is its field's. A record's own page may be
+ * told which fields to show ("details", under "layout"), and what is looked
+ * for on it is then the text of those.
+ */
+export type Typed = Readonly<{ field: string; word: string }>;
+
+/**
+ * The text a body holds as a person would read it back: a line of it, and not
+ * a choice, a date or a key, which are shown as something else. Only of a
+ * field its schema says is text. One that may have one of several shapes says
+ * so in place of a type, and no page that shows a record draws it.
+ */
+export const wordsOf = (body: Body): readonly Typed[] => {
   const { properties } = schemaOf(body);
 
-  return Object.entries(body).flatMap(([field, value]) =>
-    typeof value === "string" &&
-    properties?.[field] !== undefined &&
-    properties[field].enum === undefined &&
-    properties[field].format === undefined
-      ? [value]
-      : [],
-  );
+  return Object.entries(body).flatMap(([field, value]) => {
+    const said = properties?.[field];
+
+    return typeof value === "string" &&
+      [said?.type].flat().includes("string") &&
+      said?.enum === undefined &&
+      said?.const === undefined &&
+      said?.format === undefined
+      ? [{ field, word: value }]
+      : [];
+  });
 };
 
 const letters = (words: string): readonly string[] => [
@@ -97,6 +115,17 @@ export const namesOf = (field: string, said: Said | undefined): readonly string[
 const TYPED = ["textbox", "spinbutton", "checkbox", "switch", "searchbox"] as const;
 
 /**
+ * What a kit draws in place of a control that it hides, by the path the
+ * hidden one was given: a box of choices, and in one kit a switch. The two
+ * are side by side, and the one that is drawn says no path.
+ */
+const drawnFor = (form: Locator, path: string): Locator =>
+  form
+    .locator(`[name="${path}"][aria-hidden="true"]`)
+    .locator("..")
+    .locator('[role="combobox"], [role="switch"], [role="checkbox"]');
+
+/**
  * The control for a field: the one of that name, by role. A box that offers
  * choices may say after its name what it holds now ("Priority Low").
  *
@@ -119,6 +148,9 @@ const controlFor = async (
 
   const named = form.locator(`[name="${path}"]:visible:not([aria-hidden="true"])`);
   if ((await named.count()) === 1) return named;
+
+  const drawn = drawnFor(form, path);
+  if ((await drawn.count()) === 1) return drawn;
 
   return (await called.count()) > 1 ? called.first() : undefined;
 };
@@ -196,18 +228,63 @@ const put = async (
   return typeof value === "string" && (type === "" || type === "text") ? [value] : [];
 };
 
-/** Fills in one field, or each part of one that has parts. Answers with the text it typed. */
-const fillField = async (
+/** What is said of the shape a value has, where its field may have one of several: a list, or the fields it is made of. */
+const shapeOf = (said: Said | undefined, value: object): Said | undefined => {
+  const shapes = said?.oneOf ?? said?.anyOf ?? [];
+
+  return Array.isArray(value)
+    ? shapes.find(({ items }) => items !== undefined)
+    : thatHas(shapes, value);
+};
+
+/**
+ * Says which of several shapes a value has, in the box that asks it. Answers
+ * with what is left of the value to fill in.
+ *
+ * A choice is called for the word that tells its shape from the others, so
+ * the part that says which is the first whose value is what a choice is
+ * called. The box is the one control that part has. A list is the last choice
+ * there is, after the words that may stand in its place.
+ */
+const pickShape = async (page: Page, box: Locator, value: object): Promise<object> => {
+  await box.click();
+
+  const options = page.getByRole("option");
+  await options.first().waitFor();
+
+  const offered = await options.allTextContents();
+  const [shape] = Array.isArray(value)
+    ? [{ part: undefined, place: offered.length - 1 }]
+    : Object.entries(value).flatMap(([part, held]: [string, unknown]) =>
+        offered.flatMap((name, place) =>
+          exactly([String(held)]).test(name) ? [{ part, place }] : [],
+        ),
+      );
+
+  if (shape === undefined) {
+    throw new Error(
+      `none of the shapes offered is the one of ${JSON.stringify(value)}: ${offered.join(", ")}`,
+    );
+  }
+
+  await options.nth(shape.place).click();
+  await page.getByRole("listbox").waitFor({ state: "hidden" });
+
+  return Array.isArray(value)
+    ? value
+    : Object.fromEntries(Object.entries(value).filter(([part]) => part !== shape.part));
+};
+
+/** Fills in each item of a field that is a list, or each part of one that has parts. Answers with the text it typed. */
+const fillParts = async (
   page: Page,
   form: Locator,
   resource: string,
   path: string,
   names: readonly string[],
   said: Said | undefined,
-  value: unknown,
+  value: object,
 ): Promise<readonly string[]> => {
-  if (value === undefined || value === null || LEFT_OUT.includes(`${resource}.${path}`)) return [];
-
   if (Array.isArray(value)) {
     return value.reduce<Promise<readonly string[]>>(async (before, item: unknown, index) => {
       const typed = await before;
@@ -232,27 +309,64 @@ const fillField = async (
     }, Promise.resolve([]));
   }
 
-  if (typeof value === "object") {
-    return Object.entries(value).reduce<Promise<readonly string[]>>(
-      async (before, [part, held]: [string, unknown]) => {
-        const typed = await before;
-        const inside = said?.properties?.[part];
+  return Object.entries(value).reduce<Promise<readonly string[]>>(
+    async (before, [part, held]: [string, unknown]) => {
+      const typed = await before;
+      const inside = said?.properties?.[part];
 
-        return [
-          ...typed,
-          ...(await fillField(
-            page,
-            form,
-            resource,
-            `${path}.${part}`,
-            namesOf(part, inside),
-            inside,
-            held,
-          )),
-        ];
-      },
-      Promise.resolve([]),
+      return [
+        ...typed,
+        ...(await fillField(
+          page,
+          form,
+          resource,
+          `${path}.${part}`,
+          namesOf(part, inside),
+          inside,
+          held,
+        )),
+      ];
+    },
+    Promise.resolve([]),
+  );
+};
+
+/** Fills in one field, or each part of one that has parts. Answers with the text it typed that a page which shows the record draws. */
+const fillField = async (
+  page: Page,
+  form: Locator,
+  resource: string,
+  path: string,
+  names: readonly string[],
+  said: Said | undefined,
+  value: unknown,
+): Promise<readonly string[]> => {
+  if (value === undefined || value === null || LEFT_OUT.includes(`${resource}.${path}`)) return [];
+
+  if (typeof value === "object") {
+    const box = drawnFor(form, path);
+
+    // The controls of a group or a list are its parts', and none is at its
+    // own path. One that is there asks which of several shapes the field has.
+    if ((await box.count()) === 0) {
+      return fillParts(page, form, resource, path, names, said, value);
+    }
+
+    const shape = shapeOf(said, value);
+
+    await fillParts(
+      page,
+      form,
+      resource,
+      path,
+      shape?.title === undefined ? names : [shape.title, ...names],
+      shape,
+      await pickShape(page, box, value),
     );
+
+    // It is held to what the service answers, and not read back: a page that
+    // shows a record leaves out a field that may have one of several shapes.
+    return [];
   }
 
   const control = await controlFor(form, path, names);
@@ -266,27 +380,29 @@ const fillField = async (
   return put(page, control, value, said);
 };
 
-/** Fills in a form from a body, a field at a time. Answers with the text it typed. */
+/** Fills in a form from a body, a field at a time. Answers with the text it typed, each beside the field it was typed for. */
 export const fillForm = (
   page: Page,
   form: Locator,
   resource: string,
   body: Body,
-): Promise<readonly string[]> => {
+): Promise<readonly Typed[]> => {
   const { properties } = schemaOf(body);
 
-  return Object.entries(body).reduce<Promise<readonly string[]>>(
+  return Object.entries(body).reduce<Promise<readonly Typed[]>>(
     async (before, [field, value]) => [
       ...(await before),
-      ...(await fillField(
-        page,
-        form,
-        resource,
-        field,
-        namesOf(field, properties?.[field]),
-        properties?.[field],
-        value,
-      )),
+      ...(
+        await fillField(
+          page,
+          form,
+          resource,
+          field,
+          namesOf(field, properties?.[field]),
+          properties?.[field],
+          value,
+        )
+      ).map((word) => ({ field, word })),
     ],
     Promise.resolve([]),
   );

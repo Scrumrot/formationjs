@@ -15,6 +15,39 @@ export const PACKAGE = resolve(import.meta.dirname, "..", "..");
 export const PROJECT =
   [PACKAGE, dirname(PACKAGE)].find((folder) => existsSync(join(folder, CONFIG_FILE))) ?? PACKAGE;
 
+/**
+ * A file of the project as JSON: the config, or a schema it names. Without
+ * the mark some editors begin a file with (U+FEFF), which formation takes
+ * off where it reads the same file and `JSON.parse` refuses. Left on, a
+ * schema saved from such an editor would stop every test here from loading.
+ */
+export const written = (path: string): unknown =>
+  JSON.parse(readFileSync(join(PROJECT, path), "utf8").replace(/^\uFEFF/, ""));
+
 /** What formation.config.json says, for whoever asks to say what they read of it. */
-export const configured = <Read>(): Read =>
-  JSON.parse(readFileSync(join(PROJECT, CONFIG_FILE), "utf8")) as Read;
+export const configured = <Read>(): Read => written(CONFIG_FILE) as Read;
+
+/** An entry of the config, as far as where its fields go on a record's own page. */
+type Entry = Readonly<{ layout?: Readonly<{ details?: readonly string[] }> }>;
+
+/**
+ * The fields one record of a resource shows where it is read on its own, as
+ * the config chooses them ("details", under "layout"): those and no others
+ * are drawn. Nothing where it chooses none, and the page shows every field.
+ *
+ * `mounted` is the service's resources, in the order it mounts them, and
+ * `resource` is one of them. That is the order the config lists them in, one
+ * for each entry, so an entry is found by its place: it has no name of its
+ * own to be found by. Where the two are not of one length no place says
+ * whose an entry is, and nothing is read.
+ */
+export const detailsOf = (
+  resource: string,
+  mounted: readonly string[],
+): readonly string[] | undefined => {
+  const entries = configured<Readonly<{ resources?: readonly Entry[] }>>().resources ?? [];
+
+  return entries.length === mounted.length
+    ? entries[mounted.indexOf(resource)]?.layout?.details
+    : undefined;
+};

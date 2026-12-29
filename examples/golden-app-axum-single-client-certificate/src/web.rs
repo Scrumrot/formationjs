@@ -32,7 +32,9 @@
 //   - A path that is no file is answered with the app's page, because the app
 //     has pages of its own (`/tasks`) that only it knows. A file that is
 //     missing is not: a script answered with a page fails in the browser as
-//     nonsense, and as 404 it fails as what it is.
+//     nonsense, and as 404 it fails as what it is. Under the folder the build
+//     keeps its files in, only a browser that says it is visiting a page is
+//     given one (`answer_to`).
 //   - The page is sent with a Content-Security-Policy that names no
 //     `unsafe-inline`: scripts from this origin only, and styles from this
 //     origin or carrying the number made for that one answer, which
@@ -386,8 +388,20 @@ pub fn answer_to<'app>(
 
     match app.files.get(&path) {
         Some(file) => Answer::File(file),
-        None if !path.starts_with(LASTING)
-            && (accept.contains("text/html") || extension_of(&path).is_empty()) =>
+        // A visit to a page is the app's to answer wherever it is, the
+        // build's own folder included: a resource called Asset has its list
+        // at `/assets` and each record at `/assets/<key>`, and under that
+        // folder nothing used to be a page, so a record's address was a 404
+        // on a reload, in a new tab and from a link. Only in the built app:
+        // Vite answers it while developing.
+        //
+        // A visit is what says it wants HTML, which a browser says of an
+        // address it goes to and of nothing a page loads. So a script, a
+        // stylesheet or a picture that is not there is still missing, under
+        // that folder whatever its name ends in. Elsewhere a name with no
+        // ending is a page to whoever asks, as it was.
+        None if accept.contains("text/html")
+            || (!path.starts_with(LASTING) && extension_of(&path).is_empty()) =>
         {
             Answer::Page
         }
@@ -1070,6 +1084,35 @@ mod tests {
         );
     }
 
+    // The build's folder is `/assets/`, and so is where a resource called
+    // Asset has its pages. A browser visiting one says it wants HTML, and
+    // is given the app, as the Node program gives it
+    // (`test/front.test.ts` in the `rust-fullstack` template).
+    #[test]
+    fn a_visit_under_the_builds_own_folder_is_answered_with_the_page() {
+        let app = built();
+        let visiting = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
+
+        for target in [
+            "/assets",
+            "/assets/3f0c9a52-6d1e-4c57-9b1a-0d2f6a1c7e55",
+            "/assets/41?tab=notes",
+            "/assets/new",
+            "/assets/srv-01.example.com",
+            "/assets/report.final",
+        ] {
+            assert_eq!(
+                answer_to(&app, &Method::GET, target, visiting),
+                Answer::Page,
+                "{target}"
+            );
+        }
+        assert_eq!(
+            answer_to(&app, &Method::HEAD, "/assets/41", visiting),
+            Answer::Page
+        );
+    }
+
     // A script answered with a page fails in the browser as nonsense. As 404
     // it fails as what it is.
     #[test]
@@ -1078,15 +1121,18 @@ mod tests {
 
         for (target, accept) in [
             ("/assets/app-0000.js", ""),
-            // Under the build's own folder nothing is a page, whatever the
-            // request says it wants back, and whatever the name ends in.
-            ("/assets/app-0000.js", "text/html"),
-            ("/assets/no-such-page", "text/html"),
-            ("/assets/", "text/html"),
+            // Under the build's own folder nothing is a page to whatever
+            // loads a file, which says no HTML is wanted: whatever the name
+            // ends in, and with no ending at all.
+            ("/assets/app-0000.js", "*/*"),
+            ("/assets/app-0000.css", "text/css,*/*;q=0.1"),
+            ("/assets/no-such-page", ""),
+            ("/assets/no-such-page", "image/avif,image/webp,*/*;q=0.8"),
+            ("/assets/", "*/*"),
             ("/logo.png", "image/*"),
             ("/index.html", "*/*"),
             ("/tasks/../assets/gone.css", ""),
-            ("/%2e%2e/assets/gone.css", "text/html"),
+            ("/%2e%2e/assets/gone.css", "text/css,*/*;q=0.1"),
             // The compressed copy of a file is not a file of its own.
             ("/assets/app-1a2b.js.gz", ""),
         ] {

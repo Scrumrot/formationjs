@@ -3,7 +3,7 @@ import { expect } from "@playwright/test";
 
 import { pages } from "../../src/web/pages";
 import { resources } from "../../src/web/resource-map";
-import type { Body } from "./form";
+import type { Body, Typed } from "./form";
 import {
   LEFT_OUT,
   fillForm,
@@ -15,11 +15,11 @@ import {
   wordsOf,
 } from "./form";
 import { buttonsInSight, isBare, lightness, looksRight } from "./look";
-import { configured } from "./project";
+import { configured, detailsOf } from "./project";
 // All that is published, beside the names below: `moves` is there only
 // where a schema says which words a record's state may go between.
 import * as published from "./published";
-import { examples, linked, listable } from "./published";
+import { examples, linked, listable, resources as mounted } from "./published";
 import { emptied, ready } from "./records";
 import { opens, test } from "./session";
 
@@ -35,6 +35,16 @@ import { opens, test } from "./session";
 // to hand it, and the resource's own page has no New button. A record of such
 // a resource is then made by the service, what can be done with it on its page
 // is done, and what only that button starts is passed over, by name.
+//
+// What is looked for on a page is what that page draws, and the config says
+// what that is. A record's page that is told which fields to show ("details",
+// under "layout") is asked for the text of those and of no other, and for the
+// word of its state only where the state is one of them. Two kinds of field are
+// not looked for by what was typed: one that points at another record, which
+// is there by what that one is called, and one that may have one of several
+// shapes, which no page shows. A record is moved along only where its page has
+// the buttons: where the resource can be updated, since a move is a change to
+// it.
 //
 // Each test runs in light, in dark and at a phone's width (`projects`, in
 // `playwright.config.ts`), and every page it stops at is measured
@@ -207,11 +217,15 @@ paged.forEach(({ page: { path, title, record }, example, stated }) => {
     }
 
     const { resource, key, operations } = example;
+    // The fields that hold the key of another record.
+    const pointing = (linked.find((one) => one.resource === resource)?.needs ?? []).map(
+      ({ field }) => field,
+    );
     // A record that is picked is the first there is to pick, which is the one
     // made for it only where no two fields pick from the same list. And what
     // a form draws no control for is left as the form has it.
     const unheld = [
-      ...(linked.find((one) => one.resource === resource)?.needs ?? []).map(({ field }) => field),
+      ...pointing,
       ...LEFT_OUT.flatMap((left) =>
         left.startsWith(`${resource}.`) ? [left.slice(resource.length + 1)] : [],
       ),
@@ -224,6 +238,11 @@ paged.forEach(({ page: { path, title, record }, example, stated }) => {
     // starts as: with nothing else handed the page has its New button.
     const others = handed.filter((field) => field !== stated?.field);
     const hasNew = others.length === 0;
+    // The fields a record's own page shows, where the config chooses them.
+    // What was typed for any other is stored, and is held to what the service
+    // answered: it is on no page to be read back from.
+    const shown = detailsOf(resource, mounted);
+    const drawn = (field: string): boolean => shown === undefined || shown.includes(field);
 
     if (!hasNew) {
       test.skip(`makes a record with New: its page has no such button, since its form is handed ${others.join(", ")} ("given", in formation.config.json)`, () => {});
@@ -291,25 +310,32 @@ paged.forEach(({ page: { path, title, record }, example, stated }) => {
         .getByRole("row")
         .filter({ has: page.getByRole("button", { name: new RegExp(` ${escaped(id)}$`) }) });
 
-      /** Opens the record from its row, and holds what is shown to what was typed. */
-      const reads = async (typedWords: readonly string[]): Promise<void> => {
+      /** Opens the record from its row, and holds what is shown to what was typed for the fields it shows. */
+      const reads = async (typedWords: readonly Typed[]): Promise<void> => {
         await button("View").click();
 
         // On a page of its own, or over the list where the app has none.
-        const shown = record === undefined ? dialog : main;
+        const opened = record === undefined ? dialog : main;
 
         if (record !== undefined) {
           await expect(page).toHaveURL(new RegExp(`${path}/[^/]+$`));
         }
 
-        // Something of the record, whatever it is made of. One with no text
-        // in it has no word to look for, and the page says "Loading" and
-        // "not there any more" under the same address.
-        await expect(shown.getByRole("definition").first()).toBeVisible();
+        // Something of the record, whatever it is made of: a value beside its
+        // name, or an item where the page is told to show a list and no more.
+        // One with no text in it has no word to look for, and the page says
+        // "Loading" and "not there any more" under the same address.
+        await expect(
+          opened.getByRole("definition").or(opened.getByRole("listitem")).first(),
+        ).toBeVisible();
+        // A record that this one points at is there by what it is called, once
+        // the page has asked, and no longer by its key.
         await Promise.all(
-          typedWords.map((word) =>
-            expect(shown.getByText(word, { exact: true }).first()).toBeVisible(),
-          ),
+          typedWords
+            .filter(({ field }) => drawn(field) && !pointing.includes(field))
+            .map(({ word }) =>
+              expect(opened.getByText(word, { exact: true }).first()).toBeVisible(),
+            ),
         );
         await looksRight(page, `${path}, one record`);
       };
@@ -331,9 +357,35 @@ paged.forEach(({ page: { path, title, record }, example, stated }) => {
 
           const to = stated?.follows.find(({ from }) => from === stated.start)?.to[0];
 
-          if (record !== undefined && stated !== undefined && to !== undefined) {
+          // The service publishes the moves of a state whether or not a
+          // record can be updated. The page has the buttons only where it can.
+          if (
+            record !== undefined &&
+            stated !== undefined &&
+            to !== undefined &&
+            operations.includes("update")
+          ) {
             await test.step(`moves it to ${to}`, async () => {
               const group = main.getByRole("group", { name: "Move to" });
+              // The first the schema lists, which is the first there is a
+              // button for. What it is called may be the schema's to say.
+              const moved = (): Promise<Readonly<{ status: number; body: Body }>> =>
+                answerTo(page, resource, ["PUT", "PATCH"], () =>
+                  group.getByRole("button").first().click(),
+                );
+
+              // A page told to show other fields than the state has the
+              // buttons and no word to read before and after: what the routes
+              // answered and what the page says of it are all there is to ask.
+              if (!drawn(stated.field)) {
+                const answer = await moved();
+
+                expect(answer).toMatchObject({ status: 200, body: { [stated.field]: to } });
+                await expect(main.getByRole("status")).toContainText(/\S/);
+                await looksRight(page, `${path}, one record moved`);
+                return;
+              }
+
               const said = schemaOf(bodies.create).properties?.[stated.field];
               const terms = await main.getByRole("term").allTextContents();
               const names = namesOf(stated.field, said).map((name) =>
@@ -351,12 +403,7 @@ paged.forEach(({ page: { path, title, record }, example, stated }) => {
 
               const word = main.getByRole("definition").nth(place);
               const before = await word.innerText();
-
-              // The first the schema lists, which is the first there is a
-              // button for. What it is called may be the schema's to say.
-              const answer = await answerTo(page, resource, ["PUT", "PATCH"], () =>
-                group.getByRole("button").first().click(),
-              );
+              const answer = await moved();
 
               expect(answer).toMatchObject({ status: 200, body: { [stated.field]: to } });
               await expect(main.getByRole("status")).toContainText(/\S/);

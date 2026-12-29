@@ -63,7 +63,9 @@ const clients = existsSync(DEV_ENV) ? clientsIn(await readFile(DEV_ENV, "utf8"))
 const provider = await identityProvider({
   port: PORT,
   audience: process.env["OIDC_AUDIENCE"] || "api",
-  roles: rolesNamed(JSON.parse(await readFile(CONFIG, "utf8")) as Config),
+  // Without the mark some editors begin a file with (U+FEFF): formation
+  // takes it off the same file, and `JSON.parse` refuses it.
+  roles: rolesNamed(JSON.parse((await readFile(CONFIG, "utf8")).replace(/^\uFEFF/, "")) as Config),
   // An hour, unless told: set it to a few seconds to see what the app does
   // when a sign-in runs out.
   lifetime: whole(process.env["IDENTITY_LIFETIME"], 3600),

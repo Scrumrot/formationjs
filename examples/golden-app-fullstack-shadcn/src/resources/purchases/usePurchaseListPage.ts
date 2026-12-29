@@ -493,11 +493,23 @@ const DAY: Rule = {
 };
 
 /**
+ * A uuid, as the routes read one, in either case. The control that holds one
+ * picks a record and holds its key, and takes what is typed for the key once
+ * a question of its own was refused. What is typed there may be part of a
+ * name, which sent as it is the routes refuse of the whole request.
+ */
+const UUID: Rule = {
+  holds: (held) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(held),
+  says: "Must be a uuid",
+};
+
+/**
  * The controls that can hold something that cannot be asked for, each with
  * the rule it is held to. One that is not here takes whatever it holds: any
- * text is something to look for, and a choice is picked from what there is.
+ * other text is something to look for, and a choice is picked from what there is.
  */
 const RULES: Readonly<Partial<Record<Narrowed, Rule>>> = {
+  supplierId: UUID,
   quantity: WHOLE,
   "quantity.from": WHOLE,
   "quantity.to": WHOLE,
@@ -1211,6 +1223,7 @@ export const usePurchaseListPage = ({
       supplierId: {
         value: view.narrowing.supplierId,
         setValue: (value: string): void => hold("supplierId", value),
+        error: wrongIn(view.narrowing, "supplierId"),
         // What it is picked from, and `undefined` where there is nothing to pick from.
         from: pointed.supplierId.offers,
       },

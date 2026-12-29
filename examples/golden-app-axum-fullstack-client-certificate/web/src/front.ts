@@ -30,7 +30,7 @@ import { REFUSED, REFUSED_STATUS, fromElsewhere } from "./cross-site";
 // project the internet reaches first, so there is nothing in it that an
 // audit has to follow into somebody else's package.
 //
-// Six things are decided here:
+// Seven things are decided here:
 //
 //   - Nothing a request names is ever looked up on the disk. The built app is
 //     read once, when the process starts, and a request is answered from that
@@ -38,7 +38,9 @@ import { REFUSED, REFUSED_STATUS, fromElsewhere } from "./cross-site";
 //   - A path that is no file is answered with the app's page, because the app
 //     has pages of its own (`/tasks`) that only it knows. A file that is
 //     missing is not: a script answered with a page fails in the browser as
-//     nonsense, and as 404 it fails as what it is.
+//     nonsense, and as 404 it fails as what it is. Under the folder the build
+//     keeps its files in, only a browser that says it is visiting a page is
+//     given one (`answerTo`).
 //   - The page is sent with a Content-Security-Policy that names no
 //     `unsafe-inline`: scripts from this origin only, and styles from this
 //     origin or carrying the number made for that one answer, which
@@ -59,6 +61,10 @@ import { REFUSED, REFUSED_STATUS, fromElsewhere } from "./cross-site";
 //     whichever page had it sent, so what would arrive at the service says
 //     it is from somebody who never asked for it. The rule, and what it
 //     goes by, is `src/cross-site.ts`.
+//   - A request to the service's tools for an agent (`/api/mcp`) that a
+//     browser sent goes no further either, whichever page had it sent: 403,
+//     here. The service refuses such a request by the two headers a browser
+//     writes, and those are the two this leaves behind. See `toolsFromAPage`.
 
 /** One file of the built app, as it will be sent. */
 export type BuiltFile = Readonly<{
@@ -213,6 +219,99 @@ const forService = (url: string): string | undefined =>
         : undefined;
 
 /**
+ * Where a service answers an agent's tools, as the service is asked it: the
+ * MCP endpoint a project has once `"mcp": "tools"` is in its config. The
+ * address is the generator's to choose and it has chosen this one.
+ */
+const TOOLS = "mcp";
+
+/**
+ * The headers a browser puts on a request a page had it send, and nothing
+ * else sends. The names the service's tools go by, in lower case.
+ */
+const FROM_A_BROWSER: readonly string[] = ["origin", "sec-fetch-site"];
+
+/**
+ * The names of a path, as whatever answers it may come to read them: what
+ * a `%` stands for written out, the letters A to Z in lower case, and a name
+ * that is empty, `.` or `..` followed and not kept. A framework that reads
+ * `/MCP`, `//mcp` or `/%6dcp` as `/mcp` is then asked nothing this did not
+ * see coming. Read for one question and never sent on: the service is asked
+ * the path as it arrived.
+ */
+const namesIn = (path: string): readonly string[] => {
+  const [before = ""] = path.split(/[?#]/);
+
+  return before
+    .replace(/(?:%[0-9A-Fa-f]{2})+/g, (escapes) => {
+      // A run at a time, as a framework reads them. One that stands for no
+      // text is left as it is, and the ones beside it are still read.
+      try {
+        return decodeURIComponent(escapes);
+      } catch {
+        return escapes;
+      }
+    })
+    .replace(/[A-Z]/g, (letter) => letter.toLowerCase())
+    .split(/[/\\]/)
+    .reduce<readonly string[]>(
+      (names, name) =>
+        name === "" || name === "." ? names : name === ".." ? names.slice(0, -1) : [...names, name],
+      [],
+    );
+};
+
+/**
+ * Whether a request is one to the service's tools that a browser sent:
+ * `url` as the request wrote it, `raw` its header lines as they arrived.
+ *
+ * The tools are for a program. The service refuses a request to them that
+ * carries `Origin` or `Sec-Fetch-Site`, whatever either says, which is how
+ * it keeps a page from calling them: a page of another site, and a page under
+ * a name made to point at this address (DNS rebinding), whose requests a
+ * browser takes for the app's own. Behind this server that rule never fired.
+ * Neither header is sent on (`SENT_ON` says why), so every request arrived at
+ * the tools as a program's, and the project's README said no page could call
+ * them. So the rule is kept here, where a browser's request arrives with both
+ * headers still on it, and with the service's own answer.
+ *
+ * Asked of every request under `/api`, whether or not this project has the
+ * tools: a project gets them by a line in its config, long after this file
+ * was written, and a rule that waited to be told would be one more thing to
+ * forget. Without them a page that asks is told 403 where the service would
+ * have said 404. No page of the app asks, unless a resource of the project's
+ * own is served at `/mcp`: that one needs another `plural` in the config.
+ */
+export const toolsFromAPage = (url: string, raw: readonly string[]): boolean => {
+  const passed = forService(url);
+
+  return (
+    passed !== undefined &&
+    namesIn(passed)[0] === TOOLS &&
+    raw.some((name, at) => at % 2 === 0 && FROM_A_BROWSER.includes(name.toLowerCase()))
+  );
+};
+
+/** What such a request is answered with: the status the service's tools give it. */
+export const NOT_FOR_A_PAGE_STATUS = 403;
+
+/**
+ * And what the answer says: the message the service's tools answer the same
+ * request with, in the protocol's own form (JSON-RPC, with no `id` because
+ * no message was read). A client that reads the tools' refusals reads this
+ * one, and cannot tell which of the two refused it.
+ */
+export const NOT_FOR_A_PAGE = {
+  jsonrpc: "2.0",
+  id: null,
+  error: {
+    code: -32000,
+    message:
+      "Forbidden: this endpoint is not for a page in a browser. A request that carries Origin or Sec-Fetch-Site is not answered.",
+  },
+} as const;
+
+/**
  * Which answer a request gets. `accept` is what the request said it wants
  * back, which is how a visit to a page is told from a request for a file with
  * a dot in its name. `lines` is how many header lines it arrived with, which
@@ -242,7 +341,19 @@ export const answerTo = (
 
   if (file !== undefined) return { kind: "file", file };
 
-  return !path.startsWith(LASTING) && (accept.includes("text/html") || extname(path) === "")
+  // A visit to a page is the app's to answer wherever it is, the build's own
+  // folder included: a resource called Asset has its list at `/assets` and
+  // each record at `/assets/<key>`, and under that folder nothing used to
+  // be a page, so a record's address was a 404 on a reload, in a new tab and
+  // from a link. Only in the built app: Vite answers it while developing.
+  //
+  // A visit is what says it wants HTML, which a browser says of an address
+  // it goes to and of nothing a page loads. So a script, a stylesheet or a
+  // picture that is not there is still missing, under that folder whatever
+  // its name ends in, and a script is never answered with a page.
+  // Elsewhere a name with no ending is a page to whoever asks, as it was:
+  // a health checker and curl name no kind they want.
+  return accept.includes("text/html") || (!path.startsWith(LASTING) && extname(path) === "")
     ? { kind: "page" }
     : { kind: "missing" };
 };
@@ -528,6 +639,11 @@ const OF_THE_BODYS_END = ["content-length"];
  * server that is the service's own host, which is no page's origin: an
  * `Origin` sent on by itself would have the service refuse every write a
  * browser makes.
+ *
+ * One thing the service reads them for is therefore kept here in its place:
+ * its tools for an agent answer no request that carries either, and a
+ * request to them that does is answered by this server (`toolsFromAPage`).
+ * Whatever else comes to go by these two headers has to be kept here too.
  *
  * Two that the routes do read are left off on purpose: `X-Request-Id` and
  * `X-Amzn-Trace-Id`, an id something in front gave a request. The routes
@@ -1080,6 +1196,12 @@ export const front =
     // nothing else of what is at the address. See `src/cross-site.ts`.
     if (fromElsewhere(method, request.rawHeaders)) {
       return sendJson(response, REFUSED_STATUS, REFUSED, head);
+    }
+    // And a request to the service's tools that a browser sent, from any
+    // page and by any method: answered here as the tools would answer it,
+    // since the two headers they would go by are not sent on.
+    if (toolsFromAPage(request.url ?? "/", request.rawHeaders)) {
+      return sendJson(response, NOT_FOR_A_PAGE_STATUS, NOT_FOR_A_PAGE, head);
     }
 
     switch (answer.kind) {

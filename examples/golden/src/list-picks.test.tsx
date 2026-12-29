@@ -100,6 +100,54 @@ describe("a list narrowed by the record a field points at", () => {
     expect(questions.at(-1)).toMatchObject({ filter: { "title.contains": "mil" }, limit: 20 });
   });
 
+  it("keeps the keyboard in the box when it is emptied by the button beside it", async () => {
+    const user = userEvent.setup();
+
+    drawn(all);
+    await user.click(box());
+    await user.click(await screen.findByRole("option", { name: "Bread" }));
+    expect(box().value).toBe("Bread");
+
+    // The box's own comes before the one that empties every control. A kit may
+    // show it only while the box is pointed at, or has the keyboard.
+    const [own] = within(screen.getByRole("search")).getAllByRole("button", {
+      name: /^Clear/,
+      hidden: true,
+    });
+
+    await user.click(own as HTMLElement);
+    expect(box().value).toBe("");
+    // The button may go with what it cleared, and the keyboard must not go with it.
+    expect(document.activeElement).toBe(box());
+  });
+
+  it("says that what is typed is no key, and does not send it, once a question of its own was refused", async () => {
+    const user = userEvent.setup();
+    const search = () => within(screen.getByRole("search"));
+    // The page's own first question is never answered, and the box's is refused.
+    const asked = drawn((query) =>
+      query.limit === 20 ? Promise.resolve({ kind: "forbidden" }) : new Promise(() => undefined),
+    );
+    const applied = () => user.click(search().getByRole("button", { name: "Apply" }));
+
+    await user.click(box());
+    await waitFor(() => expect(box().getAttribute("aria-expanded")).toBe("false"));
+    await user.type(box(), "acm");
+    expect(box().value).toBe("acm");
+    expect(await search().findByText("Must be a uuid")).toBeTruthy();
+
+    const before = asked.length;
+
+    await applied();
+    expect(asked).toHaveLength(before);
+
+    await user.clear(box());
+    await user.type(box(), BREAD);
+    expect(search().queryByText("Must be a uuid")).toBeNull();
+    await applied();
+    await waitFor(() => expect(asked.at(-1)?.get("topicId")).toBe(BREAD));
+  });
+
   it("is not there where the topics are refused, or where the page is handed none", async () => {
     drawn(() => Promise.resolve({ kind: "forbidden" }));
     await waitFor(noBox);

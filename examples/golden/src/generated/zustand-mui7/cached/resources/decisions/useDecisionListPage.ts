@@ -410,6 +410,48 @@ const trimmed = (narrowing: Narrowing): Narrowing =>
   );
 
 /**
+ * What a control that can hold something wrongly has to hold, and what is
+ * said beside it where it does not: the routes' own rule for that kind of
+ * value, and their own words for one that breaks it.
+ */
+type Rule = Readonly<{ holds: (held: string) => boolean; says: string }>;
+
+/**
+ * A uuid, as the routes read one, in either case. The control that holds one
+ * picks a record and holds its key, and takes what is typed for the key once
+ * a question of its own was refused. What is typed there may be part of a
+ * name, which sent as it is the routes refuse of the whole request.
+ */
+const UUID: Rule = {
+  holds: (held) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(held),
+  says: "Must be a uuid",
+};
+
+/**
+ * The controls that can hold something that cannot be asked for, each with
+ * the rule it is held to. One that is not here takes whatever it holds: any
+ * other text is something to look for, and a choice is picked from what there is.
+ */
+const RULES: Readonly<Partial<Record<Narrowed, Rule>>> = {
+  topicId: UUID,
+};
+
+/**
+ * What is wrong with what one control holds, or `undefined`. The routes
+ * would refuse the same thing in the same words, of the whole request; said
+ * here it is said beside the control, and nothing is sent.
+ */
+const wrongIn = (narrowing: Narrowing, name: Narrowed): string | undefined => {
+  const held = narrowing[name].trim();
+  // Its own, and not one every object has: a field can be called
+  // `constructor` or `toString`, and what an object answers for a name like
+  // that when it was given no such member is no rule.
+  const rule = Object.hasOwn(RULES, name) ? RULES[name] : undefined;
+
+  return rule === undefined || held === "" || rule.holds(held) ? undefined : rule.says;
+};
+
+/**
  * What the list is in order of once a column's heading is pressed, given what
  * it was in order of before. One field at a time, as the routes take one, and
  * round three: from the smallest where the list was not in order of this
@@ -818,19 +860,24 @@ export const useDecisionListPage = ({
    * the list as it was is not a place in the list as it will be. It is what
    * the controls' form does when it is submitted, so it is handed that event
    * and keeps the browser from sending the form anywhere.
+   *
+   * Nothing is asked while a control holds something that cannot be asked
+   * for. The control says so itself.
    */
   const narrow = (event?: Readonly<{ preventDefault: () => void }>): void => {
     event?.preventDefault();
     setView((held) => {
       const narrowed = trimmed(held.narrowing);
 
-      return {
-        ...held,
-        narrowing: narrowed,
-        asked: { ...shown(held), offset: 0, narrowed },
-        loading: true,
-        problem: undefined,
-      };
+      return NARROWED.some((name) => wrongIn(narrowed, name) !== undefined)
+        ? held
+        : {
+            ...held,
+            narrowing: narrowed,
+            asked: { ...shown(held), offset: 0, narrowed },
+            loading: true,
+            problem: undefined,
+          };
     });
   };
 
@@ -1024,6 +1071,7 @@ export const useDecisionListPage = ({
       topicId: {
         value: view.narrowing.topicId,
         setValue: (value: string): void => hold("topicId", value),
+        error: wrongIn(view.narrowing, "topicId"),
         // What it is picked from, and `undefined` where there is nothing to pick from.
         from: pointed.topicId.offers,
       },

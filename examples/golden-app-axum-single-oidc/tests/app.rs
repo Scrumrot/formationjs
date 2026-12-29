@@ -1812,9 +1812,15 @@ impl Audit for Kept {
 /// config, and not asked of the app: the app is what is being held to it, and
 /// one generated without regard to the setting would be asked what it does
 /// and agreed with.
+///
+/// Without the mark some editors begin a file with (U+FEFF), here and where
+/// the rules are read below: formation takes it off the same file, and
+/// `serde_json` refuses it.
 fn keeps_reads() -> bool {
-    let config: Value = serde_json::from_str(include_str!("../formation.config.json"))
-        .expect("a formation.config.json that is JSON");
+    let config: Value = serde_json::from_str(
+        include_str!("../formation.config.json").trim_start_matches('\u{feff}'),
+    )
+    .expect("a formation.config.json that is JSON");
 
     config["server"]["audit"] == "reads-and-writes"
 }
@@ -1937,8 +1943,10 @@ fn stated() -> Vec<(&'static str, Value)> {
         ("delete", &["delete", "write"]),
     ];
 
-    let config: Value = serde_json::from_str(include_str!("../formation.config.json"))
-        .expect("a formation.config.json that is JSON");
+    let config: Value = serde_json::from_str(
+        include_str!("../formation.config.json").trim_start_matches('\u{feff}'),
+    )
+    .expect("a formation.config.json that is JSON");
 
     config["resources"]
         .as_array()

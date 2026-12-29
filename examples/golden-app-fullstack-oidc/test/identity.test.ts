@@ -238,7 +238,10 @@ describe("the roles the development provider offers", () => {
     const at = ["formation.config.json", "../formation.config.json"].find((path) =>
       existsSync(path),
     );
-    const { resources } = JSON.parse(readFileSync(at ?? "", "utf8")) as Readonly<{
+    // Without the mark some editors begin a file with, as the provider reads it.
+    const { resources } = JSON.parse(
+      readFileSync(at ?? "", "utf8").replace(/^\uFEFF/, ""),
+    ) as Readonly<{
       resources: readonly Readonly<
         Record<"access" | "moves", Record<string, unknown> | undefined>
       >[];
