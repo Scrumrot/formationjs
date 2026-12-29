@@ -105,6 +105,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import { awsOverlay, hasFront, terraformChecks } from "./aws-stand-in.mjs";
+import { failureNoted, stepBegun, stepEnded } from "./job-summary.mjs";
 import { overlayFaults } from "./overlay-rules.mjs";
 import { keysOnThisMachine } from "./provider-stand-in.mjs";
 import {
@@ -627,6 +628,10 @@ const walk = (title, steps, carry) =>
         return { kind: "failed", step: `${title}: ${name}`, why: "interrupted" };
 
       const since = Date.now();
+
+      // On the job's summary page too, begun before it is walked: `job-summary.mjs` says why.
+      stepBegun(`${title}: ${name}`);
+
       // The one catch: a step that threw is a fault in this script or this
       // machine, and must not be read as the product failing a check.
       const outcome = await Promise.resolve()
@@ -639,14 +644,17 @@ const walk = (title, steps, carry) =>
       // No `default`: a new kind of outcome has to say how it is reported.
       switch (outcome.kind) {
         case "passed":
+          stepEnded(`ok (${seconds(since)})`);
           console.log(`  ok  ${name}  (${seconds(since)})`);
           outcome.notes.forEach((note) => console.log(`      ${note}`));
           return passed({ ...before.carry, ...outcome.carry });
         case "failed":
+          stepEnded("FAILED");
           return { ...outcome, step: `${title}: ${name}` };
         // Not run, and said so in a line that does not begin with "ok": a
         // step that was skipped has shown nothing.
         case "skipped":
+          stepEnded("skipped");
           console.log(`  --  SKIPPED  ${name}`);
           console.log(`      ${outcome.why}`);
           return passed(before.carry);
@@ -3393,6 +3401,12 @@ const report = ({ outcome, interrupted }, names, where) => {
     case "failed":
       // Ctrl+C ends whatever was running, which then looks like a failed step.
       console.error(`\n${interrupted ? "INTERRUPTED" : "FAILED"}  ${outcome.step}\n`);
+      failureNoted(
+        outcome.step,
+        [outcome.why, outcome.command, outcome.output]
+          .filter((part) => part !== undefined && String(part).trim() !== "")
+          .join("\n\n"),
+      );
       console.error(`  why      ${outcome.why}`);
       if (outcome.command !== undefined) console.error(`  command  ${outcome.command}`);
       if (outcome.cwd !== undefined) console.error(`  in       ${outcome.cwd}`);

@@ -203,6 +203,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import { awsOverlay, hasFront, terraformChecks } from "./aws-stand-in.mjs";
+import { failureNoted, stepBegun, stepEnded } from "./job-summary.mjs";
 import { overlayFaults } from "./overlay-rules.mjs";
 import { keysOnThisMachine } from "./provider-stand-in.mjs";
 import {
@@ -531,6 +532,8 @@ const tidy = () => {
 
 const fail = (step, message) => {
   console.error(`\nFAILED  ${step}\n        ${message}`);
+  // Before the tidying, which talks to docker and can be what does not come back.
+  failureNoted(step, message);
   tidy();
   process.exit(1);
 };
@@ -577,6 +580,9 @@ const COMPOSE_WAITS = 480;
 const steps = [];
 const step = async (title, body) => {
   const since = Date.now();
+
+  // On the job's summary page too, begun before it is walked: `job-summary.mjs` says why.
+  stepBegun(title);
   // The one catch, as in `clean-room.mjs`: a step that threw is a fault in
   // this script or this machine, and must not be read as the product failing
   // a check. It is still that step failing, said as one and tidied after:
@@ -591,6 +597,7 @@ const step = async (title, body) => {
 
   if (outcome !== undefined && outcome !== true) fail(title, String(outcome));
   steps.push(title);
+  stepEnded(`ok (${((Date.now() - since) / SECOND).toFixed(1)}s)`);
   console.log(`  ok  ${title}  (${((Date.now() - since) / SECOND).toFixed(1)}s)`);
 };
 
