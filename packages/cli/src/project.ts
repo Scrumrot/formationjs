@@ -2141,9 +2141,20 @@ const READ_WITHOUT = /(Form|Schema)$/;
  * old name gave is in formation's record of what it generated from the
  * config, and the one the new name gives is not. Where there is no such list
  * (the record deleted, or kept out of a repository and the project cloned),
- * the folders themselves are asked for. A folder this run writes for another
- * resource is that resource's, and no sign of anything: a project with a
- * Consent may be given a Consent Form.
+ * the folders themselves are asked for.
+ *
+ * Where another resource of this run has what the old name had, nothing would
+ * go, and something else may: until 0.8.1 no project could hold a Consent
+ * and a Consent Form, so one of the two is new, and nothing here says which.
+ * If the new one is the Consent, it would take the folder, the path and the
+ * table that the other one's records are in. So that is asked too, once.
+ *
+ * Only of a project whose record does not say what its resources were called
+ * (`Manifest.resources`). From 0.8.1 a run writes that down, so a record
+ * that has it was written by a run that read names as this one does: what is
+ * renamed there was renamed by somebody, and is told as every other rename
+ * is, by the migration's own warning. That is what lets this stop asking, and
+ * the next release that reads a name another way has the old names to go by.
  *
  * An entry that gives the plural is never stopped. The plural is what the
  * table, the folder and the path are named by, and one that is written down
@@ -2175,9 +2186,13 @@ const renamedUnasked = async (
   if (candidates.length === 0) return [];
 
   const record = await readText(join(root, RECORDS, "manifest.json"));
-  const listed = record.kind === "text" ? parseManifest(record.text).fromConfig : undefined;
+  const manifest = record.kind === "text" ? parseManifest(record.text) : undefined;
+
+  // Written by a run that read names as this one does: nothing to ask.
+  if (manifest?.resources !== undefined) return [];
+
+  const listed = manifest?.fromConfig;
   const out = keyAt(root, config.server.out);
-  const written = entries.map(({ resource }) => resource.folder);
   const there = (folder: string): Promise<boolean> =>
     listed === undefined
       ? readdir(resolve(root, config.server.out, folder)).then(
@@ -2186,14 +2201,14 @@ const renamedUnasked = async (
         )
       : Promise.resolve(listed.some((path) => path.startsWith(`${out}/${folder}/`)));
   /** The folder the old name gave, where it is there and the new name's is not. */
-  const leftBehind = async (
+  const folderOf = async (
     resource: GeneratedResource,
     was: ReferenceTarget,
   ): Promise<string | undefined> => {
     if (await there(resource.folder)) return undefined;
 
     // As a TypeScript resource's folder is spelt, and as a Rust module is.
-    const spelt = [was.slug, was.slug.replaceAll("-", "_")].filter((one) => !written.includes(one));
+    const spelt = [was.slug, was.slug.replaceAll("-", "_")];
 
     return (
       await Promise.all(spelt.map(async (one) => ((await there(one)) ? [one] : [])))
@@ -2212,13 +2227,45 @@ const renamedUnasked = async (
       const had = tableName({ plural: was.plural });
       const made = tableNames(resource.table).find((table) => tables?.made.includes(table));
       const dropped = made !== undefined && tables?.dropped.includes(had) === true;
-      const folder = await leftBehind(resource, was);
+      const folder = await folderOf(resource, was);
+      // The table of the old name, where this run makes the new one's and
+      // not that one: it is there already, and stays.
+      const kept = made !== undefined && tables?.made.includes(had) === false;
+      // Another resource of this run that has what the old name had: the
+      // folder, the table, or both. Which of the two it has is said.
+      const others = entries.flatMap((one) => {
+        const takes = {
+          folder: folder !== undefined && one.resource.folder === folder,
+          table: kept && tableNames(one.resource.table).includes(had),
+        };
 
-      if (!dropped && folder === undefined) return [];
-
+        return one.index !== index && (takes.folder || takes.table) ? [{ ...one, takes }] : [];
+      });
+      const [other] = others;
       // The whole name ends in Form or in Schema, and the plural of either is
       // made with an s.
       const plural = `${resource.name}s`;
+
+      if (other !== undefined) {
+        const schema = legible(entry.schema);
+        const theirs = legible(config.resources[other.index]?.schema ?? other.resource.name);
+        const places = [
+          ...(folder === undefined ? [] : [`${out}/${folder}`]),
+          ...(other.takes.table ? [`the table "${had}"`] : []),
+        ];
+        const both = places.length > 1;
+        const which = both ? "both" : folder === undefined ? "that table" : "that folder";
+
+        return [
+          invalidConfig(
+            `"${schema}" is the resource "${resource.name}" in this run. Until 0.8.1 a "Form" or a "Schema" at the end of a resource's name was left off, so a project synced before then would have it as "${formerly}", in ${places.join(" and in ")}. This project has ${which}, this run gives ${both ? "them" : "it"} to "${theirs}" (the resource "${other.resource.name}"), and formation's record of the project does not say it was synced since 0.8.1. So one of the two is new here, and nothing says which. Say it in ${CONFIG_FILE}. If "${schema}" is the new one, give its entry "plural": "${plural}" (--plural ${plural} where formation add writes the entry). If it is the one the project has had, give its entry "name": "${formerly}", which leaves it as it is, and give the other entry another name: as the two stand, the other one takes ${other.takes.table ? "its table with every row in it, and " : ""}its folder and its path.`,
+            ["resources", String(index)],
+          ),
+        ];
+      }
+
+      if (!dropped && folder === undefined) return [];
+
       const would = [
         ...(dropped
           ? [`the next migration would make "${made}" and would drop "${had}" with every row in it`]
@@ -3285,18 +3332,19 @@ const pruneScope = (config: ProjectConfig, cwd: string): PruneScope => ({
 /**
  * What every project run tells the delivery of the project, for the record
  * the next run goes by: which files came from the config, which directories
- * the config named for them, and which single files it named by a key.
- * `create` records it and removes nothing; `sync` and `add` add what
- * removing needs.
+ * the config named for them, which single files it named by a key, and what
+ * it called each resource. `create` records it and removes nothing; `sync`
+ * and `add` add what removing needs.
  */
 const recordOf = (
   config: ProjectConfig,
   cwd: string,
-  files: readonly GeneratedFile[],
+  { files, resources }: GeneratedProject,
 ): Readonly<{
   generated: readonly string[];
   folders: readonly string[];
   named: Readonly<Record<string, string>>;
+  resources: readonly string[];
 }> => ({
   generated: generatedFrom(config, files),
   folders: foldersOf(config, cwd),
@@ -3304,6 +3352,7 @@ const recordOf = (
     ...(config.server.app === undefined ? {} : { [SERVER_APP]: keyAt(cwd, config.server.app) }),
     ...(config.web?.app === undefined ? {} : { [WEB_APP]: keyAt(cwd, config.web.app) }),
   },
+  resources,
 });
 
 /**
@@ -3359,7 +3408,7 @@ export const syncProject = async (
         ...options,
         ...(within === undefined ? {} : { within }),
         project: {
-          ...recordOf(config.value, cwd, project.value.files),
+          ...recordOf(config.value, cwd, project.value),
           prune: pruneScope(config.value, cwd),
         },
       }),
@@ -3418,7 +3467,7 @@ export const startProject = async (
       force: false,
       dryRun: options.dryRun,
       alongside: [{ path: CONFIG_FILE, content }],
-      project: recordOf(config, cwd, project.value.files),
+      project: recordOf(config, cwd, project.value),
     }),
     project.diagnostics,
   );
@@ -3902,7 +3951,7 @@ const addResource = async (
       alongside: content === existing ? [] : [{ path: CONFIG_FILE, content }],
       ...(within === undefined ? {} : { within }),
       project: {
-        ...recordOf(config, cwd, project.value.files),
+        ...recordOf(config, cwd, project.value),
         prune: pruneScope(config, cwd),
       },
     }),
@@ -4835,7 +4884,7 @@ export const executeCreate = async (
       // Recorded, so that the project's first `sync` already knows which files
       // came from the config, which directories it named for them, and
       // which file each `app` was. Nothing is removed by a create.
-      project: recordOf(config, root, project.value.files),
+      project: recordOf(config, root, project.value),
     });
 
     if (delivery.kind === "unformattable") {

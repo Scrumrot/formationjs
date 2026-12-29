@@ -53,6 +53,18 @@ export type Manifest = Readonly<{
    */
   named?: Readonly<Record<string, string>>;
   /**
+   * What each resource of the config was called at that run, in the config's
+   * order. Kept for the release that reads a name another way than the one
+   * before it did: 0.8.1 stopped leaving a `Form` or a `Schema` off the end
+   * of a name, and a project whose record has no such list was last written
+   * by a release that left it off, so its `Consent` may be what this release
+   * calls a `ConsentForm` (`renamedUnasked`). A record that has the list was
+   * written by a release that reads names as 0.8.1 does, and whatever is
+   * renamed in it since was renamed by somebody. Absent in a manifest written
+   * before 0.8.1.
+   */
+  resources?: readonly string[];
+  /**
    * The template the project was created from, for `upgrade`. Absent in a
    * project created before this was recorded, until an upgrade is told it.
    */
@@ -208,6 +220,7 @@ export const parseManifest = (text: string | undefined): Manifest => {
             fromConfig?: unknown;
             folders?: unknown;
             named?: unknown;
+            resources?: unknown;
             template?: unknown;
           }>)
         : undefined;
@@ -215,6 +228,7 @@ export const parseManifest = (text: string | undefined): Manifest => {
     const fromConfig = strings(record?.fromConfig);
     const folders = strings(record?.folders);
     const named = paths(record?.named);
+    const resources = strings(record?.resources);
     const template = templateIn(record?.template);
 
     return typeof files === "object" && files !== null
@@ -225,6 +239,7 @@ export const parseManifest = (text: string | undefined): Manifest => {
           ...(fromConfig === undefined ? {} : { fromConfig }),
           ...(folders === undefined ? {} : { folders }),
           ...(named === undefined ? {} : { named }),
+          ...(resources === undefined ? {} : { resources }),
           ...(template === undefined ? {} : { template }),
         }
       : emptyManifest;
@@ -721,14 +736,16 @@ export type Places = Readonly<{
   folders?: readonly string[];
   /** See `Manifest.named`. Left out, likewise. */
   named?: Readonly<Record<string, string>>;
+  /** See `Manifest.resources`. Left out, likewise. */
+  resources?: readonly string[];
 }>;
 
 /**
  * The manifest as a run leaves it: the planned one, without the files that are
  * no longer formation's (`forgotten`), and, after a project run, naming what
- * that run generated from the config (`fromConfig`) and where the config put
- * it (`places`). A run of another kind says neither, and both stay as they
- * were.
+ * that run generated from the config (`fromConfig`), where the config put it
+ * and what it called each resource (`places`). A run of another kind says
+ * none of them, and they stay as they were.
  */
 export const settleManifest = (
   planned: Manifest,
@@ -739,6 +756,7 @@ export const settleManifest = (
   const generated = fromConfig ?? planned.fromConfig;
   const folders = places?.folders ?? planned.folders;
   const modules = places?.named ?? planned.named;
+  const resources = places?.resources ?? planned.resources;
 
   return {
     version: 1,
@@ -752,6 +770,9 @@ export const settleManifest = (
     // Kept when a project run has none to name: that it named none is what
     // tells the next run this manifest knows which file an `app` was.
     ...(modules === undefined ? {} : { named: modules }),
+    // Kept when it is empty too: that there is a list is what says which
+    // release read the names.
+    ...(resources === undefined ? {} : { resources }),
     ...(planned.template === undefined ? {} : { template: planned.template }),
   };
 };

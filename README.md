@@ -3677,7 +3677,9 @@ resource is named after its schema, with a `Schema` at the end left off. A `Form
 end stays (from 0.8.1): a schema titled `Consent Form` is the resource `ConsentForm`,
 where `generate` makes the form `ConsentForm` of it. A project synced before 0.8.1 has it
 as `Consent`, and is not renamed unasked: `sync` stops and says what to write in the
-config. The record type is exported under the name, so a name the generated modules
+config. It asks once. A run that goes through notes in `.formation/manifest.json` what it
+called each resource, and a name that changes after that is a rename of yours. The record
+type is exported under the name, so a name the generated modules
 already use for something else (`Record`, `Response`, `Promise`, `Date`, `Row`,
 `SqlClient`; the whole list is `RESERVED_NAMES` in
 [`packages/resource/src/reserved.ts`](./packages/resource/src/reserved.ts)) is refused
