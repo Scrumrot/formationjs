@@ -581,76 +581,115 @@ describe("formation check-template", () => {
   // template as `create` does, so it reads all of that. Were it to read the
   // template's own directory alone, `fullstack` would pass in silence for
   // having almost nothing in it to find fault with.
-  it("reads a template put together from parts as the whole project a create would write, path for path", async () => {
-    const cwd = await mkdtemp(join(tmpdir(), "formation-check-template-"));
+  // In a case for each way of asking who is calling, and one for what the
+  // command says. As one case it created eighteen projects: eighty seconds
+  // alone, two minutes in CI's whole run, and past its four when the whole
+  // suite ran beside it on a developer's machine, where it timed out at three
+  // releases. A create is three seconds whatever runs beside it, so six of
+  // them are a third of that, and a template or a choice more no longer adds
+  // to one case what it adds to all.
+  describe("reads a template put together from parts as the whole project a create would write, path for path", () => {
+    const AUTHS = ["none", "oidc", "client-certificate"];
     const sorted = (paths: readonly string[]): readonly string[] => [...paths].sort();
+    // Every combination, read once by whichever case asks first: eleven
+    // seconds that each would otherwise spend.
+    const kept = new Map<string, ReturnType<typeof checkedProjects>>();
+    const whole = (): ReturnType<typeof checkedProjects> => {
+      const held =
+        kept.get("fullstack") ?? checkedProjects(builtIn("fullstack"), { cli: "^0.0.0" }, true);
 
-    try {
-      const all = await checkedProjects(builtIn("fullstack"), { cli: "^0.0.0" }, true);
-      const reported = (await executeCheckTemplate("fullstack", { cli: "^0.0.0" })).checked ?? [];
-      // What draws the app and what answers HTTP have no layer between them,
-      // and neither have what answers HTTP and what runs the app in a
-      // browser. So the second kit and that run are created on one framework
-      // and not on each. A create is two seconds and more with every other
-      // beside it, and there are 36 ways to ask for one.
-      const read = all.filter(
-        ({ choices }) =>
-          choices.api === "hono" || (choices.ui === "mui" && choices.tests === "none"),
-      );
-      const created = await Promise.all(
-        read.map((entry, at) =>
-          executeCreate(
-            `app-${at}`,
-            { force: false, dryRun: true, template: "fullstack", cli: "^0.0.0", ...entry.choices },
-            cwd,
-          ),
-        ),
-      );
+      kept.set("fullstack", held);
 
-      expect(read.length).toBeGreaterThan(1);
-      expect(created.map((result) => result.ok)).toEqual(read.map(() => true));
-      // A browser's run beside each way of asking who is calling: each has a
-      // layer of its own for it.
-      expect(
-        read.flatMap(({ choices }) => (choices.tests === "playwright" ? [choices.auth] : [])),
-      ).toEqual(["none", "oidc", "client-certificate"].flatMap((auth) => [auth, auth]));
-      // Every path the check read, against every path a create would write:
-      // the same list, for each way the options combine. A count would be
-      // the same for a file taken from the wrong part.
-      expect(read.map((entry) => sorted(entry.paths))).toEqual(
-        created.map((result) => sorted(result.files.map((file) => file.path))),
-      );
-      // And what the command says of each is that list, counted.
-      expect(reported.map((entry) => [entry.choices, entry.files])).toEqual(
-        all.map((entry) => [entry.choices, entry.paths.length]),
-      );
-      // The service's, each part's, the template's own and the generated,
-      // so that two empty lists are not what agreed.
-      read.forEach((entry) => {
-        expect(entry.paths).toEqual(
-          expect.arrayContaining([
-            "src/server.ts",
-            "src/web/App.tsx",
-            "src/front.ts",
-            "test/front.test.ts",
-            "deploy/kubernetes/aws-door/door.yaml",
-            "test/web.test.tsx",
-            "src/resources/tasks/schema.ts",
-            "formation.config.json",
-          ]),
+      return held;
+    };
+    // Longer than the thirty seconds every test here is given: a case creates
+    // six projects whole, twenty seconds alone here and three times that with
+    // the whole suite beside it. The limit says nothing of the code, so it is
+    // one the slowest machine has room in.
+    const LIMIT = 240_000;
+
+    it.each(AUTHS)(
+      "for who is calling asked by %s",
+      async (auth) => {
+        const cwd = await mkdtemp(join(tmpdir(), "formation-check-template-"));
+
+        try {
+          const all = await whole();
+          // What draws the app and what answers HTTP have no layer between
+          // them, and neither have what answers HTTP and what runs the app in
+          // a browser. So the second kit and that run are created on one
+          // framework and not on each. A create is three seconds, and there
+          // are 36 ways to ask for one.
+          const read = all.filter(
+            ({ choices }) =>
+              choices.auth === auth &&
+              (choices.api === "hono" || (choices.ui === "mui" && choices.tests === "none")),
+          );
+          const created = await Promise.all(
+            read.map((entry, at) =>
+              executeCreate(
+                `app-${at}`,
+                {
+                  force: false,
+                  dryRun: true,
+                  template: "fullstack",
+                  cli: "^0.0.0",
+                  ...entry.choices,
+                },
+                cwd,
+              ),
+            ),
+          );
+
+          expect(read.length).toBeGreaterThan(1);
+          expect(created.map((result) => result.ok)).toEqual(read.map(() => true));
+          // A browser's run beside this way of asking who is calling, under
+          // each kit: it has a layer of its own for it.
+          expect(read.filter(({ choices }) => choices.tests === "playwright")).toHaveLength(2);
+          // Every path the check read, against every path a create would
+          // write: the same list, for each way the options combine. A count
+          // would be the same for a file taken from the wrong part.
+          expect(read.map((entry) => sorted(entry.paths))).toEqual(
+            created.map((result) => sorted(result.files.map((file) => file.path))),
+          );
+          // The service's, each part's, the template's own and the generated,
+          // so that two empty lists are not what agreed.
+          read.forEach((entry) => {
+            expect(entry.paths).toEqual(
+              expect.arrayContaining([
+                "src/server.ts",
+                "src/web/App.tsx",
+                "src/front.ts",
+                "test/front.test.ts",
+                "deploy/kubernetes/aws-door/door.yaml",
+                "test/web.test.tsx",
+                "src/resources/tasks/schema.ts",
+                "formation.config.json",
+              ]),
+            );
+          });
+        } finally {
+          await rm(cwd, { recursive: true, force: true });
+        }
+      },
+      LIMIT,
+    );
+
+    it(
+      "and says of each combination the list it read, counted",
+      async () => {
+        const all = await whole();
+        const reported = (await executeCheckTemplate("fullstack", { cli: "^0.0.0" })).checked ?? [];
+
+        // No way of asking who is calling that the cases above leave out.
+        expect([...new Set(all.map(({ choices }) => choices.auth))]).toEqual(AUTHS);
+        expect(reported.map((entry) => [entry.choices, entry.files])).toEqual(
+          all.map((entry) => [entry.choices, entry.paths.length]),
         );
-      });
-    } finally {
-      await rm(cwd, { recursive: true, force: true });
-    }
-    // Longer than the thirty seconds every test here is given: this one
-    // creates eighteen of the projects the template can be made as, whole, about a
-    // minute alone here and past thirty when the whole suite runs beside it on a
-    // developer's machine. It timed out there in every full run and passed
-    // alone each time, and `pnpm test` is a line of the release, which a
-    // timeout stops. The limit says nothing of the code, so it is one the
-    // slowest machine has room in.
-  }, 240_000);
+      },
+      LIMIT,
+    );
+  });
 
   it("names the file at fault in a layer, and the choices that reach it", () =>
     withTemplate(
