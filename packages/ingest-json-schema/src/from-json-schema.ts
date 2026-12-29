@@ -2857,12 +2857,17 @@ const callerOf = (
  * keys are read with `Object.entries`, which gives an object's own keys and
  * so gives `__proto__` where a JSON document wrote it. Whether each word is
  * one of the field's, and the rest of what the keyword takes of a field, is
- * asked where a resource is read.
+ * asked where a resource is read. A word with an empty list makes no pair,
+ * and is handed on beside them (`movesEmpty`) so that it is asked about too.
  */
 const movesOf = (
   record: JsonRecord,
   context: Context,
-): Readonly<{ moves?: readonly FieldMove[]; diagnostics: readonly Diagnostic[] }> => {
+): Readonly<{
+  moves?: readonly FieldMove[];
+  movesEmpty?: readonly string[];
+  diagnostics: readonly Diagnostic[];
+}> => {
   const said = own(record, MOVES);
 
   if (said === undefined) return { diagnostics: [] };
@@ -2884,6 +2889,9 @@ const movesOf = (
     ([, to]) =>
       !Array.isArray(to) || !(to as readonly unknown[]).every((word) => typeof word === "string"),
   );
+  const emptied = entries.flatMap(([from, to]) =>
+    Array.isArray(to) && to.length === 0 ? [from] : [],
+  );
 
   return unlisted.length > 0
     ? {
@@ -2895,6 +2903,7 @@ const movesOf = (
         moves: entries.flatMap(([from, to]) =>
           (to as readonly string[]).map((word) => ({ from, to: word })),
         ),
+        ...(emptied.length === 0 ? {} : { movesEmpty: emptied }),
         diagnostics: [],
       };
 };
@@ -2951,6 +2960,7 @@ const fieldOf = (
       ...(pointed.reference === undefined ? {} : { references: pointed.reference }),
       ...(filled.caller === undefined ? {} : { caller: filled.caller }),
       ...(moved.moves === undefined ? {} : { moves: moved.moves }),
+      ...(moved.movesEmpty === undefined ? {} : { movesEmpty: moved.movesEmpty }),
       shape: shaped.shape,
     },
     diagnostics: [

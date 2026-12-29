@@ -2672,6 +2672,15 @@ const graphOf = (
  * Only of a `package.json` at the project's root that could be read: where
  * there is none, the project's dependencies are kept somewhere this does not
  * know of, and nothing is said of a file that was not read.
+ *
+ * Listed for development only, it is there for `npm run dev`, the tests and
+ * the typecheck, and not in an image installed without development packages
+ * around a bundle that leaves packages out, which is how a created service
+ * is built: the service starts and has no `graphql` to import. That is said
+ * too, as a note and not a warning, since a project that bundles its packages
+ * keeps it there rightly and this cannot tell the two apart. The command
+ * says `--save-prod`: without it npm keeps a package in the section it is
+ * already listed in.
  */
 const graphUnlisted = async (root: string): Promise<readonly Diagnostic[]> => {
   const read = await readText(join(root, "package.json"));
@@ -2688,22 +2697,23 @@ const graphUnlisted = async (root: string): Promise<readonly Diagnostic[]> => {
       return undefined;
     }
   };
-  const listed = (text: string): boolean => {
-    const manifest = manifestOf(text);
+  const lists = (section: unknown): boolean =>
+    typeof section === "object" &&
+    section !== null &&
+    Object.hasOwn(section, GRAPH_DEPENDENCY.name);
+  const manifest = read.kind === "text" ? manifestOf(read.text) : undefined;
 
-    return (
-      manifest === undefined ||
-      [manifest.dependencies, manifest.devDependencies].some(
-        (section) =>
-          typeof section === "object" &&
-          section !== null &&
-          Object.hasOwn(section, GRAPH_DEPENDENCY.name),
-      )
-    );
-  };
+  if (manifest === undefined || lists(manifest.dependencies)) return [];
 
-  return read.kind !== "text" || listed(read.text)
-    ? []
+  return lists(manifest.devDependencies)
+    ? [
+        {
+          severity: "info",
+          code: "graphql/package-missing",
+          message: `"graphql" is set, and what answers it imports the package ${GRAPH_DEPENDENCY.name} when the service runs. package.json lists it under devDependencies only, and an install without those (npm ci --omit=dev, which a created service's image runs) leaves it out. Unless the build bundles it, move it: npm install --save-prod ${GRAPH_DEPENDENCY.name}@${GRAPH_DEPENDENCY.range}`,
+          source: "package.json",
+        },
+      ]
     : [
         {
           severity: "warning",

@@ -379,8 +379,106 @@ describe("a body the request did not call JSON", () => {
     );
   });
 
+  // `HeaderMap::get` answers the first of several lines and says nothing of
+  // the rest, so a body under `Content-Type: application/json` and then
+  // `Content-Type: text/plain` was read, and a file under `text/csv` first was
+  // imported. Every TypeScript route answers that request 415 and reads
+  // nothing (`contentTypeOf` in server-kit's `emit-body.ts`): what stood in
+  // front may have gone by the last line. Whether the service answers so is
+  // for `examples/golden-rust`, where there is a compiler; this is the text.
+  it("is one whose request has two Content-Type lines: two are none, as in the TypeScript output", () => {
+    expect(routes).toContain(
+      [
+        "fn content_type_of(headers: &HeaderMap) -> Option<&str> {",
+        "let mut said = headers.get_all(header::CONTENT_TYPE).iter();",
+        "",
+        "match (said.next(), said.next()) {",
+        "(Some(value), None) => value.to_str().ok(),",
+        "_ => None,",
+        "}",
+        "}",
+      ].join("\n"),
+    );
+    // Both readers ask it: a record as JSON, and a file of records.
+    expect(routes).toContain(
+      [
+        "async fn body_of(mut request: Request) -> OrderBody {",
+        "if !handlers::sends_json(content_type_of(request.headers())) {",
+        "return OrderBody::Unsupported;",
+        "}",
+      ].join("\n"),
+    );
+    expect(routes).toContain(
+      [
+        "let answer = if handlers::sends_csv(content_type_of(&headers)) {",
+        "handlers::create_from_csv(&*repository, file_of(request)).await",
+        "} else {",
+        "handlers::create(&*repository, body_of(request)).await",
+        "};",
+      ].join("\n"),
+    );
+    // And it is declared once, wherever a body is read and whoever is asked.
+    const followed = resourceFromForm(
+      {
+        name: "Order",
+        fields: [
+          field("total", text),
+          // What puts a list in the order its records were made in, which is
+          // what can be followed.
+          field(
+            "createdAt",
+            { kind: "date", time: true, encoding: "iso-string" },
+            { readOnly: true },
+          ),
+        ],
+        diagnostics: [],
+      },
+      { follow: true },
+    );
+
+    if (followed.kind === "failed") throw new Error(JSON.stringify(followed.diagnostics));
+
+    const shapes = [
+      output,
+      emit([field("total", text)], { operations: ["read", "update"] }),
+      emit([field("total", text)], { operations: ["create"] }),
+      // A list that is followed, behind a sign-in: the routes that read the
+      // most headers there are.
+      emitAxumResource({
+        resource: followed.value,
+        schemaOrigin: "generated",
+        database: "postgres",
+        audit: { from: "crate::app" },
+        access: {
+          from: "crate::app",
+          challenge: "Bearer",
+          access: {
+            list: { kind: "signed-in" },
+            read: { kind: "signed-in" },
+            create: { kind: "signed-in" },
+            update: { kind: "signed-in" },
+            delete: { kind: "signed-in" },
+          },
+        },
+      }),
+    ].map((one) => fileOf(one, "routes.rs"));
+
+    expect(shapes).toHaveLength(4);
+    shapes.forEach((module) => {
+      expect(module.split("fn content_type_of(")).toHaveLength(2);
+      expect(module).toContain("use axum::http::{HeaderMap,");
+      // Nothing in a module of routes reads the first line of several.
+      expect(module).not.toMatch(/\.get\(header::/);
+      expect(module.match(/handlers::sends_(json|csv)\(content_type_of\(/g)?.length).toBe(
+        module.match(/handlers::sends_(json|csv)\(/g)?.length,
+      );
+    });
+  });
+
   it("is declared nowhere that no operation reads a body", () => {
     const reading = emit([field("total", text)], { operations: ["list", "read", "delete"] });
+
+    expect(fileOf(reading, "routes.rs")).not.toContain("content_type_of");
 
     expect(fileOf(reading, "handlers.rs")).not.toContain("sends_json");
     expect(fileOf(reading, "handlers.rs")).not.toContain("Unsupported");
@@ -403,7 +501,7 @@ describe("a body that was cut off by time", () => {
     expect(routes).toContain(
       [
         "async fn body_of(mut request: Request) -> OrderBody {",
-        "if !handlers::sends_json(request.headers().get(header::CONTENT_TYPE).and_then(|value| value.to_str().ok())) {",
+        "if !handlers::sends_json(content_type_of(request.headers())) {",
         "return OrderBody::Unsupported;",
         "}",
         "",

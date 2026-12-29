@@ -872,7 +872,8 @@ exception is `npm run dev` with no `DATABASE_URL`: it applies what is pending to
 embedded database, and starts the API again when `sync` writes one. From 0.8.0 a migration
 that deletes data is not applied there by itself. The service says which file it is and what
 would go, and waits: for `npm run migrate`, or for the file to be made the rename it may
-have been. With `DATABASE_URL` set, `npm run dev` waits for `npm run migrate` too (before
+have been. From 0.8.1 it goes by the statements as well as by the `DESTROYS DATA` lines, so a
+file saved with those lines out and the drop still in waits too. With `DATABASE_URL` set, `npm run dev` waits for `npm run migrate` too (before
 0.8.0 it ended), and in both cases the API is back by itself. A page of a full-stack app that
 is open meanwhile waits with it, and has the new field without being loaded again.
 
@@ -2470,7 +2471,8 @@ back, and the same entries on record. Under all three:
   two lines and what serves a Hono app hands on both, joined into one. Left to each, the
   same request was run under Express and Fastify, and under Hono refused or run by
   whether the first line had a parameter (`application/json; charset=utf-8`). A resource's routes keep the
-  same rule under all three, for a JSON body and for a file of records.
+  same rule under all three, for a JSON body and for a file of records, and from 0.8.1 the
+  routes written in Rust keep it too.
 - `/graphql` is the address, as written. `/graphql/`, `/GraphQL` and `/graphql/x` are not,
   and nor is any method but POST: an OPTIONS and a HEAD are a 404 like a GET, and a header
   that names another method (`X-HTTP-Method-Override`) is not read. A request line that

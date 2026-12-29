@@ -271,6 +271,16 @@ export type FieldNode = Readonly<{
    * control its shape asks for.
    */
   moves?: readonly FieldMove[];
+  /**
+   * The words the schema gives an empty list (`"approved": []`), in the order
+   * written, where it gives any (from 0.8.1). A list of pairs has no place for
+   * a word nothing follows, and whether each is a word of the field still has
+   * to be asked where a resource is read: left behind where the schema was
+   * read, a misspelt one was passed in silence. Only ever beside `moves`, and
+   * read for that question alone. Nothing is generated from it, since a word
+   * nothing follows is the same left out.
+   */
+  movesEmpty?: readonly string[];
   shape: FieldShape;
 }>;
 

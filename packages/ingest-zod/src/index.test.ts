@@ -407,6 +407,96 @@ describe("the moves of a field of a Zod schema that is a record's state", () => 
     }));
 });
 
+// Zod writes its JSON Schema through JSON, and metadata takes any value. So
+// what JSON has no form for was changed or dropped before anything here read
+// it: a `Map` arrived as `{}`, which is a state with no moves at all, a key
+// that is a symbol was left out with its list, and a function took the whole
+// keyword with it, and the rule the author wrote. Each is refused by name now.
+describe("the moves of a Zod schema, said as what JSON has no form for", () => {
+  const stated = (moves: string): string =>
+    [
+      'import { z } from "zod";',
+      "",
+      `const MOVES = ${moves};`,
+      "",
+      "export const Claim = z.object({",
+      "  title: z.string().min(1),",
+      '  status: z.enum(["draft", "submitted", "approved"]).default("draft").meta({ "x-formation-moves": MOVES } as never),',
+      "});",
+      "",
+    ].join("\n");
+  const SAID =
+    '"x-formation-moves" says which word of a field may follow which, as an object: each word with the list of the words that may follow it ({ "draft": ["submitted"], "submitted": ["approved", "rejected"] }), and here ';
+  const saidOf = (name: string, moves: string): Promise<readonly (readonly [string, string])[]> =>
+    inScratch(name, stated(moves), async (file) => {
+      const read = await fromZodModule(file);
+
+      return read.kind === "failed"
+        ? read.diagnostics.map((diagnostic) => [diagnostic.code, diagnostic.message] as const)
+        : [["read", JSON.stringify(fieldOf(read.value.form, "status").moves)] as const];
+    });
+
+  it("is refused for a Map, which was read as an object with nothing in it", async () => {
+    expect(await saidOf("moves-map", 'new Map([["draft", ["submitted"]]])')).toEqual([
+      ["schema/keyword-unusable", `${SAID}it is "an instance of Map".`],
+    ]);
+    expect(await saidOf("moves-set", 'new Set(["draft"])')).toEqual([
+      ["schema/keyword-unusable", `${SAID}it is "an instance of Set".`],
+    ]);
+    expect(await saidOf("moves-class", 'new (class Moves { draft = ["submitted"]; })()')).toEqual([
+      ["schema/keyword-unusable", `${SAID}it is "an instance of Moves".`],
+    ]);
+  });
+
+  it("is refused for a function, which Zod left out and the field's rule with it", async () => {
+    expect(await saidOf("moves-function", '() => ({ draft: ["submitted"] })')).toEqual([
+      ["schema/keyword-unusable", `${SAID}it is "a function".`],
+    ]);
+    expect(await saidOf("moves-symbol", 'Symbol("moves")')).toEqual([
+      ["schema/keyword-unusable", `${SAID}it is "a symbol".`],
+    ]);
+    // And for a word whose list is one: the word went, and a record could
+    // never leave it.
+    expect(await saidOf("moves-listed", '{ draft: () => ["submitted"] }')).toEqual([
+      [
+        "schema/keyword-unusable",
+        `${SAID}"draft" is not followed by a list of text. A word that nothing may follow is left out, or given an empty list.`,
+      ],
+    ]);
+  });
+
+  it("is refused for a key that is a symbol, which was left out with its list", async () => {
+    expect(
+      await saidOf("moves-key", '{ draft: ["submitted"], [Symbol("submitted")]: ["approved"] }'),
+    ).toEqual([
+      ["schema/keyword-unusable", `${SAID}it is "an object with a key that is a symbol".`],
+    ]);
+  });
+
+  it("goes on reading every object that JSON writes as it is", async () => {
+    const pairs = JSON.stringify([{ from: "draft", to: "submitted" }]);
+
+    expect(
+      await saidOf("moves-frozen", 'Object.freeze({ draft: Object.freeze(["submitted"]) })'),
+    ).toEqual([["read", pairs]]);
+    expect(
+      await saidOf("moves-bare", 'Object.assign(Object.create(null), { draft: ["submitted"] })'),
+    ).toEqual([["read", pairs]]);
+    // One table for the words and the moves, a word with nothing after it
+    // among them: what a team would write.
+    expect(
+      await saidOf(
+        "moves-shared",
+        '{ draft: ["submitted"], submitted: [], approved: [] } as const',
+      ),
+    ).toEqual([["read", pairs]]);
+    // Said and empty is a rule: a record never leaves the word it starts as.
+    expect(await saidOf("moves-none", "{}")).toEqual([["read", "[]"]]);
+    // And not said is no keyword at all.
+    expect(await saidOf("moves-unsaid", "undefined")).toEqual([["read", undefined]]);
+  });
+});
+
 // Zod describes `.catch()` by writing the caught value over `default`. A
 // default is what a missing value becomes, and with `.default()` inside the
 // catch that is not the caught value. The reading matters most for a record's

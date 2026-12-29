@@ -210,8 +210,13 @@ const rustFaultsOf = (routes: string): readonly string[] => {
       .map((extractor) => `a route takes a body with ${String(extractor)}`),
     // A file is read only on the branch that asked.
     ...(count(routes, "file_of(request)") !==
-    count(routes, "if handlers::sends_csv(headers.get(header::CONTENT_TYPE)")
+    count(routes, "if handlers::sends_csv(content_type_of(&headers))")
       ? ["file_of is reached without asking whether a file was sent"]
+      : []),
+    // What the body is called is one line of the headers. `get` answers the
+    // first of two and says nothing of the second.
+    ...(routes.includes(".get(header::CONTENT_TYPE)")
+      ? ["the first of several Content-Type lines is believed"]
       : []),
   ];
 };
@@ -309,7 +314,7 @@ describe("a route that reads a body asks what the body is called first", () => {
 
     const rust = [
       "async fn body_of(mut request: Request) -> TaskBody {",
-      "if !handlers::sends_json(request.headers().get(header::CONTENT_TYPE).and_then(|value| value.to_str().ok())) {",
+      "if !handlers::sends_json(content_type_of(request.headers())) {",
       "return TaskBody::Unsupported;",
       "}",
       "let bytes = match Bytes::from_request(request, &()).await {",
@@ -326,6 +331,14 @@ describe("a route that reads a body asks what the body is called first", () => {
     expect(rustFaultsOf(rust.replace(/^if !handlers::sends_json[^]*?\n}\n/m, ""))).toEqual([
       "body_of does not ask what the body is called before it reads it",
     ]);
+    expect(
+      rustFaultsOf(
+        rust.replace(
+          "content_type_of(request.headers())",
+          "request.headers().get(header::CONTENT_TYPE).and_then(|value| value.to_str().ok())",
+        ),
+      ),
+    ).toEqual(["the first of several Content-Type lines is believed"]);
     expect(
       rustFaultsOf(
         rust.replace("request: Request) -> Response", "Json(body): Json<Value>) -> Response"),

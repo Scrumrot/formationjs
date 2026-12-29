@@ -2152,6 +2152,58 @@ describe("a field that is a record's state, and the moves between its words", ()
     ).toEqual(because('"approved" is not one of its words ("draft", "submitted")'));
   });
 
+  // A word with an empty list makes no pair, so it was dropped where the
+  // schema was read and never asked about: `"aproved": []` went through in
+  // silence, where `"aproved": ["draft"]` was refused. The documents say every
+  // key is one of the field's words.
+  it("is refused where a word given an empty list is no word of the field", () => {
+    expect(
+      refused({ ...status, moves: [{ from: "draft", to: "submitted" }], movesEmpty: ["bogus"] }),
+    ).toEqual(
+      because('"bogus" is not one of its words ("draft", "submitted", "approved", "rejected")'),
+    );
+    // With nothing else said, and beside a pair that is wrong too: each once.
+    expect(refused({ ...status, moves: [], movesEmpty: ["aproved"] })).toEqual(
+      because('"aproved" is not one of its words ("draft", "submitted", "approved", "rejected")'),
+    );
+    expect(
+      refused({
+        ...status,
+        moves: [{ from: "draft", to: "sent" }],
+        movesEmpty: ["sent", "archived", "approved"],
+      }),
+    ).toEqual(
+      because(
+        '"sent", "archived" are not of its words ("draft", "submitted", "approved", "rejected")',
+      ),
+    );
+    // One an `allOf` took out of the set is no word of it either.
+    expect(
+      refused({
+        ...status,
+        shape: words("draft", "submitted"),
+        moves: FLOW.slice(0, 1),
+        movesEmpty: ["approved"],
+      }),
+    ).toEqual(because('"approved" is not one of its words ("draft", "submitted")'));
+  });
+
+  it("takes a word of the field with an empty list, which is a word nothing follows", () => {
+    const stated = { ...status, moves: FLOW, movesEmpty: ["approved"] };
+    const claim = resource([field("title", text), stated], {}, "Claim");
+
+    expect(refused(stated)).toEqual([]);
+    // What is generated from is the same with the word left out.
+    expect(claim.moves).toEqual(resource([field("title", text), status], {}, "Claim").moves);
+    // Every word of the field may be given one, the word a record starts as too.
+    expect(
+      refused({ ...status, moves: [], movesEmpty: ["draft", "submitted", "approved", "rejected"] }),
+    ).toEqual([]);
+    // And a word that has a list and an empty one is two lists for one word,
+    // which a document cannot say and this does not guess at.
+    expect(refused({ ...status, moves: FLOW, movesEmpty: ["draft"] })).toEqual([]);
+  });
+
   it("is refused where a word lists itself, or lists a word twice", () => {
     expect(refused({ ...status, moves: [...FLOW, { from: "approved", to: "approved" }] })).toEqual(
       because('"approved" lists itself, and staying as it is is always allowed and never listed'),

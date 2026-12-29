@@ -1017,6 +1017,132 @@ describe("a change of type", () => {
     expect(wrapped.rows).toEqual([{ value: "123", type: "jsonb" }]);
   });
 
+  // Postgres reads the words NaN, Infinity and inf as numbers. A text column
+  // that held one became a number column holding a value no request could
+  // have stored: it passed `>= 0`, and a record was read back with the text
+  // "NaN" where its type says a number.
+  it("refuses, in a text that becomes a number, the words Postgres reads as numbers and no record holds", async () => {
+    const words = ["NaN", "Infinity", "-Infinity", "inf", "  nan ", "+INF"];
+    const refused = await words.reduce<Promise<readonly (readonly [string, unknown])[]>>(
+      async (earlier, word) => {
+        const done = await earlier;
+        const { outcome, rows } = await converting(
+          field("value", text),
+          field("value", { kind: "number", integer: false, min: { value: 0 } }),
+          `'${word}'`,
+        );
+
+        return [...done, [outcome, rows] as const];
+      },
+      Promise.resolve([]),
+    );
+
+    expect(refused).toHaveLength(words.length);
+    // Each fails, in words that say why, and the text is still there.
+    expect(refused).toEqual(
+      words.map((word) => [
+        `invalid input syntax for type double precision: "not a number a record can hold: ${word}"`,
+        [{ value: word, type: "text" }],
+      ]),
+    );
+  });
+
+  it("goes on reading every other text as the number it spells", async () => {
+    const spelled: readonly (readonly [string, number | null])[] = [
+      ["'12.5'", 12.5],
+      ["'1e3'", 1000],
+      ["' .5 '", 0.5],
+      ["'-0'", -0],
+      ["'1e308'", 1e308],
+      ["null", null],
+    ];
+    const read = await spelled.reduce<Promise<readonly unknown[]>>(async (earlier, [value]) => {
+      const done = await earlier;
+      const { outcome, rows } = await converting(
+        field("value", text, { optional: true }),
+        field("value", decimal, { optional: true }),
+        value,
+      );
+
+      return [...done, [outcome, rows]];
+    }, Promise.resolve([]));
+    const word = await converting(field("value", text), field("value", decimal), "'twelve'");
+
+    expect(read).toHaveLength(spelled.length);
+    expect(read).toEqual(
+      spelled.map(([, value]) => ["applied", [{ value, type: "double precision" }]]),
+    );
+    // What is no number at all fails as it did, in Postgres's own words.
+    expect(word.outcome).toBe('invalid input syntax for type double precision: "twelve"');
+  });
+
+  it("refuses those words item by item in a list, and in a document that is read as a number", async () => {
+    const either: FieldShape = {
+      kind: "enum",
+      options: [
+        { value: "a", label: "A" },
+        { value: 1, label: "One" },
+      ],
+    };
+    const list = await converting(
+      field("value", listOf(text)),
+      field("value", listOf(decimal)),
+      `'{1.5,NaN}'`,
+    );
+    const numbers = await converting(
+      field("value", listOf(text)),
+      field("value", listOf(decimal)),
+      `'{1.5,-0.25,2}'`,
+    );
+    // An item that is null is no number to refuse: the list is asked whether it
+    // holds one of the three, and a null is none of them.
+    const gap = await converting(
+      field("value", listOf(text)),
+      field("value", listOf(decimal)),
+      `'{1.5,NULL}'`,
+    );
+    const document = await converting(
+      field("value", either),
+      field("value", decimal),
+      `'"Infinity"'`,
+    );
+    const held = await converting(field("value", either), field("value", decimal), `'1.5'`);
+    const items = await converting(
+      field("value", listOf(instant)),
+      field("value", listOf(decimal)),
+      `'[1, "-inf"]'`,
+    );
+    const counted = await converting(
+      field("value", listOf(instant)),
+      field("value", listOf(decimal)),
+      `'[1, 2.5]'`,
+    );
+
+    expect(list.outcome).toBe(
+      'malformed array literal: "not a number a record can hold: {1.5,NaN}"',
+    );
+    expect(list.rows).toEqual([{ value: ["1.5", "NaN"], type: "text[]" }]);
+    expect(numbers.outcome).toBe("applied");
+    expect(numbers.rows).toEqual([{ value: [1.5, -0.25, 2], type: "double precision[]" }]);
+    expect(gap.outcome).toBe("applied");
+    expect(document.outcome).toBe(
+      'invalid input syntax for type double precision: "not a number a record can hold: Infinity"',
+    );
+    expect(document.rows).toEqual([{ value: "Infinity", type: "jsonb" }]);
+    expect(held.rows).toEqual([{ value: 1.5, type: "double precision" }]);
+    expect(items.outcome).toBe(
+      'malformed array literal: "not a number a record can hold: {1,-inf}"',
+    );
+    expect(counted.rows).toEqual([{ value: [1, 2.5], type: "double precision[]" }]);
+    // And the file says so above the statement, where whoever applies it reads.
+    expect(sqlOf(list.change)).toContain(
+      [
+        "-- Item by item. Fails if a stored value does not read as a number, and on NaN, Infinity and",
+        "-- -Infinity: Postgres reads those words as numbers, and no record holds one.",
+      ].join("\n"),
+    );
+  });
+
   it("goes through integer where Postgres has no direct cast", async () => {
     const { change, outcome, rows } = await converting(
       field("value", flag),

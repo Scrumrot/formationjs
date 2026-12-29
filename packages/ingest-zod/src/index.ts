@@ -185,9 +185,77 @@ const missing = (schema: OverrideContext["zodSchema"]): Filled => {
   }
 };
 
+/** The keyword a schema says a field's moves under, as the JSON Schema ingest reads it. */
+const MOVES = "x-formation-moves";
+
+/**
+ * Whether a value is an object as a document holds one: made by `{}`, or with
+ * no prototype at all. Asked of the prototype's own prototype and not of
+ * `Object.prototype`, since the module that made the value may have been run
+ * with another copy of it.
+ */
+const isPlain = (value: object): boolean => {
+  const prototype: unknown = Object.getPrototypeOf(value);
+
+  return prototype === null || Object.getPrototypeOf(prototype) === null;
+};
+
+/** What a value that JSON drops is called, in a message, or nothing for one it keeps. */
+const dropped = (value: unknown): string | undefined =>
+  typeof value === "function" ? "a function" : typeof value === "symbol" ? "a symbol" : undefined;
+
+/**
+ * The moves a schema's metadata says, as something JSON holds without changing
+ * what they say.
+ *
+ * Metadata takes any value, and Zod writes its JSON Schema through JSON
+ * (`JSON.parse(JSON.stringify(...))`), which has no form for some of them and
+ * says nothing when it meets one. A `Map` becomes `{}`, and `{}` is a state
+ * with no moves at all: every change of the word a 409, and the table its
+ * author wrote dropped unsaid. A key that is a symbol is left out with its
+ * list. A function is left out whole, and the keyword with it, so the field
+ * is no state and anybody changes it to anything.
+ *
+ * Each is replaced here, while the value is still what was written, by text
+ * that says what it was. Text is not an object of lists, so the ingest that
+ * reads the document refuses it as it refuses any other value of the wrong
+ * shape, in its own words and with the text in them (`schema/keyword-unusable`).
+ * What JSON keeps is handed on untouched: a plain object, frozen or with no
+ * prototype, and anything else a document could hold, right or wrong.
+ *
+ * Of this keyword alone. The other two a schema's author writes are one word
+ * each, and a wrong word of either is already refused.
+ */
+const kept = (said: unknown): unknown => {
+  const named = dropped(said);
+
+  if (named !== undefined) return named;
+  // A list is refused by what reads the document, which shows what it holds.
+  if (typeof said !== "object" || said === null || Array.isArray(said)) return said;
+
+  if (!isPlain(said)) {
+    const made: unknown = (said as Readonly<{ constructor?: unknown }>).constructor;
+    const name = typeof made === "function" ? made.name : "";
+
+    return name === "" ? "an object that is not a plain one" : `an instance of ${name}`;
+  }
+
+  if (Object.getOwnPropertySymbols(said).length > 0) {
+    return "an object with a key that is a symbol";
+  }
+
+  // A word whose list JSON would drop keeps its place, with what is no list.
+  return Object.fromEntries(
+    Object.entries(said).map(([word, listed]) => [word, dropped(listed) ?? listed]),
+  );
+};
+
 const override = (context: OverrideContext): void => {
   const target = context.jsonSchema;
   const def = context.zodSchema._zod?.def;
+
+  // `undefined` is the keyword not said: `.meta({ "x-formation-moves": undefined })`.
+  if (target[MOVES] !== undefined) target[MOVES] = kept(target[MOVES]);
 
   // Zod describes `.catch()` by writing the caught value over `default`. A
   // default is read here as what a missing value becomes, and under

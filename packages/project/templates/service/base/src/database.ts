@@ -1094,6 +1094,9 @@ const underLock = <Value>(
     }
   });
 
+/** Which line of a text what follows `before` is on, counted from 1. */
+const lineAt = (before: string): number => before.split("\n").length;
+
 /** What marks a migration that Postgres refused. */
 const MIGRATION_FAILED = "MIGRATION_FAILED";
 
@@ -1106,8 +1109,14 @@ type Refusal = Error & Readonly<{ detail?: unknown; hint?: unknown; position?: u
  * run had already done. The driver's own error names no file, and its stack is
  * the driver's and this module's.
  *
+ * It says where for what it finds wrong in the text of a statement: a word out
+ * of place, a column nobody has. For what it finds while a statement runs (a
+ * null in a column that takes none, a row that breaks a check) it does not,
+ * and then no line is given.
+ *
  * `before` is how much of the script was put in front of the file, which
- * Postgres counts too when it says where.
+ * Postgres counts too when it says where. It counts characters, where a string
+ * here counts some of them as two, so the file is counted by characters too.
  */
 const migrationFailed = (
   name: string,
@@ -1117,8 +1126,11 @@ const migrationFailed = (
   cause: Refusal,
 ): Error => {
   const at = Number(cause.position ?? 0) - before;
+  const characters = Array.from(sql);
   const line =
-    at > 0 && at <= sql.length ? `, line ${sql.slice(0, at - 1).split("\n").length}` : "";
+    at > 0 && at <= characters.length
+      ? `, line ${lineAt(characters.slice(0, at - 1).join(""))}`
+      : "";
   const further = [cause.detail, cause.hint].filter(
     (said): said is string => typeof said === "string" && said !== "",
   );
@@ -1136,46 +1148,61 @@ const migrationFailed = (
   );
 };
 
-/** Applies what a database has not had, oldest first, on a session that holds the lock. */
-const applying = (
-  session: Session,
+/** A migration, with what its file held when it was read. */
+export type MigrationText = Readonly<{ name: string; sql: string }>;
+
+/**
+ * What a database has not had, oldest first, read once. What is asked of these
+ * texts is asked of what is then applied: a file read a second time to be
+ * applied may have been saved, and one listed a second time may be new.
+ */
+const unapplied = (
   directory: string,
   migrations: readonly string[],
   applied: Applied,
+): Promise<readonly MigrationText[]> =>
+  Promise.all(
+    migrations
+      .filter((name) => !applied.names.includes(name))
+      .map(async (name) => ({ name, sql: await readFile(join(directory, name), "utf8") })),
+  );
+
+/** Applies these, in the order they are in, on a session that holds the lock. */
+const applying = (
+  session: Session,
+  migrations: readonly MigrationText[],
+  applied: Applied,
 ): Promise<readonly string[]> =>
   // One at a time, in order: each may depend on the one before it.
-  migrations
-    .filter((name) => !applied.names.includes(name))
-    .reduce<Promise<readonly string[]>>(async (previous, name, index) => {
-      const done = await previous;
-      const sql = await readFile(join(directory, name), "utf8");
-      // The ledger is made by the first migration that has something to
-      // record in it, inside that migration's transaction, and not before.
-      // Made ahead of time, it outlives a first migration that fails, and a
-      // database with a ledger and nothing else is one the server takes for
-      // behind and refuses to set up. With nothing to apply, none is made at
-      // all.
-      const ledger =
-        index === 0 && !applied.ledger
-          ? `create table "${LEDGER}" ("name" text primary key, "applied_at" timestamptz not null default now());\n`
-          : "";
+  migrations.reduce<Promise<readonly string[]>>(async (previous, { name, sql }, index) => {
+    const done = await previous;
+    // The ledger is made by the first migration that has something to
+    // record in it, inside that migration's transaction, and not before.
+    // Made ahead of time, it outlives a first migration that fails, and a
+    // database with a ledger and nothing else is one the server takes for
+    // behind and refuses to set up. With nothing to apply, none is made at
+    // all.
+    const ledger =
+      index === 0 && !applied.ledger
+        ? `create table "${LEDGER}" ("name" text primary key, "applied_at" timestamptz not null default now());\n`
+        : "";
 
-      // The line break and the semicolon end whatever the file ends with: a
-      // last statement with no semicolon of its own, or a `--` comment with
-      // no line break after it. Where the file did end its last statement,
-      // the extra semicolon is an empty statement, which Postgres accepts.
-      // `name` matched MIGRATION above, so it is safe to write into the
-      // script.
-      await session
-        .run(`${ledger}${sql}\n;\ninsert into "${LEDGER}" ("name") values ('${name}');`)
-        .catch((cause: unknown) => {
-          // What stopped the run and not the file is left as it is: see `inALine`.
-          throw refusedThere(cause) && !statementStopped(cause)
-            ? migrationFailed(name, sql, ledger.length, done, cause)
-            : cause;
-        });
-      return [...done, name];
-    }, Promise.resolve([]));
+    // The line break and the semicolon end whatever the file ends with: a
+    // last statement with no semicolon of its own, or a `--` comment with
+    // no line break after it. Where the file did end its last statement,
+    // the extra semicolon is an empty statement, which Postgres accepts.
+    // `name` matched MIGRATION above, so it is safe to write into the
+    // script.
+    await session
+      .run(`${ledger}${sql}\n;\ninsert into "${LEDGER}" ("name") values ('${name}');`)
+      .catch((cause: unknown) => {
+        // What stopped the run and not the file is left as it is: see `inALine`.
+        throw refusedThere(cause) && !statementStopped(cause)
+          ? migrationFailed(name, sql, ledger.length, done, cause)
+          : cause;
+      });
+    return [...done, name];
+  }, Promise.resolve([]));
 
 // ---- What the database records of what is done in it (pgAudit) -----------------
 //
@@ -1354,7 +1381,9 @@ export const migrate = async (
 
       // Asked inside the lock. Asked before it, the answer is what the
       // database had had before whoever held the lock was done.
-      return applying(session, directory, files.migrations, await appliedTo(session));
+      const applied = await appliedTo(session);
+
+      return applying(session, await unapplied(directory, files.migrations, applied), applied);
     },
   );
 };
@@ -1388,7 +1417,7 @@ export const applyingNotice = (pending: readonly string[]): readonly string[] =>
     ? []
     : [`Applying ${pending.join(", ")} from migrations/ to the embedded database.`];
 
-/** A migration that says it deletes data, with what it says it deletes, a line each. */
+/** A migration that deletes data, with what it says it deletes, or where it does. */
 export type Destroying = Readonly<{
   name: string;
   what: readonly string[];
@@ -1402,38 +1431,96 @@ export type Destroying = Readonly<{
  */
 const DESTROYS = /^-- DESTROYS DATA:[ \t]*\r?\n((?:--   .*(?:\r?\n|$))*)/m;
 
-/**
- * Which of these migrations say that they delete data.
- *
- * `npm run dev` asks before it migrates the embedded database, and applies
- * nothing while one of them does. `formation sync` writes a renamed field as a
- * drop and an add, since it cannot tell one from the other, with the rename
- * beside them for somebody to choose. Applied the moment it is written, the
- * choice is made and the data gone before anybody has read the file.
- */
-export const destroyingAmong = async (
-  directory: string,
-  names: readonly string[],
-): Promise<readonly Destroying[]> =>
-  (
-    await Promise.all(
-      names.map(async (name) => ({ name, sql: await readFile(join(directory, name), "utf8") })),
-    )
-  ).flatMap(({ name, sql }) => {
-    const said = DESTROYS.exec(sql);
+/** What it covers, blank or as one word, with every line break left where it is. */
+const blank = (text: string): string => text.replace(/[^\n]/g, " ");
+const word = (text: string): string => ` ${text.slice(1, -1).replace(/[^\n]/g, "_")} `;
 
-    return said === null
+/**
+ * A migration with nothing in it but its statements: each comment is spaces,
+ * and each string, quoted name and `$$` body is a word that means nothing. As
+ * long as it was, so a place in one is the same place in the other.
+ */
+const statementsOf = (sql: string): string =>
+  sql.replace(
+    /--[^\n]*|\/\*[\s\S]*?\*\/|(?<![\w$])\$([A-Za-z_]\w*)?\$[\s\S]*?\$\1\$|\b[eE]'(?:[^'\\]|\\[\s\S])*'|'[^']*(?:''[^']*)*'|"[^"]*(?:""[^"]*)*"/g,
+    (part) => (part.startsWith("--") || part.startsWith("/*") ? blank(part) : word(part)),
+  );
+
+/** What deletes rows, or a table with its rows, wherever it is in a migration's statements. */
+const DELETES =
+  /\bdrop\s+(?:foreign\s+)?(?:table|schema|owned)\b|\bdrop\s+(?:type|domain|extension)\b[^;]*\bcascade\b|(?<=^|;)\s*truncate\b|\bdelete\s+from\b|\bthen\s+delete\b/gi;
+
+/** A change of a table, or of a type that columns may have, up to its end. */
+const ALTERS = /\balter\s+(?:foreign\s+)?(?:table|type)\b[^;]*/gi;
+
+/** What such a change drops of a column that stays: its default, say. No data goes with it. */
+const KEEPS =
+  /\balter\s+(?:column\s+)?[^\s,;()]+\s+drop\s+(?:default|not\s+null|expression|identity)\b/gi;
+
+/** Any other drop in one is of a column, with the word `column` or without it. */
+const DROPS = /\bdrop\s+(?!constraint\b)/gi;
+
+/** A block that runs where it stands, and what in the body of one deletes. */
+const RUNS = /(?<=^|;)\s*do\b[^;]*/gi;
+const DELETES_THERE =
+  /\bdrop\s+(?:foreign\s+)?(?:table|column|schema|owned)\b|\btruncate\b|\bdelete\s+from\b/gi;
+
+/**
+ * The lines of a migration whose statements delete data, whatever its comments
+ * say. It is asked beside the header because the header is taken out by hand:
+ * an editor that saves by itself saves a file whose header is out and whose
+ * drop is still in, and nobody has said yet that the data may go.
+ *
+ * It reads statements and runs none, so it is not the whole of what could
+ * delete: a function called for what it does, and an `update` that writes over
+ * what was there, are not seen. Where it is wrong the other way, a file waits
+ * for `npm run migrate` that did not have to.
+ */
+const deletingLines = (sql: string): readonly number[] => {
+  const statements = statementsOf(sql);
+  const starts = (found: RegExpMatchArray): number =>
+    (found.index ?? 0) + (/^\s*/.exec(found[0])?.[0].length ?? 0);
+  const inEach = (each: RegExp, found: (text: string, at: number) => string, what: RegExp) =>
+    Array.from(statements.matchAll(each)).flatMap((one) =>
+      Array.from(found(one[0], one.index).matchAll(what)).map(
+        (deleting) => one.index + starts(deleting),
+      ),
+    );
+  const places = [
+    ...Array.from(statements.matchAll(DELETES)).map(starts),
+    ...inEach(ALTERS, (text) => text.replace(KEEPS, blank), DROPS),
+    // As it is written: the body is a string to Postgres until it runs.
+    ...inEach(RUNS, (text, at) => sql.slice(at, at + text.length), DELETES_THERE),
+  ];
+
+  return Array.from(new Set(places.map((at) => lineAt(sql.slice(0, at))))).sort((a, b) => a - b);
+};
+
+/**
+ * Which of these migrations delete data: each that says so, and each with a
+ * statement that does (`deletingLines`).
+ *
+ * `npm run dev` applies nothing to the embedded database while one of them
+ * does. `formation sync` writes a renamed field as a drop and an add, since it
+ * cannot tell one from the other, with the rename beside them for somebody to
+ * choose. Applied the moment it is written, the choice is made and the data
+ * gone before anybody has read the file.
+ */
+export const destroyingAmong = (migrations: readonly MigrationText[]): readonly Destroying[] =>
+  migrations.flatMap(({ name, sql }) => {
+    const said = DESTROYS.exec(sql);
+    const lines = deletingLines(sql);
+    const what =
+      said === null
+        ? lines.map((line) => `data on line ${line}`)
+        : (said[1] ?? "")
+            .split(/\r?\n/)
+            .map((line) => line.replace(/^--\s*/, "").trim())
+            .filter((line) => line !== "");
+
+    return said === null && lines.length === 0
       ? []
-      : [
-          {
-            name,
-            what: (said[1] ?? "")
-              .split(/\r?\n/)
-              .map((line) => line.replace(/^--\s*/, "").trim())
-              .filter((line) => line !== ""),
-            rename: /^-- If it was /m.test(sql),
-          },
-        ];
+      : [{ name, what, rename: /^-- If it was /m.test(sql) }];
   });
 
 /** What is said where the embedded database is not migrated for one of those, a line per element. */
@@ -1452,10 +1539,53 @@ export const destroyingNotice = (
   "Read it in migrations/. To have it applied as it is, run: npm run migrate",
   ...(destroying.some(({ rename }) => rename)
     ? [
-        'If the field was renamed: put the statements it lists under "If it was" in the place of the add and the drop, take out its DESTROYS DATA lines, and save it. It is then applied, and the data kept.',
+        'If the field was renamed: put the statements it lists under "If it was" in the place of the add and the drop, take out its DESTROYS DATA lines, and save it. It is applied once both are done, and the data kept.',
       ]
     : []),
 ];
+
+/** What came of migrating a database without deleting anything in it. */
+export type KeptData =
+  | Readonly<{ kind: "set-up"; applied: readonly string[] }>
+  /** Nothing was applied: one of what is pending deletes data. */
+  | Readonly<{ kind: "left"; pending: readonly string[]; destroying: readonly Destroying[] }>;
+
+/**
+ * Applies what a database has not had, as `migrate` does, and nothing at all
+ * where one of those files deletes data. For `npm run dev`, which nobody
+ * asked to migrate anything. `naming` is told what is about to be applied.
+ *
+ * The files are listed and read once, inside the lock, and what is asked
+ * whether it deletes is what is then applied. Asked first and handed to
+ * `migrate`, the folder was read again: a file `formation sync` wrote in
+ * between, or one saved in between, was applied with nobody having asked.
+ */
+export const migrateKeepingData = async (
+  database: Database,
+  directory: string,
+  naming: (pending: readonly string[]) => void,
+  told: Told = warned,
+): Promise<KeptData> => {
+  const files = await migrationsIn(directory);
+
+  return underLock(
+    database,
+    told,
+    (found) => (found.kind === "set-up" ? found.applied : []),
+    async (session): Promise<KeptData> => {
+      const applied = await appliedTo(session);
+      const migrations = await unapplied(directory, files.migrations, applied);
+      const pending = migrations.map(({ name }) => name);
+      const destroying = destroyingAmong(migrations);
+
+      if (destroying.length > 0) return { kind: "left", pending, destroying };
+
+      naming(pending);
+
+      return { kind: "set-up", applied: await applying(session, migrations, applied) };
+    },
+  );
+};
 
 /** What `npm run dev` starts the server with besides, and nothing else does. */
 export const WAIT_FOR_MIGRATIONS = "--wait-for-migrations";
@@ -1573,7 +1703,11 @@ export const setUp = async (
       return !applied.ledger && !applied.occupied
         ? {
             kind: "set-up",
-            applied: await applying(session, directory, files.migrations, applied),
+            applied: await applying(
+              session,
+              await unapplied(directory, files.migrations, applied),
+              applied,
+            ),
           }
         : {
             kind: "left",

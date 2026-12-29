@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { createServer as createHttpServer, request } from "node:http";
 import type { AddressInfo, Socket } from "node:net";
 import { connect, createServer } from "node:net";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,7 +30,7 @@ import {
   resources,
   roles,
 } from "../src/app";
-import type { Database, Session } from "../src/database";
+import type { Database, MigrationText, Session } from "../src/database";
 import {
   AUDIT_ASKED,
   AUDIT_MADE,
@@ -60,6 +60,7 @@ import {
   destroyingNotice,
   inALine,
   migrate,
+  migrateKeepingData,
   migratedByHand,
   migratesEmbedded,
   migrationStatus,
@@ -5392,7 +5393,7 @@ describe("migrations", () => {
 });
 
 // Whoever wrote the migration is who reads this, and what they need is the file
-// and the line. The driver's own error names neither, and its stack is of files
+// and, where Postgres says where, the line. The driver's own error names neither, and its stack is of files
 // nobody here wrote.
 describe("a migration that Postgres refuses", () => {
   const failureOf = (running: Promise<unknown>): Promise<unknown> =>
@@ -5423,6 +5424,32 @@ describe("a migration that Postgres refuses", () => {
       async (database, directory) =>
         expect(inALine(await failureOf(migrate(database, directory)))).toMatch(
           /^0001_wrong\.sql failed, line 2: .*\n(.*\n)?Nothing of that file was kept\. .* statement\.$/,
+        ),
+    ));
+
+  // Postgres counts characters, and a string here counts each of these as two:
+  // counted so, the place fell short of the line it is on.
+  it("is given its line whatever letters stand before it", () =>
+    inDirectory(
+      { "0001_wrong.sql": `-- ${"\u{1F331}".repeat(40)}\n\n\nselect no_such_function();\n` },
+      async (database, directory) =>
+        expect(inALine(await failureOf(migrate(database, directory)))).toMatch(
+          /^0001_wrong\.sql failed, line 4: /,
+        ),
+    ));
+
+  // What a statement finds in the rows comes with no place in the text. The
+  // file is named and no line is made up for it.
+  it("is said by its file alone where Postgres does not say where", () =>
+    inDirectory(
+      {
+        "0001_notes.sql": "create table notes (id text);\ninsert into notes values ('one');\n",
+        "0002_required.sql":
+          "-- Fails if the table has rows.\nalter table notes add title text not null;\n",
+      },
+      async (database, directory) =>
+        expect(inALine(await failureOf(migrate(database, directory)))).toMatch(
+          /^0002_required\.sql failed: column "title" .* contains null values\n/,
         ),
     ));
 });
@@ -5801,26 +5828,144 @@ describe("a start that waits for a migration", () => {
     "",
   ].join("\n");
 
-  it("is for each migration that says it deletes data, whatever ends its lines, and for no other", () =>
-    inDirectory(
-      {
-        "0001_notes.sql":
-          "-- What one that deletes data has at the start of a line is DESTROYS DATA:\nselect 1;\n",
-        "0002_renamed.sql": RENAMED,
-        "0003_windows.sql": RENAMED.replaceAll("\n", "\r\n"),
-        "0004_bare.sql": "-- DESTROYS DATA:\ndrop table x;\n",
-      },
-      async (_database, directory) => {
-        const names = ["0001_notes.sql", "0002_renamed.sql", "0003_windows.sql", "0004_bare.sql"];
-        const what = ['the column "body" of "notes"'];
+  /** The same with only its header taken out: the drop is still in it. */
+  const HEADLESS = RENAMED.split("\n").slice(3).join("\n");
 
-        expect(await destroyingAmong(directory, names)).toEqual([
-          { name: "0002_renamed.sql", what, rename: true },
-          { name: "0003_windows.sql", what, rename: true },
-          { name: "0004_bare.sql", what: [], rename: false },
-        ]);
-        // Only what is asked about: one applied long ago is nobody's to read now.
-        expect(await destroyingAmong(directory, ["0001_notes.sql"])).toEqual([]);
+  /** The same as its own notice says to make it: the rename in the place of the drop. */
+  const MADE_A_RENAME = 'alter table "notes" rename column "body" to "text";\n';
+
+  /** Migrations of these texts, named after the place each has in the list. */
+  const texts = (all: readonly string[]): readonly MigrationText[] =>
+    all.map((sql, index) => ({ name: `${String(index + 1).padStart(4, "0")}_text.sql`, sql }));
+
+  it("is for each migration that says it deletes data, whatever ends its lines, and for no other", () => {
+    const what = ['the column "body" of "notes"'];
+
+    expect(
+      destroyingAmong([
+        {
+          name: "0001_notes.sql",
+          sql: "-- What one that deletes data has at the start of a line is DESTROYS DATA:\nselect 1;\n",
+        },
+        { name: "0002_renamed.sql", sql: RENAMED },
+        { name: "0003_windows.sql", sql: RENAMED.replaceAll("\n", "\r\n") },
+        { name: "0004_bare.sql", sql: "-- DESTROYS DATA:\ndrop table x;\n" },
+      ]),
+    ).toEqual([
+      { name: "0002_renamed.sql", what, rename: true },
+      { name: "0003_windows.sql", what, rename: true },
+      { name: "0004_bare.sql", what: [], rename: false },
+    ]);
+  });
+
+  // The header is taken out by hand, and an editor that saves by itself saves a
+  // file with the header out and the drop still in. So it goes by what the
+  // statements do as well, and says on which line.
+  it("is for each that has a statement that deletes, whatever its comments say", () => {
+    const deleting: readonly (readonly [sql: string, line: number])[] = [
+      [HEADLESS, 5],
+      ["-- destroys data:\n--   the table x\nDROP TABLE IF EXISTS x;\n", 3],
+      ["alter table notes\n  add title text,\n  drop body;\n", 3],
+      ['alter table "a;b" drop/* now */column"body";\n', 1],
+      ["alter table notes drop constraint notes_body_min, drop column body;\n", 1],
+      ["alter table notes alter column body drop default, drop column body;\n", 1],
+      ["alter type address drop attribute street;\n", 1],
+      ["drop type mood cascade;\n", 1],
+      ["select 1;\ntruncate notes;\n", 2],
+      ["with old as (select 1) delete\nfrom notes;\n", 1],
+      ["select 1;\ndo $$\nbegin\n  drop table notes;\nend $$;\n", 4],
+      ["select 'it''s -- here';\ndrop schema old cascade;\n", 2],
+    ];
+
+    expect(destroyingAmong(texts(deleting.map(([sql]) => sql))).map(({ what }) => what)).toEqual(
+      deleting.map(([, line]) => [`data on line ${line}`]),
+    );
+    expect(destroyingAmong(texts([HEADLESS]))[0]?.rename).toBe(true);
+  });
+
+  it("is for none that only names such a statement, or drops what holds no data", () => {
+    const keeping = [
+      MADE_A_RENAME,
+      "-- drop table notes;\n/* truncate notes; */\nselect 1;\n",
+      "comment on table notes is 'ours; drop table notes; it''s said';\n",
+      'alter table "drop column" add "drop table" text;\n',
+      'alter table notes drop constraint "notes_body_min";\ndrop index "notes_body";\n',
+      'alter table notes alter column "body" drop default;\nalter table notes alter body drop not null;\n',
+      "alter table notes add foreign key (of) references other (id) on delete cascade;\n",
+      "create trigger kept after delete on notes execute function said();\n",
+      "create function gone() returns void language sql as $f$ delete from notes; $f$;\n",
+      "insert into notes values ('a') on conflict do nothing;\n",
+    ];
+
+    expect(keeping.length).toBeGreaterThan(0);
+    expect(destroyingAmong(texts(keeping))).toEqual([]);
+  });
+
+  const NOTES =
+    "create table notes (id text, body text);\ninsert into notes values ('one', 'kept');\n";
+  const bodies = (database: Database, column: string): Promise<readonly unknown[]> =>
+    database.client.query(`select "${column}" as "said" from notes`).then(({ rows }) => rows);
+
+  it("is held at each save until the statements are what keeps the data, and is then applied", () =>
+    inDirectory({ "0001_notes.sql": NOTES }, async (database, directory) => {
+      await migrate(database, directory);
+
+      const saved = async (sql: string) => {
+        await writeFile(join(directory, "0002_renamed.sql"), sql);
+        return migrateKeepingData(database, directory, () => {});
+      };
+
+      expect(await saved(RENAMED)).toMatchObject({ kind: "left", pending: ["0002_renamed.sql"] });
+      expect(await saved(HEADLESS)).toEqual({
+        kind: "left",
+        pending: ["0002_renamed.sql"],
+        destroying: [{ name: "0002_renamed.sql", what: ["data on line 5"], rename: true }],
+      });
+      expect(await bodies(database, "body")).toEqual([{ said: "kept" }]);
+
+      expect(await saved(MADE_A_RENAME)).toEqual({ kind: "set-up", applied: ["0002_renamed.sql"] });
+      expect(await bodies(database, "text")).toEqual([{ said: "kept" }]);
+    }));
+
+  // What was checked is what is applied. The folder used to be listed, and each
+  // file read, a second time to be applied.
+  it("applies the files it asked about as it read them, and none that came or changed since", () =>
+    inDirectory(
+      { "0001_notes.sql": NOTES, "0002_index.sql": "create index on notes (id);\n" },
+      async (database, directory) => {
+        const named = vi.fn<(pending: readonly string[]) => void>();
+        const found = await migrateKeepingData(database, directory, (pending) => {
+          named(pending);
+          // At the last moment before the first of them runs.
+          writeFileSync(join(directory, "0002_index.sql"), HEADLESS);
+          writeFileSync(join(directory, "0003_renamed.sql"), HEADLESS);
+        });
+
+        expect(found).toEqual({ kind: "set-up", applied: ["0001_notes.sql", "0002_index.sql"] });
+        expect(named.mock.calls).toEqual([[["0001_notes.sql", "0002_index.sql"]]]);
+        expect(await bodies(database, "body")).toEqual([{ said: "kept" }]);
+        // The one that came is for the next start, which its arrival causes.
+        expect(await migrateKeepingData(database, directory, () => {})).toMatchObject({
+          kind: "left",
+          pending: ["0003_renamed.sql"],
+        });
+      },
+    ));
+
+  it("applies none of what is pending beside one that deletes, and what npm run migrate is told to", () =>
+    inDirectory(
+      { "0001_notes.sql": NOTES, "0002_gone.sql": HEADLESS },
+      async (database, directory) => {
+        const named = vi.fn<(pending: readonly string[]) => void>();
+
+        expect(await migrateKeepingData(database, directory, named)).toMatchObject({
+          kind: "left",
+          pending: ["0001_notes.sql", "0002_gone.sql"],
+        });
+        expect(named).not.toHaveBeenCalled();
+        expect(await migrationStatus(database, directory)).toMatchObject({ fresh: true });
+        // Somebody typed this one.
+        expect(await migrate(database, directory)).toEqual(["0001_notes.sql", "0002_gone.sql"]);
       },
     ));
 

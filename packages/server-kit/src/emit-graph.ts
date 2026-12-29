@@ -233,6 +233,14 @@ export const emitGraphSchema = (schema: GraphSchema): string =>
     "",
   ].join("\n");
 
+/**
+ * What a field is answered where its project has no handler of the kind it
+ * asks, in the generated module: there is no such record. Never asked, since
+ * no field is written for a handler no resource has. It is there because
+ * `Asking` has both of its functions in every project.
+ */
+const NOTHING_ASKED = "{ status: 404 }";
+
 /** A union of names as a type, or `never` for none. */
 const union = (names: readonly string[]): string =>
   names.length === 0 ? "never" : names.map((name) => tsString(name)).join(" | ");
@@ -404,6 +412,17 @@ export const emitGraph = (input: GraphInput): string => {
   const keeps = graphRecords(input.audited);
   const readable = served.filter((one) => one.read);
   const listable = served.filter((one) => one.list);
+  // Whether any resource has a `read`, and whether any has a `list`. A project
+  // may have only the one: records that are listed and never read by their key,
+  // or the other way about. The table of the handlers it has none of is then a
+  // table of no names (`type Readable = never`), and to look a name up in that
+  // does not compile: the compiler knows there is none. So what would look one
+  // up is left out of such a project, with what only it reads, since what
+  // nothing reads does not compile either (`noUnusedLocals`). Nothing could
+  // have reached it: no field of `Query` is written for a handler a resource
+  // has not got, and no field answers a record that cannot be read.
+  const anyRead = readable.length > 0;
+  const anyList = listable.length > 0;
   const byResource = (name: string) => served.find((one) => one.resource.name === name);
   // The scalars the schema declares for itself: a day, a point in time. Each
   // only where a field is one, so a project may have neither.
@@ -936,16 +955,25 @@ export const emitGraph = (input: GraphInput): string => {
     `return name === "items"`,
     `? below({ kind: "record", of: within.of }, own, each * within.many)`,
     `: below({ kind: "value" }, own);`,
-    `case "record": {`,
-    "const follow = FOLLOWS.get(within.of)?.get(name);",
-    "",
-    "return follow === undefined",
-    `? below({ kind: "value" }, own)`,
-    ": below(",
-    `{ kind: "record", of: follow.type },`,
-    "{ ...own, calls: own.calls + each, asks: own.asks || SERVED[follow.of].guarded },",
-    ");",
-    "}",
+    ...(anyRead
+      ? [
+          `case "record": {`,
+          "const follow = FOLLOWS.get(within.of)?.get(name);",
+          "",
+          "return follow === undefined",
+          `? below({ kind: "value" }, own)`,
+          ": below(",
+          `{ kind: "record", of: follow.type },`,
+          "{ ...own, calls: own.calls + each, asks: own.asks || SERVED[follow.of].guarded },",
+          ");",
+          "}",
+        ]
+      : [
+          `case "record":`,
+          "// No resource of this project has a `read`, so no field answers the record",
+          "// another points at, and every field of a record is a value.",
+          `return below({ kind: "value" }, own);`,
+        ]),
     `case "value":`,
     `return below({ kind: "value" }, own);`,
     "}",
@@ -1024,16 +1052,20 @@ export const emitGraph = (input: GraphInput): string => {
     "}",
     ": undefined;",
     "",
-    "/**",
-    " * A key as a handler is asked by it. One longer than `MAX_KEY` is cut there",
-    " * and ended with U+0000, which no key holds: every handler says of such a",
-    " * key that it names nothing, once it has asked who is calling, and asks",
-    " * storage nothing. Cut and left at that, it would be some other key, and",
-    " * might name a record.",
-    " */",
-    "const keyed = (key: string): string =>",
-    "key.length > MAX_KEY ? `${key.slice(0, MAX_KEY)}\\u0000` : key;",
-    "",
+    ...(anyRead || keeps
+      ? [
+          "/**",
+          " * A key as a handler is asked by it. One longer than `MAX_KEY` is cut there",
+          " * and ended with U+0000, which no key holds: every handler says of such a",
+          " * key that it names nothing, once it has asked who is calling, and asks",
+          " * storage nothing. Cut and left at that, it would be some other key, and",
+          " * might name a record.",
+          " */",
+          "const keyed = (key: string): string =>",
+          "key.length > MAX_KEY ? `${key.slice(0, MAX_KEY)}\\u0000` : key;",
+          "",
+        ]
+      : []),
     ...(keeps ? forTheRecord : []),
     ...(keeps
       ? [
@@ -1627,22 +1659,30 @@ export const emitGraph = (input: GraphInput): string => {
         `${key(one.name)}: ${serverNames(one.resource).handlersFactory}(${dot("repositories", one.name)}${keeps ? ", audit" : ""}),`,
     ),
     "};",
-    "// One record of each resource that has a `read`, asked of the handler its",
-    "// route asks, with what the route hands it.",
-    `const reads: Readonly<Record<Readable, (${takes("key: string")}) => Promise<Answered>>> = {`,
-    ...readable.map(
-      (one) =>
-        `${key(one.name)}: (${names("key", one.guarded)}) => ${dot("handlers", one.name)}.read(${[...(one.guarded ? ["caller"] : []), "key", ...(keeps ? ["arrived"] : [])].join(", ")}),`,
-    ),
-    "};",
-    "// A page of each resource that has a `list`. The query is handed over as the",
-    "// address a route would have been asked at, and `Accept` as not sent: JSON.",
-    `const lists: Readonly<Record<Listable, (${takes("query: string")}) => Promise<Answered>>> = {`,
-    ...listable.map(
-      (one) =>
-        `${key(one.name)}: (${names("query", one.guarded)}) => ${dot("handlers", one.name)}.list(${[...(one.guarded ? ["caller"] : []), "`/?${query}`", "undefined", ...(keeps ? ["arrived"] : [])].join(", ")}),`,
-    ),
-    "};",
+    ...(anyRead
+      ? [
+          "// One record of each resource that has a `read`, asked of the handler its",
+          "// route asks, with what the route hands it.",
+          `const reads: Readonly<Record<Readable, (${takes("key: string")}) => Promise<Answered>>> = {`,
+          ...readable.map(
+            (one) =>
+              `${key(one.name)}: (${names("key", one.guarded)}) => ${dot("handlers", one.name)}.read(${[...(one.guarded ? ["caller"] : []), "key", ...(keeps ? ["arrived"] : [])].join(", ")}),`,
+          ),
+          "};",
+        ]
+      : []),
+    ...(anyList
+      ? [
+          "// A page of each resource that has a `list`. The query is handed over as the",
+          "// address a route would have been asked at, and `Accept` as not sent: JSON.",
+          `const lists: Readonly<Record<Listable, (${takes("query: string")}) => Promise<Answered>>> = {`,
+          ...listable.map(
+            (one) =>
+              `${key(one.name)}: (${names("query", one.guarded)}) => ${dot("handlers", one.name)}.list(${[...(one.guarded ? ["caller"] : []), "`/?${query}`", "undefined", ...(keeps ? ["arrived"] : [])].join(", ")}),`,
+          ),
+          "};",
+        ]
+      : []),
     "",
     "return async (request: GraphRequest): Promise<GraphAnswer> => {",
     "const { body } = request;",
@@ -1787,36 +1827,60 @@ export const emitGraph = (input: GraphInput): string => {
     ");",
     "}",
     "",
-    "// One call for a record however many fields of the query point at it, and so",
-    "// one entry on record. Kept for this request and no longer: the next one is",
-    "// somebody else's, and is asked again.",
-    "const held = new Map<string, Promise<Answered>>();",
-    "// The lists of this request, one after another: each waits for the one asked",
-    "// before it, so a query asks storage for one page and its count at a time, as",
-    "// a request to a route does. Asked together, the lists of one query took",
-    "// every connection a pool had. Which was asked last changes as they are.",
-    "const turn = { last: Promise.resolve() };",
+    ...(anyRead
+      ? [
+          "// One call for a record however many fields of the query point at it, and so",
+          "// one entry on record. Kept for this request and no longer: the next one is",
+          "// somebody else's, and is asked again.",
+          "const held = new Map<string, Promise<Answered>>();",
+        ]
+      : []),
+    ...(anyList
+      ? [
+          "// The lists of this request, one after another: each waits for the one asked",
+          "// before it, so a query asks storage for one page and its count at a time, as",
+          "// a request to a route does. Asked together, the lists of one query took",
+          "// every connection a pool had. Which was asked last changes as they are.",
+          "const turn = { last: Promise.resolve() };",
+        ]
+      : []),
     "const asking: Asking = {",
-    "read: (of, asked) => {",
-    "const key = keyed(asked);",
-    "const name = JSON.stringify([of, key]);",
-    `const answer = held.get(name) ?? reads[of](${["key", ...passed.map((one) => (one === "arrived" ? "request.arrived" : one))].join(", ")});`,
-    "",
-    "held.set(name, answer);",
-    "",
-    "return answer;",
-    "},",
-    "list: (of, query) => {",
-    `const answer = turn.last.then(() => lists[of](${["query", ...passed.map((one) => (one === "arrived" ? "request.arrived" : one))].join(", ")}));`,
-    "",
-    "// Whether it failed is its own field's to say: the next is asked either way.",
-    "turn.last = answer.then(",
-    "() => undefined,",
-    "() => undefined,",
-    ");",
-    "",
-    "return answer;",
-    "},",
+    ...(anyRead
+      ? [
+          "read: (of, asked) => {",
+          "const key = keyed(asked);",
+          "const name = JSON.stringify([of, key]);",
+          `const answer = held.get(name) ?? reads[of](${["key", ...passed.map((one) => (one === "arrived" ? "request.arrived" : one))].join(", ")});`,
+          "",
+          "held.set(name, answer);",
+          "",
+          "return answer;",
+          "},",
+        ]
+      : [
+          "// No resource of this project has a `read`, so no field of `Query` asks for one",
+          "// record and no field points at one: `Readable` has no name to be asked by.",
+          `read: () => Promise.resolve(${NOTHING_ASKED}),`,
+        ]),
+    ...(anyList
+      ? [
+          "list: (of, query) => {",
+          `const answer = turn.last.then(() => lists[of](${["query", ...passed.map((one) => (one === "arrived" ? "request.arrived" : one))].join(", ")}));`,
+          "",
+          "// Whether it failed is its own field's to say: the next is asked either way.",
+          "turn.last = answer.then(",
+          "() => undefined,",
+          "() => undefined,",
+          ");",
+          "",
+          "return answer;",
+          "},",
+        ]
+      : [
+          "// No resource of this project has a `list`, so no field of `Query` asks for a",
+          "// page: `Listable` has no name to be asked by.",
+          `list: () => Promise.resolve(${NOTHING_ASKED}),`,
+        ]),
     "};",
     "const result = await execute({",
     "schema,",

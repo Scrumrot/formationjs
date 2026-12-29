@@ -1420,7 +1420,13 @@ const unmovableBecause = (field: FieldNode, key: ResourceKey): readonly string[]
   const words = wordsOf(field);
   const moves = field.moves ?? [];
   const start = statedDefault(field);
-  const named = once(moves.flatMap((move) => [move.from, move.to]));
+  // Every word the schema wrote: in a pair, and with an empty list, which
+  // makes no pair. A word nothing follows is a word of the field or a
+  // misspelling of one, and only asking says which.
+  const named = once([
+    ...moves.flatMap((move) => [move.from, move.to]),
+    ...(field.movesEmpty ?? []),
+  ]);
   const pairs = moves.map((move) => JSON.stringify([move.from, move.to]));
 
   return [
