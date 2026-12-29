@@ -6,6 +6,8 @@ import { defineConfig } from "vitest/config";
 // need none of that, and a test run should not start depending on it.
 export default defineConfig({
   test: {
+    // How long a test waits for what the app draws.
+    setupFiles: ["test/jsdom.setup.ts"],
     // `.tsx` for the web app's, which draw it. Each of those says at its top
     // that it runs in a browser's environment; the rest run in Node's.
     include: ["test/**/*.test.{ts,tsx}"],
