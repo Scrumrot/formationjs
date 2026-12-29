@@ -345,7 +345,13 @@ have a name. Text over a picture is one thing it cannot measure, and
 `test/browser/look.ts` in the project lists the rest. The tests name no resource, so one
 you add is gone through too, where it has an example to make a record from, and has its
 list opened where it has none. One whose form is given a field (`layout.given`) has no New
-button: its record is made at the service, and is read, changed and removed on the page. It lists one package, `@playwright/test`, and the browser is a
+button: its record is made at the service, and is read, changed and removed on the page.
+From 0.8.1 the run looks on a record's page for what that page shows: where
+`layout.details` names the fields, the text of those and of no other, and the word of the
+state only where it is one of them. It moves a record only where the resource has
+`update`, which is where the page has the buttons. And it fills in a field that may have
+one of several shapes (`oneOf`), where the run of 0.8.0 stopped. No record's page shows
+one, so it is held to what the service answered. It lists one package, `@playwright/test`, and the browser is a
 download made once (`npx playwright install chromium`), which is why a project that does
 not ask has none of this. `service` and `rust-service` have no app, and refuse it.
 
@@ -1030,7 +1036,10 @@ What does not hold, and what it means for an app:
   it makes whatever the computer's clock says: it goes when the routes answer the new
   holder, with their rows or with a refusal, and when the request fails. While it is
   there on a list, the buttons on its rows are disabled, so nothing is opened from it.
-  A record's page has no such buttons.
+  On a record's page the buttons that move the record along (`x-formation-moves`) are
+  disabled as well, from 0.8.1, until the routes have answered that page. In 0.8.0 they
+  were not: a press sent the version that was held, and the routes decided as the caller
+  who pressed.
 - An app of your own that keeps drawing pages after a sign-in ran out is not emptied by
   the second rule. The fifth still drops what is held at the first 401, as it says. A
   hook of `queries.ts` on a screen of your own whose answer was dropped then hands back
@@ -3165,7 +3174,10 @@ const following = useMessageFollow({
   long after as a full service says, and otherwise after 1, 2, 4 and up to 30 seconds), and
   `ended` with `because` and `again()`. `ended` is a refusal the routes would repeat
   (`unauthenticated`, `forbidden`, `invalid`), an answer that is not theirs, or `onRecord` or
-  `onChanged` having thrown.
+  `onChanged` having thrown. It stays ended until `again()` is called or it begins anew,
+  from 0.8.1 also where the tab is hidden and shown. Putting `enabled` off and on tries again.
+- **What it remembers is bounded** (from 0.8.1). It keeps the keys of the newest 20,000 it
+  told, twice what a connection remembers, and not of every one since it was first drawn.
 - **With `from` left out** it asks for the newest 20 records first, or the 20 changed last
   where it is given `onChanged`, to know where now is, and not for the whole list.
 
@@ -3176,7 +3188,8 @@ order and place. Nothing is put among the rows by itself, so no row moves under 
 What was made or imported on the page itself is not counted. Where the records carry an
 `updatedAt`, the line counts those that somebody else changed as well: "2 new, 1 changed". A
 record is counted once, and one that is new and then changed is new. The list is followed as it is
-narrowed, by every filter the page has. A page that cannot follow says so after a second
+narrowed, by every filter the page has. The page keeps the newest thousand it was told of, and says
+"1000+ new" where there are as many (from 0.8.1). A page that cannot follow says so after a second
 failure, and Refresh tries again where it had given up. A page of a list that is not
 followed is written as it was.
 
@@ -3344,7 +3357,9 @@ const orders = createOrderClient({ url: "/orders" });
   Where they are not handed over, are refused, or are more than 200 with a label that
   cannot be searched, a key that is a uuid has no control, since a key is nothing a person
   types, and one that is text or a number has a box that asks for exactly that key. A uuid
-  that points at nothing has none.
+  that points at nothing has none. Where a search fails while the page is open, the
+  combobox takes a key typed or pasted. From 0.8.1 text there that is no uuid is said
+  beside it, "Must be a uuid", and is not sent.
 - **It narrows the list to a range.** After those controls come two for each field the
   routes narrow a list to a range of, a least and a most, drawn as one group under the
   field's name and each named on its own ("Total from", "Total to"). That is every whole

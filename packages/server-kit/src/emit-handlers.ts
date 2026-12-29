@@ -1023,11 +1023,17 @@ const keyCheck = (resource: Resource, names: ServerNames): readonly string[] => 
   }
 };
 
+/**
+ * How a uuid is spelled, as the source of a pattern that is matched whatever
+ * the case of its letters. Exported for whatever checks one before the routes
+ * are asked: a page's control over a list, which says what is no uuid beside
+ * itself. The handlers that are not written in TypeScript read one by the
+ * same rule in a function of their own (`uuid_of`, in `@formationjs/api-axum`).
+ */
+export const UUID_SPELLING = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
+
 /** The pattern a uuid is read by, wherever a module reads one: once, by whichever reads first. */
-const UUID_PATTERN: readonly string[] = [
-  "const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;",
-  "",
-];
+const UUID_PATTERN: readonly string[] = [`const UUID = /${UUID_SPELLING}/i;`, ""];
 
 // Exhaustive on purpose: a new key type has to say what a place holds its key as.
 const KEY_PLACED: Readonly<Record<KeyType, SortKind>> = {

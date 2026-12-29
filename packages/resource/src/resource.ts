@@ -1153,12 +1153,22 @@ const labelOf = (
 ): Readonly<{ label?: string; diagnostics: readonly Diagnostic[] }> => {
   if (stated !== undefined) {
     const field = fields.find((candidate) => nameOf(candidate) === stated);
+    // Only the fields that would be taken. Every field was offered once, and
+    // one chosen from that list was refused on the next run for what it holds.
+    const offered = fields
+      .filter(labelShaped)
+      .map((candidate) => `"${legible(nameOf(candidate))}"`)
+      .join(", ");
 
     return field === undefined
       ? {
           diagnostics: [
             unlabelled(
-              `"label" names "${legible(stated)}", and there is no top-level field of that name. It has to be one of ${fields.map((candidate) => `"${legible(nameOf(candidate))}"`).join(", ")}: the field a record is shown by where another one points at it. Name one, or leave "label" out.`,
+              `"label" names "${legible(stated)}", and there is no top-level field of that name. ${
+                offered === ""
+                  ? 'No field here holds one line of text or a number, which is what a record is shown by where another one points at it. Leave "label" out, and the key is shown.'
+                  : `It has to be one of ${offered}: a field of text or a number, which a record is shown by where another one points at it. Name one, or leave "label" out.`
+              }`,
             ),
           ],
         }

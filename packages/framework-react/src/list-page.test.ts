@@ -66,10 +66,14 @@ const written = (
 const rules: ListPageFilterRules = {
   whole: "^-?[0-9]+$",
   decimal: "^-?\\d+(?:\\.\\d+)?$",
+  // In lower case alone: that a key in capitals is taken is the page reading it
+  // whatever its case, as the routes do.
+  uuid: "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
   said: {
     integer: "whole, say the routes",
     number: "a number, say the routes",
     day: "a day, say the routes",
+    uuid: "a uuid, say the routes",
   },
 };
 
@@ -1216,6 +1220,190 @@ const sortedAfterIn = (source: string): ((sorted: Sorted, by: string) => Sorted)
 
   return new Function(`${script}\nreturn sortedAfter;`)() as (sorted: Sorted, by: string) => Sorted;
 };
+
+describe("a list page that narrows its list by a uuid picked over it", () => {
+  // A uuid has a control only where it is picked: the box that offers the
+  // records there are, and holds the key of the one chosen. That box takes
+  // what is typed for the key once a question of its own has been refused, so
+  // that a list that would not load locks nobody out of the field. What is
+  // typed there is then any text at all.
+  const picking: NonNullable<ListPageStateInput["filter"]> = {
+    ...worded,
+    fields: [...worded.fields, { name: "wardId", kind: "uuid", picked: true }],
+  };
+  const source = written(everything, { form, filter: picking });
+  const reading = readingIn(source);
+  const wrong = (held: string): string | undefined =>
+    reading.wrongIn({ ...reading.UNNARROWED, wardId: held }, "wardId");
+  const KEY = "3f2b8c1e-9d4a-4c6b-8e7f-0a1b2c3d4e5f";
+
+  it("takes a uuid, in either case and with space round it, and nothing at all", () => {
+    expect([KEY, KEY.toUpperCase(), ` ${KEY}\n`, "", "   "].map(wrong)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    // And asks for it as it is held, which the routes put in lower case.
+    expect(reading.filterOf({ ...reading.UNNARROWED, wardId: KEY })).toEqual({ wardId: KEY });
+  });
+
+  it("refuses what is no uuid in the words it was handed, beside the control", () => {
+    const held = [
+      // Part of a name, typed as it would be into a box that searched.
+      "acm",
+      // A uuid one character short, and one a character long.
+      KEY.slice(0, -1),
+      `${KEY}0`,
+      // Other spellings of one, which the routes do not read.
+      KEY.replace(/-/g, ""),
+      `{${KEY}}`,
+      `urn:uuid:${KEY}`,
+      // A letter that is no hexadecimal digit, where one belongs.
+      KEY.replace("3f", "3g"),
+      // And a second one after the first, on a line of its own: the pattern
+      // is held to the whole of what is typed.
+      `${KEY}\n${KEY}`,
+    ];
+
+    expect(held.map(wrong)).toEqual(held.map(() => rules.said.uuid));
+    expect(flat(source)).toContain(
+      'wardId: { value: view.narrowing.wardId, setValue: (value: string): void => hold("wardId", value), error: wrongIn(view.narrowing, "wardId"),',
+    );
+  });
+
+  it("asks nothing while the control holds what is no uuid", () => {
+    expect(flat(source)).toContain(
+      "return NARROWED.some((name) => wrongIn(narrowed, name) !== undefined) ? held : {",
+    );
+  });
+
+  it("is written with the pattern and the words it was handed, and states neither", () => {
+    expect(source).toContain(`holds: (held) => /${rules.uuid}/i.test(held),`);
+    expect(source).toContain(`says: ${JSON.stringify(rules.said.uuid)},`);
+    expect(flat(source)).toContain("= { wardId: UUID, };");
+    // The routes' own words, which this was not handed.
+    expect(source).not.toContain("Must be a uuid");
+  });
+
+  it("holds a whole number beside it to its own rule still", () => {
+    const both = readingIn(
+      written(everything, {
+        form,
+        filter: { ...filter, fields: [...filter.fields, { name: "wardId", kind: "uuid" }] },
+      }),
+    );
+    const told = (name: string, held: string): string | undefined =>
+      both.wrongIn({ ...both.UNNARROWED, [name]: held }, name);
+
+    expect([told("bed-number", "7"), told("bed-number", "7.5")]).toEqual([
+      undefined,
+      rules.said.integer,
+    ]);
+    expect([told("wardId", KEY), told("wardId", "7")]).toEqual([undefined, rules.said.uuid]);
+    // Text is whatever was typed, beside either.
+    expect(told("ward", "7.5 acm")).toBeUndefined();
+  });
+
+  it("has no rule for a key that is text, picked or not: any text is one", () => {
+    const text = written(everything, {
+      form,
+      filter: {
+        ...worded,
+        fields: [...worded.fields, { name: "wardId", kind: "text", picked: true }],
+      },
+    });
+
+    expect(text).not.toContain("wrongIn");
+    expect(text).not.toMatch(/\bUUID\b/);
+    expect(text).not.toContain(rules.said.uuid);
+  });
+});
+
+type News = Readonly<{ told: readonly Readonly<{ key: string; asked: boolean }>[] }>;
+type NewsHelpers = Readonly<{
+  NO_NEWS: News;
+  withTold: (...told: readonly unknown[]) => News;
+  whileAsked: (news: News) => News;
+  onceAnswered: (news: News, listed: boolean) => News;
+  newsOf: (...said: readonly unknown[]) => string;
+  countsOf: ((news: News, about: string, rows: readonly unknown[]) => unknown) | undefined;
+}>;
+
+/** What a followed page does with what it is told, lifted out of its text as `readingIn` is. */
+const newsIn = (source: string): NewsHelpers => {
+  const [before = ""] = source.split(/^export const use/m);
+  const script = ts.transpileModule(before.replace(/^import .*$/gm, "").replace(/^export /gm, ""), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+  }).outputText;
+
+  return new Function(
+    `${script}\nreturn { NO_NEWS, withTold, whileAsked, onceAnswered, newsOf, countsOf: typeof countsOf === "undefined" ? undefined : countsOf };`,
+  )() as NewsHelpers;
+};
+
+describe("what a page of a followed list keeps of what it is told", () => {
+  const followed = {
+    from: "./useVisitFollow",
+    hook: "useVisitFollow",
+    following: "VisitFollowing",
+  };
+  const MOST = 1_000;
+  const FOLLOWING = { kind: "following" };
+  const seconds = (count: number): readonly number[] =>
+    Array.from({ length: count }, (_, at) => at);
+
+  it("is the newest thousand, and says that there are more", () => {
+    const source = written(everything, { form, followed });
+    const news = newsIn(source);
+    const after = (count: number, from = news.NO_NEWS): News =>
+      seconds(count).reduce((held, at) => news.withTold(held, "", `k${count}-${at}`), from);
+    const few = after(3);
+    const many = after(MOST + 5);
+
+    expect(few.told).toHaveLength(3);
+    expect(news.newsOf(few.told.length, false, FOLLOWING)).toBe("3 new");
+    expect(many.told).toHaveLength(MOST);
+    expect(many.told[0]?.key).toBe(`k${MOST + 5}-5`);
+    expect(news.newsOf(MOST, true, FOLLOWING)).toBe("1000+ new");
+    expect(flat(source)).toContain(
+      "said: newsOf(fresh.length, news.told.length >= MOST_TOLD, following),",
+    );
+
+    // One that is told while the list is being asked for is still news after
+    // the answer, also where there was no more room: an older one made it.
+    const told = news.withTold(news.whileAsked(many), "", "late");
+
+    expect(told.told).toHaveLength(MOST);
+    expect(news.onceAnswered(told, true).told).toEqual([{ key: "late", asked: false }]);
+  });
+
+  it("is that of new and changed ones together, where it is told of both", () => {
+    const source = written(everything, {
+      form,
+      followed: { ...followed, change: "updatedAt" },
+    });
+    const news = newsIn(source);
+    const visit = (at: number) => ({ id: `v${at}`, updatedAt: new Date(at * 1_000).toISOString() });
+    const many = seconds(MOST + 5).reduce(
+      (held, at) => news.withTold(held, "", visit(at), at % 2 === 1),
+      news.NO_NEWS,
+    );
+
+    expect(many.told).toHaveLength(MOST);
+    expect(news.countsOf?.(many, "", [])).toEqual({ fresh: 500, changed: 500, more: true });
+    expect(news.newsOf(news.countsOf?.(many, "", []), FOLLOWING)).toBe("500+ new, 500+ changed");
+    // One told again takes the place it had, and pushes nobody out.
+    expect(news.withTold(many, "", visit(MOST + 4), true).told[0]).toEqual(many.told[0]);
+    expect(
+      news.newsOf(
+        news.countsOf?.(news.withTold(news.NO_NEWS, "", visit(1), false), "", []),
+        FOLLOWING,
+      ),
+    ).toBe("1 new");
+  });
+});
 
 describe("a list page that puts its list in order", () => {
   const sorting = flat(written(everything, { form, sort }));

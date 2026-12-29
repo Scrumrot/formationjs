@@ -1212,9 +1212,13 @@ const ruled = resources.flatMap((resource) =>
  * formation.config.json as it is written. Read here, and not taken from the
  * app: the app is what is being held to it, and whatever the app got wrong in
  * reading the file it would be asked and agreed with.
+ *
+ * Without the mark some editors begin a file with (U+FEFF), here and where a
+ * schema is read below. formation takes it off the same files, and
+ * `JSON.parse` refuses it: left on, no test of this file would load.
  */
 const config = JSON.parse(
-  readFileSync(new URL("../formation.config.json", import.meta.url), "utf8"),
+  readFileSync(new URL("../formation.config.json", import.meta.url), "utf8").replace(/^\uFEFF/, ""),
 ) as Readonly<{
   server?: Readonly<{ audit?: unknown }>;
   resources?: readonly Readonly<{
@@ -3014,7 +3018,7 @@ const statedInSchemas = (config.resources ?? []).flatMap((resource) => {
   if (resource.schema === undefined || !resource.schema.endsWith(".json")) return [];
 
   const schema = JSON.parse(
-    readFileSync(new URL(`../${resource.schema}`, import.meta.url), "utf8"),
+    readFileSync(new URL(`../${resource.schema}`, import.meta.url), "utf8").replace(/^\uFEFF/, ""),
   ) as Readonly<{ properties?: Readonly<Record<string, Readonly<Record<string, unknown>>>> }>;
 
   return Object.entries(schema.properties ?? {}).flatMap(([field, property]) => {

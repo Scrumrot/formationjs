@@ -56,8 +56,14 @@ import { existsSync, readFileSync } from "node:fs";
 const here = new URL("../formation.config.json", import.meta.url);
 const above = new URL("../../formation.config.json", import.meta.url);
 
+// Without the mark some editors begin a file with (U+FEFF). formation takes
+// it off the same file, and `JSON.parse` refuses it: left on, a config saved
+// from such an editor would generate, and `npm run dev` would stop here.
 const config = JSON.parse(
-  readFileSync(existsSync(here) || !existsSync(above) ? here : above, "utf8"),
+  readFileSync(existsSync(here) || !existsSync(above) ? here : above, "utf8").replace(
+    /^\uFEFF/,
+    "",
+  ),
 );
 
 /** Every role the project's rules name, each once: who may ask, and who may make a move. */

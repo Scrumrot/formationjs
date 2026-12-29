@@ -120,6 +120,7 @@ import {
   FOLLOW,
   MAX_CSV_BYTES,
   MAX_LIMIT,
+  UUID_SPELLING,
   WHOLE_PATTERN,
   componentNames,
   csvFilename,
@@ -1118,10 +1119,12 @@ const listTableOf = (
 const FILTER_RULES: ListPageFilterRules = {
   whole: WHOLE_PATTERN,
   decimal: DECIMAL_PATTERN,
+  uuid: UUID_SPELLING,
   said: {
     integer: FILTER_MESSAGES.integer,
     number: FILTER_MESSAGES.number,
     day: FILTER_MESSAGES.day,
+    uuid: FILTER_MESSAGES.uuid,
   },
 };
 
@@ -1136,13 +1139,18 @@ const FILTER_RULES: ListPageFilterRules = {
  * that could not be read. So there is none for a uuid that points at nothing, or
  * where the page is handed nothing to pick from. The routes narrow by one all the
  * same, and whoever calls the client can ask.
+ *
+ * It is told to the page as a uuid and not as text, from 0.8.1. The pick takes what
+ * is typed for the key once a question of its own was refused, so that a list that
+ * would not load locks nobody out of the field. What is typed there is held to the
+ * routes' rule for a uuid (`FILTER_RULES`), said beside the control, and not sent.
  */
 // Exhaustive on purpose: a new kind of filter has to say how a page reads its control.
 const PAGE_FILTER_KINDS: Readonly<Record<FilterKind, ListPageFilterKind>> = {
   text: "text",
   boolean: "boolean",
   integer: "integer",
-  uuid: "text",
+  uuid: "uuid",
 };
 
 /**
@@ -1583,6 +1591,7 @@ const followFor = (
           ? {}
           : { change: changeField(resource)?.name ?? "" }),
         late: FOLLOW.late,
+        sent: FOLLOW.sent,
         client: {
           from: `./${client.module}`,
           type: calls.clientType,

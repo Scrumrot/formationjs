@@ -43,8 +43,13 @@ export type ListPageCall = Readonly<{
 /**
  * How what a control holds is read as what the routes compare a record with:
  * the text itself, true or false, or a whole number.
+ *
+ * A uuid is text as well, and is said apart because it is the one text a
+ * control can hold wrongly. It has a control only where it is picked, by what
+ * the record it points at is called. That control takes what is typed for the
+ * key once a question of its own was refused, and what is typed is any text.
  */
-export type ListPageFilterKind = "text" | "boolean" | "integer";
+export type ListPageFilterKind = "text" | "boolean" | "integer" | "uuid";
 
 /**
  * How the routes read what is typed to narrow a list, a field's value or an
@@ -66,11 +71,16 @@ export type ListPageFilterRules = Readonly<{
   /** The source of the pattern a number that may have a fraction is spelled by. */
   decimal: string;
   /**
-   * What is said of a control that holds no whole number, no number, or no
-   * day the list can be asked about. A point in time is picked as a day, so
-   * it is a day that its control is told it must be.
+   * The source of the pattern a uuid is spelled by. Matched whatever the case
+   * of its letters, which is how the routes match it. From 0.8.1.
    */
-  said: Readonly<{ integer: string; number: string; day: string }>;
+  uuid: string;
+  /**
+   * What is said of a control that holds no whole number, no number, no day
+   * the list can be asked about, or no uuid. A point in time is picked as a
+   * day, so it is a day that its control is told it must be.
+   */
+  said: Readonly<{ integer: string; number: string; day: string; uuid: string }>;
 }>;
 
 /**
@@ -218,7 +228,7 @@ export type ListPageStateInput = Readonly<{
       picked?: true;
     }>[];
     /**
-     * What a control that takes a number or a day is held to, and what is
+     * What a control that takes a number, a day or a uuid is held to, and what is
      * said beside one that breaks it. Asked for whatever the fields are, and
      * not only where one of them is a number: whoever hands a filter over
      * knows the routes it is a filter of, and a rule that was optional is one
@@ -394,10 +404,34 @@ const READING: Readonly<Record<ListPageFilterKind, string>> = {
   text: "held",
   boolean: 'held === "true"',
   integer: "Number(held)",
+  // As it is held, in whatever case: the routes ask in lower case themselves.
+  uuid: "held",
 };
 
 /** The constant each rule a control can be held to is written as, in the order they are written in. */
-type Rule = "WHOLE" | "DECIMAL" | "DAY";
+type Rule = "WHOLE" | "DECIMAL" | "DAY" | "UUID";
+
+/** Every rule there is, in the order they are written in. */
+const EVERY_RULE: readonly Rule[] = ["WHOLE", "DECIMAL", "DAY", "UUID"];
+
+/**
+ * The rule a field's control is held to, or none: any text is something to
+ * look for, and true or false is picked from the two there are.
+ */
+// Exhaustive on purpose: a new kind of filter has to say whether it can be held wrongly.
+const FIELD_RULES: Readonly<Record<ListPageFilterKind, Rule | undefined>> = {
+  text: undefined,
+  boolean: undefined,
+  integer: "WHOLE",
+  uuid: "UUID",
+};
+
+/** A field's rule as what its control is spread with: the rule, or nothing where it has none. */
+const ruledAs = (kind: ListPageFilterKind): Readonly<{ rule?: Rule }> => {
+  const rule = FIELD_RULES[kind];
+
+  return rule === undefined ? {} : { rule };
+};
 
 /** The rule an end of each kind of range is held to. A point in time is picked as a day. */
 const END_RULES: Readonly<Record<ListRangeKind, Rule>> = {
@@ -694,7 +728,7 @@ const useRelated = <Key extends string | number, Item, Filter = never, By extend
  * following stands. Its names are the page's file's own: none is one a
  * generated page has for something else.
  */
-const newsHelpers = (noun: string, following: string, creates: boolean): string => `
+const newsHelpers = (noun: string, following: string, creates: boolean): string => `${mostTold}
 /** What has been told of the list since it was last asked for. */
 type News = Readonly<{
   /** Which following this is of. Another begins anew, from what there is then. */
@@ -726,7 +760,7 @@ ${
     : {
         ...news,
         about,
-        told: [...(news.about === about ? news.told : []), { key, asked: false }],
+        told: [...(news.about === about ? news.told : []), { key, asked: false }].slice(-MOST_TOLD),
       };
 
 /** One was made on this page, which may be told before the answer to that is here. */
@@ -738,7 +772,7 @@ const withMine = (news: News, key: string): News => ({
     : `const withTold = (news: News, about: string, key: string): News => ({
   ...news,
   about,
-  told: [...(news.about === about ? news.told : []), { key, asked: false }],
+  told: [...(news.about === about ? news.told : []), { key, asked: false }].slice(-MOST_TOLD),
 });`
 }
 
@@ -768,10 +802,11 @@ const anew = (news: News): News => ({ ...news, turn: news.turn + 1, told: [] });
  * say that there is nothing. Not for a first failure, which is most often a
  * service that is starting again and is over in a second. Short enough, with a
  * count before it, for one line of a phone: a second line would move the table.
+ * \`more\` is that there are at least so many, and that the rest were not kept.
  */
-const newsOf = (fresh: number, following: ${following}): string =>
+const newsOf = (fresh: number, more: boolean, following: ${following}): string =>
   [
-    ...(fresh === 0 ? [] : [\`\${fresh} new\`]),
+    ...(fresh === 0 ? [] : [\`\${fresh}\${more ? "+" : ""} new\`]),
     ...(following.kind === "waiting" && following.failures > 1
       ? ["Cannot check for new ones"]
       : following.kind === "ended"
@@ -791,7 +826,7 @@ const changedNewsHelpers = (
   /** Whether the page writes records, which are then no news to whoever wrote them. */
   writes: boolean,
   { record, key, change }: Readonly<{ record: string; key: string; change: string }>,
-): string => `
+): string => `${mostTold}
 /** A ${noun} as it was at one moment: its key, and when it had last been changed. */
 type Version = Readonly<{ key: string; at: string }>;
 
@@ -854,7 +889,7 @@ const withTold = (news: News, about: string, record: ${record}, changed: boolean
             changed: before?.changed ?? ${when(writes, "(")}changed${when(writes, " || news.mine.some((one) => one.key === version.key))")},
             asked: false,
           },
-        ],
+        ].slice(-MOST_TOLD),
       };
 };
 ${when(
@@ -892,6 +927,9 @@ const onceAnswered = (news: News, listed: boolean): News => ({
 /** Followed from here on, with what there is now being no news. */
 const anew = (news: News): News => ({ ...news, turn: news.turn + 1, told: [] });
 
+/** \`more\` is that there are at least so many, and that the rest were not kept. */
+type Counts = Readonly<{ fresh: number; changed: number; more: boolean }>;
+
 /**
  * How many are new and how many were changed, less what the rows in view have
  * already: a ${noun} is told a moment after it is stored, and a list asked for in that
@@ -902,7 +940,7 @@ const countsOf = (
   news: News,
   about: string,
   rows: readonly ${record}[],
-): Readonly<{ fresh: number; changed: number }> => {
+): Counts => {
   const inView = new Map(rows.map((row) => [versionOf(row).key, versionOf(row).at]));
   const unseen = (news.about === about ? news.told : []).filter(({ key, at }) => {
     const shown = inView.get(key);
@@ -911,7 +949,7 @@ const countsOf = (
   });
   const changed = unseen.filter((one) => one.changed || inView.has(one.key)).length;
 
-  return { fresh: unseen.length - changed, changed };
+  return { fresh: unseen.length - changed, changed, more: news.told.length >= MOST_TOLD };
 };
 
 /**
@@ -922,7 +960,7 @@ const countsOf = (
  * counts before it, for one line of a phone: a second line would move the table.
  */
 const newsOf = (
-  { fresh, changed }: Readonly<{ fresh: number; changed: number }>,
+  { fresh, changed, more }: Counts,
   following: ${following},
 ): string =>
   [
@@ -930,8 +968,8 @@ const newsOf = (
       ? []
       : [
           [
-            ...(fresh === 0 ? [] : [\`\${fresh} new\`]),
-            ...(changed === 0 ? [] : [\`\${changed} changed\`]),
+            ...(fresh === 0 ? [] : [\`\${fresh}\${more ? "+" : ""} new\`]),
+            ...(changed === 0 ? [] : [\`\${changed}\${more ? "+" : ""} changed\`]),
           ].join(", "),
         ]),
     ...(following.kind === "waiting" && following.failures > 1
@@ -940,6 +978,17 @@ const newsOf = (
         ? ["Stopped checking for new ones"]
         : []),
   ].join(". ");
+`;
+
+/**
+ * How many of what it was told a page keeps, told here for both kinds of page. Each is
+ * gone over for each one that comes and each time the page is drawn, so a page nobody
+ * refreshes on a busy list would be slower by the hour. Nobody counts past it: what is
+ * said then is that there are more.
+ */
+const mostTold = `
+/** How many of what was told are kept: the newest. Where there are as many, the line says that there are more. */
+const MOST_TOLD = 1_000;
 `;
 
 export const emitListPageState = (input: ListPageStateInput): ListPageState => {
@@ -1040,8 +1089,8 @@ export const emitListPageState = (input: ListPageStateInput): ListPageState => {
       : undefined;
   const narrowedBy = filter?.fields ?? [];
   const narrows = filter !== undefined;
-  // Only a number can be held wrongly: any text is something to look for,
-  // and a choice is picked from what there is.
+  // A number can be held wrongly, and a uuid (`FIELD_RULES`): any other text
+  // is something to look for, and a choice is picked from what there is.
   const numbers = narrowedBy.filter((field) => field.kind === "integer");
   // The two ends of each range, the least first, each a control of its own
   // by the name it was given. Every one of them can be held wrongly.
@@ -1061,7 +1110,7 @@ export const emitListPageState = (input: ListPageStateInput): ListPageState => {
       name: field.name,
       ...(field.picked === undefined ? {} : { picked: field.picked }),
       reading: `({ ${keyed(field.kind === "text" ? (field.contains ?? field.name) : field.name)}: ${READING[field.kind]} })`,
-      ...(field.kind === "integer" ? { rule: "WHOLE" as const } : {}),
+      ...ruledAs(field.kind),
     })),
     ...ends.map((end) => ({
       name: end.name,
@@ -1314,10 +1363,10 @@ const instantOf = (day: string, end: "from" | "to"): string | undefined => {
   // into both forms of the checking below, from the one pattern handed over.
   const wholeHolds = `/${filter?.rules.whole ?? ""}/.test(held) && Number.isSafeInteger(Number(held))`;
 
-  // What holds a control to what can be asked for. With no range it is the
-  // text as it was, to the letter: one list of the controls that take a whole
-  // number. With one there is more than one way to hold something wrongly,
-  // so each control that can is given the rule it is held to.
+  // What holds a control to what can be asked for. With no range and no
+  // uuid it is the text as it was, to the letter: one list of the controls
+  // that take a whole number. With either there is more than one way to hold
+  // something wrongly, so each control that can is given the rule it is held to.
   const rules: Readonly<Record<Rule, string>> = {
     WHOLE: `/**
  * A whole number, as the routes read one: digits, with a minus sign or
@@ -1348,9 +1397,19 @@ const DAY: Rule = {
   holds: isDay,
   says: ${quoted(filter?.rules.said.day ?? "")},
 };`,
+    UUID: `/**
+ * A uuid, as the routes read one, in either case. The control that holds one
+ * picks a record and holds its key, and takes what is typed for the key once
+ * a question of its own was refused. What is typed there may be part of a
+ * name, which sent as it is the routes refuse of the whole request.
+ */
+const UUID: Rule = {
+  holds: (held) => /${filter?.rules.uuid ?? ""}/i.test(held),
+  says: ${quoted(filter?.rules.said.uuid ?? "")},
+};`,
   };
   const checking =
-    ends.length === 0
+    ends.length === 0 && !ruled("UUID")
       ? when(
           numbers.length > 0,
           `
@@ -1381,15 +1440,14 @@ const wrongIn = (narrowing: Narrowing, name: Narrowed): string | undefined => {
  */
 type Rule = Readonly<{ holds: (held: string) => boolean; says: string }>;
 
-${(["WHOLE", "DECIMAL", "DAY"] as const)
-  .filter(ruled)
+${EVERY_RULE.filter(ruled)
   .map((rule) => rules[rule])
   .join("\n\n")}
 
 /**
  * The controls that can hold something that cannot be asked for, each with
  * the rule it is held to. One that is not here takes whatever it holds: any
- * text is something to look for, and a choice is picked from what there is.
+ * ${when(ruled("UUID"), "other ")}text is something to look for, and a choice is picked from what there is.
  */
 const RULES: Readonly<Partial<Record<Narrowed, Rule>>> = {
 ${controls
@@ -2659,7 +2717,7 @@ ${when(
      */
     news: {
       /** In words, for the line over the table. Empty while there is nothing to say. */
-      said: newsOf(${followed?.change === undefined ? "fresh.length" : "counts"}, following),
+      said: newsOf(${followed?.change === undefined ? "fresh.length, news.told.length >= MOST_TOLD" : "counts"}, following),
       /**
        * The list, asked for as the page is asking for it now. And followed
        * again, where that had ended.

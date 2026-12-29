@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import type { GeneratedFile } from "@formationjs/core";
+import { withoutByteOrderMark } from "@formationjs/core";
 import type { SchemaLibraryId, Stack } from "@formationjs/registry";
 import { resolveStack, stateLibraries, uiLibraries } from "@formationjs/registry";
 import pc from "picocolors";
@@ -10,6 +11,7 @@ import { formatFiles } from "./format.js";
 import { locked } from "./lock.js";
 import type { GeneratedForm } from "./pipeline.js";
 import { generateForm } from "./pipeline.js";
+import { readText as readSchemaText } from "./read-text.js";
 import { matters, notes, printDiagnostics } from "./report.js";
 import { blockedWithoutLines, printRun, unchangedLine } from "./run.js";
 import { stackToCommand, toSelection } from "./stack-command.js";
@@ -53,7 +55,11 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 export const componentsAliasOf = (componentsJson: string | undefined): string | undefined => {
   const parsed = ((): unknown => {
     try {
-      return componentsJson === undefined ? undefined : (JSON.parse(componentsJson) as unknown);
+      // Without the mark some editors begin a file with: no parser of JSON
+      // takes it, and a file saved from Notepad is not a broken one.
+      return componentsJson === undefined
+        ? undefined
+        : (JSON.parse(withoutByteOrderMark(componentsJson)) as unknown);
     } catch {
       // A broken components.json is shadcn's to report, not a reason to fail here.
       return undefined;
@@ -244,9 +250,15 @@ export const inferSchemaLibrary = async (
   if (MODULE_EXTENSIONS.includes(extension)) return "zod";
   if (!DOCUMENT_EXTENSIONS.includes(extension)) return undefined;
 
-  const text = (await readText(schemaPath)) ?? "";
+  // Read as every schema is (`read-text.ts`), so that what is asked of the
+  // text here is asked of the text that is then ingested: without the mark
+  // some editors begin a file with. Left on, an OpenAPI document saved from
+  // such an editor was no JSON to this and announced nothing, was read as
+  // OpenAPI all the same, and was printed as `--schema json-schema`. A file
+  // that is not there, or is not text, is for whoever reads it next to say.
+  const read = await readSchemaText(schemaPath);
 
-  return announcesOpenApi(text) ? "openapi" : "json-schema";
+  return announcesOpenApi(read.kind === "text" ? read.text : "") ? "openapi" : "json-schema";
 };
 
 const stackLabel = (stack: Stack): string =>

@@ -41,6 +41,11 @@ export type FollowInput = Readonly<{
   change?: string;
   /** How long a record may take to become visible and still be told, in milliseconds. The routes' number. */
   late: number;
+  /**
+   * How many of the records it sent one connection remembers, by the routes' number.
+   * It bounds what a connection can be sent again, and so what the hook has to keep.
+   */
+  sent: number;
   client: Readonly<{
     /** The client's module, as this module imports it: `./client`. */
     from: string;
@@ -192,7 +197,11 @@ export type ${following} =
    * starting again, and not worth a word to anybody.
    */
   | Readonly<{ kind: "waiting"; because: ${name}FollowInterrupted; failures: number }>
-  /** Over, and not tried again until \`again\` is called, which goes on from the last place. */
+  /**
+   * Over, and not tried again until \`again\` is called, which goes on from the last
+   * place. A tab that is hidden and shown does not try it. \`enabled\` put off and on
+   * again does, and so does anything that begins anew.
+   */
   | Readonly<{ kind: "ended"; because: ${name}FollowEnded; again: () => void }>;
 
 export type ${options} = Readonly<{
@@ -258,24 +267,39 @@ ${either(
    */
   since: string | undefined;
   /**
-   * The keys of what is not to be told, or not again, each with when that one had last
-   * been changed. A connection that goes on from a place begins a little before it, so
-   * some come twice, and one that was changed since is the only one that is news.
+   * The keys of what is not to be told, or not again, each with when that one was made
+   * and had last been changed. A connection that goes on from a place begins a little
+   * before it, so some come twice, and one that was changed since is the only one that
+   * is news. The newest only (\`bounded\`).
+   */
+  told: ReadonlyMap<string, Version>;`,
+  `  /**
+   * The keys of what is not to be told, or not again, each with when that one was
+   * made. A connection that goes on from a place begins a little before it, so some
+   * come twice. The newest only (\`bounded\`).
    */
   told: ReadonlyMap<string, string>;`,
-  `  /**
-   * The keys of what is not to be told, or not again. A connection that goes
-   * on from a place begins a little before it, so some come twice.
-   */
-  told: ReadonlySet<string>;`,
 )}
+  /**
+   * Since when everything that was told is still known by its key, where some of it
+   * is not kept any more. A place the service refuses is let go of for this moment.
+   */
+  known?: string;
 }>;
 
 const keyOf = (record: ${record}): string => String(${at("record", input.key)});${either(
     `
 
 /** When one was last changed, which is what tells one version of it from another. */
-const versionOf = (record: ${record}): string => String(${at("record", change ?? "")});`,
+const versionOf = (record: ${record}): string => String(${at("record", change ?? "")});
+
+/** What is kept of one that was told: when it was made, and when it had last been changed. */
+type Version = Readonly<{ made: string; changed: string }>;
+
+const toldOf = (record: ${record}): Version => ({
+  made: ${at("record", stamp.name)},
+  changed: versionOf(record),
+});`,
     "",
   )}
 
@@ -287,6 +311,56 @@ const NEWEST = ${NEWEST};
  * milliseconds: how far the routes read back, and so how far this does.
  */
 const LATE = ${input.late.toLocaleString("en-US").replaceAll(",", "_")};
+
+/**
+ * How many of the newest that were told are kept, so that a page left open for days
+ * keeps no more than one of an hour. Twice what a connection of the service remembers
+ * having sent, which bounds how many it can be going back over.
+ */
+const KEPT = ${(input.sent * 2).toLocaleString("en-US").replaceAll(",", "_")};
+
+/**
+ * What a new connection goes on with: the place, and no more than the newest of what
+ * was told.${either(
+   ` The newest that were made and the newest that were changed, each by itself:
+ * the service goes back a little in both orders. The last one made may have been told
+ * long before the changes since, and is sent again all the same.`,
+   "",
+ )}
+ *
+ * What is not kept would be taken for new, if it came again. No place goes back so far.
+ * Where there is no place any more, \`known\` is where to begin instead: just after the
+ * oldest that is kept, since others of that same moment may not be.
+ */
+const bounded = (place: Place): Place => {
+  if (place.told.size <= KEPT) return place;
+
+${either(
+  `  const newest = (stampOf: (one: Version) => string): readonly (readonly [string, Version])[] =>
+    [...place.told]
+      .sort(([, one], [, other]) => Date.parse(stampOf(other)) - Date.parse(stampOf(one)))
+      .slice(0, KEPT);
+  const made = newest((one) => one.made);
+  const changed = newest((one) => one.changed);
+  // From the later of the two on, both are known.
+  const oldest = Math.max(
+    ...made.slice(-1).map(([, one]) => Date.parse(one.made)),
+    ...changed.slice(-1).map(([, one]) => Date.parse(one.changed)),
+  );
+
+  return {
+    ...place,
+    told: new Map([...made, ...changed]),
+    known: new Date(oldest + 1).toISOString(),
+  };`,
+  `  const newest = [...place.told]
+    .sort(([, one], [, other]) => Date.parse(other) - Date.parse(one))
+    .slice(0, KEPT);
+  const oldest = Math.max(...newest.slice(-1).map(([, made]) => Date.parse(made)));
+
+  return { ...place, told: new Map(newest), known: new Date(oldest + 1).toISOString() };`,
+)}
+};
 
 /**
  * Since when to follow, for only what is new to be told: a little before the
@@ -343,7 +417,7 @@ const beginning = async (
   filter: ${input.filter.type} | undefined,${either("\n  changes: boolean,", "")}
 ): Promise<Readonly<{ kind: "begun"; place: Place }> | Exclude<ListReply, { kind: ${quoted(list.done)} }>> => {
   if (from === "start") {
-    return { kind: "begun", place: { filter, after: undefined, ${either("since: undefined, told: new Map()", "told: new Set()")} } };
+    return { kind: "begun", place: { filter, after: undefined, ${either("since: undefined, told: new Map()", "told: new Map()")} } };
   }
 
   const reply = await client.${list.name}({
@@ -357,7 +431,7 @@ const beginning = async (
 
   const newest = reply.page.items;
 ${either(
-  `  const told = new Map(newest.map((record) => [keyOf(record), versionOf(record)] as const));
+  `  const told = new Map(newest.map((record) => [keyOf(record), toldOf(record)] as const));
 
   if (changes) {
     const since = sinceOf(newest, versionOf, undefined);
@@ -387,7 +461,7 @@ ${either(
     place: {
       filter: since === undefined ? filter : { ...filter, ${quoted(stamp.from)}: since },
       after: undefined,
-      told: new Set(newest.map(keyOf)),
+      told: new Map(newest.map((record) => [keyOf(record), ${at("record", stamp.name)}] as const)),
     },
   };`,
 )}
@@ -513,8 +587,8 @@ ${when(data !== undefined, `  const heardClient = ${data?.hook ?? ""}(client);\n
   // What is followed, and how far it has got: another for anything that makes
   // it another list. It outlives a connection and a tab that is hidden. It is
   // written to as records come, and nothing that is drawn is read from it.
-  const list = useMemo<{ place: Place | undefined }>(
-    () => ({ place: undefined }),
+  const list = useMemo<{ place: Place | undefined; over: boolean }>(
+    () => ({ place: undefined, over: false }),
     [client, viewer, narrowed, from, turn${either(", changes", "")}],
   );
   const [stood, setStood] = useState<Readonly<{ of: unknown; now: ${following} }>>();
@@ -529,13 +603,32 @@ ${when(data !== undefined, `  const heardClient = ${data?.hook ?? ""}(client);\n
   });
 
   useEffect(() => {
-    if (!enabled) return undefined;
+    if (!enabled) {
+      // Whoever puts it on again asks for it to be tried: somebody who has signed in,
+      // for example.
+      list.over = false;
+
+      return undefined;
+    }
+
+    // It ended, and nobody has asked for it again: the tab was hidden or shown.
+    // What it stands at is left as it is.
+    if (list.over) return undefined;
 
     const leaving = new AbortController();
     const { signal } = leaving;
     const stands = (now: ${following}): void => setStood({ of: list, now });
-    const over = (because: ${name}FollowEnded): void =>
-      stands({ kind: "ended", because, again: () => setTries((times) => times + 1) });
+    const over = (because: ${name}FollowEnded): void => {
+      list.over = true;
+      stands({
+        kind: "ended",
+        because,
+        again: () => {
+          list.over = false;
+          setTries((times) => times + 1);
+        },
+      });
+    };
 
     const tried = async (failures: number): Promise<void> => {
       // Waited for whatever it is. React draws a component twice while
@@ -553,9 +646,10 @@ ${when(data !== undefined, `  const heardClient = ${data?.hook ?? ""}(client);\n
       if (signal.aborted || (hidden && begun.kind === "begun")) return;
 
       const heard = { something: false };
-      const followed = (place: Place): Promise<Outcome> => {
+      const followed = (from: Place): Promise<Outcome> => {
+        const place = bounded(from);
         // Added to as they come: a copy for each would be a copy of thousands.
-        const told = new ${either("Map", "Set")}(place.told);
+        const told = new Map(place.told);
 
         list.place = { ...place, told };
 
@@ -593,14 +687,14 @@ ${either(
             // Known as it is, or known at all where no change is asked for. And one
             // from before this began: a place goes back a little, which can be so far.
             if (
-              before === version ||
+              before?.changed === version ||
               (before !== undefined && !changes) ||
               (place.since !== undefined && Date.parse(version) < Date.parse(place.since))
             ) {
               return;
             }
 
-            told.set(key, version);
+            told.set(key, toldOf(event.record));
 
             // A connection begun again tells as new what was told on the last one, and
             // may tell it as it was changed since.
@@ -611,7 +705,7 @@ ${either(
             }`,
   `            if (told.has(key)) return;
 
-            told.add(key);
+            told.set(key, ${at("event.record", stamp.name)});
             latest.current.onRecord(event.record);`,
 )}
           },
@@ -626,9 +720,22 @@ ${when(
   `
       // The place itself may be what was refused: one kept from before the
       // service was changed. It is let go of once, and what then comes again is
-      // known by its key.
+      // known by its key: all of it, or all since the moment that is kept for this.
       if (reply.kind === ${quoted(INVALID)} && list.place?.after !== undefined) {
-        list.place = { ...list.place, after: undefined };
+        const { known } = list.place;
+
+        list.place = {
+          ...list.place,
+          after: undefined,
+          ...(known === undefined
+            ? {}
+            : ${either(
+              `changes
+              ? { since: known }
+              : { filter: { ...list.place.filter, ${quoted(stamp.from)}: known } }`,
+              `{ filter: { ...list.place.filter, ${quoted(stamp.from)}: known } }`,
+            )}),
+        };
 
         return tried(failures);
       }
