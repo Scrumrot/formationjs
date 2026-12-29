@@ -1,5 +1,157 @@
 # @formationjs/cli
 
+## 0.8.1
+
+### Patch Changes
+
+- d646591: A project begun with `formation create --resources` has a README that is right for the names its schemas and the project really have.
+
+  The README's examples were changed from the template's task to your resource one rule after another, over the finished text. So a `SubTask` was read at `/sub-sub tasks`, a project called `tasks-api` had `kubectl` commands for `tickets-api`, and a field or a schema's file called `tasks` was renamed. The template's own text is now read once, before any name is in it, and what is put in is not read again. An upgrade writes the same text.
+
+  The page the README gives whole compiles for a resource called `Case`, `Return` or `Class`: it keeps `records` and calls one `record`. The example of a `"layout"` is one `formation sync` accepts: a list, a nested value or a secret is not among the columns, and the state of a record with moves is not in the form.
+
+  **A schema with no `title` is named after its file.** It became a resource called `Generated`, with nothing said. `purchase-order.json` now gives a `PurchaseOrder`, the run says so (`project/resource-named`), and the name is in the config and in the entry the README shows. The file's name is read as a title is: a `Schema` at its end is left off and a `Form` is kept, so `order.schema.json` is an `Order` and `consent-form.json` a `ConsentForm`. A file whose name says nothing either (`2024.json`) is refused, and told to give the schema a `title`. A title that loses letters outside A to Z is said too. `titleOf` in `@formationjs/ingest-json-schema` gives the title a schema is named by: its own, or that of what it refers to.
+
+  Where a schema is refused for its name, its plural or its key, the refusal said to use `--name` or `--key`. `create` has no such flags for one resource, and its `--name` is the package's. It now says what can be done: change the schema, or create without it and `add` it afterwards.
+
+  A flag that takes a list and is given twice keeps both, in every command. `--resources a.json --resources b.json` dropped the first.
+
+  The first of the next steps quotes a directory with a space in it. `--template rust-service --api axum` is taken, as naming a template's one UI kit is, and any other `--api` there is told what to do. The same goes for `--api` and `--auth` with a template of your own that leaves them shut.
+
+  The README of a TypeScript project shows the whole call of `createApp` where it says to pass `managed`: whoever copied it lost `identify` and `leaving`. It no longer calls `test/auth.test.ts` a file of a project created without `--auth oidc`. The comments of the generated module of pages give the path of the app's own first page.
+
+- b65d1e4: A Zod schema is compiled at each run. The loader kept its compiled copies in the folder for temporary files, and ran the ones it found there. On a machine with several users that is a folder they all write in, so a copy could be somebody else's. A run that reads a Zod schema takes about 0.15 seconds longer.
+- d8642d0: A template can no longer write outside the project it is used for. Two names did. A folder named `_.` is written as `..`, so its files went into the folder above the project. A folder named `_GIT` is the project's own repository on a disk that ignores case, so a file in `_GIT/hooks` was one git runs. `create` and `upgrade` wrote both, and `check-template` called the template sound. All three now refuse the template and write nothing, with the file's name. The same is asked of the paths in the template's config, and of names that Windows reads as another: `git~1`, `.git.`, `aux.ts`, a colon or a backslash in a name.
+
+  **A template of your own with such a name in it is refused from this release.** `formation check-template` names each one.
+
+  `formation upgrade` refuses a template that holds `formation.config.json` or anything under `.formation/`, as `create` does. It took the config like any file nobody had edited, and the sync it ends in went by it: files were written above the project where the config said so, and a schema it named that is a module was run. Such a file, and one the template's schemas generate, is now found by any spelling. `Formation.Config.json` and `src/App.ts` are the config and the app module on a disk that ignores case: `check-template` called the template sound, and `create` stopped halfway through writing the project.
+
+  Three more things a template can hold had `formation upgrade` run a program of the template's choosing:
+
+  - A `rust-toolchain.toml` that names a toolchain by its path says which `rustfmt` formation starts. A template that holds one is refused. A toolchain named by its channel is not.
+  - A file called `HEAD`, with three more beside it, makes a folder a repository to git, and a `git status` runs what the `config` there names. An upgrade asks for the status, in a dry run too. A template that holds a `HEAD` is refused, and an upgrade has git take no folder for a repository that has no `.git`.
+  - A Zod schema that the project's own config lists is run to be read. One the template has changed now stays as it was, with the template's version in `.formation/upgrade/`. It was read ahead from the folder for temporary files, in a dry run too. There it found no `zod`, and the upgrade was refused with `Cannot find module 'zod'`, or it found one that somebody else on the machine had left, and ran it.
+
+  A file of a template with a NUL character in it is no longer taken for text: a program has them.
+
+  `formation check-template` no longer looks for a formatter's configuration in the folder for temporary files, and neither does a run that finds out why `rustfmt` refused a file. On a machine with several users it is a folder they all write in, and what one of them had left there was run by the next to check a template.
+
+  A link among a template's option folders is refused, as a link in a layer was. `auth` linked to a folder somewhere else on the machine had what is there copied into the project, also through the MCP server, and a dry run gave the text back.
+
+  In a `fullstack` project with `"mcp": "tools"`, a page can no longer call the tools through what serves the app. The tools refuse a request that carries `Origin` or `Sec-Fetch-Site`, and `src/front.ts` hands neither on, so a page of the app's own origin was answered at `/api/mcp`. The front now answers the 403 itself. **A project made before this keeps its `src/front.ts` until `formation upgrade` brings the new one.**
+
+  A resource called Asset has its records at `/assets/<key>`, which is also the folder the build keeps its files in, and what serves the built app answered such an address 404 on a reload or from a link. A browser that visits an address there is now given the app. A script or a picture that is missing is still 404.
+
+  The MCP server formats with the Prettier configuration there is at each run. It kept the one it first found, so files written after a `.prettierrc` was added were laid out the old way, and the next sync took them for edited. A configuration that is a module is still read once.
+
+  An argument of the wrong kind, or a required one left out, is answered by an MCP tool as every other failure is, with `"problem": "usage"` and what is wrong with it. It was a bare text beginning `MCP error -32602`.
+
+  The documents now say that a formatter's settings are looked for above the MCP server's directory too, and which of them are run: a Prettier configuration that is a module, and the `rustfmt` a `rust-toolchain.toml` names. The `create_project` tool no longer says that `rust-fullstack-single` takes no `auth`: it takes all three.
+
+- c881c62: `npm run dev` applies no migration that deletes data, whatever its comments say. It went by the `DESTROYS DATA` lines alone, so a file saved with those lines out and the drop still in was applied. It now reads the statements too: one that drops a table or a column, truncates or deletes rows waits for `npm run migrate`. A migration written by hand that writes over data in another way waits when a line of it starts `-- DESTROYS DATA`, in capitals or not. The files it asks about are the ones it then applies, where the folder used to be read a second time. For a renamed field the notice says to take those lines out last, since a file with neither them nor the drop is applied as it is. This is in projects created from 0.8.1 on.
+
+  A service written in Rust answers a request with two `Content-Type` lines 415 and does not read its body, as the TypeScript services have since 0.8.0. It believed the first line.
+
+  With `"graphql"` set, a project where no resource has a `read`, or none has a `list`, compiles. Its `graph.ts` ran and did not pass the project's own typecheck.
+
+  A text column that becomes a number refuses a stored `NaN` or `Infinity`, in every spelling Postgres reads as one. No request can store either, and a migration let them through.
+
+  `x-formation-moves` refuses a misspelt word whose list is empty (`"aproved": []`), and in Zod a `Map`, a function, a key that is a symbol, or a word whose list is `undefined`. A function or a symbol under another keyword of formation's is refused too. Each was dropped without a word.
+
+  `sync` notes a `graphql` package that is listed under `devDependencies` only, since a created service's image is installed without those.
+
+  The READMEs no longer promise the line of every migration that fails. It is there where Postgres says where.
+
+- d6001f3: A resource may have a name the generated code uses for something else.
+
+  - A `Task List` beside a `Task`, or an `Order Details` beside an `Order`, gave a `src/web/pages.tsx` that imported a name and declared it, and did not compile. The page of the first is now `TaskListAppPage` in that file.
+  - With a `Create Order` beside an `Order`, a page in that file whose records point at both called the client of the first `createOrderClient`, which is what makes the client of the second, and the file did not compile. The first's is now `createOrderAppClient` there.
+  - A resource called `Refusal` in a TypeScript project gave repositories in which that was also the name of a type parameter, for what a write is refused with, and they did not compile. The parameter is now `Refused` there.
+  - A resource called `Graph` in a project that answers GraphQL gave an app module that imported `createGraphRoutes` twice. The graph's is now imported there as `createRoutesForGraph`.
+  - A resource called `Query` with `"data": "tanstack-query"` gave a `queries.ts` that imported `QueryClient` twice. The library's is now `AppCache` there.
+  - A form called `Field` with react-hook-form declared a `FieldValues` beside the library's. The library's is now `HookFormFieldValues` there.
+  - A form called `Of` with formstand, where it is given some of its fields, had a hook that declared an `ofForm` of its own and read that in place of the form. The hook's is now `ofTheForm`.
+  - A Zod schema exported as `profileForm` made a form whose module, with formstand, react-hook-form or TanStack Form, imported that name and declared it. The form's folder now has the schema as `profileSchema`, as it has for one exported as `Profile`. **With Zustand too**, where it was `profileForm` and did compile: change the import where you take the schema from the form's folder.
+
+  Otherwise what a generated folder exports is called what it was, and a project with none of these names is written as it was.
+
+  **A resource whose schema's name ends in `Form` keeps the word.** A schema titled `Consent Form` became the resource `Consent`, with nothing said, a field could not point at it by its title, and `"name": "ConsentForm"` was not taken. It is now `ConsentForm`, at `/consent-forms`, in a table of its own. A name given with `--name` or `"name"` is taken whole, one that ends in `Schema` too. A title that ends in `Schema` is still read without it, and a field may point at such a resource by the title. `formation generate` names a form as it did. For a table called `form_schemas`, whose schema would be read as a `Form`, `formation schemas` prints the `--name` to add it with.
+
+  **If you have such a resource, say in its entry in `formation.config.json` which name you mean.** `"name": "Consent"` leaves everything as it is. `"plural": "ConsentForms"` has a new folder, path and table made and the old ones removed, with every row in the old table. Until the entry says one of them, `formation sync`, `formation add` and `formation upgrade` stop with `project/config-invalid` at the entry, and write nothing: nothing is renamed, and no table is dropped, because a newer formation read the same config. That is so where the project keeps migrations and where it keeps none.
+
+  **It is asked once.** From 0.8.1 a run that goes through writes in `.formation/manifest.json` what it called each resource (`resources`), so the record of every project gains that list at its next run: commit it as before. A project whose record has the list is not stopped. A name that changes there was changed by you, and the migration warns of the table as it does for any rename. In a project whose record has no list yet, a run also stops where it finds a `Consent` and a `Consent Form` and the project has one folder or table for the two: until 0.8.1 they had one name, so one of them is new, and nothing says which. If the new one were the `Consent`, it would take the table the other one's rows are in, with no table dropped to warn of. The message says what to write for each case.
+
+- 06f2c71: What runs in a browser keeps to what its page draws and what the README says.
+
+  The browser's run of an app (`--tests playwright`) passes where a config changes what a record's page shows. Where `layout.details` names the fields, it looks for the text of those and of no other. It moves a record only where the resource has `update`, which is where the page has the buttons. And it fills in a field that may have one of several shapes (`oneOf`), and does not look for it on a record's page, which shows none. Before, it failed for all three.
+
+  A config or a schema that begins with a byte order mark, as some editors on Windows save one, is read by a created project's own tests, its browser run and its `npm run dev` as `formation` reads it. Before, `sync` took the file and `test/app.test.ts` did not load. `formation upgrade` brings the changed files to a project that is there already, where nobody has edited them. `formation generate` also takes a marked OpenAPI document and a marked `components.json` for what they are.
+
+  With `"data": "tanstack-query"` and `x-formation-moves`, the buttons on a record's page that move it along are disabled while the page draws what the cache held, until the routes have answered that page. The buttons on a list's rows were so already.
+
+  `use<Name>Follow` that has `ended` stays so until `again()` is called. Before, hiding and showing the tab tried it again. Once it has caught up, a new connection goes on with the keys of the newest 20,000 records it told, and of the 20,000 changed last where it is given `onChanged`. Before, it kept those of every one since the page was opened. The page of a followed list keeps the newest thousand, and says "1000+ new" where there are as many.
+
+  Over a list, the box that picks a record by a uuid says "Must be a uuid" beside itself and sends nothing, where a search failed and what is typed is no uuid. With shadcn/ui, Clear beside a box that picks a record puts the keyboard back in the box.
+
+  `resource/label-unusable`, for a name that is no field, offers only the fields that can be the label.
+
+- 70e0977: What `add` and `upgrade` keep, and what a refusal says.
+
+  - `formation add` of a schema the config has already changes the options its flags name and
+    keeps the rest of the entry: its `plural`, `name`, `key`, `label` and `operations` too. A
+    `plural` that was not given again used to be dropped, and the next migration dropped the
+    table. The run says what it kept (`project/entry-kept`).
+  - `formation upgrade` counts a conflict as settled only where the template's copy was deleted.
+    In a clone the copy was never committed to, the conflict is open, and the copy is put back.
+    Run the upgrade once more after deleting a copy, and commit what it writes, to have the
+    conflict settled in every clone. One settled under 0.8.0 whose copy no commit has is asked
+    about once more. A copy that still lies there is named by every run, also when
+    the conflict is over or the template no longer has the file.
+  - The text a merge starts from is found where only the commits of a merged branch have it, too.
+  - A file the template dropped that could not be removed is tried again by the next upgrade.
+  - A long value of `package.json` that changed at its end is shown where it changed.
+  - `formation generate` says which fields it leaves out in a run that is refused, too.
+  - A resource whose folder would be the migrations directory is refused, at its `plural`, and so
+    is a migrations directory that is or holds the one the resources are written in. A project
+    0.8.0 wrote so keeps its tables by moving its migrations and not by another `plural`, and the
+    refusal says how.
+  - A word under `server` that is not known is reported at its own key, such as `server.mcp`, and
+    the message names keys of the config and no flags.
+  - Where `add` refuses a new resource for a key it has no flag for, such as `records`, it says
+    that nothing was written and gives the entry to write by hand.
+
+- Updated dependencies [d646591]
+- Updated dependencies [b65d1e4]
+- Updated dependencies [d8642d0]
+- Updated dependencies [6b2fa57]
+- Updated dependencies [c881c62]
+- Updated dependencies [d6001f3]
+- Updated dependencies [6eb522b]
+- Updated dependencies [06f2c71]
+- Updated dependencies [70e0977]
+  - @formationjs/core@0.7.1
+  - @formationjs/framework-react@0.6.1
+  - @formationjs/ingest-json-schema@0.6.1
+  - @formationjs/project@0.7.1
+  - @formationjs/ingest-zod@0.1.9
+  - @formationjs/api-axum@0.6.1
+  - @formationjs/db-postgres@0.5.1
+  - @formationjs/resource@0.6.1
+  - @formationjs/server-kit@0.6.1
+  - @formationjs/state-formstand@0.4.2
+  - @formationjs/state-react-hook-form@0.4.2
+  - @formationjs/ui-shadcn@0.5.1
+  - @formationjs/registry@0.4.1
+  - @formationjs/api-express@0.5.1
+  - @formationjs/api-fastify@0.6.1
+  - @formationjs/api-hono@0.5.1
+  - @formationjs/client-fetch@0.6.1
+  - @formationjs/schema-zod@0.2.7
+  - @formationjs/state-tanstack-form@0.4.2
+  - @formationjs/state-zustand@0.4.2
+  - @formationjs/ui-mui@0.5.1
+
 ## 0.8.0
 
 ### Minor Changes

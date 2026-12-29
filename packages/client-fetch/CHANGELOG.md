@@ -1,5 +1,18 @@
 # @formationjs/client-fetch
 
+## 0.6.1
+
+### Patch Changes
+
+- Updated dependencies [d646591]
+- Updated dependencies [c881c62]
+- Updated dependencies [d6001f3]
+- Updated dependencies [06f2c71]
+- Updated dependencies [70e0977]
+  - @formationjs/core@0.7.1
+  - @formationjs/resource@0.6.1
+  - @formationjs/server-kit@0.6.1
+
 ## 0.6.0
 
 ### Minor Changes
