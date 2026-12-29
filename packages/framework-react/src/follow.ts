@@ -331,15 +331,22 @@ const KEPT = ${(input.sent * 2).toLocaleString("en-US").replaceAll(",", "_")};
  * What is not kept would be taken for new, if it came again. No place goes back so far.
  * Where there is no place any more, \`known\` is where to begin instead: just after the
  * oldest that is kept, since others of that same moment may not be.
+ *
+ * Only for a connection after one that had caught up. Before that, a ${noun} that is
+ * still to come may be no later than that moment, and would never be told.
  */
 const bounded = (place: Place): Place => {
   if (place.told.size <= KEPT) return place;
 
 ${either(
-  `  const newest = (stampOf: (one: Version) => string): readonly (readonly [string, Version])[] =>
+  `  // Each stamp is read once, and not at every comparison: two sorts of forty thousand
+  // held a page up for almost half a second, each time its tab was shown again.
+  const newest = (stampOf: (one: Version) => string): readonly (readonly [string, Version])[] =>
     [...place.told]
-      .sort(([, one], [, other]) => Date.parse(stampOf(other)) - Date.parse(stampOf(one)))
-      .slice(0, KEPT);
+      .map((one) => ({ one, at: Date.parse(stampOf(one[1])) }))
+      .sort((left, right) => right.at - left.at)
+      .slice(0, KEPT)
+      .map(({ one }) => one);
   const made = newest((one) => one.made);
   const changed = newest((one) => one.changed);
   // From the later of the two on, both are known.
@@ -587,8 +594,9 @@ ${when(data !== undefined, `  const heardClient = ${data?.hook ?? ""}(client);\n
   // What is followed, and how far it has got: another for anything that makes
   // it another list. It outlives a connection and a tab that is hidden. It is
   // written to as records come, and nothing that is drawn is read from it.
-  const list = useMemo<{ place: Place | undefined; over: boolean }>(
-    () => ({ place: undefined, over: false }),
+  // \`caughtUp\` is whether the last connection had told all there was.
+  const list = useMemo<{ place: Place | undefined; over: boolean; caughtUp: boolean }>(
+    () => ({ place: undefined, over: false, caughtUp: false }),
     [client, viewer, narrowed, from, turn${either(", changes", "")}],
   );
   const [stood, setStood] = useState<Readonly<{ of: unknown; now: ${following} }>>();
@@ -647,11 +655,12 @@ ${when(data !== undefined, `  const heardClient = ${data?.hook ?? ""}(client);\n
 
       const heard = { something: false };
       const followed = (from: Place): Promise<Outcome> => {
-        const place = bounded(from);
+        const place = list.caughtUp ? bounded(from) : from;
         // Added to as they come: a copy for each would be a copy of thousands.
         const told = new Map(place.told);
 
         list.place = { ...place, told };
+        list.caughtUp = false;
 
         return ${data === undefined ? "client" : "heardClient"}.${follow.name}(
           {
@@ -671,6 +680,7 @@ ${when(data !== undefined, `  const heardClient = ${data?.hook ?? ""}(client);\n
             heard.something = true;
 
             if (event.kind === "current") {
+              list.caughtUp = true;
               stands({ kind: "following" });
 
               return;

@@ -351,9 +351,10 @@ From 0.8.1 the run looks on a record's page for what that page shows: where
 state only where it is one of them. It moves a record only where the resource has
 `update`, which is where the page has the buttons. And it fills in a field that may have
 one of several shapes (`oneOf`), where the run of 0.8.0 stopped. No record's page shows
-one, so it is held to what the service answered. It lists one package, `@playwright/test`, and the browser is a
-download made once (`npx playwright install chromium`), which is why a project that does
-not ask has none of this. `service` and `rust-service` have no app, and refuse it.
+one, so it is held to what the service answered. The run needs `@playwright/test` and a
+browser, which is a download made once (`npx playwright install chromium`). That is why a
+project that does not ask has none of this. `service` and `rust-service` have no app, and
+refuse it.
 
 In a Rust project the run is in `web/`, and the service it starts is the program
 `cargo build` left, so build that first: the run compiles nothing, and one that finds no
@@ -3178,8 +3179,10 @@ const following = useMessageFollow({
   (`unauthenticated`, `forbidden`, `invalid`), an answer that is not theirs, or `onRecord` or
   `onChanged` having thrown. It stays ended until `again()` is called or it begins anew,
   from 0.8.1 also where the tab is hidden and shown. Putting `enabled` off and on tries again.
-- **What it remembers is bounded** (from 0.8.1). It keeps the keys of the newest 20,000 it
-  told, twice what a connection remembers, and not of every one since it was first drawn.
+- **What it remembers is bounded** (from 0.8.1). Once it has caught up, each new connection, at
+  least one every quarter of an hour, goes on with the keys of the newest 20,000 it told and
+  lets the others go. That is twice what a connection remembers. Where it is given
+  `onChanged`, it keeps those of the 20,000 changed last as well.
 - **With `from` left out** it asks for the newest 20 records first, or the 20 changed last
   where it is given `onChanged`, to know where now is, and not for the whole list.
 

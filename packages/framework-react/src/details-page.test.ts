@@ -962,6 +962,20 @@ describe("a move made through the app's cache", () => {
     expect(page.draw(lent).busy).toBe(false);
   });
 
+  it("takes another answer for its own, though the cache is asking again before it is drawn", () => {
+    const page = movingOver();
+
+    expect(page.draw({ reply: foundAt("draft", "v0"), asking: true }).busy).toBe(true);
+
+    // The routes answered this page, and a write made elsewhere had the cache
+    // ask once more in the same moment. What it holds is not what it held.
+    const answered = page.draw({ reply: foundAt("draft", "v1"), asking: true });
+
+    expect(answered.busy).toBe(false);
+    answered.moves[0]?.make();
+    expect(page.sent()).toEqual([["7", { status: "submitted" }, "v1"]]);
+  });
+
   it("withholds again at another address, and at the first one when the page comes back to it", () => {
     const page = movingOver();
     const first = { reply: foundAt("draft", "v0") };

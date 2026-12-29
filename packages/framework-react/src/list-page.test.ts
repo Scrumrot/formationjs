@@ -1354,8 +1354,11 @@ describe("what a page of a followed list keeps of what it is told", () => {
   const seconds = (count: number): readonly number[] =>
     Array.from({ length: count }, (_, at) => at);
 
-  it("is the newest thousand, and says that there are more", () => {
-    const source = written(everything, { form, followed });
+  it.each([
+    { page: "that makes records as well", calls: everything, extra: { form, followed } },
+    { page: "that makes none", calls: { list: everything.list }, extra: { followed } },
+  ])("is the newest thousand, and says that there are more, on one $page", ({ calls, extra }) => {
+    const source = written(calls, extra);
     const news = newsIn(source);
     const after = (count: number, from = news.NO_NEWS): News =>
       seconds(count).reduce((held, at) => news.withTold(held, "", `k${count}-${at}`), from);

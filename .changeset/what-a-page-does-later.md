@@ -15,7 +15,7 @@ A config or a schema that begins with a byte order mark, as some editors on Wind
 
 With `"data": "tanstack-query"` and `x-formation-moves`, the buttons on a record's page that move it along are disabled while the page draws what the cache held, until the routes have answered that page. The buttons on a list's rows were so already.
 
-`use<Name>Follow` that has `ended` stays so until `again()` is called. Hiding and showing the tab tried it again. It keeps the keys of the newest 20,000 records it told, and no longer of every one since the page was opened. The page of a followed list keeps the newest thousand, and says "1000+ new" where there are as many.
+`use<Name>Follow` that has `ended` stays so until `again()` is called. Before, hiding and showing the tab tried it again. Once it has caught up, a new connection goes on with the keys of the newest 20,000 records it told, and of the 20,000 changed last where it is given `onChanged`. Before, it kept those of every one since the page was opened. The page of a followed list keeps the newest thousand, and says "1000+ new" where there are as many.
 
 Over a list, the box that picks a record by a uuid says "Must be a uuid" beside itself and sends nothing, where a search failed and what is typed is no uuid. With shadcn/ui, Clear beside a box that picks a record puts the keyboard back in the box.
 

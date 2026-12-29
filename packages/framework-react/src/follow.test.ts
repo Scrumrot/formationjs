@@ -54,6 +54,8 @@ const notice = (made: number, changed = made): Notice => ({
 type Stream = Readonly<{
   query: unknown;
   tell: (kind: "record" | "changed", record: Notice) => void;
+  /** That there are no more for now, which the routes say once on each connection. */
+  caughtUp: () => void;
   end: (kind: string) => Promise<void>;
 }>;
 type Following = Readonly<{ kind: string; because?: string; again?: () => void }>;
@@ -132,6 +134,7 @@ const run = (extra: Partial<FollowInput> = {}, options: Readonly<Record<string, 
         streams.push({
           query,
           tell: (kind, record) => onEvent({ kind, record, after: `after ${record.id}` }),
+          caughtUp: () => onEvent({ kind: "current" }),
           end: async (kind) => {
             resolve({ kind, issues: [] });
             await settled();
@@ -207,6 +210,7 @@ describe("what the hook that follows a list keeps of what it told", () => {
 
     await hook.draw();
     SECONDS.forEach((second) => hook.last().tell("record", notice(second)));
+    hook.last().caughtUp();
     await hook.last().end("ended");
     expect(hook.streams).toHaveLength(2);
     expect(hook.last().query).toEqual({ after: "after n7" });
@@ -223,6 +227,7 @@ describe("what the hook that follows a list keeps of what it told", () => {
 
     await hook.draw();
     [1, 2, 3, 4].forEach((second) => hook.last().tell("record", notice(second)));
+    hook.last().caughtUp();
     await hook.last().end("ended");
     await hook.last().end("invalid");
     expect(hook.last().query).toEqual({});
@@ -235,6 +240,7 @@ describe("what the hook that follows a list keeps of what it told", () => {
 
     await hook.draw();
     SECONDS.forEach((second) => hook.last().tell("record", notice(second)));
+    hook.last().caughtUp();
     await hook.last().end("ended");
     await hook.last().end("invalid");
     // Just after the oldest it knows, and still narrowed as it was.
@@ -256,6 +262,7 @@ describe("what the hook that follows a list keeps of what it told", () => {
 
     await hook.draw();
     SECONDS.forEach((second) => hook.last().tell("record", notice(second)));
+    hook.last().caughtUp();
     await hook.last().end("ended");
     await hook.last().end("invalid");
     expect(hook.last().query).toEqual({ changes: at(4).replace(".000Z", ".001Z") });
@@ -276,6 +283,7 @@ describe("what the hook that follows a list keeps of what it told", () => {
     // changed one after another for hours after it.
     hook.last().tell("record", notice(100));
     SECONDS.forEach((second) => hook.last().tell("changed", notice(second, 1_000 + second)));
+    hook.last().caughtUp();
     await hook.last().end("ended");
     hook.last().tell("record", notice(100));
     hook.last().tell("changed", notice(7, 1_007));
@@ -284,6 +292,71 @@ describe("what the hook that follows a list keeps of what it told", () => {
     // One that is changed once more is news, as it was before.
     hook.last().tell("changed", notice(7, 2_000));
     expect(changed.slice(7)).toEqual(["n7"]);
+  });
+
+  it("keeps the ones changed last beside the newest made, and begins again where it knows both", async () => {
+    const changed: string[] = [];
+    const hook = run(CHANGING, {
+      from: "start",
+      onChanged: ({ id }: Notice) => {
+        changed.push(id);
+      },
+    });
+
+    await hook.draw();
+    SECONDS.forEach((second) => hook.last().tell("record", notice(second)));
+    // Each is changed long after, the newest first: what is last in one order
+    // is first in the other.
+    SECONDS.forEach((second) => hook.last().tell("changed", notice(8 - second, 1_000 + second)));
+    expect(changed).toEqual(["n7", "n6", "n5", "n4", "n3", "n2", "n1"]);
+    hook.last().caughtUp();
+    await hook.last().end("ended");
+    // The two changed last, which are the two made first.
+    [2, 1].forEach((second) => hook.last().tell("changed", notice(second, 1_008 - second)));
+    expect(changed).toHaveLength(7);
+    await hook.last().end("invalid");
+    // Just after the oldest of the four changed last. From just after the
+    // oldest of the four made last, it would be told changes it does not know.
+    expect(hook.last().query).toEqual({ changes: at(1_004).replace(".000Z", ".001Z") });
+  });
+
+  it.each([
+    { how: "asking for changes", asked: { onChanged: () => undefined }, start: { changes: true } },
+    { how: "asking for none", asked: {}, start: {} },
+  ])(
+    "is all of it until it has caught up, since what is still to come may be older: $how",
+    async ({ asked, start }) => {
+      const hook = run(CHANGING, { from: "start", ...asked });
+
+      await hook.draw();
+      // Made one after another, and each changed long after the last was made.
+      SECONDS.forEach((second) => hook.last().tell("record", notice(second, 1_000 + second)));
+      // Cut there, by a service that is started anew and refuses the place. One
+      // that nobody was told of was made before the oldest change that is kept.
+      await hook.last().end("cut");
+      await hook.last().end("invalid");
+      expect(hook.last().query).toEqual(start);
+      [...SECONDS, 8].forEach((second) =>
+        hook.last().tell("record", notice(second, 1_000 + second)),
+      );
+      expect(hook.told).toEqual(["n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8"]);
+    },
+  );
+
+  it("goes back to the moment it had last caught up by, from a later connection that was cut on the way", async () => {
+    const hook = run(CHANGING, { from: "start", onChanged: () => undefined });
+
+    await hook.draw();
+    SECONDS.forEach((second) => hook.last().tell("record", notice(second)));
+    hook.last().caughtUp();
+    await hook.last().end("ended");
+    // As a tab that was hidden for a day finds it: more than is kept, and not all.
+    [8, 9, 10, 11, 12].forEach((second) =>
+      hook.last().tell("record", notice(second, 1_000 + second)),
+    );
+    await hook.last().end("cut");
+    await hook.last().end("invalid");
+    expect(hook.last().query).toEqual({ changes: at(4).replace(".000Z", ".001Z") });
   });
 });
 
