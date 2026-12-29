@@ -41,6 +41,19 @@ export const time = (now?: () => number): Time => {
   const looks = { allowed: 0 };
   const isLook = ({ milliseconds }: Readonly<{ milliseconds: number }>): boolean =>
     milliseconds < 1_000;
+  // The clock the app is given where a case brings none: the real one, standing still
+  // for as long as a turn's wait is pending. A connection that hears of a write looks at
+  // the next tenth of a second since its turn began, and leaves the record to the turn
+  // where 1.9 seconds have gone. A case lets a look and no turn. So on the real clock a
+  // runner that stalled that long between two steps left the case waiting for good:
+  // three times in CI, on Express, which begins a turn as soon as a batch is written.
+  // It runs on between turns, since a clock behind the database's leaves no floor under
+  // what a statement finds.
+  const real = (): number => performance.timeOrigin + performance.now();
+  const stood: { at: number | undefined } = { at: undefined };
+  const stand = (): void => {
+    stood.at = [...waiting].some(isTurn) ? (stood.at ?? real()) : undefined;
+  };
 
   return {
     turn: () => {
@@ -60,7 +73,7 @@ export const time = (now?: () => number): Time => {
     held: () =>
       `It waits for [${[...waiting].map(({ milliseconds }) => Math.round(milliseconds)).join(", ")}] milliseconds, and was let ${looks.allowed} looks and ${turns.allowed} turns it has not taken.`,
     following: {
-      ...(now === undefined ? {} : { now }),
+      now: now ?? (() => stood.at ?? real()),
       wait: (milliseconds, signal) =>
         new Promise((resolve) => {
           if (isTurn({ milliseconds }) && turns.allowed > 0) {
@@ -78,11 +91,13 @@ export const time = (now?: () => number): Time => {
             milliseconds,
             go: () => {
               waiting.delete(one);
+              stand();
               resolve();
             },
           };
 
           waiting.add(one);
+          stand();
           signal.addEventListener("abort", () => {
             one.go();
             ended.forEach((resolve) => resolve());
