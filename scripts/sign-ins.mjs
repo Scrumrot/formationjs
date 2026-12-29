@@ -82,6 +82,8 @@ const sh = (command, args, { timeout = 10 * MINUTE, input, env } = {}) => {
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
     timeout,
+    // One it cannot refuse: see `sh` in clean-room-rust.mjs.
+    killSignal: "SIGKILL",
     input,
     env,
     windowsHide: true,

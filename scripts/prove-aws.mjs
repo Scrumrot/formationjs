@@ -354,6 +354,10 @@ const sh = (command, args, options = {}) => {
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
     timeout: options.timeout ?? 15 * MINUTE,
+    // Asked to stop, and not ended at once as the journeys' commands are:
+    // Terraform then finishes what it is making and writes it down. Ended, it
+    // leaves what somebody is billed for on no record of its own.
+    killSignal: "SIGTERM",
     input: options.input,
     stdio: options.live === true ? "inherit" : "pipe",
   });
@@ -1358,7 +1362,7 @@ const through = (requests, service = name) => {
   const ran = spawnSync(
     process.execPath,
     ["--input-type=module", "--eval", FORWARDED, service, JSON.stringify(requests)],
-    { cwd: work, env, encoding: "utf8", timeout: 3 * MINUTE },
+    { cwd: work, env, encoding: "utf8", timeout: 3 * MINUTE, killSignal: "SIGTERM" },
   );
 
   return /^\[.*\]$/m.test(ran.stdout ?? "") ? JSON.parse(ran.stdout.trim().split("\n").at(-1)) : [];
@@ -2027,7 +2031,7 @@ const calling = (address, cases, settle) => {
       DOOR_DOMAIN,
       JSON.stringify({ settle, cases }),
     ],
-    { cwd: work, env, encoding: "utf8", timeout: 12 * MINUTE },
+    { cwd: work, env, encoding: "utf8", timeout: 12 * MINUTE, killSignal: "SIGTERM" },
   );
   const line = (ran.stdout ?? "").trim().split("\n").at(-1) ?? "";
 

@@ -105,6 +105,9 @@ const sh = (command, args, options = {}) => {
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
     timeout: options.timeout ?? 10 * MINUTE,
+    // One it cannot refuse: see `sh` in clean-room-rust.mjs. Nothing here
+    // makes anything on AWS that would be left behind.
+    killSignal: "SIGKILL",
     input: options.input,
     windowsHide: true,
   });
@@ -716,6 +719,7 @@ const running = (command, args, options = {}) =>
     const child = spawn(command, args, {
       windowsHide: true,
       timeout: options.timeout ?? 10 * MINUTE,
+      killSignal: "SIGKILL",
     });
     const collected = (stream) => {
       const chunks = [];

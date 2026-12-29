@@ -1955,6 +1955,8 @@ const dockerEngine = () => {
     encoding: "utf8",
     windowsHide: true,
     timeout: 30 * SECOND,
+    // Here and below, one it cannot refuse: see `sh` in clean-room-rust.mjs.
+    killSignal: "SIGKILL",
   });
 
   return asked.status === 0 && asked.stdout.trim() === "linux";
@@ -2160,7 +2162,12 @@ const inContainers = (variant) => {
         ["rm", "--force", `${mark}-untold`],
         ["network", "rm", network],
       ].forEach((args) =>
-        spawnSync("docker", args, { stdio: "ignore", windowsHide: true, timeout: MINUTE }),
+        spawnSync("docker", args, {
+          stdio: "ignore",
+          windowsHide: true,
+          timeout: MINUTE,
+          killSignal: "SIGKILL",
+        }),
       ),
     { once: true },
   );
@@ -3440,6 +3447,7 @@ const main = async (asked) => {
       stdio: "ignore",
       windowsHide: true,
       timeout: 30 * SECOND,
+      killSignal: "SIGKILL",
     });
 
     return asked.keep

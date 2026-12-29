@@ -251,7 +251,12 @@ const SHOWN = 20;
  */
 const sh = (command, args, options = {}) =>
   new Promise((resolve) => {
-    const child = spawn(command, args, { windowsHide: true, timeout: 10 * MINUTE });
+    const child = spawn(command, args, {
+      windowsHide: true,
+      timeout: 10 * MINUTE,
+      // One it cannot refuse: see `sh` in clean-room-rust.mjs.
+      killSignal: "SIGKILL",
+    });
     const collected = (stream) => {
       const chunks = [];
 
