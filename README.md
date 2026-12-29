@@ -275,7 +275,9 @@ The project has no task then, and its README's examples speak of the first of yo
 resources that points at no other. The word is left in a few of the template's own tests,
 which ask a stand-in at `/tasks` and no resource. A resource is named by its schema's
 `title`, or by its file where the schema has none (from 0.8.1): `purchase-order.json`
-gives a `PurchaseOrder`, the run says so, and the name is written into the config. Where
+gives a `PurchaseOrder`, the run says so, and the name is written into the config. A file
+called by all it holds is read as one of them (from 0.8.2): `users.json` gives a `User`,
+at `/users`, where 0.8.1 called it `Users` and answered at `/userses`. Where
 neither gives a name the run is refused. `create` has no flag for one resource's name,
 plural or key (its `--name` is the package's), so change the schema, or `add` it
 afterwards. A schema that points at another (`x-formation-references`) may come before or

@@ -113,11 +113,38 @@ describe("a schema with no title", () => {
     // A title of which nothing can be a name is no title.
     { file: "job.json", extra: { title: "Задача" }, name: "Job" },
     { file: "job.json", extra: { title: "  " }, name: "Job" },
+    // A file is often called by all it holds, and a resource is one of them.
+    { file: "users.json", extra: {}, name: "User" },
+    { file: "purchase-orders.json", extra: {}, name: "PurchaseOrder" },
+    { file: "expenses.schema.json", extra: {}, name: "Expense" },
+    // One thing, though it ends in s.
+    { file: "status.json", extra: {}, name: "Status" },
+    { file: "delivery-address.json", extra: {}, name: "DeliveryAddress" },
   ])("$file with $extra is called $name", async ({ file, extra, name }) => {
     await begun({ [file]: schema(extra) }, { dryRun: true }, (created) => {
       expect(errors(created)).toEqual([]);
       expect(resourcesOf(created)).toEqual([{ schema: `schemas/${file}`, name }]);
       expect(notes(created)).toHaveLength(1);
+    });
+  });
+
+  it("is named as one of them where its file is called by all it holds, and is told so", async () => {
+    await begun({ "users.json": schema() }, { dryRun: true }, (created) => {
+      expect(errors(created)).toEqual([]);
+      expect(resourcesOf(created)).toEqual([{ schema: "schemas/users.json", name: "User" }]);
+      // The table and the path are the name's plural, and not the file's plural again.
+      expect(paths(created)).toContain("migrations/0001_create_users.sql");
+      expect(paths(created).filter((path) => path.includes("userses"))).toEqual([]);
+      expect(contentOf(created, "README.md")).toContain("curl localhost:3000/users\n");
+      expect(notes(created)).toHaveLength(1);
+      expect(notes(created)[0]).toContain("named after the file, in the singular: User,");
+    });
+  });
+
+  it("is not told of a singular where its file is called by one already", async () => {
+    await begun({ "status.json": schema() }, { dryRun: true }, (created) => {
+      expect(notes(created)).toHaveLength(1);
+      expect(notes(created)[0]).toContain("named after the file: Status,");
     });
   });
 

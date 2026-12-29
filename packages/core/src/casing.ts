@@ -45,6 +45,65 @@ export const camelCase = (name: string): string => {
 export const labelFromName = (name: string): string => splitWords(name).map(capitalize).join(" ");
 
 /**
+ * Words that end in s and are one thing, where no ending says so: `ss`, `us`
+ * and `is` are told by the rule below, and these have to be named. Without
+ * them a list called `series` had the button "Add sery", and a table called
+ * `canvas` was read as holding a Canva. The list is short on purpose. A word
+ * it lacks keeps a letter too few, which reads slightly off and breaks
+ * nothing, and whoever minds gives the name outright.
+ */
+const ONE_THING: ReadonlySet<string> = new Set([
+  "alias",
+  "analytics",
+  "atlas",
+  "bias",
+  "canvas",
+  "chaos",
+  "gas",
+  "lens",
+  "logistics",
+  "means",
+  "news",
+  "series",
+  "species",
+]);
+
+/** Words whose one is spelled with `ie`: a movie, where a category is spelled with `y`. */
+const ENDS_IN_IE: ReadonlySet<string> = new Set(["calorie", "cookie", "movie", "selfie", "zombie"]);
+
+/**
+ * "es" is the plural's ending only after a hiss the word already ends in: a
+ * box, a batch, an address, a status, a waltz. After any other letter the
+ * "e" is the word's own (an expense, a case, a size), and taking it with the
+ * "s" gave "Add expens". A single `s` or `z` before it is the word's own
+ * last consonant with its own `e`, unless the word is one of `ONE_THING`.
+ */
+const HISS = /(x|ch|sh|ss|us|zz|tz)$/;
+
+const oneOf = (word: string): string => {
+  const lower = word.toLowerCase();
+
+  if (
+    lower.length <= 3 ||
+    !lower.endsWith("s") ||
+    /(ss|us|is)$/.test(lower) ||
+    ONE_THING.has(lower)
+  ) {
+    return word;
+  }
+
+  const withoutS = lower.slice(0, -1);
+  const withoutEs = lower.slice(0, -2);
+
+  // A tie and a pie are four letters with their "s", and a category is longer.
+  return lower.endsWith("ies") && lower.length > 4 && !ENDS_IN_IE.has(withoutS)
+    ? `${word.slice(0, -3)}y`
+    : lower.endsWith("es") && (HISS.test(withoutEs) || ONE_THING.has(withoutEs))
+      ? word.slice(0, -2)
+      : word.slice(0, -1);
+};
+
+/**
  * "Emergency Contacts" → "Emergency Contact", for the add-row button ("Add
  * emergency contact" reads as the action; the plural reads like a bulk import).
  *
@@ -55,18 +114,8 @@ export const labelFromName = (name: string): string => splitWords(name).map(capi
 export const singularize = (label: string): string => {
   const words = label.split(" ");
   const last = words[words.length - 1] ?? "";
-  const lower = last.toLowerCase();
 
-  const singular =
-    lower.length <= 3 || !lower.endsWith("s") || /(ss|us|is)$/.test(lower)
-      ? last
-      : lower.endsWith("ies")
-        ? `${last.slice(0, -3)}y`
-        : lower.endsWith("es") && /(s|x|z|ch|sh)$/.test(lower.slice(0, -2))
-          ? last.slice(0, -2)
-          : last.slice(0, -1);
-
-  return [...words.slice(0, -1), singular].join(" ");
+  return [...words.slice(0, -1), oneOf(last)].join(" ");
 };
 
 /**

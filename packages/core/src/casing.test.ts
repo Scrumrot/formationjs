@@ -37,6 +37,45 @@ describe("singularize", () => {
     expect(singularize("Analysis")).toBe("Analysis");
     expect(singularize("Address")).toBe("Address");
   });
+
+  // "es" is the ending only after a hiss the word already ends in. After any other
+  // letter the "e" is the word's own, and taking it gave "Add expens" and "Add cas".
+  it.each([
+    ["Expenses", "Expense"],
+    ["Cases", "Case"],
+    ["Purchases", "Purchase"],
+    ["Responses", "Response"],
+    ["Databases", "Database"],
+    ["Sizes", "Size"],
+    ["Statuses", "Status"],
+    ["Classes", "Class"],
+    ["Boxes", "Box"],
+    ["Batches", "Batch"],
+    ["Wishes", "Wish"],
+    ["Line Items", "Line Item"],
+    ["Todos", "Todo"],
+    ["Ties", "Tie"],
+    ["Movies", "Movie"],
+  ])("%s is one %s", (plural, one) => {
+    expect(singularize(plural)).toBe(one);
+  });
+
+  // No ending says these are one thing, so they are named.
+  it.each(["Alias", "Canvas", "Atlas", "Bias", "Lens", "News", "Series", "Species", "Chaos"])(
+    "%s is one thing as it stands",
+    (word) => {
+      expect(singularize(word)).toBe(word);
+    },
+  );
+
+  it.each([
+    ["Aliases", "Alias"],
+    ["Canvases", "Canvas"],
+    ["Lenses", "Lens"],
+    ["Gases", "Gas"],
+  ])("%s is one %s, whose own last letter is the s", (plural, one) => {
+    expect(singularize(plural)).toBe(one);
+  });
 });
 
 describe("an article before a name", () => {
