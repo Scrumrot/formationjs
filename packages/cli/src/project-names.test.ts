@@ -306,10 +306,12 @@ describe("a resource an earlier release named without its Form", () => {
   const migrationsOf = (result: RunResult | undefined): readonly string[] =>
     (result?.files ?? []).map(({ path }) => path).filter((path) => /^migrations\/\d+_/.test(path));
 
-  const stopped = (result: RunResult | undefined): RunResult["diagnostics"] =>
-    result === undefined
-      ? [{ severity: "error", code: "no such run", message: "" }]
-      : errors(result);
+  /** What stopped a run. A run that was never made is a mistake in the test, said as one. */
+  const stopped = (result: RunResult | undefined): RunResult["diagnostics"] => {
+    if (result === undefined) throw new Error("The test asked about a run it did not make.");
+
+    return errors(result);
+  };
 
   // As 0.8.0 left such a project: the shorter name's folder on record, and an
   // entry that gives no name. Written here by giving the name that release
