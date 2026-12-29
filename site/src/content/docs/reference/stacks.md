@@ -1,6 +1,6 @@
 ---
 title: Stacks
-description: What formation 0.8.0 can generate for, and what its registry lists as planned and refuses by name.
+description: What formation 0.8.1 can generate for, and what its registry lists as planned and refuses by name.
 ---
 
 A [stack](/formationjs/reference/glossary/#stack) is the libraries one run generates for,
@@ -14,7 +14,7 @@ library it knows, each marked `available` or `planned`.
   are both said plainly. The registry gives a planned library no date and no order.
 
 `npx formation describe` prints the registry with the rest of the CLI, as JSON. This page
-is what it prints for version 0.8.0.
+is what it prints for version 0.8.1.
 
 ## Schemas in
 

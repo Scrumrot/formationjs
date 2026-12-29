@@ -1,12 +1,12 @@
 ---
 title: What a generated app refuses
-description: What a project created by formation 0.8.0 refuses and how each caller is answered, what it leaves to whoever runs it, and how the refusals are checked.
+description: What a project created by formation 0.8.1 refuses and how each caller is answered, what it leaves to whoever runs it, and how the refusals are checked.
 sidebar:
   order: 6.5
 ---
 
 Sooner or later somebody asks whether the app is secure. This page does not say yes. It
-lists what a project created by formation 0.8.0 refuses and how the caller is answered,
+lists what a project created by formation 0.8.1 refuses and how the caller is answered,
 what the project leaves to you, and how the refusals are checked. With it, the question can be
 answered about your own deployment, by somebody who knows that deployment.
 

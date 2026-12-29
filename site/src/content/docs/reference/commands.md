@@ -4,7 +4,7 @@ description: Every command of the formation command-line tool, as the tool itsel
 ---
 
 What follows is what `npx formation --help` and each command's own `--help` print, for
-version 0.8.0. Nobody wrote this page: `scripts/check-docs.mjs --write` did, from the
+version 0.8.1. Nobody wrote this page: `scripts/check-docs.mjs --write` did, from the
 tool, and the site's checks fail when the two differ.
 
 ## `formation`
@@ -79,7 +79,10 @@ Commands:
   add [options] <schema>               add a resource to formation.config.json,
                                        then sync: its folder, its place in the
                                        app and, with a "web" section, its web
-                                       side and its page
+                                       side and its page. For a schema the
+                                       config has already, the flags given
+                                       change its entry and the rest of the
+                                       entry is kept
   suggest [options] <schema>           ask what a schema's names seem to mean
                                        that its keywords do not say (the plural,
                                        the field that identifies a record, a
@@ -296,13 +299,15 @@ Options:
                        is added. Left out, or none, there is no such endpoint
   --resources <files>  comma-separated JSON Schema or OpenAPI documents the
                        project begins with (thread.json,message.json), each a
-                       resource, in place of the template's example task. Each
-                       is copied into schemas/ and listed in
-                       formation.config.json in the order given, and the first
-                       migration makes their tables. A schema whose field points
-                       at another (x-formation-references) may come before or
-                       after it, and both have to be given. For formation's own
-                       templates. Left out, the project begins with the task
+                       resource, in place of the template's example task. A
+                       resource is named by its schema's title, or by the file
+                       where it has none. Each is copied into schemas/ and
+                       listed in formation.config.json in the order given, and
+                       the first migration makes their tables. A schema whose
+                       field points at another (x-formation-references) may come
+                       before or after it, and both have to be given. For
+                       formation's own templates. Left out, the project begins
+                       with the task
   --name <name>        the package name, by npm's rules for a new package;
                        default the directory's name
   --cli <range>        the version range of @formationjs/cli the project depends
@@ -480,7 +485,9 @@ Options:
 Usage: formation add [options] <schema>
 
 add a resource to formation.config.json, then sync: its folder, its place in the
-app and, with a "web" section, its web side and its page
+app and, with a "web" section, its web side and its page. For a schema the
+config has already, the flags given change its entry and the rest of the entry
+is kept
 
 Arguments:
   schema                     a Zod schema module, or a JSON Schema / OpenAPI
@@ -501,6 +508,7 @@ Options:
                              People)
   --operations <list>        comma-separated subset of
                              list,read,create,update,delete. Left out, all five
+                             for a new resource
   --all                      document inputs: add every schema in the document
                              that can be a resource, and say which were passed
                              over (default: false)
