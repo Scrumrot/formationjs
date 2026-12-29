@@ -196,6 +196,7 @@ import { ownSchemas, speakingOf, starterOf, withoutExample } from "./own-schemas
 import type { Published } from "./published.js";
 import { publishedFrom } from "./published.js";
 import type { PruneScope } from "./write.js";
+import { parseManifest } from "./write.js";
 
 /**
  * A project: several resources that have to stay in step, described by one
@@ -2098,6 +2099,90 @@ const amongMigrations = (
   });
 };
 
+/** What a name that ends so was read as before 0.8.1: without the word. */
+const A_FORM = /Form$/;
+
+/**
+ * Resources this run would rename though nobody asked it to, as the config's
+ * problem.
+ *
+ * Before 0.8.1 a `Form` at the end of a schema's name was left off a
+ * resource's too, as it is off a form's. So a schema titled `Consent Form` is
+ * the resource `Consent` in every project generated until then: in the folder
+ * `consents`, served at `/consents`, kept in the table `consents`. Read now,
+ * the same entry is `ConsentForm`. A run that took that for a change would
+ * remove the one folder and write the other, and write a migration that
+ * creates one table and drops the other with every row in it. Nothing in the
+ * project changed: a newer formation read it. So the run is refused until the
+ * entry says which name is meant, which is one line.
+ *
+ * Told by formation's own record of the last run, the list of what it
+ * generated from the config: the folder the old name gave is on it, and the
+ * one the new name gives is not. A project generated since has the new folder
+ * on record and is not asked. Nor is an entry with a `name`, which is taken
+ * as it is given. One with a `plural` is never found so: the plural names the
+ * folder and the table whatever the resource is called, so the folder on
+ * record is the one this run writes.
+ *
+ * A folder this run writes for another resource is that resource's, and no
+ * sign of anything: a project with a Consent may be given a Consent Form.
+ */
+const renamedUnasked = async (
+  config: ProjectConfig,
+  root: string,
+  entries: readonly Entry[],
+  known: SettledProject["known"],
+): Promise<readonly Diagnostic[]> => {
+  const candidates = entries.flatMap(({ index, resource }) => {
+    const entry = config.resources[index];
+    const formerly = resource.name.replace(A_FORM, "");
+
+    return entry === undefined ||
+      entry.name !== undefined ||
+      formerly === resource.name ||
+      formerly === ""
+      ? []
+      : [{ index, entry, resource, formerly }];
+  });
+
+  // Nothing is read for a project with no such name, which is nearly all.
+  if (candidates.length === 0) return [];
+
+  const record = await readText(join(root, RECORDS, "manifest.json"));
+  const generated = record.kind === "text" ? (parseManifest(record.text).fromConfig ?? []) : [];
+  const out = keyAt(root, config.server.out);
+  const written = entries.map(({ resource }) => resource.folder);
+  const onRecord = (folder: string): boolean =>
+    generated.some((path) => path.startsWith(`${out}/${folder}/`));
+  const found = await Promise.all(
+    candidates.map(async ({ index, entry, resource, formerly }) => {
+      if (onRecord(resource.folder)) return [];
+
+      // Read again under the old name, for the plural that name gave: where
+      // an irregular word ends it, no rule on the new folder's text finds it.
+      const [was] = (await known([{ ...entry, name: formerly }])).targets;
+      // As a TypeScript resource's folder is spelt, and as a Rust module is.
+      const folder =
+        was === undefined
+          ? undefined
+          : [was.slug, was.slug.replaceAll("-", "_")].find(
+              (spelt) => onRecord(spelt) && !written.includes(spelt),
+            );
+
+      return folder === undefined
+        ? []
+        : [
+            invalidConfig(
+              `"${legible(entry.schema)}" is the resource "${formerly}" in this project as it was last generated, in ${out}/${folder}. From 0.8.1 a "Form" at the end of a schema's name is kept, so this run would make it "${resource.name}": ${out}/${resource.folder} in place of that folder, another path to ask it at, and where there is a database another table, with a migration that drops the one you have. Say which it is, as "name" in its entry in ${CONFIG_FILE}: "${formerly}" keeps what you have, and "${resource.name}" takes the new name.`,
+              ["resources", String(index), "name"],
+            ),
+          ];
+    }),
+  );
+
+  return found.flat();
+};
+
 /**
  * Every resource in the config, and the module that mounts them.
  *
@@ -2160,6 +2245,12 @@ export const generateProject = async (
     ...clashes,
     ...taken,
     ...amongMigrations(config, root, entries),
+    // Not asked of a project that is being created, whose schemas are read
+    // from its template: what is on record there is of whatever stood in the
+    // directory before, and a create writes a config of its own.
+    ...(schemaRoot === root
+      ? await renamedUnasked(config, root, entries, settled.value.known)
+      : []),
     ...(server.graphql === undefined || config.server.app === undefined
       ? []
       : graphAnsweredTwice(

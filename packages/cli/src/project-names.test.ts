@@ -211,3 +211,201 @@ describe("a resource called a form", () => {
       },
     ));
 });
+
+// Until 0.8.1 a resource whose schema is called a form was named without the
+// word. A project generated then has it under the shorter name: its folder,
+// its path and its table. The same config read now names it whole, and a run
+// that took that for a change would write a migration that drops the table.
+// Nobody changed anything, so nothing is renamed until the entry says which.
+describe("a resource an earlier release named without its Form", () => {
+  const STORED = {
+    server: {
+      api: "hono",
+      db: "postgres",
+      out: "src/resources",
+      app: "src/app.ts",
+      migrations: "migrations",
+    },
+  };
+  const RUST = { server: { ...STORED.server, api: "axum", app: "src/app.rs" } };
+
+  /** One resource as a config has it at some time: its schema's title, and what its entry says. */
+  type Stated = Readonly<{ title: string; name?: string; plural?: string }>;
+
+  /**
+   * A project synced once for each config given, in turn: the first is how
+   * the project was left, and each later one is its config as somebody then
+   * has it. Handed every run's result, and two ways to ask what is on the
+   * disk at the end.
+   */
+  const syncedInTurn = (
+    config: typeof STORED,
+    turns: readonly (readonly Stated[])[],
+    body: (
+      results: readonly RunResult[],
+      there: (path: string) => Promise<boolean>,
+      read: (path: string) => Promise<string>,
+    ) => Promise<void>,
+  ): Promise<void> =>
+    inDirectory(async (root) => {
+      await mkdir(join(root, "schemas"));
+      await Promise.all(
+        [...new Set(turns.flat().map(({ title }) => title))].map((title) =>
+          writeFile(
+            join(root, "schemas", `${fileOf(title)}.json`),
+            JSON.stringify(schemaOf({ title })),
+            "utf8",
+          ),
+        ),
+      );
+
+      const results = await turns.reduce<Promise<readonly RunResult[]>>(async (earlier, stated) => {
+        const done = await earlier;
+
+        await writeFile(
+          join(root, "formation.config.json"),
+          JSON.stringify({
+            ...config,
+            resources: stated.map(({ title, ...entry }) => ({
+              schema: `schemas/${fileOf(title)}.json`,
+              ...entry,
+            })),
+          }),
+          "utf8",
+        );
+
+        return [...done, await executeSync(run, root)];
+      }, Promise.resolve([]));
+
+      await body(
+        results,
+        (path) =>
+          readFile(join(root, path)).then(
+            () => true,
+            () => false,
+          ),
+        (path) => readFile(join(root, path), "utf8"),
+      );
+    });
+
+  const migrationsOf = (result: RunResult | undefined): readonly string[] =>
+    (result?.files ?? []).map(({ path }) => path).filter((path) => /^migrations\/\d+_/.test(path));
+
+  const stopped = (result: RunResult | undefined): RunResult["diagnostics"] =>
+    result === undefined
+      ? [{ severity: "error", code: "no such run", message: "" }]
+      : errors(result);
+
+  // As 0.8.0 left such a project: the shorter name's folder on record, and an
+  // entry that gives no name. Written here by giving the name that release
+  // read, and then taking it out.
+  const LEFT: readonly Stated[] = [{ title: "Consent Form", name: "Consent" }];
+  const READ_NOW: readonly Stated[] = [{ title: "Consent Form" }];
+
+  it("is not renamed by a newer formation reading the same config, and the run says what to write", () =>
+    syncedInTurn(STORED, [LEFT, READ_NOW], async ([first, second], there) => {
+      expect(stopped(first)).toEqual([]);
+      expect(migrationsOf(first)).toEqual(["migrations/0001_create_consents.sql"]);
+
+      const refused = stopped(second);
+
+      expect(refused.map(({ code, path }) => [code, path])).toEqual([
+        ["project/config-invalid", ["resources", "0", "name"]],
+      ]);
+      // Both names, each as the line to write, and where the old one is.
+      expect(refused[0]?.message).toContain('"Consent" keeps what you have');
+      expect(refused[0]?.message).toContain('"ConsentForm" takes the new name');
+      expect(refused[0]?.message).toContain("src/resources/consents");
+      // And nothing was written: no folder, and no migration that drops a table.
+      expect(second?.files).toEqual([]);
+      expect(await there("src/resources/consents/model.ts")).toBe(true);
+      expect(await there("src/resources/consent-forms/model.ts")).toBe(false);
+      expect(await there("migrations/0002_update.sql")).toBe(false);
+    }));
+
+  it("stays as it is once its entry gives the name it has", () =>
+    syncedInTurn(STORED, [LEFT, READ_NOW, LEFT], async ([, refused, kept], there) => {
+      expect(stopped(refused)).toHaveLength(1);
+      expect(stopped(kept)).toEqual([]);
+      expect(migrationsOf(kept)).toEqual([]);
+      expect(await there("src/resources/consents/model.ts")).toBe(true);
+      expect(await there("src/resources/consent-forms/model.ts")).toBe(false);
+    }));
+
+  it("takes the whole name once its entry gives that, and is told what the migration deletes", () =>
+    syncedInTurn(
+      STORED,
+      [LEFT, READ_NOW, [{ title: "Consent Form", name: "ConsentForm" }]],
+      async ([, , renamed], there, read) => {
+        expect(stopped(renamed)).toEqual([]);
+        expect(
+          (renamed?.diagnostics ?? [])
+            .map(({ code }) => code)
+            .filter((code) => code.startsWith("migration/")),
+        ).toEqual(["migration/destructive"]);
+        expect(await there("src/resources/consent-forms/model.ts")).toBe(true);
+        expect(await there("src/resources/consents/model.ts")).toBe(false);
+        expect(await read("migrations/0002_update.sql")).toContain('drop table "consents"');
+      },
+    ));
+
+  it("is not asked of a project that has only ever had the whole name", () =>
+    syncedInTurn(STORED, [READ_NOW, READ_NOW], async ([first, second], there) => {
+      expect(stopped(first)).toEqual([]);
+      expect(stopped(second)).toEqual([]);
+      expect(migrationsOf(second)).toEqual([]);
+      expect(await there("src/resources/consent-forms/model.ts")).toBe(true);
+    }));
+
+  // The folder of the shorter name is on record there, and is another
+  // resource's: a project with a Consent may be given a Consent Form.
+  it("is not taken for another resource that has the shorter name", () =>
+    syncedInTurn(
+      STORED,
+      [[{ title: "Consent" }], [{ title: "Consent" }, { title: "Consent Form" }]],
+      async ([first, second], there) => {
+        expect(stopped(first)).toEqual([]);
+        expect(stopped(second)).toEqual([]);
+        expect(migrationsOf(second)).toEqual(["migrations/0002_create_consent_forms.sql"]);
+        expect(await there("src/resources/consents/model.ts")).toBe(true);
+        expect(await there("src/resources/consent-forms/model.ts")).toBe(true);
+      },
+    ));
+
+  // The plural is what names the folder and the table, so nothing moves:
+  // only what the code calls the record does, and the compiler says where.
+  it("is not asked where the entry names its plural, which keeps the folder and the table", () =>
+    syncedInTurn(
+      STORED,
+      [
+        [{ title: "Consent Form", name: "Consent", plural: "Consents" }],
+        [{ title: "Consent Form", plural: "Consents" }],
+      ],
+      async ([, second], there, read) => {
+        expect(stopped(second)).toEqual([]);
+        expect(migrationsOf(second)).toEqual([]);
+        expect(await read("src/resources/consents/model.ts")).toContain(
+          "export type ConsentForm = ",
+        );
+        expect(await there("src/resources/consent-forms/model.ts")).toBe(false);
+      },
+    ));
+
+  // A Rust module's folder is spelt with underscores, where the path a record
+  // is asked at has hyphens. Two words before the Form, so that the two differ.
+  it("is not renamed in a Rust project either, whose folders are spelt otherwise", () =>
+    syncedInTurn(
+      RUST,
+      [[{ title: "Tax Return Form", name: "TaxReturn" }], [{ title: "Tax Return Form" }]],
+      async ([first, second], there) => {
+        expect(stopped(first)).toEqual([]);
+        expect(await there("src/resources/tax_returns/routes.rs")).toBe(true);
+        expect(stopped(second).map(({ code, path }) => [code, path])).toEqual([
+          ["project/config-invalid", ["resources", "0", "name"]],
+        ]);
+        expect(stopped(second)[0]?.message).toContain("src/resources/tax_returns");
+        expect(second?.files).toEqual([]);
+        expect(await there("src/resources/tax_return_forms/routes.rs")).toBe(false);
+      },
+    ));
+});
