@@ -2225,7 +2225,7 @@ const inCopyOf = (directory, name, body) => {
 };
 
 /** Makes one fault in a copy of a golden app and checks that its tests fail. */
-const checkFault = (directory, fault, position, prepare = () => {}) =>
+const noticesFault = (directory, fault, position, prepare = () => {}) =>
   inCopyOf(directory, `fault-${position + 1}`, ({ copy, tool }) => {
     // What the copy is put through first, where the fault is in something
     // the app as created does not have.
@@ -2272,6 +2272,11 @@ const checkFault = (directory, fault, position, prepare = () => {}) =>
       }`,
     );
   });
+
+/** The same, where the fault is one this run is to make: see `part`. */
+const checkFault = (directory, fault, position, prepare) => {
+  if (inPart(position)) noticesFault(directory, fault, position, prepare);
+};
 
 // ---- What only a browser notices ---------------------------------------------------
 //
@@ -2673,11 +2678,14 @@ const HAS_TO_ASK = {
   "examples/golden-app-fullstack-fastify": ["is refused by the service, wherever it asks"],
 };
 
-/** Makes one fault in a copy of an app, for its browser's run to notice. */
-const plantedForBrowser = (directory, fault, position) =>
+/** Makes one fault in a copy of an app, for its browser's run to notice, where it is this run's to make. */
+const plantedForBrowser = (directory, fault, position) => {
+  if (!inPart(position)) return;
+
   inCopyOf(directory, `browser-fault-${position + 1}`, (project) =>
     checkBrowserFault(directory, fault, project),
   );
+};
 
 // ---- A write from another site ---------------------------------------------------
 //
@@ -3389,10 +3397,38 @@ const checkVariant = (directory, variant) =>
 
 // Named on the command line, only those apps are gone through: one app's
 // journey takes minutes, and a change to one template is about one of them.
-// CI names none and so runs them all.
+// CI names one on each of its runners.
 //
 //   node scripts/golden-app.mjs golden-app-fullstack
-const only = process.argv.slice(2);
+//
+// And of one app, one part. Its faults are made one after another, and an app
+// with a hundred of them is three quarters of an hour on a slow runner, where
+// three runners are done in a third of that. The first part is the app itself,
+// its variants, and its share of the faults. Any other makes the app again,
+// since a fault is planted in a copy of it, and then only its share.
+//
+//   node scripts/golden-app.mjs golden-app-oidc 2/3
+const PART = /^([1-9]\d?)\/([1-9]\d?)$/;
+const only = process.argv.slice(2).filter((asked) => !PART.test(asked));
+const parts = process.argv.slice(2).flatMap((asked) => {
+  const said = PART.exec(asked);
+
+  return said === null ? [] : [{ at: Number(said[1]), of: Number(said[2]) }];
+});
+const part = parts[0] ?? { at: 1, of: 1 };
+
+if (parts.length > 1 || part.at > part.of || (parts.length === 1 && only.length !== 1)) {
+  throw new Error(
+    "One part of one app is asked for as `golden-app-oidc 2/3`: the second of three.",
+  );
+}
+
+/**
+ * Whether a fault is one this run makes, by the number it has in its app. Every
+ * number is in one part and in no other, so a fault that is added is in one too,
+ * and nobody has to put it there.
+ */
+const inPart = (position) => position % part.of === part.at - 1;
 const unknown = only.filter((asked) => !apps.some((app) => app.directory.endsWith(`/${asked}`)));
 
 if (unknown.length > 0) {
@@ -3483,6 +3519,9 @@ apps
         stdio: "inherit",
       });
     }
+
+    // The rest is asked of the app itself, by whoever has its first part.
+    if (part.at > 1) return;
 
     ["typecheck", "test", "build"].forEach((script) =>
       execSync(`pnpm --filter ${name} run ${script}`, inherit),
@@ -3717,7 +3756,7 @@ const overPostgres = async (directory, databaseUrl) => {
   }
 };
 
-if (chosen(apps[0].directory)) {
+if (chosen(apps[0].directory) && part.at === 1) {
   if (process.env.GOLDEN_DATABASE_URL !== undefined) {
     await overPostgres(apps[0].directory, process.env.GOLDEN_DATABASE_URL);
   } else if (process.env.CI !== undefined) {
@@ -3899,8 +3938,8 @@ BY_FRAMEWORK.filter(chosen).forEach((directory) =>
 (chosen(KIT_SIGNED) ? frameFaults : []).forEach((fault, position) =>
   checkFault(KIT_SIGNED, fault, 700 + position),
 );
-if (chosen(KIT_SIGNED)) besideCertificate(KIT_SIGNED);
-if (chosen(CACHED)) besideAChat(CACHED);
+if (chosen(KIT_SIGNED) && part.at === 1) besideCertificate(KIT_SIGNED);
+if (chosen(CACHED) && part.at === 1) besideAChat(CACHED);
 // And in the whole apps on Express and on Fastify: see the notes over
 // `onExpressFaults`. Numbered from eight hundred. Then each API asking nobody.
 [
@@ -3918,5 +3957,5 @@ if (chosen(CACHED)) besideAChat(CACHED);
         );
       }),
     );
-    besideNobody(directory, api);
+    if (part.at === 1) besideNobody(directory, api);
   });

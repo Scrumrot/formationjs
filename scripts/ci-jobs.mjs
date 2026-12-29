@@ -19,9 +19,10 @@
 //   somebody says what it is. The packages a created project is generated
 //   by (core, the CLI, `project`'s own source, the server kit) have no rule
 //   and are not meant to get one.
-// - `check` is not here because it is never skipped: formatting, the build,
-//   every unit test and law, the generated forms and server, and whether
-//   those are what their generator writes today.
+// - `check` and `goldens` are not here because they are never skipped:
+//   formatting, the build and every unit test and law in the one, and in the
+//   other the generated forms and server, and whether those are what their
+//   generator writes today.
 // - The weekly run and a run asked for by hand (`gh workflow run CI --ref
 //   <branch>`) run everything, whatever changed. That is what finds a rule
 //   here that was wrong, and what to ask for before merging a change whose
@@ -67,9 +68,14 @@ export const MADE_OF = {
   ],
 };
 
-/** The job that recreates a language's examples, compares them and breaks them on purpose. */
-const TS_EXAMPLES = "golden-apps";
-const RUST_EXAMPLES = "rust";
+/**
+ * The jobs that recreate a language's examples, compare them and break them on
+ * purpose. Rust has two, for the time they take and for nothing else: the
+ * golden project, and the projects made from its templates. So every rule that
+ * reaches one reaches the other.
+ */
+const TS_EXAMPLES = ["golden-apps"];
+const RUST_EXAMPLES = ["rust", "rust-apps"];
 
 /**
  * The jobs a project made from each template is checked by: the examples of
@@ -77,27 +83,27 @@ const RUST_EXAMPLES = "rust";
  * walked with.
  */
 export const JOBS_OF = {
-  service: [TS_EXAMPLES, "clean-room", "clean-room-certificate", "clean-room-oidc"],
+  service: [...TS_EXAMPLES, "clean-room", "clean-room-certificate", "clean-room-oidc"],
   fullstack: [
-    TS_EXAMPLES,
+    ...TS_EXAMPLES,
     "clean-room-fullstack",
     "clean-room-fullstack-certificate",
     "clean-room-fullstack-oidc",
   ],
   "rust-service": [
-    RUST_EXAMPLES,
+    ...RUST_EXAMPLES,
     "clean-room-rust",
     "clean-room-rust-certificate",
     "clean-room-rust-oidc",
   ],
   "rust-fullstack": [
-    RUST_EXAMPLES,
+    ...RUST_EXAMPLES,
     "clean-room-rust-fullstack",
     "clean-room-rust-fullstack-certificate",
     "clean-room-rust-fullstack-oidc",
   ],
   "rust-fullstack-single": [
-    RUST_EXAMPLES,
+    ...RUST_EXAMPLES,
     "clean-room-rust-single",
     "clean-room-rust-single-certificate",
     "clean-room-rust-single-oidc",
@@ -110,20 +116,20 @@ const RUST_TEMPLATES = ["rust-service", "rust-fullstack", "rust-fullstack-single
 const unique = (jobs) => [...new Set(jobs)];
 const jobsOf = (templates) => unique(templates.flatMap((id) => JOBS_OF[id]));
 const journeysOf = (templates) =>
-  jobsOf(templates).filter((job) => job !== TS_EXAMPLES && job !== RUST_EXAMPLES);
+  jobsOf(templates).filter((job) => ![...TS_EXAMPLES, ...RUST_EXAMPLES].includes(job));
 
 /** Every job a pull request may do without. */
 export const JOBS = jobsOf([...TS_TEMPLATES, ...RUST_TEMPLATES]);
 
-/** The jobs that are never asked about: the first two always run, the last only weekly. */
-export const NOT_CHOSEN = ["changes", "check", "base-images"];
+/** The jobs that are never asked about: the last runs only weekly, and the others always. */
+export const NOT_CHOSEN = ["changes", "check", "goldens", "base-images"];
 
 /**
  * What a path outside the templates reaches, first match first. `why` is
  * said beside the answer in the run's summary, so that a skipped job can be
  * traced to the rule that skipped it.
  *
- * `[]` is `check` alone.
+ * `[]` is the two that are never skipped, and nothing beside them.
  */
 const RULES = [
   {
@@ -135,13 +141,13 @@ const RULES = [
     jobs: [],
   },
   {
-    // Above the rule for the laws, which would make it `check` alone. The
+    // Above the rule for the laws, which would leave out every other job. The
     // stories are told to the TypeScript handlers by a law, which `check`
     // runs, and to the Rust handlers by the Rust golden project's spec, which
-    // only the Rust examples' job runs.
+    // only the Rust examples' jobs run.
     why: "the stories of a followed list, which the Rust golden project is told too",
     under: /^laws\/(stories|kit)\.ts$/,
-    jobs: [RUST_EXAMPLES],
+    jobs: RUST_EXAMPLES,
   },
   {
     // A `.test-kit.ts` is what several test files of a package share, and is
@@ -165,7 +171,7 @@ const RULES = [
     // Hono and with nothing of these.
     why: "a TypeScript web framework that only a service with no sign-in is walked with",
     under: /^packages\/api-(express|fastify)\//,
-    jobs: [TS_EXAMPLES, "clean-room"],
+    jobs: [...TS_EXAMPLES, "clean-room"],
   },
   {
     why: "the Rust output, which no TypeScript project has",
@@ -175,12 +181,12 @@ const RULES = [
   {
     why: "an example of the Rust output: it is the generator that wrote it that reaches further",
     under: /^examples\/(golden-rust|golden-app-axum[^/]*)\//,
-    jobs: [RUST_EXAMPLES],
+    jobs: RUST_EXAMPLES,
   },
   {
     why: "an example of a TypeScript project: it is the generator that wrote it that reaches further",
     under: /^examples\/golden-app[^/]*\//,
-    jobs: [TS_EXAMPLES],
+    jobs: TS_EXAMPLES,
   },
   {
     // Made from the same template and by the same emitters as the examples
@@ -188,15 +194,15 @@ const RULES = [
     // else.
     why: "the showcase app: it is the generator that wrote half of it that reaches further",
     under: /^(showcase\/|scripts\/showcase(-kind|-check)?\.mjs$)/,
-    jobs: [TS_EXAMPLES],
+    jobs: TS_EXAMPLES,
   },
   {
-    // `check` regenerates and tests these. The Rust golden project reads
+    // `goldens` regenerates and tests these. The Rust golden project reads
     // them too: its spec holds the Rust output to the generated TypeScript
     // server, and its forms are written into the forms' example.
     why: "the generated forms and server, which the Rust golden project is held to",
     under: /^examples\/(golden|golden-api)\//,
-    jobs: [RUST_EXAMPLES],
+    jobs: RUST_EXAMPLES,
   },
   {
     why: "the TypeScript journeys' own script",
@@ -217,17 +223,17 @@ const RULES = [
   {
     why: "what goes through the TypeScript examples",
     under: /^scripts\/golden-app\.mjs$/,
-    jobs: [TS_EXAMPLES],
+    jobs: TS_EXAMPLES,
   },
   {
     why: "what goes through the Rust examples",
     under: /^scripts\/golden-app-rust(-browser)?\.mjs$/,
-    jobs: [RUST_EXAMPLES],
+    jobs: RUST_EXAMPLES,
   },
   {
     why: "what is asked of an app in a browser, in the examples of either language",
     under: /^scripts\/in-browser\.mjs$/,
-    jobs: [TS_EXAMPLES, RUST_EXAMPLES],
+    jobs: [...TS_EXAMPLES, ...RUST_EXAMPLES],
   },
   {
     why: "a script no job here runs, or one that `check` or another workflow does",
@@ -306,7 +312,7 @@ export const answered = (event, paths) => {
   return {
     output: `jobs=${JSON.stringify(jobs)}`,
     summary: [
-      `### ${jobs.length} of ${JOBS.length} jobs, beside \`check\``,
+      `### ${jobs.length} of ${JOBS.length} jobs, beside \`check\` and \`goldens\``,
       "",
       all
         ? event === "pull_request"

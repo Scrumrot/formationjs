@@ -36,7 +36,9 @@ const blocks: Readonly<Record<string, string>> = Object.fromEntries(
     .map((block) => [block.slice(2, block.indexOf(":")), `\n${block}\n`]),
 );
 
-const EXAMPLES = ["golden-apps", "rust"];
+/** The jobs that go through the Rust examples: the golden project, and the projects from the templates. */
+const RUST = ["rust", "rust-apps"];
+const EXAMPLES = ["golden-apps", ...RUST];
 const journeys = (id: string): readonly string[] =>
   (JOBS_OF as Readonly<Record<string, readonly string[]>>)[id]?.filter(
     (job) => !EXAMPLES.includes(job),
@@ -128,8 +130,20 @@ describe("what a template is made of", () => {
   });
 
   it("the examples of each language are gone through by the job named for them", () => {
-    expect(blocks["golden-apps"]).toContain("run: pnpm golden:app ${{ matrix.app }}\n");
-    expect(blocks.rust).toContain("run: pnpm golden:app:rust\n");
+    expect(blocks["golden-apps"]).toContain(
+      "run: pnpm golden:app ${{ matrix.app }} ${{ matrix.part }}\n",
+    );
+    expect(blocks.rust).toContain("run: pnpm golden:rust\n");
+    expect(blocks["rust-apps"]).toContain("run: pnpm golden:app:rust\n");
+  });
+
+  // `check` and `goldens` were one job, and so were the two for Rust. What went
+  // to the second of each is run there and nowhere else.
+  it("the generated forms and server are gone through by a job that is never skipped", () => {
+    const run = "run: pnpm golden:forms && pnpm golden:server\n";
+
+    expect(NOT_CHOSEN).toContain("goldens");
+    expect(Object.keys(blocks).filter((job) => blocks[job]?.includes(run))).toEqual(["goldens"]);
   });
 
   // The TypeScript projects are gone through one to a runner, by name. A
@@ -140,12 +154,35 @@ describe("what a template is made of", () => {
     const made = [...script.matchAll(/^ {2,4}(?:\{ )?directory: "examples\/([a-z-]+)"/gm)].map(
       ([, name]) => name,
     );
-    const listed = [.../^ {10}- ([a-z-]+)$/gm[Symbol.matchAll](blocks["golden-apps"] ?? "")].map(
-      ([, name]) => name,
+    const block = blocks["golden-apps"] ?? "";
+    const matrix = block.slice(
+      block.indexOf("\n        include:\n"),
+      block.indexOf("\n    runs-on:"),
     );
+    const runners = [
+      ...matrix.matchAll(/^ {10}- (?:app: ([a-z-]+)|\{ app: ([a-z-]+), part: (\d+)\/(\d+) \})$/gm),
+    ].map(([, whole, name, at, of]) => ({ name: whole ?? name, at: Number(at), of: Number(of) }));
+    const inParts = runners.filter(({ of }) => !Number.isNaN(of));
 
     expect(made.length).toBeGreaterThan(6);
-    expect(listed).toEqual([...made, "showcase"]);
+    expect([...new Set(runners.map(({ name }) => name))]).toEqual([...made, "showcase"]);
+    // A line this does not read is a runner it would say nothing of.
+    expect(runners).toHaveLength(matrix.split(/^ {10}- /m).length - 1);
+
+    // One that is shared out has every part of itself there, once. With a part
+    // left out, or 1/2 beside 2/3, some of its faults are made by nobody.
+    expect(inParts.length).toBeGreaterThan(1);
+    [...new Set(inParts.map(({ name }) => name))].forEach((name) => {
+      const its = runners.filter((runner) => runner.name === name);
+
+      expect(its, name).toEqual(
+        Array.from({ length: its.length }, (_, index) => ({
+          name,
+          at: index + 1,
+          of: its.length,
+        })),
+      );
+    });
     // What a project's own runner checks is that project's files and no other's.
     expect(blocks["golden-apps"]).toContain(
       "run: git diff --exit-code -- examples/${{ matrix.app }}\n",
@@ -183,7 +220,7 @@ describe("what a template is made of", () => {
 
     // The Rust ones are gone through by one job, which installs it once.
     const inRust = /playwright install --with-deps chromium\n[^]*run: pnpm golden:app:rust\n/.exec(
-      blocks.rust ?? "",
+      blocks["rust-apps"] ?? "",
     );
 
     expect(inRust).not.toBeNull();
@@ -300,14 +337,14 @@ describe("what a change reaches", () => {
 
   it("is no TypeScript job, for a file only a Rust project is made of", () => {
     expect(sorted(jobsFor(["packages/project/templates/rust-service/base/src/main.rs"]))).toEqual(
-      sorted(["rust", ...RUST_JOURNEYS]),
+      sorted([...RUST, ...RUST_JOURNEYS]),
     );
     expect(sorted(jobsFor(["packages/api-axum/src/emit-audit.ts"]))).toEqual(
-      sorted(["rust", ...RUST_JOURNEYS]),
+      sorted([...RUST, ...RUST_JOURNEYS]),
     );
     expect(
       sorted(jobsFor(["packages/project/templates/rust-fullstack-single/base/Dockerfile"])),
-    ).toEqual(sorted(["rust", ...RUST_SINGLE]));
+    ).toEqual(sorted([...RUST, ...RUST_SINGLE]));
   });
 
   it("is the one journey that creates a service under it, for a framework that is not the first", () => {
@@ -336,19 +373,19 @@ describe("what a change reaches", () => {
     expect(jobsFor(["scripts/golden-app.mjs"])).toEqual(["golden-apps"]);
     expect(jobsFor(["showcase/bellpull/src/web/App.tsx"])).toEqual(["golden-apps"]);
     expect(jobsFor(["scripts/showcase-check.mjs"])).toEqual(["golden-apps"]);
-    expect(jobsFor(["examples/golden-app-axum-oidc/src/main.rs"])).toEqual(["rust"]);
-    expect(jobsFor(["examples/golden-rust/spec/recording.test.ts"])).toEqual(["rust"]);
-    expect(jobsFor(["scripts/golden-app-rust.mjs"])).toEqual(["rust"]);
-    expect(jobsFor(["scripts/golden-app-rust-browser.mjs"])).toEqual(["rust"]);
-    expect([...jobsFor(["scripts/in-browser.mjs"])].sort()).toEqual(["golden-apps", "rust"]);
+    expect(jobsFor(["examples/golden-app-axum-oidc/src/main.rs"])).toEqual(RUST);
+    expect(jobsFor(["examples/golden-rust/spec/recording.test.ts"])).toEqual(RUST);
+    expect(jobsFor(["scripts/golden-app-rust.mjs"])).toEqual(RUST);
+    expect(jobsFor(["scripts/golden-app-rust-browser.mjs"])).toEqual(RUST);
+    expect(jobsFor(["scripts/in-browser.mjs"])).toEqual(["golden-apps", ...RUST]);
   });
 
   // The stories of a followed list are a law's, and the Rust golden project's
   // spec tells them to the Rust handlers. A change to them that only `check`
   // ran would never be told to Rust.
   it("is the Rust examples, for the stories a law and the Rust spec both tell", () => {
-    expect(jobsFor(["laws/stories.ts"])).toEqual(["rust"]);
-    expect(jobsFor(["laws/kit.ts"])).toEqual(["rust"]);
+    expect(jobsFor(["laws/stories.ts"])).toEqual(RUST);
+    expect(jobsFor(["laws/kit.ts"])).toEqual(RUST);
     // The law that tells them to TypeScript is still `check` alone.
     expect(jobsFor(["laws/following.test.ts"])).toEqual([]);
   });
@@ -356,10 +393,8 @@ describe("what a change reaches", () => {
   // The Rust golden project's spec imports the generated TypeScript server
   // and is held to it, and writes its forms into the forms' example.
   it("is the Rust examples too, for the generated server they are held to", () => {
-    expect(jobsFor(["examples/golden-api/src/routes.test.ts"])).toEqual(["rust"]);
-    expect(jobsFor(["examples/golden/src/generated/zustand-mui9-axum/BookForm.tsx"])).toEqual([
-      "rust",
-    ]);
+    expect(jobsFor(["examples/golden-api/src/routes.test.ts"])).toEqual(RUST);
+    expect(jobsFor(["examples/golden/src/generated/zustand-mui9-axum/BookForm.tsx"])).toEqual(RUST);
   });
 
   it("is every journey and no example, for what the journeys share", () => {
@@ -386,7 +421,7 @@ describe("what a change reaches", () => {
         "packages/project/templates/rust-fullstack-single/base/Dockerfile",
         "examples/golden-app/src/app.ts",
       ]),
-    ).toEqual(JOBS.filter((job) => ["golden-apps", "rust", ...RUST_SINGLE].includes(job)));
+    ).toEqual(JOBS.filter((job) => ["golden-apps", ...RUST, ...RUST_SINGLE].includes(job)));
     expect(jobsFor(["docs/product.md", "packages/core/src/ir.ts"])).toEqual(JOBS);
   });
 });
@@ -402,7 +437,7 @@ describe("what the workflow is told", () => {
     expect(output).not.toContain("\n");
     expect(output.startsWith("jobs=")).toBe(true);
     expect(sorted(JSON.parse(output.slice("jobs=".length)) as string[])).toEqual(
-      sorted(["rust", ...RUST_SINGLE]),
+      sorted([...RUST, ...RUST_SINGLE]),
     );
     expect(answered("pull_request", DOCS).output).toBe("jobs=[]");
   });
@@ -426,7 +461,7 @@ describe("what the workflow is told", () => {
 
     const left = summary.split("\n").find((line) => line.startsWith("Not run:")) ?? "";
 
-    expect(summary).toContain("4 of 17 jobs");
+    expect(summary).toContain("5 of 18 jobs");
     expect(left).toContain("`clean-room-fullstack-oidc`");
     expect(left).toContain("`golden-apps`");
     expect(left).not.toContain("`rust`");
