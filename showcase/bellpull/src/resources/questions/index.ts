@@ -46,6 +46,8 @@ export type {
   QuestionListCsvReply,
   QuestionFollowEvent,
   QuestionFollowReply,
+  QuestionFollowOnEvent,
+  QuestionFollowOnReply,
   QuestionReadReply,
   QuestionCreateReply,
   QuestionImportReply,

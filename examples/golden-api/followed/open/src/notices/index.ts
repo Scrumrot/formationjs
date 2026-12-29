@@ -42,6 +42,8 @@ export type {
   NoticeListCsvReply,
   NoticeFollowEvent,
   NoticeFollowReply,
+  NoticeFollowOnEvent,
+  NoticeFollowOnReply,
   NoticeCreateReply,
   NoticeImportReply,
 } from "./client";

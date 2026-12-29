@@ -46,6 +46,8 @@ export type {
   LateOrderChoiceListCsvReply,
   LateOrderChoiceFollowEvent,
   LateOrderChoiceFollowReply,
+  LateOrderChoiceFollowOnEvent,
+  LateOrderChoiceFollowOnReply,
   LateOrderChoiceReadReply,
   LateOrderChoiceCreateReply,
   LateOrderChoiceImportReply,

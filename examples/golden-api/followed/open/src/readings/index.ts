@@ -36,4 +36,6 @@ export type {
   ReadingListCsvReply,
   ReadingFollowEvent,
   ReadingFollowReply,
+  ReadingFollowOnEvent,
+  ReadingFollowOnReply,
 } from "./client";

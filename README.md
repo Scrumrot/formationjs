@@ -2932,37 +2932,53 @@ A list can also be followed. A resource whose entry in `formation.config.json` s
 oldest first, then an event that says it has caught up, then each new record, for as long as
 the connection is open. It tells the records that are changed too, to whoever asks for them
 (below, from 0.8.0). The client
-reads it with `fetch`, in a browser and in Node. One call is one connection, so whoever wants
-the list for longer calls again:
+reads it with `fetch`, in a browser and in Node. A program that listens for as long as it runs
+calls `followOn` (from 0.8.2):
 
 ```ts
-type Place = Readonly<{ after?: string }>;
+const client = createMessageClient({
+  url: "https://api.example.com/messages",
+  // Asked for each connection, and waited for: a token that has run out is renewed here.
+  headers: async () => ({ authorization: `Bearer ${await token()}` }),
+});
 
-const following = async (place: Place, stop: AbortSignal): Promise<void> => {
-  const reply = await client.follow(
-    { ...place, filter: { threadId } },
-    // Kept by key: after a reconnect a record can be told again.
-    (event) => (event.kind === "record" ? keep(event.record) : caughtUp()),
-    stop,
-  );
-
-  switch (reply.kind) {
-    case "ended": // Closed in order, after a quarter of an hour at the most.
-      return following(reply, stop);
-    case "cut":
-      await pause(2_000);
-      return following(reply, stop);
-    case "busy":
-      await pause(reply.retryAfter * 1_000);
-      return following(place, stop);
-    case "unreachable":
-      await pause(5_000);
-      return following(place, stop);
-    default: // Stopped, refused, or not answered by these routes.
-      return;
-  }
-};
+const over = await client.followOn(
+  { filter: { threadId } }, // from now on; `from: "start"` tells what there is first
+  async (event) => {
+    // Called once for each state of a record, and waited for before the next.
+    if (event.kind === "record") await answer(event.record);
+  },
+  stop.signal,
+);
 ```
+
+- **It makes the connection again**, from the place it got to: at once after one the service
+  closed in order, which is every quarter of an hour. After one that was cut, or where the
+  service is away or fails, it waits a second, then two, four and up to thirty, and a full
+  service is asked again when it says. Two connections in a row that ended and told nothing new
+  are a second apart.
+- **Each state of a record is told once**, though the service tells some again after a
+  reconnect: a record as `record`, and as `changed` each time its `updatedAt` is another, where
+  the records have one. It asks for changes wherever the list can tell them, which is a second
+  statement a turn.
+- **`from`** is `"now"`, `"start"` or a date and time in UTC, to begin with what was made or
+  changed since then. For now it asks for the newest 20 records first, so that it goes by the
+  service's clock.
+- **It comes back** with `stopped` (the signal), or with what trying again would not better:
+  `unauthenticated`, `forbidden`, `invalid`, or `unexpected` for an answer that is not these
+  routes' own. If `onEvent` throws it is over and rejects with that, so catch what should not
+  end it.
+- **It says nothing while it waits.** A wrong `url`, or a `headers` that throws each time, is
+  tried again for good. Log in `headers`, which is asked for every connection.
+- **What it told is remembered in the program and nowhere else.** One that is started again
+  begins where `from` says. It keeps the keys of the newest 20,000 made, and of the 20,000
+  changed last, and lets go of the others whenever it holds 60,000. No connection goes back
+  so far.
+
+`follow` is one connection, for a program that has to know how each one ended. It resolves when
+the connection is over: `ended`, `cut` or `stopped`, with the `after` to go on from, `busy` with
+`retryAfter`, or a refusal. Whoever calls it again is told some records a second time, and keeps
+them by key.
 
 The service asks the database again every two seconds. That is a turn, and every followed
 list has it. What a write does besides depends on whether the list keeps records from anybody
@@ -3151,8 +3167,8 @@ on from its place.
 
 In a project with a `web` section, a followed list gets a React hook that does the calling
 again (from 0.8.0): `use<Name>Follow`, in a module of that name in the resource's folder,
-beside a Rust API too. Do not write the loop above in a component. A conversation is this
-much:
+beside a Rust API too. In a component use it and not `followOn`, which knows nothing of a tab
+that is hidden. A conversation is this much:
 
 ```tsx
 import { useMessageFollow } from "./resources/messages/useMessageFollow";

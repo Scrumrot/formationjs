@@ -16,6 +16,8 @@ export type {
   NoticeListCsvReply,
   NoticeFollowEvent,
   NoticeFollowReply,
+  NoticeFollowOnEvent,
+  NoticeFollowOnReply,
   NoticeReadReply,
   NoticeCreateReply,
   NoticeImportReply,

@@ -36,6 +36,13 @@ import {
   followsChanges,
   followsList,
 } from "./follow.js";
+import {
+  followOnMember,
+  followOnMethod,
+  followOnReaders,
+  followOnTypes,
+  followsOn,
+} from "./follow-on.js";
 import { countsItself, remoteMethods, remoteReaders } from "./remote.js";
 
 /**
@@ -113,6 +120,9 @@ type ClientNames = Readonly<{
   /** What `follow` tells and is answered; only declared beside a list that is followed. */
   followEvent: string;
   followReply: string;
+  /** The same of `followOn`. */
+  followOnEvent: string;
+  followOnReply: string;
 }>;
 
 const clientNames = (resource: Resource): ClientNames => {
@@ -140,6 +150,8 @@ const clientNames = (resource: Resource): ClientNames => {
     // Not `…Event`: `MessageEvent` is the platform's.
     followEvent: `${name}FollowEvent`,
     followReply: `${name}FollowReply`,
+    followOnEvent: `${name}FollowOnEvent`,
+    followOnReply: `${name}FollowOnReply`,
   };
 };
 
@@ -318,6 +330,16 @@ const followNames = (names: ClientNames) => ({
   optionsType: names.optionsType,
 });
 
+/** And those `followOn` is. */
+const followOnNames = (names: ClientNames, server: ServerBinding) => ({
+  ...followNames(names),
+  clientType: names.clientType,
+  factory: names.factory,
+  filterType: server.names.filterType,
+  onEventType: names.followOnEvent,
+  onReplyType: names.followOnReply,
+});
+
 /** One way a method can answer: the word a caller switches on, and its type as it is written out. */
 type Reply = Readonly<{ kind: string; type: string }>;
 
@@ -326,6 +348,13 @@ const bare = (kind: string): Reply => ({ kind, type: `Readonly<{ kind: "${kind}"
 
 /** What a method was called for, and every other answer its route can choose. */
 type Replies = Readonly<{ done: Reply; others: readonly Reply[] }>;
+
+/** What a request to follow is refused with: what a list is, and that what it asked cannot be read. */
+const followRefusals = (server: ServerBinding): readonly Reply[] => [
+  ...refusals(server, "list"),
+  // Whether or not the list is narrowed: `after` can be no place of it.
+  issuesReply(server),
+];
 
 /** The reply that carries what is wrong with what was sent. */
 const issuesReply = (server: ServerBinding): Reply => ({
@@ -495,11 +524,14 @@ const replyTypes = (
       ...(followsList(input)
         ? followTypes(
             followNames(names),
-            [
-              ...refusals(input.server, "list").map((reply) => reply.type),
-              // Whether or not the list is narrowed: `after` can be no place of it.
-              issuesReply(input.server).type,
-            ],
+            followRefusals(input.server).map((reply) => reply.type),
+            followsChanges(input),
+          )
+        : []),
+      ...(followsOn(input)
+        ? followOnTypes(
+            followOnNames(names, input.server),
+            followRefusals(input.server).map((reply) => reply.type),
             followsChanges(input),
           )
         : []),
@@ -682,8 +714,12 @@ const members = (
               narrows(input) ? server.names.filterType : undefined,
               tells(input.resource, server.kept),
               input.resource,
+              followsOn(input),
             ),
           ]
+        : []),
+      ...(followsOn(input)
+        ? [followOnMember(followOnNames(names, server), followsChanges(input))]
         : []),
     ].join("\n"),
     read: `read: (id: ${server.names.keyType}) => Promise<${names.replies.read}>;`,
@@ -1077,6 +1113,13 @@ const readers = (input: ClientAdapterInput, names: ClientNames): readonly Helper
       "",
     ]),
     ...(followsList(input) ? followReaders(followNames(names), followsChanges(input)) : []),
+    ...(followsOn(input)
+      ? followOnReaders(
+          input,
+          followOnNames(names, server),
+          followRefusals(server).map(({ kind }) => kind),
+        )
+      : []),
   ];
 };
 
@@ -1249,6 +1292,7 @@ const ownMethods = (input: ClientAdapterInput): Readonly<Record<Operation, reado
       ...(followsList(input)
         ? followMethod([...refusalReplies(server, "list"), ...invalidReply])
         : []),
+      ...(followsOn(input) ? followOnMethod(followOnNames(clientNames(resource), server)) : []),
     ],
     read: [
       "read: async (id) => {",
@@ -1452,9 +1496,14 @@ export const emitClient = (input: ClientAdapterInput): string => {
     "  url: string;",
     "  /** Default: the global `fetch`. A test can pass the app's own request handler. */",
     "  fetch?: (url: string, init?: RequestInit) => Promise<Response>;",
-    "  /** Sent with every request, an `Authorization` header for one. A function is called per request. */",
-    "  headers?: Readonly<Record<string, string>> | (() => Readonly<Record<string, string>>);",
-    ...(followsList(input) ? followOption : []),
+    "  /**",
+    "   * Sent with every request, an `Authorization` header for one. A function is called per",
+    "   * request, and one that returns a promise is waited for: a token that is renewed.",
+    "   */",
+    "  headers?:",
+    "    | Readonly<Record<string, string>>",
+    "    | (() => Readonly<Record<string, string>> | Promise<Readonly<Record<string, string>>>);",
+    ...(followsList(input) ? followOption(followsOn(input)) : []),
     "}>;",
     "",
     "/**",
@@ -1469,7 +1518,11 @@ export const emitClient = (input: ClientAdapterInput): string => {
     "/**",
     ` * The ${noun} routes, called. Every method resolves to a reply to switch on;`,
     ...(followsList(input)
-      ? [" * none of them rejects, but for `follow` where what it was given to call throws."]
+      ? [
+          followsOn(input)
+            ? " * none of them rejects, but for `follow` and `followOn` where what they call throws."
+            : " * none of them rejects, but for `follow` where what it was given to call throws.",
+        ]
       : [" * none of them rejects."]),
     " */",
     `export type ${names.clientType} = Readonly<{`,
@@ -1600,15 +1653,18 @@ export const emitClient = (input: ClientAdapterInput): string => {
     `  Readonly<{ kind: "answered"; response: Response }> | Readonly<{ kind: "unreachable"; cause: unknown }>`,
     "> => {",
     "try {",
+    "// Written down before the headers are waited for: what is sent is what the body held",
+    "// when this was called, whatever its caller does with it meanwhile.",
+    "const sent = body === undefined ? {} : { body: JSON.stringify(body) };",
     "const response = await send(address(), {",
     "method,",
     "headers: {",
-    `...(typeof options.headers === "function" ? options.headers() : options.headers),`,
+    `...(typeof options.headers === "function" ? await options.headers() : options.headers),`,
     `...(body === undefined ? {} : { "content-type": "application/json" }),`,
     ...(isOurs(input) ? [`...(version === undefined ? {} : { "if-match": version }),`] : []),
     ...(exportsCsv(input) ? [`...(accept === undefined ? {} : { accept }),`] : []),
     "},",
-    "...(body === undefined ? {} : { body: JSON.stringify(body) }),",
+    "...sent,",
     ...(followsList(input) ? ["...(signal === undefined ? {} : { signal }),"] : []),
     "});",
     "",
@@ -1635,7 +1691,7 @@ export const emitClient = (input: ClientAdapterInput): string => {
           "const response = await send(collection, {",
           `method: "POST",`,
           "headers: {",
-          `...(typeof options.headers === "function" ? options.headers() : options.headers),`,
+          `...(typeof options.headers === "function" ? await options.headers() : options.headers),`,
           `"content-type": ${tsString(`${CSV_MEDIA_TYPE}; charset=utf-8`)},`,
           "},",
           "body: csv,",
@@ -1787,6 +1843,7 @@ export const fetchAdapter: ClientAdapter = (input) => {
                 names.replies[operation],
                 names.csvReply,
                 ...(followsList(input) ? [names.followEvent, names.followReply] : []),
+                ...(followsOn(input) ? [names.followOnEvent, names.followOnReply] : []),
               ]
             : operation === "create" && importsCsv(input)
               ? [names.replies[operation], names.importReply]

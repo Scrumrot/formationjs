@@ -44,8 +44,13 @@ export type DeviceClientOptions = Readonly<{
   url: string;
   /** Default: the global `fetch`. A test can pass the app's own request handler. */
   fetch?: (url: string, init?: RequestInit) => Promise<Response>;
-  /** Sent with every request, an `Authorization` header for one. A function is called per request. */
-  headers?: Readonly<Record<string, string>> | (() => Readonly<Record<string, string>>);
+  /**
+   * Sent with every request, an `Authorization` header for one. A function is called per
+   * request, and one that returns a promise is waited for: a token that is renewed.
+   */
+  headers?:
+    | Readonly<Record<string, string>>
+    | (() => Readonly<Record<string, string>> | Promise<Readonly<Record<string, string>>>);
 }>;
 
 /**
@@ -444,15 +449,18 @@ export const createDeviceClient = (options: DeviceClientOptions): DeviceClient =
     | Readonly<{ kind: "unreachable"; cause: unknown }>
   > => {
     try {
+      // Written down before the headers are waited for: what is sent is what the body held
+      // when this was called, whatever its caller does with it meanwhile.
+      const sent = body === undefined ? {} : { body: JSON.stringify(body) };
       const response = await send(address(), {
         method,
         headers: {
-          ...(typeof options.headers === "function" ? options.headers() : options.headers),
+          ...(typeof options.headers === "function" ? await options.headers() : options.headers),
           ...(body === undefined ? {} : { "content-type": "application/json" }),
           ...(version === undefined ? {} : { "if-match": version }),
           ...(accept === undefined ? {} : { accept }),
         },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        ...sent,
       });
 
       return { kind: "answered", response };
@@ -477,7 +485,7 @@ export const createDeviceClient = (options: DeviceClientOptions): DeviceClient =
       const response = await send(collection, {
         method: "POST",
         headers: {
-          ...(typeof options.headers === "function" ? options.headers() : options.headers),
+          ...(typeof options.headers === "function" ? await options.headers() : options.headers),
           "content-type": "text/csv; charset=utf-8",
         },
         body: csv,

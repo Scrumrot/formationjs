@@ -46,6 +46,8 @@ export type {
   AlertListCsvReply,
   AlertFollowEvent,
   AlertFollowReply,
+  AlertFollowOnEvent,
+  AlertFollowOnReply,
   AlertCreateReply,
   AlertImportReply,
 } from "./client";

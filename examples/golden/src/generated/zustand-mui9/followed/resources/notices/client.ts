@@ -44,11 +44,17 @@ export type NoticeClientOptions = Readonly<{
   url: string;
   /** Default: the global `fetch`. A test can pass the app's own request handler. */
   fetch?: (url: string, init?: RequestInit) => Promise<Response>;
-  /** Sent with every request, an `Authorization` header for one. A function is called per request. */
-  headers?: Readonly<Record<string, string>> | (() => Readonly<Record<string, string>>);
+  /**
+   * Sent with every request, an `Authorization` header for one. A function is called per
+   * request, and one that returns a promise is waited for: a token that is renewed.
+   */
+  headers?:
+    | Readonly<Record<string, string>>
+    | (() => Readonly<Record<string, string>> | Promise<Readonly<Record<string, string>>>);
   /**
    * How `follow` measures how long it has read nothing: a pause that ends early when
-   * its signal is aborted. Default: a timer. A test passes its own, and does not sleep.
+   * its signal is aborted. And how `followOn` waits before it tries again. Default: a
+   * timer. A test passes its own, and does not sleep.
    */
   wait?: (milliseconds: number, signal: AbortSignal) => Promise<void>;
 }>;
@@ -97,6 +103,23 @@ export type NoticeFollowReply =
   | Readonly<{ kind: "unauthenticated" }>
   | Readonly<{ kind: "invalid"; issues: readonly NoticeIssue[] }>
   | NoticeFailure;
+
+/**
+ * What `followOn` tells: what `follow` does, but for `current`, which a connection
+ * says of itself.
+ */
+export type NoticeFollowOnEvent = Readonly<{ kind: "record"; record: NoticeWire; after: string }>;
+
+/**
+ * Why `followOn` is over: the signal that was passed in, or an answer that trying
+ * again would not better. `unexpected` is one that is not these routes' own, a page
+ * to sign in on for example. One that says a service failed is tried again.
+ */
+export type NoticeFollowOnReply =
+  | Readonly<{ kind: "stopped" }>
+  | Readonly<{ kind: "unauthenticated" }>
+  | Readonly<{ kind: "invalid"; issues: readonly NoticeIssue[] }>
+  | Readonly<{ kind: "unexpected"; status: number }>;
 
 export type NoticeReadReply =
   | Readonly<{ kind: "found"; record: NoticeWire; version?: string }>
@@ -149,7 +172,7 @@ export type NoticeRemoveReply =
 
 /**
  * The notice routes, called. Every method resolves to a reply to switch on;
- * none of them rejects, but for `follow` where what it was given to call throws.
+ * none of them rejects, but for `follow` and `followOn` where what they call throws.
  */
 export type NoticeClient = Readonly<{
   /**
@@ -196,7 +219,8 @@ export type NoticeClient = Readonly<{
    * usually within about two seconds of its being stored, and within about a tenth
    * of a second where the process that answers is the one that stored it.
    * One call is one connection, and this resolves when it is over. Passed to
-   * `follow` again, the `after` it ended with goes on from there.
+   * `follow` again, the `after` it ended with goes on from there. A program that
+   * follows for as long as it runs calls `followOn`, which does that.
    *
    * New records only. A record that was changed or deleted, or is no longer the
    * caller's, is not told: read the list again for those. On one connection a
@@ -212,6 +236,34 @@ export type NoticeClient = Readonly<{
     onEvent: (event: NoticeFollowEvent) => void | Promise<void>,
     signal?: AbortSignal,
   ) => Promise<NoticeFollowReply>;
+  /**
+   * Follows the list for as long as the program runs: `follow`, called again each
+   * time a connection is over, from the place it got to. It resolves when `signal`
+   * is aborted, or with an answer that trying again would not better.
+   *
+   * `onEvent` is told each new record.
+   * Each state of a record is told once, also where a connection tells it again. It is
+   * waited for before the next is told. If it throws, this is over and rejects with
+   * what was thrown, so catch there what should not end it.
+   *
+   * `from` is where to begin. `now`, unless it is said: only what is made
+   * from here on. `start`: every record the list has first, oldest first. Or a date and
+   * time in UTC (`2030-01-21T09:30:00Z`): what was made since.
+   *
+   * After a connection that was closed in order it goes on at once. After one that was
+   * cut, a service that cannot be reached or one that failed, it waits a second, then
+   * two, and up to thirty, and after `busy` as long as the service says. It says
+   * nothing of that. A `headers` that throws is tried again in the same way, as is a
+   * wrong `url`. `headers` is called for each connection, which is where to renew a token.
+   *
+   * What was told is remembered while this runs and no longer, and only the newest of it:
+   * more than a connection can tell again.
+   */
+  followOn: (
+    query: Readonly<{ filter?: NoticeFilter; from?: "now" | "start" | string }>,
+    onEvent: (event: NoticeFollowOnEvent) => void | Promise<void>,
+    signal?: AbortSignal,
+  ) => Promise<NoticeFollowOnReply>;
   read: (id: NoticeKey) => Promise<NoticeReadReply>;
   create: (body: NoticeBody) => Promise<NoticeCreateReply>;
   /**
@@ -597,6 +649,221 @@ const followedIn = (
     void turn("", begun).catch(reject);
   });
 
+// How many of the newest records are asked for, to know what there is already.
+const FOLLOW_NEWEST = 20;
+
+// How long a record may take to be seen after the moment it is stamped with, in
+// milliseconds: how far back the routes read, and so how far this does.
+const FOLLOW_LATE = 30_000;
+
+// How many of the newest that were told are remembered. Twice what a connection of
+// the service remembers having sent, which bounds how many the next can tell again.
+const FOLLOW_KEPT = 20_000;
+
+// The least wait after a failure, and the most, in milliseconds.
+const FOLLOW_SHORTEST = 1_000;
+const FOLLOW_LONGEST = 30_000;
+
+/**
+ * Since when to follow for only what is new to be told, out of the stamps of the
+ * newest there are: a little before the newest, since one that was begun before it can
+ * still turn up behind it. Where they do not reach back that far, from just after the
+ * oldest of them: one that is there and is not known would be taken for new. By the
+ * service's own stamps, and not by this computer's clock, which may say another time.
+ */
+const sinceNewest = (stamps: readonly string[]): string | undefined => {
+  const times = stamps.map((stamp) => Date.parse(stamp));
+  const last = times[0];
+  const oldest = times[times.length - 1];
+
+  return last === undefined || oldest === undefined
+    ? undefined
+    : new Date(
+        Math.max(last - FOLLOW_LATE, ...(times.length < FOLLOW_NEWEST ? [] : [oldest + 1])),
+      ).toISOString();
+};
+
+/**
+ * The keys that need not be remembered any more, once there are many: all but
+ * the newest. None before there are three times as many as are kept, so that the
+ * sorting is done seldom.
+ */
+const forgettable = (told: ReadonlyMap<string, string>): readonly string[] => {
+  if (told.size <= 3 * FOLLOW_KEPT) return [];
+
+  return [...told]
+    .map(([key, made]) => ({ key, at: Date.parse(made) }))
+    .sort((left, right) => right.at - left.at)
+    .slice(FOLLOW_KEPT)
+    .map(({ key }) => key);
+};
+
+/**
+ * What comes after a connection that is over, or was never made: how long to wait
+ * before the next, in milliseconds, or that there is none. `failures` is how many in a
+ * row have not worked, none where this one was closed in order. `idle` is how many in a
+ * row were closed in order and told nothing new: after the first of those the next is
+ * made at once, and from then on after a second, or something that closes every
+ * connection as it opens would be asked as fast as it can answer.
+ *
+ * Every kind of answer has an arm here, so one that is added later does not compile
+ * until it is said what comes after it.
+ */
+const afterFollowing = (
+  reply: NoticeFollowReply,
+  failures: number,
+  idle: number,
+):
+  | Readonly<{ kind: "wait"; milliseconds: number }>
+  | Readonly<{ kind: "over"; reply: NoticeFollowOnReply }> => {
+  // Twice as long each time.
+  const longer = Math.min(
+    FOLLOW_LONGEST,
+    FOLLOW_SHORTEST * 2 ** Math.min(Math.max(failures - 1, 0), 10),
+  );
+
+  switch (reply.kind) {
+    case "ended":
+      return { kind: "wait", milliseconds: failures > 0 ? longer : idle > 1 ? FOLLOW_SHORTEST : 0 };
+    case "cut":
+    case "unreachable":
+      return { kind: "wait", milliseconds: longer };
+    // As long as the service says, and never not at all.
+    case "busy":
+      return { kind: "wait", milliseconds: Math.max(FOLLOW_SHORTEST, reply.retryAfter * 1_000) };
+    // A service that failed, or something in front of one that is starting again.
+    // Anything else that is not the routes' own stays what it is.
+    case "unexpected":
+      return reply.status >= 500 || reply.status === 429
+        ? { kind: "wait", milliseconds: longer }
+        : { kind: "over", reply };
+    case "stopped":
+      return { kind: "over", reply: { kind: "stopped" } };
+    case "unauthenticated":
+    case "invalid":
+      return { kind: "over", reply };
+  }
+};
+
+/**
+ * Follows a list over one connection after another, telling each state of a record once.
+ *
+ * A turn for each connection, and none of them waiting on the next, which would hold
+ * every one of them for as long as the program runs.
+ */
+const followedOn = (
+  client: NoticeClient,
+  query: Readonly<{ filter?: NoticeFilter; from?: "now" | "start" | string }>,
+  onEvent: (event: NoticeFollowOnEvent) => void | Promise<void>,
+  signal: AbortSignal,
+  wait: NonNullable<NoticeClientOptions["wait"]>,
+): Promise<NoticeFollowOnReply> =>
+  new Promise((resolve, reject) => {
+    const { filter, from = "now" } = query;
+    // What was told, by key, and when each was made. Added to as they come. A copy for
+    // each would be a copy of thousands.
+    const told = new Map<string, string>();
+
+    /** Since when to follow, or why that cannot be known. What there is already is known by its key. */
+    const beginning = async (): Promise<
+      Readonly<{ kind: "begun"; since: string | undefined }> | NoticeFollowReply
+    > => {
+      if (from === "start") return { kind: "begun", since: undefined };
+      if (from !== "now") return { kind: "begun", since: from };
+
+      const reply = await client.list({
+        limit: FOLLOW_NEWEST,
+        sort: { by: "createdAt", descending: true },
+        ...(filter === undefined ? {} : { filter }),
+      });
+
+      if (reply.kind !== "ok") return reply;
+
+      reply.page.items.forEach((record) => {
+        told.set(String(record.id), record.createdAt);
+      });
+
+      return {
+        kind: "begun",
+        since: sinceNewest(reply.page.items.map((record) => record.createdAt)),
+      };
+    };
+    const turn = async (
+      place: Readonly<{ since: string | undefined; after: string | undefined }> | undefined,
+      failures: number,
+      idle: number,
+    ): Promise<void> => {
+      const begun = place === undefined ? await beginning() : { kind: "begun" as const, ...place };
+      const heard = { something: false, news: false };
+      const since = begun.kind === "begun" ? begun.since : undefined;
+      const reply =
+        begun.kind === "begun"
+          ? await client.follow(
+              {
+                ...(place?.after === undefined ? {} : { after: place.after }),
+                ...(since === undefined
+                  ? filter === undefined
+                    ? {}
+                    : { filter }
+                  : {
+                      filter: {
+                        ...filter,
+                        "createdAt.from": laterOf(since, filter?.["createdAt.from"]),
+                      },
+                    }),
+              },
+              async (event) => {
+                heard.something = true;
+
+                if (event.kind === "current") return;
+
+                const key = String(event.record.id);
+
+                if (told.has(key)) return;
+
+                told.set(key, event.record.createdAt);
+                forgettable(told).forEach((old) => told.delete(old));
+                heard.news = true;
+                await onEvent(event);
+              },
+              signal,
+            )
+          : begun;
+
+      // Whatever came of it: a request that was hung up on is one that did not arrive.
+      if (signal.aborted) return resolve({ kind: "stopped" });
+
+      const failed = !heard.something ? failures + 1 : reply.kind === "ended" ? 0 : 1;
+      const still = failed === 0 && !heard.news ? idle + 1 : 0;
+      const next = afterFollowing(reply, failed, still);
+
+      if (next.kind === "over") return resolve(next.reply);
+      // Up to a quarter more. A service that starts again cuts everybody off at one
+      // moment, and they should not all be back at one moment.
+      if (next.milliseconds > 0) {
+        await wait(Math.round(next.milliseconds * (1 + Math.random() / 4)), signal);
+      }
+      if (signal.aborted) return resolve({ kind: "stopped" });
+
+      void turn(
+        begun.kind === "begun"
+          ? {
+              since,
+              after: reply.kind === "ended" || reply.kind === "cut" ? reply.after : place?.after,
+            }
+          : undefined,
+        failed,
+        still,
+      ).catch(reject);
+    };
+
+    void turn(undefined, 0, 0).catch(reject);
+  });
+
+/** The later of two moments, where there are two. One that is no date is kept, for the routes to refuse. */
+const laterOf = (one: string, other: string | undefined): string =>
+  other === undefined || Date.parse(other) <= Date.parse(one) ? one : other;
+
 const unexpected = (response: Response): NoticeFailure => ({
   kind: "unexpected",
   status: response.status,
@@ -678,15 +945,18 @@ export const createNoticeClient = (options: NoticeClientOptions): NoticeClient =
     | Readonly<{ kind: "unreachable"; cause: unknown }>
   > => {
     try {
+      // Written down before the headers are waited for: what is sent is what the body held
+      // when this was called, whatever its caller does with it meanwhile.
+      const sent = body === undefined ? {} : { body: JSON.stringify(body) };
       const response = await send(address(), {
         method,
         headers: {
-          ...(typeof options.headers === "function" ? options.headers() : options.headers),
+          ...(typeof options.headers === "function" ? await options.headers() : options.headers),
           ...(body === undefined ? {} : { "content-type": "application/json" }),
           ...(version === undefined ? {} : { "if-match": version }),
           ...(accept === undefined ? {} : { accept }),
         },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        ...sent,
         ...(signal === undefined ? {} : { signal }),
       });
 
@@ -712,7 +982,7 @@ export const createNoticeClient = (options: NoticeClientOptions): NoticeClient =
       const response = await send(collection, {
         method: "POST",
         headers: {
-          ...(typeof options.headers === "function" ? options.headers() : options.headers),
+          ...(typeof options.headers === "function" ? await options.headers() : options.headers),
           "content-type": "text/csv; charset=utf-8",
         },
         body: csv,
@@ -817,6 +1087,14 @@ export const createNoticeClient = (options: NoticeClientOptions): NoticeClient =
         letGo();
       }
     },
+    followOn: (query, onEvent, signal = new AbortController().signal) =>
+      followedOn(
+        createNoticeClient({ ...options, fetch: (url, init) => send(url, { ...init, signal }) }),
+        query,
+        onEvent,
+        signal,
+        options.wait ?? pause,
+      ),
     read: async (id) => {
       if (unaddressable(id)) return { kind: "not_found" };
 

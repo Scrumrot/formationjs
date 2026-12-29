@@ -50,11 +50,19 @@ export const CHANGES_ASKED = `${CHANGES_PARAMETER}?: ${CHANGES_ALL} | string`;
  */
 const MOST_HELD = 16_777_216;
 
-/** The pause a client is given, as its options declare it. In those of a followed resource alone. */
-export const followOption: readonly string[] = [
+/**
+ * The pause a client is given, as its options declare it. In those of a followed
+ * resource alone. `goesOn` is whether the client has `followOn` too (`follow-on.ts`).
+ */
+export const followOption = (goesOn: boolean): readonly string[] => [
   "  /**",
   "   * How `follow` measures how long it has read nothing: a pause that ends early when",
-  "   * its signal is aborted. Default: a timer. A test passes its own, and does not sleep.",
+  ...(goesOn
+    ? [
+        "   * its signal is aborted. And how `followOn` waits before it tries again. Default: a",
+        "   * timer. A test passes its own, and does not sleep.",
+      ]
+    : ["   * its signal is aborted. Default: a timer. A test passes its own, and does not sleep."]),
   "   */",
   "  wait?: (milliseconds: number, signal: AbortSignal) => Promise<void>;",
 ];
@@ -118,6 +126,8 @@ export const followMember = (
   woken: boolean,
   // The resource, for how it tells a change: by which of its stamps.
   resource: Resource,
+  // Whether the client has `followOn` too, to send whoever wants more than one connection to.
+  goesOn: boolean,
 ): string =>
   [
     "/**",
@@ -130,7 +140,12 @@ export const followMember = (
         ]
       : ["   * usually within about two seconds of its being stored."]),
     "   * One call is one connection, and this resolves when it is over. Passed to",
-    "   * `follow` again, the `after` it ended with goes on from there.",
+    ...(goesOn
+      ? [
+          "   * `follow` again, the `after` it ended with goes on from there. A program that",
+          "   * follows for as long as it runs calls `followOn`, which does that.",
+        ]
+      : ["   * `follow` again, the `after` it ended with goes on from there."]),
     "   *",
     ...(changeField(resource) === undefined
       ? [

@@ -51,6 +51,8 @@ export type {
   CircularListCsvReply,
   CircularFollowEvent,
   CircularFollowReply,
+  CircularFollowOnEvent,
+  CircularFollowOnReply,
   CircularCreateReply,
   CircularImportReply,
   CircularUpdateReply,

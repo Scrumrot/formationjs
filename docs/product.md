@@ -2343,6 +2343,16 @@ decision that has not been made.
   and in a browser by `examples/golden-app-fullstack` and
   `examples/golden-app-axum-fullstack`. **Not built:** the hook named in the
   resource map.
+- **A program follows a list with one call.** Built for 0.8.2, after a script written on a
+  project from 0.8.1 answered one message twice: it was told it again on its next
+  connection. The client's `followOn` is the hook's loop for a program: the same waits, the
+  same way of knowing where now is, and each state of a record told once. It differs in
+  three things. It goes on at once after a connection closed in order. It lets go of what it
+  remembers while a connection is open, so that a long list read from its start is not all
+  held. And a place the service refuses ends it, where the hook begins again without one.
+  `examples/golden-api/src/followed-on.test.ts` holds it. **Not built:** the hook on top of
+  it, since a page also has a tab that is hidden, a state to show and an `again` to press; and
+  a word to the program while it waits.
 - **A Rust API follows a list by turns, and has no wake yet.** `"follow": true` under
   `"api": "axum"` is the same stream: the bytes, the limits, the thirty seconds, and every
   turn asked as the caller, who is identified and asked for `"access"` afresh. What a
