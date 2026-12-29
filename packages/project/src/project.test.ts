@@ -1948,7 +1948,6 @@ describe("what this package's templates are put together from", () => {
       'import { fileURLToPath } from "node:url";',
       'import tailwindcss from "@tailwindcss/vite";',
       'resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },',
-      'setupFiles: ["test/jsdom.setup.ts"],',
       '"paths": { "@/*": ["./src/*"] },',
     ];
     const files = await everyFile("web-app");
@@ -1986,6 +1985,32 @@ describe("what this package's templates are put together from", () => {
         expect(content.split("\n").map((held) => held.trim())).toContain(line),
       ),
     );
+  });
+
+  // A test that draws a page waits for what it asks after, and left alone the
+  // library waits one second. That is a created project's test failing on a busy
+  // machine with nothing wrong, so each look says how long, in a file its
+  // config names. The kit's is a copy with more in it, and could lose this.
+  it("has the tests of a created app wait longer than a second for what is drawn, in either look", async () => {
+    const files = await everyFile("web-app");
+    const configs = files.filter(({ path }) => path === "vitest.config.ts");
+
+    expect(configs.map(({ layer }) => layer).sort()).toEqual(["base", "ui/shadcn"]);
+    configs.forEach(({ layer, content }) => {
+      const read = files.find(
+        (file) => file.layer === layer && file.path === "test/jsdom.setup.ts",
+      );
+
+      expect(content, layer).toContain('setupFiles: ["test/jsdom.setup.ts"],');
+      expect(
+        Number(
+          /^configure\(\{ asyncUtilTimeout: ([\d_]+) \}\);$/m
+            .exec(read?.content ?? "")?.[1]
+            ?.replace("_", ""),
+        ),
+        layer,
+      ).toBeGreaterThan(1_000);
+    });
   });
 
   it("draws the ring that says where the keyboard is so that it is seen, on the page and on a card, in both modes", async () => {
