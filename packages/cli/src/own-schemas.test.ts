@@ -599,12 +599,35 @@ describe("the layout the README shows", () => {
     );
   });
 
-  it("is still one a sync takes for a project whose record says nothing of kinds", async () => {
-    // A project created by 0.8.0 has the names of its fields on record and not which
-    // of them a table can show. An upgrade writes its README from that record.
+  // A project created by 0.8.0 has the names of its fields on record and not which of
+  // them a table can show. An upgrade writes its README from that record.
+  it.each([
+    {
+      why: "the field a record is known by",
+      file: "parcel.json",
+      schema: PARCEL,
+      path: "/parcels",
+      form: ["tags", "address", "passphrase", "status"],
+      list: ["name"],
+    },
+    {
+      // Known by its key, which this schema does not declare: a column of it is refused.
+      why: "no list where a record is known by its key",
+      file: "case.json",
+      schema: {
+        title: "Case",
+        type: "object",
+        required: ["summary"],
+        properties: { summary: { type: "string", minLength: 1 } },
+      },
+      path: "/cases",
+      form: ["summary"],
+      list: undefined,
+    },
+  ])("is one a sync takes from a record that says nothing of kinds, with $why", async (one) => {
     await begun(
-      { "parcel.json": PARCEL },
-      ["mine/parcel.json"],
+      { [one.file]: one.schema },
+      [`mine/${one.file}`],
       { template: "fullstack" },
       async (_, directory) => {
         const app = join(directory, "app");
@@ -628,15 +651,17 @@ describe("the layout the README shows", () => {
         const shown = shownIn(readme);
 
         expect(errors(upgraded)).toEqual([]);
-        // Still of the parcel, and of no task.
-        expect(readme).toContain("curl localhost:3000/parcels\n");
+        // Still of its own resource, and of no task.
+        expect(readme).toContain(`curl localhost:3000${one.path}\n`);
         expect(readme).not.toMatch(/\btasks\b/);
-        expect(shown?.layout.list).toEqual(["name"]);
 
         const synced = await pasted(app, shown ?? { schema: "", layout: {} });
 
         expect(errors(synced)).toEqual([]);
         expect(synced.ok).toBe(true);
+        // And which fields it is of: any the client sends in the form, and one column at most.
+        expect(shown?.layout.form?.map(({ fields }) => fields)).toEqual([one.form]);
+        expect(shown?.layout.list).toEqual(one.list);
       },
     );
   });

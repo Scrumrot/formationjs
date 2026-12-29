@@ -144,6 +144,7 @@ import {
   configAsked,
   keysOf,
   testsRefusals,
+  isHeld,
   shutOption,
   uiRefusals,
   withPackages,
@@ -4361,7 +4362,7 @@ const severalIn = (diagnostics: readonly Diagnostic[]): readonly Diagnostic[] =>
  * of its entry. With the word before the key, since a schema's own field may be called
  * `name`, and a refusal about that field asks for nothing of the kind.
  */
-const SET_ON_ONE = /--(?:name|plural|key)\b|\b(?:another|different) "(?:name|plural|key)"/;
+const SET_ON_ONE = /--(?:name|plural|key)\b|\b(?:another|different|shorter) "(?:name|plural|key)"/;
 
 /**
  * What is added where a refusal says to give one resource another name, plural or key.
@@ -4402,7 +4403,7 @@ const saidToCreate = (
             about.length === 0
               ? ""
               : `This is about ${about.map(({ path }) => `"${legible(basename(path))}"`).join(" and ")}. `
-          }A resource is named by its schema's "title", its plural is made from that name, and its key is the property "id": change the schema. Or create the project without that schema, then put it in the project and add it with the flag for what has to differ: formation add ${file} --name <Name>, --plural <Plural> or --key <field>.`,
+          }A resource is named by its schema's "title", or after its file where there is none, its plural is made from that name, and its key is the property "id": change the schema. Or create the project without that schema, then put it in the project and add it with the flag for what has to differ: formation add ${file} --name <Name>, --plural <Plural> or --key <field>.`,
         },
       ];
 };
@@ -4586,13 +4587,14 @@ export const executeCreate = async (
   if (untested.length > 0) return failedRun({ command: "create" }, "usage", untested);
 
   const chosen = chooseOptions(template, {
-    // One that names the API a template is written for, where it leaves none open, is
+    // One that names what a template is written for, where it leaves that option shut, is
     // let through as what leaving it out means, as a kit is below.
-    ...(options.api === undefined ||
-    (template.options.api === undefined && template.config.server.api === options.api)
+    ...(options.api === undefined || isHeld(template, "api", options.api)
       ? {}
       : { api: options.api }),
-    ...(options.auth === undefined ? {} : { auth: options.auth }),
+    ...(options.auth === undefined || isHeld(template, "auth", options.auth)
+      ? {}
+      : { auth: options.auth }),
     // One that names the kit a template is drawn with, where it leaves none
     // open, has been let through as what leaving it out means.
     ...(options.ui === undefined || template.options.ui === undefined ? {} : { ui: options.ui }),

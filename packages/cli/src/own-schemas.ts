@@ -1,8 +1,8 @@
 import { basename, extname, resolve } from "node:path";
 
 import type { Diagnostic, GeneratedFile, Outcome } from "@formationjs/core";
-import { columnFields, failed, legible, ok, pascalCase } from "@formationjs/core";
-import { selectSchema } from "@formationjs/ingest-json-schema";
+import { columnFields, failed, isIdentifier, legible, ok, pascalCase } from "@formationjs/core";
+import { selectSchema, titleOf } from "@formationjs/ingest-json-schema";
 import type { ResourceEntry, Said, Saying } from "@formationjs/project";
 import type { Resource } from "@formationjs/resource";
 import { exampleOf, fieldName, inputFields } from "@formationjs/resource";
@@ -65,17 +65,33 @@ const DOCUMENTS = [".json", ".yaml", ".yml"];
  * change a config that had not been written. `add` has `--name` for this and `create`
  * has no flag for one resource, so here the file's name is the one thing given that
  * says what the schema holds: `purchase-order.json` is a `PurchaseOrder`.
+ *
+ * `lacking` is why the document does not say, and `remedy` what would have it say.
  */
 type Naming =
   | Readonly<{ kind: "stated" }>
   | Readonly<{ kind: "cut"; stated: string; name: string }>
-  | Readonly<{ kind: "file"; name: string; lacking: string }>
-  | Readonly<{ kind: "none"; lacking: string }>;
+  | Readonly<{ kind: "file"; name: string; lacking: string; remedy: string }>
+  | Readonly<{ kind: "none"; lacking: string; remedy: string }>;
 
 const STATED: Naming = { kind: "stated" };
 
-/** Without the endings the reader takes off a name: `order.schema.json` is an `Order`. */
-const withoutEnding = (name: string): string => name.replace(/(?:Schema|Form)+$/, "");
+/** What the reader makes of a name: it takes one ending off, so an `OrderForm` is an `Order`. */
+const asRead = (name: string): string => name.replace(/(?:Schema|Form)$/, "") || name;
+
+/**
+ * A file's name with none of those endings left. It goes into the config, where the reader
+ * would take one more off it: the `OrderForm` of `order-form.schema.json` would be an
+ * `Order` there, and not what was said.
+ */
+const withoutEndings = (name: string): string => name.replace(/(?:Schema|Form)+$/, "");
+
+/**
+ * What to do about a schema called by what no name is made of. Not "give it a title": where
+ * the document only holds the schema (under `$defs`, or in an OpenAPI document) the key it
+ * stands under is what it is called, and its title is not asked.
+ */
+const CALLED_IN_LETTERS = "call the schema something in those letters";
 
 const namingOf = (file: string, text: string): Naming => {
   const parsed = parseDocument(file, text);
@@ -90,25 +106,28 @@ const namingOf = (file: string, text: string): Naming => {
   // `@formationjs/ingest-json-schema`). `pascalCase` is the function it uses.
   if (selection.kind === "missing") return STATED;
 
-  const stated = selection.name ?? "";
+  // A document may be a reference with what it refers to beside it, as many generators of
+  // schemas write one. The reader names it by the title there, so that is asked for too.
+  const stated = selection.name ?? titleOf(selection.schema, parsed.document);
+  const made = pascalCase(stated ?? "");
 
-  if (pascalCase(stated) !== "") {
+  if (stated !== undefined && made !== "") {
     // A `Größe` is a `GrE`, which the schema's author would not know for theirs. It is a
     // name all the same, so it is said and not refused.
-    return /[^\P{L}A-Za-z]/u.test(stated)
-      ? { kind: "cut", stated, name: withoutEnding(pascalCase(stated)) || pascalCase(stated) }
-      : STATED;
+    return /[^\P{L}A-Za-z]/u.test(stated) ? { kind: "cut", stated, name: asRead(made) } : STATED;
   }
 
-  const lacking =
-    selection.name === undefined
-      ? 'gives its schema no "title"'
-      : `calls its schema "${legible(selection.name)}", which holds none of the letters and digits a name is made of (A to Z, 0 to 9)`;
-  // So that the name said here is the one the resource gets.
-  const name = withoutEnding(pascalCase(basename(file, extname(file))));
+  const why =
+    stated === undefined
+      ? { lacking: 'gives its schema no "title"', remedy: 'give the schema a "title"' }
+      : {
+          lacking: `calls its schema "${legible(stated)}", which holds none of the letters and digits a name is made of (A to Z, 0 to 9)`,
+          remedy: CALLED_IN_LETTERS,
+        };
+  const name = withoutEndings(pascalCase(basename(file, extname(file))));
 
   // A file called `schema.json` or `2024.json` says nothing of what a record is.
-  return /^[A-Za-z]/.test(name) ? { kind: "file", name, lacking } : { kind: "none", lacking };
+  return /^[A-Za-z]/.test(name) ? { kind: "file", name, ...why } : { kind: "none", ...why };
 };
 
 /**
@@ -163,21 +182,21 @@ export const ownSchemas = async (
             case "cut":
               return ok(schema, [
                 noted(
-                  `"${legible(file)}" calls its schema "${legible(naming.stated)}", and a name is made of the letters A to Z and the digits alone, so its resource is called ${naming.name}. A "title" in those letters names it otherwise.`,
+                  `"${legible(file)}" calls its schema "${legible(naming.stated)}", and a name is made of the letters A to Z and the digits alone, so its resource is called ${naming.name}. For another name, ${CALLED_IN_LETTERS} and create the project again.`,
                   from,
                 ),
               ]);
             case "file":
               return ok({ ...schema, name: naming.name }, [
                 noted(
-                  `"${legible(file)}" ${naming.lacking}, so its resource is named after the file: ${naming.name}, which is the "name" of its entry in formation.config.json. To call it something else, give the schema a "title" and create the project again.`,
+                  `"${legible(file)}" ${naming.lacking}, so its resource is named after the file: ${naming.name}, which is the "name" its entry in formation.config.json gets. For another name, ${naming.remedy} and create the project again.`,
                   from,
                 ),
               ]);
             case "none":
               return failed([
                 refusal(
-                  `"${legible(file)}" ${naming.lacking}, and no name can be made of its file's either: a name begins with a letter and says what a record is. Give the schema a "title" ("title": "Order"), or call the file by what it holds (order.json).`,
+                  `"${legible(file)}" ${naming.lacking}, and no name can be made of its file's either: a name begins with a letter and says what a record is. Either ${naming.remedy}, or call the file by what it holds (order.json).`,
                   from,
                 ),
               ]);
@@ -246,9 +265,16 @@ export type Starter = Readonly<{
    */
   form?: string;
   list?: string;
+  /**
+   * The `"name"` the resource's entry in the config was given, where its schema has none
+   * (`namingOf`). The README shows that entry, and somebody may put what it shows in the
+   * entry's place. Without the name it would be the entry of another resource: the next
+   * sync would make a table for that one, and a migration that drops this one's.
+   */
+  named?: string;
 }>;
 
-type Later = "form" | "list";
+type Later = "form" | "list" | "named";
 
 /** The names every record has, so that one read from a disk is held to all of them. */
 const PARTS: Readonly<Record<Exclude<keyof Starter, Later>, true>> = {
@@ -265,7 +291,7 @@ const PARTS: Readonly<Record<Exclude<keyof Starter, Later>, true>> = {
 };
 
 /** And the ones a record has from 0.8.1, which are kept where they are found. */
-const LATER: Readonly<Record<Later, true>> = { form: true, list: true };
+const LATER: Readonly<Record<Later, true>> = { form: true, list: true, named: true };
 
 /** What a record says of its starter, or nothing where it is not all there. */
 export const starterIn = (held: Readonly<Record<string, string>>): Starter | undefined =>
@@ -308,8 +334,8 @@ export const starterOf = (
   // takes any field a client sends. The state of a record with moves is left out all
   // the same: a page moves it, so the form draws no control for it, and a section
   // that named it would place nothing there. A table has a column for a field with a
-  // line of text to show, on the wire as its rows are: not a list, not a value that
-  // may be absent, not a secret.
+  // line of text to show, on the wire as its rows are: not a list, not a secret, and
+  // not a group of fields that may be absent.
   const columns = columnFields(resource.fields, true);
   const listed = fields.filter((name) => columns.includes(name));
 
@@ -334,6 +360,7 @@ export const starterOf = (
     list: JSON.stringify(
       listed.length > 0 ? listed.slice(0, 3) : columns.includes(shown) ? [shown] : [],
     ),
+    ...(schema.name === undefined ? {} : { named: schema.name }),
   };
 };
 
@@ -352,7 +379,17 @@ const listOf = (names: readonly string[]): string =>
  * language is a name after a dot (`record.class`), so only the shape is asked.
  */
 const memberOf = (name: string): string =>
-  /^[A-Za-z_$][\w$]*$/.test(name) ? `.${name}` : `[${JSON.stringify(name)}]`;
+  isIdentifier(name) ? `.${name}` : `[${JSON.stringify(name)}]`;
+
+/**
+ * How the resource's entry in the config begins, as the README shows it at one depth: its
+ * schema, and the name the config gives it, where it does.
+ */
+const entryOf = ({ schema, named }: Starter, indent: string): string =>
+  [
+    `"schema": ${JSON.stringify(schema)},`,
+    ...(named === undefined ? [] : [`"name": ${JSON.stringify(named)},`]),
+  ].join(`\n${indent}`);
 
 /** A part of a record that is a list of names, or nothing: the record is a file, and anybody's to change. */
 const namesIn = (part: string | undefined): readonly string[] | undefined => {
@@ -379,7 +416,9 @@ const namesIn = (part: string | undefined): readonly string[] | undefined => {
  * `"list"` that a sync refuses, in a README that says to paste it. From such a record
  * the form is still those fields, any of which a section takes, and the table has the
  * one column that is known to be one: the field a record is shown by, which is required
- * text or the record's key.
+ * text. Where that is the record's key there is no `"list"`. A schema need not declare
+ * its key, one it does not declare is no field a column can name, and the record does
+ * not say which it is.
  */
 const layoutOf = (starter: Starter): string => {
   const form =
@@ -388,14 +427,14 @@ const layoutOf = (starter: Starter): string => {
       .split(",")
       .filter((field) => field !== "")
       .slice(0, 4);
-  const list = namesIn(starter.list) ?? [starter.shown];
+  const list = namesIn(starter.list) ?? (starter.shown === starter.key ? [] : [starter.shown]);
 
   return form.length === 0 && list.length === 0
     ? ""
     : [
         "```json",
         "{",
-        `  "schema": ${JSON.stringify(starter.schema)},`,
+        `  ${entryOf(starter, "  ")}`,
         '  "layout": {',
         ...(form.length === 0
           ? []
@@ -458,6 +497,8 @@ const documentRules = (starter: Starter): readonly Rule[] => {
     [/'\{"done":true\}'/, quotedForShell(starter.change)],
     [/\?done=false&limit=10/, "?limit=10"],
     [/\{ filter: \{ priority: "high" \}, limit: 100 \}/, "{ limit: 100 }"],
+    // The entry the example of the rules is about, six spaces in.
+    [/"schema": "schemas\/task\.json",(?=\r?\n {6}")/, entryOf(starter, " ".repeat(6))],
     // Then the paths, and the names in the page of one's own.
     [/schemas\/task\.json/, schema],
     [/alter_tasks\b/, `alter_${slug.replaceAll("-", "_")}`],

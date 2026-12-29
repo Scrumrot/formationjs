@@ -92,6 +92,43 @@ describe("a template of somebody's own", () => {
       });
     }));
 
+  it("takes by name what it is written for, where it leaves that option shut", () =>
+    inDirectory(async (directory) => {
+      await written(directory, {
+        // Neither option is offered, and the config does not say what "auth" is: nobody
+        // is asked who they are.
+        [TEMPLATE_FILE]: manifest({
+          server: { api: "hono", out: "src/resources" },
+          resources: [{ schema: "schemas/note.json" }],
+        }),
+        "base/schemas/note.json": JSON.stringify({
+          title: "Note",
+          type: "object",
+          required: ["text"],
+          properties: { text: { type: "string", minLength: 1 } },
+        }),
+      });
+
+      const [plain, named, other] = await Promise.all(
+        [{}, { api: "hono", auth: "none" }, { auth: "oidc" }].map((asked, index) =>
+          executeCreate(
+            `app${index}`,
+            { ...create, ...asked, template: "./mine", name: "app", dryRun: true },
+            directory,
+          ),
+        ),
+      );
+
+      expect(errors(plain!)).toEqual([]);
+      expect(paths(plain!)).toContain("src/resources/notes/routes.ts");
+      expect(errors(named!)).toEqual([]);
+      expect(contents(named!)).toEqual(contents(plain!));
+      expect(codes(other!)).toEqual(["stack/unknown-option"]);
+      expect(errors(other!)[0]?.message).toContain(
+        "does not leave --auth open: it asks nobody who they are. Leave --auth out,",
+      );
+    }));
+
   it("is found by a path from where the command is run, or by a whole one", () =>
     inDirectory(async (directory) => {
       const template = await copied(directory, "service");

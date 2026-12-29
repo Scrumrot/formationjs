@@ -916,10 +916,10 @@ Where the file is depends on where the server runs:
 
 What has been tried is in the tests of a project created with `--auth oidc`
 (`test/auth.test.ts`), which make an authority and a provider it signed for: the keys are
-not fetched untold, are with the file, and are not with another authority's in it. What has not been tried is a real
-organisation's certificates, and a pod reading the file on a cluster. What these
-manifests build has been read as text, and no server has been started from them with
-such a provider beside it.
+not fetched untold, are with the file, and are not with another authority's in it. What has
+not been tried is a real organisation's certificates, and a pod reading the file on a
+cluster. What these manifests build has been read as text, and no server has been started
+from them with such a provider beside it.
 
 In a project created with `--auth client-certificate`, `src/auth.ts` checks nothing
 itself. A proxy in front of the project (a gateway, an Ingress controller, a cloud's load

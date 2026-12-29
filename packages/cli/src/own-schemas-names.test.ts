@@ -106,6 +106,8 @@ describe("a schema with no title", () => {
 
   it.each([
     { file: "order.schema.json", extra: {}, name: "Order" },
+    // The reader takes one ending off the name in the config too, so none is left on it.
+    { file: "order-form.schema.json", extra: {}, name: "Order" },
     // A title of which nothing can be a name is no title.
     { file: "job.json", extra: { title: "Задача" }, name: "Job" },
     { file: "job.json", extra: { title: "  " }, name: "Job" },
@@ -123,22 +125,112 @@ describe("a schema with no title", () => {
       await begun({ [file]: schema() }, {}, (refused) => {
         expect(errors(refused).map(({ code }) => code)).toEqual(["project/resources-unusable"]);
         expect(errors(refused)[0]?.message).toContain(file);
-        expect(errors(refused)[0]?.message).toContain('Give the schema a "title"');
+        expect(errors(refused)[0]?.message).toContain('give the schema a "title"');
         expect(refused.files).toEqual([]);
       });
     },
   );
+
+  it("is told of the key it stands under where that is what it is called, and not of a title", async () => {
+    // The reader goes by the key and does not ask for the title, which this schema has:
+    // to be told to give it one is no way out.
+    const document = { $defs: { 注文: schema({ title: "Order" }) } };
+
+    await begun({ "count.json": document }, { dryRun: true }, (created) => {
+      expect(errors(created)).toEqual([]);
+      expect(resourcesOf(created)).toEqual([{ schema: "schemas/count.json", name: "Count" }]);
+      expect(notes(created)).toHaveLength(1);
+      expect(notes(created)[0]).toContain('calls its schema "注文"');
+      expect(notes(created)[0]).toContain("call the schema something in those letters");
+      expect(notes(created)[0]).not.toContain('"title"');
+    });
+  });
+
+  // The README shows the resource's entry whole, so somebody may put what it shows in the
+  // place of the one in the config. Without its name that is the entry of a `Generated`.
+  it("keeps its name where the entry in the config is replaced by the README's", async () => {
+    await begun(
+      { "purchase-order.json": schema() },
+      { template: "fullstack" },
+      async (created, directory) => {
+        const app = join(directory, "app");
+        const path = join(app, "formation.config.json");
+        const config = JSON.parse(await readFile(path, "utf8")) as Readonly<
+          Record<string, unknown>
+        >;
+        const shown = [
+          ...(await readFile(join(app, "README.md"), "utf8")).matchAll(/```json\n([\s\S]*?)```/g),
+        ]
+          .map((found) => JSON.parse(found[1] ?? "") as Readonly<Record<string, unknown>>)
+          .filter((block) => "schema" in block || "resources" in block);
+        const entries = shown.flatMap((block) =>
+          "resources" in block
+            ? (block.resources as readonly Readonly<Record<string, unknown>>[])
+            : [block],
+        );
+
+        expect(errors(created)).toEqual([]);
+        // The example of a layout, and the one of the rules.
+        expect(entries.map(({ schema: file, name }) => ({ file, name }))).toEqual([
+          { file: "schemas/purchase-order.json", name: "PurchaseOrder" },
+          { file: "schemas/purchase-order.json", name: "PurchaseOrder" },
+        ]);
+
+        await writeFile(path, JSON.stringify({ ...config, resources: [entries[0]] }), "utf8");
+
+        const synced = await executeSync(run, app);
+
+        expect(errors(synced)).toEqual([]);
+        expect(statuses(synced)).toContain("unchanged");
+        // Another resource would have files of its own, and a migration that drops this one's table.
+        expect(paths(synced).filter((file) => /generated/.test(file))).toEqual([]);
+        expect(paths(synced).filter((file) => file.startsWith("migrations/0002"))).toEqual([]);
+      },
+    );
+  });
 });
 
 describe("a schema with a title", () => {
+  // As many generators of schemas write one: the document is a reference, and what it
+  // refers to stands beside it with the title.
+  it.each(["api-types.json", "schema.json"])(
+    "is named by it where the document only refers to it, and not after %s",
+    async (file) => {
+      const document = {
+        $ref: "#/definitions/PurchaseOrder",
+        definitions: { PurchaseOrder: schema({ title: "Purchase Order" }) },
+      };
+
+      await begun({ [file]: document }, { dryRun: true }, (created) => {
+        expect(errors(created)).toEqual([]);
+        expect(resourcesOf(created)).toEqual([{ schema: `schemas/${file}` }]);
+        expect(notes(created)).toEqual([]);
+        expect(paths(created)).toContain("src/resources/purchase-orders/model.ts");
+      });
+    },
+  );
+
   it("says so where its letters are not all in the name", async () => {
     await begun({ "size.json": schema({ title: "Größe" }) }, { dryRun: true }, (created) => {
       expect(errors(created)).toEqual([]);
       expect(resourcesOf(created)).toEqual([{ schema: "schemas/size.json" }]);
       expect(notes(created)).toHaveLength(1);
-      expect(notes(created)[0]).toContain("its resource is called GrE");
+      expect(notes(created)[0]).toContain("its resource is called GrE.");
       expect(paths(created)).toContain("src/resources/gr-es/model.ts");
     });
+  });
+
+  it("says the name it gets, which has lost one ending and no more", async () => {
+    await begun(
+      { "size.json": schema({ title: "Größe Form Schema" }) },
+      { dryRun: true },
+      (created) => {
+        expect(errors(created)).toEqual([]);
+        expect(notes(created)).toHaveLength(1);
+        expect(notes(created)[0]).toContain("its resource is called GrEForm.");
+        expect(paths(created)).toContain("src/resources/gr-e-forms/model.ts");
+      },
+    );
   });
 
   it.each(["Purchase order", "OrderSchema", "Order (2nd)"])(
@@ -191,6 +283,12 @@ describe("a refusal whose advice create cannot take", () => {
       files: { "a.json": schema({ title: "Thread" }), "b.json": schema({ title: "Thread" }) },
       options: {},
       add: "formation add schemas/b.json --name <Name>",
+    },
+    {
+      why: "a plural an agent's tools cannot be called by",
+      files: { "long.json": schema({ title: `A${"b".repeat(139)}` }) },
+      options: { mcp: "tools" },
+      add: "formation add schemas/long.json --name <Name>, --plural <Plural>",
     },
     {
       why: "one of several, which the refusal does not say",

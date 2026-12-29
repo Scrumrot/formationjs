@@ -3,7 +3,7 @@ import { posix } from "node:path";
 import type { Diagnostic, GeneratedFile, Outcome } from "@formationjs/core";
 import { failed, ok } from "@formationjs/core";
 import type { ProjectConfig, Template, TemplateOption } from "@formationjs/project";
-import { templateIds, templates } from "@formationjs/project";
+import { NO_AUTH, templateIds, templates } from "@formationjs/project";
 import { authIds, resolveData, resolveServer, resolveTests } from "@formationjs/registry";
 import { GRAPH_DEPENDENCY } from "@formationjs/server-kit";
 
@@ -211,8 +211,9 @@ const heldFor = ({ server, web }: ProjectConfig, option: TemplateOption): string
   switch (option) {
     case "api":
       return server.api;
+    // One that does not say asks nobody who they are.
     case "auth":
-      return server.auth;
+      return server.auth ?? NO_AUTH;
     case "ui":
       return web?.ui;
     // Files of the template's, which no key of the config says.
@@ -220,6 +221,13 @@ const heldFor = ({ server, web }: ProjectConfig, option: TemplateOption): string
       return undefined;
   }
 };
+
+/**
+ * Whether a flag names what a template is written for, where the template leaves that
+ * option shut. That is what leaving the flag out means, so it is let through.
+ */
+export const isHeld = (template: Template, option: TemplateOption, asked: string): boolean =>
+  template.options[option] === undefined && heldFor(template.config, option) === asked;
 
 /**
  * What is said of an option a template leaves shut: what the project has all the same,
@@ -231,7 +239,7 @@ export const shutOption = (name: string, template: Template, option: TemplateOpt
     (id) => templates[id].status === "available" && templates[id].options[option] !== undefined,
   );
 
-  return `The ${name} does not leave --${option} open${held === undefined ? "" : `: it is written for ${held} alone`}. Leave --${option} out, or create from a template that leaves it open: ${having.map((id) => `${id} (${(templates[id].options[option] ?? []).join(", ")})`).join("; ")}.`;
+  return `The ${name} does not leave --${option} open${held === undefined ? "" : held === NO_AUTH ? ": it asks nobody who they are" : `: it is written for ${held} alone`}. Leave --${option} out, or create from a template that leaves it open: ${having.map((id) => `${id} (${(templates[id].options[option] ?? []).join(", ")})`).join("; ")}.`;
 };
 
 /**

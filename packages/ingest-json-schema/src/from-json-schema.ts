@@ -3060,6 +3060,19 @@ export const readsAsObject = (schema: unknown, document: unknown): boolean => {
 };
 
 /**
+ * The title a schema in a document has, its own or that of what it refers to, which is
+ * what `fromJsonSchema` names a form by where nothing else names it. For whoever has to
+ * know before the schema is read whether it says what it is. A document may be a
+ * reference and the definitions beside it (many a generator of schemas writes one so),
+ * and then the title is not where `selectSchema` looks for it.
+ */
+export const titleOf = (schema: unknown, document: unknown): string | undefined => {
+  const normalized = normalize(schema, document, [schema]);
+
+  return normalized.kind === "unsupported" ? undefined : stringOf(own(normalized.record, "title"));
+};
+
+/**
  * What is said of a root that lists alternatives beside its own properties.
  *
  * A form and a table are made from one list of fields, so a root is read as

@@ -1992,9 +1992,11 @@ tools` (`scripts/mcp-in-app.ts`, and nine faults planted for it in
   in the config in the order given, and in the first migration. All five templates take it, and
   `create-formation` and the MCP tool `create_project` do. The template's files speak of the
   first of them that points at no other, and what they were told is on record in
-  `.formation/manifest.json`, so that `upgrade` does not bring a task in.
+  `.formation/manifest.json`, so that `upgrade` does not bring a task in. A schema with no
+  `title` is named after its file, and the name is written into the config (0.8.1).
   - _Held by_ `own-schemas.test.ts` for every template and way of asking who is calling, by
-    a chat created beside `examples/golden-app-fullstack-oidc` whose own tests and browser's
+    `own-schemas-names.test.ts` for what a resource is called and what is refused, by a
+    chat created beside `examples/golden-app-fullstack-oidc` whose own tests and browser's
     run pass (`besideAChat` in `scripts/golden-app.mjs`), and by the same chat as a crate in
     `scripts/golden-app-rust.mjs`.
   - _Not built:_ a Zod module as one of them, a document of several schemas, and the option

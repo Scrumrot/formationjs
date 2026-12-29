@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { readsAsObject } from "./from-json-schema.js";
+import { fromJsonSchema, readsAsObject, titleOf } from "./from-json-schema.js";
 import { everySchema, selectSchema } from "./select.js";
 
 const Pet = { type: "object", properties: { name: { type: "string" } } };
@@ -83,5 +83,48 @@ describe("whether a schema is an object", () => {
     ["no schema at all", 7, false],
   ])("%s", (_, schema, expected) => {
     expect(readsAsObject(schema, document)).toBe(expected);
+  });
+});
+
+describe("the title of a schema", () => {
+  const order = { ...Pet, title: "Purchase Order" };
+  const definitions = { order, alias: { $ref: "#/definitions/order" }, bare: Pet };
+
+  // Beside what a form is named, which is the same title wherever its document has no other
+  // name for it: whoever asks this asks what the reader will do.
+  it.each([
+    ["its own", { ...order }, "Purchase Order", "PurchaseOrder"],
+    [
+      "of what it refers to",
+      { $ref: "#/definitions/order", definitions },
+      "Purchase Order",
+      "PurchaseOrder",
+    ],
+    [
+      "of what that refers to",
+      { $ref: "#/definitions/alias", definitions },
+      "Purchase Order",
+      "PurchaseOrder",
+    ],
+    [
+      "its own, and not of what it refers to",
+      { $ref: "#/definitions/order", title: "Invoice", definitions },
+      "Invoice",
+      "Invoice",
+    ],
+    ["none", { $ref: "#/definitions/bare", definitions }, undefined, "Generated"],
+    ["none, where it is blank", { ...Pet, title: " " }, undefined, "Generated"],
+    [
+      "none, where nothing is there",
+      { $ref: "#/definitions/gone", definitions },
+      undefined,
+      undefined,
+    ],
+    ["none, of what is no schema", 7, undefined, undefined],
+  ])("is %s", (_, document, title, name) => {
+    const read = fromJsonSchema(document);
+
+    expect(titleOf(document, document)).toBe(title);
+    expect(read.kind === "ok" ? read.value.name : undefined).toBe(name);
   });
 });
