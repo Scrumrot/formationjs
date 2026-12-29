@@ -207,10 +207,10 @@ Five more things about a migration:
   applied is not applied again. On the embedded database the way back deletes every record
   in it: stop `npm run dev`, correct the migration, delete the `.data/` folder, and start
   `npm run dev` again. That start makes the database afresh from the migrations.
-- **One that fails.** The service stops, names the file and the line, and prints what
-  Postgres said. Correct the file and save it, and the service starts again. A new
-  required field does this on a table that has rows, because they have no value for it. A
-  comment above the statement says what to change.
+- **One that fails.** The service stops, names the file and prints what Postgres said,
+  with the line where Postgres gives one. Correct the file and save it, and the service
+  starts again. A new required field does this on a table that has rows, because they have
+  no value for it. A comment above the statement says what to change.
 - **A database of your own.** With `DATABASE_URL` set, the service sets up an empty
   database by itself and never changes one that has tables. With a migration waiting,
   `npm run dev` waits until you have run `npm run migrate` and is then back by itself, and
