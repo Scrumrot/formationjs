@@ -106,8 +106,10 @@ describe("a schema with no title", () => {
 
   it.each([
     { file: "order.schema.json", extra: {}, name: "Order" },
-    // The reader takes one ending off the name in the config too, so none is left on it.
-    { file: "order-form.schema.json", extra: {}, name: "Order" },
+    // What says the file is a schema is left off, and no more: a form may be what a
+    // record is, and a schema titled Consent Form is a ConsentForm.
+    { file: "order-form.schema.json", extra: {}, name: "OrderForm" },
+    { file: "consent-form.json", extra: {}, name: "ConsentForm" },
     // A title of which nothing can be a name is no title.
     { file: "job.json", extra: { title: "Задача" }, name: "Job" },
     { file: "job.json", extra: { title: "  " }, name: "Job" },
@@ -217,6 +219,15 @@ describe("a schema with a title", () => {
       expect(notes(created)).toHaveLength(1);
       expect(notes(created)[0]).toContain("its resource is called GrE.");
       expect(paths(created)).toContain("src/resources/gr-es/model.ts");
+    });
+  });
+
+  it("says the name it gets where its title ends in Form, which is kept", async () => {
+    await begun({ "size.json": schema({ title: "Größe Form" }) }, { dryRun: true }, (created) => {
+      expect(errors(created)).toEqual([]);
+      expect(notes(created)).toHaveLength(1);
+      expect(notes(created)[0]).toContain("its resource is called GrEForm.");
+      expect(paths(created)).toContain("src/resources/gr-e-forms/model.ts");
     });
   });
 

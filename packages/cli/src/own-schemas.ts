@@ -76,15 +76,20 @@ type Naming =
 
 const STATED: Naming = { kind: "stated" };
 
-/** What the reader makes of a name: it takes one ending off, so an `OrderForm` is an `Order`. */
-const asRead = (name: string): string => name.replace(/(?:Schema|Form)$/, "") || name;
+/**
+ * What the reader makes of a schema's name where a resource is named by it: a `Schema` at
+ * the end is left off, since it says what the document is, and a `Form` is kept, since a
+ * consent form is a thing to store (`recordName` in `@formationjs/ingest-json-schema`).
+ */
+const asRead = (name: string): string => name.replace(/Schema$/, "") || name;
 
 /**
- * A file's name with none of those endings left. It goes into the config, where the reader
- * would take one more off it: the `OrderForm` of `order-form.schema.json` would be an
- * `Order` there, and not what was said.
+ * A file's name, read as a title is: `order.schema.json` is an `Order`, and
+ * `consent-form.json` a `ConsentForm`, as a schema titled Consent Form is. It goes into the
+ * config as the entry's `"name"`, which is taken as it is given, so the ending is left off
+ * here. Nothing is left of `schema.json`, which says nothing of what a record is.
  */
-const withoutEndings = (name: string): string => name.replace(/(?:Schema|Form)+$/, "");
+const fromFile = (name: string): string => name.replace(/Schema$/, "");
 
 /**
  * What to do about a schema called by what no name is made of. Not "give it a title": where
@@ -124,7 +129,7 @@ const namingOf = (file: string, text: string): Naming => {
           lacking: `calls its schema "${legible(stated)}", which holds none of the letters and digits a name is made of (A to Z, 0 to 9)`,
           remedy: CALLED_IN_LETTERS,
         };
-  const name = withoutEndings(pascalCase(basename(file, extname(file))));
+  const name = fromFile(pascalCase(basename(file, extname(file))));
 
   // A file called `schema.json` or `2024.json` says nothing of what a record is.
   return /^[A-Za-z]/.test(name) ? { kind: "file", name, ...why } : { kind: "none", ...why };
