@@ -271,12 +271,29 @@ export type FieldNode = Readonly<{
    * control its shape asks for.
    */
   moves?: readonly FieldMove[];
+  /**
+   * The words the schema gives an empty list (`"approved": []`), in the order
+   * written, where it gives any (from 0.8.1). A list of pairs has no place for
+   * a word nothing follows, and whether each is a word of the field still has
+   * to be asked where a resource is read: left behind where the schema was
+   * read, a misspelt one was passed in silence. Only ever beside `moves`, and
+   * read for that question alone. Nothing is generated from it, since a word
+   * nothing follows is the same left out.
+   */
+  movesEmpty?: readonly string[];
   shape: FieldShape;
 }>;
 
 export type FormIR = Readonly<{
   /** PascalCase base for generated identifiers, derived from the schema name. */
   name: string;
+  /**
+   * What the schema calls itself, PascalCase too, where a resource's name leaves
+   * the end of that off: `OrderSchema`, for an `Order`. Another schema may point
+   * at it by either. Absent where the two are one, and where somebody gave it a
+   * name, which is then the only one it has.
+   */
+  titled?: string;
   description?: string;
   fields: readonly FieldNode[];
   /** Whole values the schema gives as examples of itself. See `FieldNode.examples`. */

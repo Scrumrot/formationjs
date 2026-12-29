@@ -601,6 +601,36 @@ describe("a whole project", () => {
     }
   });
 
+  // The tool's text said this template took no way of signing in, long after it did.
+  it("offers a Rust service and its app in one container every way of auth, and says so", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "formation-mcp-single-"));
+
+    try {
+      const client = await connect(cwd);
+      const { tools } = await client.listTools();
+      const text = tools.find((tool) => tool.name === "create_project")?.description ?? "";
+      const planned = await Promise.all(
+        ["none", "oidc", "client-certificate"].map((auth) =>
+          call(client, "create_project", {
+            directory: auth,
+            template: "rust-fullstack-single",
+            auth,
+            write: false,
+          }),
+        ),
+      );
+
+      expect(planned.map((answer) => [answer.failed, said(answer)])).toEqual(
+        planned.map((answer) => [false, said(answer)]),
+      );
+      expect(text).toContain("rust-fullstack-single template is that crate and that app");
+      expect(text).not.toContain("open routes only");
+      expect(text).toContain("it takes the same three ways of auth");
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   it("creates a project with a browser's run of its app when it is told to, and says why not", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "formation-mcp-tests-"));
 
@@ -1619,30 +1649,120 @@ describe("refusing", () => {
         );
       }));
 
-    it("is named also where the call is refused for the argument it left out", () =>
+    it("is named also where the call is refused for the argument it left out, and first", () =>
       inServer(async (client) => {
-        const result = await client.callTool({
-          name: "generate_resource",
-          arguments: { shema: "note.json", api: "hono" },
-        });
+        const answer = await call(client, "generate_resource", { shema: "note.json", api: "hono" });
 
-        expect(result.isError).toBe(true);
-        expect(result.content).toEqual([
-          {
-            type: "text",
-            text: expect.stringMatching(/at schema\n.*"shema"\. .*did you mean "schema"\?/),
-          },
+        expect(answer.failed).toBe(true);
+        expect(answer.value.diagnostics?.map(({ message }) => message)).toEqual([
+          expect.stringMatching(/^Unknown argument "shema"\. .*did you mean "schema"\?/),
+          'The argument "schema" is required and was not given. Nothing was run and nothing was written.',
         ]);
+      }));
+
+    // The skill promises an agent that a failure is always a run with a
+    // `problem`. The SDK refused these itself, with a text that is no JSON.
+    it("is answered as every failure is where its value is of the wrong kind, or it is required and missing", () =>
+      inServer(async (client, cwd) => {
+        const form = { schema: "note.json", state: "zustand", ui: "mui" };
+        const wrong = [
+          ["generate_form", { ...form, write: "false" }, '"write" is not of the kind it takes'],
+          ["generate_form", { ...form, write: 0 }, "expected boolean, received number"],
+          ["generate_form", { ...form, write: null }, "expected boolean, received null"],
+          ["generate_form", { ...form, schema: 42 }, "expected string, received number"],
+          ["generate_form", { state: "zustand", ui: "mui" }, '"schema" is required'],
+          ["create_project", { directory: "p", resources: "note.json" }, "expected array"],
+          ["create_project", { directory: "p", resources: ["note.json", 3] }, "it takes at 1."],
+          ["sync_project", { directory: 7 }, '"directory" is not of the kind it takes'],
+        ] as const;
+        const before = await held(cwd);
+        // Each read as JSON by `call`, which a bare text would fail.
+        const answers = await Promise.all(
+          wrong.map(async ([name, args, says]) => ({
+            says,
+            answer: await call(client, name, args),
+          })),
+        );
+
+        expect(await held(cwd)).toEqual(before);
+        answers.forEach(({ says, answer }) => {
+          expect(answer.failed).toBe(true);
+          expect(answer.value).toMatchObject({ ok: false, problem: "usage", files: [] });
+          expect(answer.value.diagnostics).toHaveLength(1);
+          expect(said(answer)).toContain(says);
+          expect(said(answer)).toContain("Nothing was run and nothing was written.");
+        });
+      }));
+
+    // What the SDK holds a call to says nothing of a tool any more, so what a
+    // client is shown is asked for here: the kinds, the words and what is required.
+    it("is not among what a client is shown, which is what the tool takes", () =>
+      inServer(async (client) => {
+        const { tools } = await client.listTools();
+        const shown = tools.find(({ name }) => name === "create_project")?.inputSchema;
+
+        expect(shown).toMatchObject({
+          type: "object",
+          required: ["directory"],
+          additionalProperties: false,
+          properties: {
+            write: { type: "boolean", description: expect.stringContaining("dry run") as string },
+            resources: { type: "array", items: { type: "string" } },
+          },
+        });
+      }));
+
+    // The one name nothing here can see (`arguments.ts` says why). What is
+    // held is that it changes nothing: not the run, and not what it is a run of.
+    it("called __proto__ is dropped before any tool is asked, and its value reaches nothing", () =>
+      inServer(async (client, cwd) => {
+        const args = JSON.parse(
+          '{"directory":"shop","write":false,"__proto__":{"write":true,"force":true}}',
+        ) as Record<string, unknown>;
+        const before = await held(cwd);
+
+        expect(Object.keys(args)).toContain("__proto__");
+
+        // Not through `call`, whose copy would be made without the name.
+        const result = await client.callTool({ name: "sync_project", arguments: args });
+
+        expect(result.isError ?? false).toBe(false);
+        expect(await held(cwd)).toEqual(before);
       }));
   });
 
-  it("rejects arguments of the wrong type before any tool runs", async () => {
-    const client = await connect(project);
-    const result = await client.callTool({
-      name: "generate_resource",
-      arguments: { schema: 42 },
-    });
+  // One server is one process for many runs, and Prettier keeps the
+  // configuration it found for as long as the process lives. A file written by
+  // the old one is a file the project's own formatter rewrites, and the next
+  // sync then took it for one somebody had edited.
+  it("lays files out by the Prettier configuration there is at each run, and not by the one it first found", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "formation-mcp-prettier-"));
+    const written = async (out: string): Promise<string> => {
+      const answer = await call(client, "generate_form", {
+        schema: "note.json",
+        state: "zustand",
+        ui: "mui",
+        out,
+      });
 
-    expect(result.isError).toBe(true);
+      expect(answer.failed, said(answer)).toBe(false);
+      return readFile(join(cwd, out, "NoteForm", "index.ts"), "utf8");
+    };
+    const client = await connect(cwd);
+
+    try {
+      await writeFile(
+        join(cwd, "note.json"),
+        JSON.stringify({ title: "Note", type: "object", properties: { text: { type: "string" } } }),
+      );
+      // None yet, then one, then the same one changed.
+      expect(await written("a")).toContain('from "./NoteForm";');
+      await writeFile(join(cwd, ".prettierrc.json"), '{ "singleQuote": true }');
+      expect(await written("b")).toContain("from './NoteForm';");
+      await writeFile(join(cwd, ".prettierrc.json"), '{ "singleQuote": true, "semi": false }');
+      expect(await written("c")).toMatch(/from '\.\/NoteForm'\n/);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
   });
 });

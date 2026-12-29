@@ -572,6 +572,8 @@ export type MigrationOutput = Readonly<{
   migration?: GeneratedFile;
   /** The snapshot to keep beside the migrations. Absent only when planning failed. */
   snapshot?: GeneratedFile;
+  /** The tables the new migration makes and the ones it drops, by name. Absent when nothing changed. */
+  tables?: Readonly<{ made: readonly string[]; dropped: readonly string[] }>;
   diagnostics: readonly Diagnostic[];
 }>;
 

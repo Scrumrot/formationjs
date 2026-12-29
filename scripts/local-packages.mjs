@@ -272,7 +272,14 @@ export const packedInto = (destination) => {
       "--pack-destination",
       `"${scratch}"`,
     ],
-    { cwd: root, encoding: "utf8", shell: true, maxBuffer: 64 * 1024 * 1024, timeout: PATIENCE },
+    {
+      cwd: root,
+      encoding: "utf8",
+      shell: true,
+      maxBuffer: 64 * 1024 * 1024,
+      timeout: PATIENCE,
+      killSignal: "SIGKILL",
+    },
   );
   const said =
     `${packing.stdout ?? ""}${packing.stderr ?? ""}${packing.error === undefined ? "" : String(packing.error)}`.trim();
@@ -501,6 +508,7 @@ export const copyToBuildFrom = (project, context) => {
     maxBuffer: 64 * 1024 * 1024,
     // With a stack up and billed while this waits.
     timeout: PATIENCE,
+    killSignal: "SIGKILL",
   });
 
   return locking.status === 0

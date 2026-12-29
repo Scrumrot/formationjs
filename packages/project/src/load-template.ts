@@ -11,6 +11,7 @@ import {
   BASE,
   invalidTemplate,
   isLayer,
+  linkProblem,
   templateDirectory,
   templateOptionNames,
 } from "./template.js";
@@ -48,11 +49,27 @@ const directoriesIn = async (directory: string): Promise<readonly string[]> =>
     .map((entry) => entry.name)
     .sort();
 
+/** The links directly inside one, by name: to a folder or to a file, and a junction among them. */
+const linksIn = async (directory: string): Promise<readonly string[]> =>
+  (await readdir(directory, { withFileTypes: true }))
+    .filter((entry) => entry.isSymbolicLink())
+    .map((entry) => entry.name)
+    .sort();
+
 /**
  * A directory for an option has to be one the manifest knows: a layer nothing
  * lists is a layer no project can get, and the usual way to have one is a
  * misspelling (`api/expres`), after which `--api express` would create the
  * base alone and say nothing.
+ *
+ * And it has to be a directory of the template's own, as each choice in it
+ * has. A link here was passed over, since only directories were asked
+ * about, and a link is where a layer is read from somewhere else: `auth`
+ * linked to a folder of the machine's, and a choice named after the folder
+ * in it that was wanted. The reading refuses it too (`readTemplate`). It is
+ * said here so that it is said once, for the template, before any choice
+ * is made. The `tests` or `ui` folder of a template that offers no such
+ * option is still left alone, link or not: nothing reads it.
  */
 const layerProblems = async (
   root: string,
@@ -63,10 +80,13 @@ const layerProblems = async (
     await Promise.all(
       templateOptionNames.map(async (option) => {
         const directory = join(root, option);
-
-        if ((await kindOf(directory)) !== "directory") return [];
-
+        const kind = await kindOf(directory);
         const offered = template.options[option];
+
+        if (kind === "link" && (offered !== undefined || option === "api" || option === "auth")) {
+          return [linkProblem(option, directory)];
+        }
+        if (kind !== "directory") return [];
 
         // A folder of tests, or of a user interface, is an ordinary thing to
         // keep beside a template, and templates had one before `tests` and
@@ -84,15 +104,20 @@ const layerProblems = async (
           ];
         }
 
-        return (await directoriesIn(directory))
-          .filter((choice) => !isLayer(template.options, option, choice))
-          .map((choice) =>
-            invalidTemplate(
-              `"${option}/${choice}" is a layer the manifest does not list. The ${option} option offers: ${offered.join(", ")}.`,
-              source,
-              ["options", option],
+        return [
+          ...(await linksIn(directory)).map((choice) =>
+            linkProblem(`${option}/${choice}`, join(directory, choice)),
+          ),
+          ...(await directoriesIn(directory))
+            .filter((choice) => !isLayer(template.options, option, choice))
+            .map((choice) =>
+              invalidTemplate(
+                `"${option}/${choice}" is a layer the manifest does not list. The ${option} option offers: ${offered.join(", ")}.`,
+                source,
+                ["options", option],
+              ),
             ),
-          );
+        ];
       }),
     )
   ).flat();
@@ -212,14 +237,19 @@ export const loadTemplate = async (
 
   if (parsed.kind === "failed") return parsed;
 
+  const base = await kindOf(templateDirectory(directory));
   const problems = [
-    ...((await kindOf(templateDirectory(directory))) === "directory"
+    ...(base === "directory"
       ? []
       : [
-          invalidTemplate(
-            `"${name}" has no ${BASE} directory. A template's files are in one: the project every choice starts from.`,
-            source,
-          ),
+          // A base that is a link was "no base directory", which sent its
+          // author looking for a folder that was there.
+          base === "link"
+            ? linkProblem(BASE, templateDirectory(directory))
+            : invalidTemplate(
+                `"${name}" has no ${BASE} directory. A template's files are in one: the project every choice starts from.`,
+                source,
+              ),
         ]),
     ...(await folderProblems(directory, parsed.value, source)),
     ...(await layerProblems(directory, parsed.value, source)),

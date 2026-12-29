@@ -104,8 +104,20 @@ const started = (
   const isTurn = (milliseconds: number): boolean => milliseconds >= 1_000 && milliseconds < 60_000;
   // What is waited before a look of its own, by a connection that heard of a write.
   const isLook = (milliseconds: number): boolean => milliseconds < 1_000;
+  // The clock the app is given where a case brings none: the real one, standing still
+  // for as long as a turn's wait is pending. A connection that hears of a write leaves
+  // the record to its turn where 1.9 seconds have gone since the turn began, so on the
+  // real clock a runner that stalled that long found no look to let. It runs on between
+  // turns: a clock behind the records' own leaves no floor under what is found.
+  const real = (): number => performance.timeOrigin + performance.now();
+  const stood: { at: number | undefined } = { at: undefined };
+  const stand = (): void => {
+    stood.at = [...waits].some(({ milliseconds }) => isTurn(milliseconds))
+      ? (stood.at ?? real())
+      : undefined;
+  };
   const given_: Following = {
-    ...(given.now === undefined ? {} : { now: given.now }),
+    now: given.now ?? (() => stood.at ?? real()),
     wait: (milliseconds, signal) =>
       new Promise((resolve) => {
         if (isTurn(milliseconds)) begun.turns += 1;
@@ -119,11 +131,13 @@ const started = (
           milliseconds,
           go: () => {
             waits.delete(one);
+            stand();
             resolve();
           },
         };
 
         waits.add(one);
+        stand();
         signal.addEventListener("abort", one.go);
       }),
   };

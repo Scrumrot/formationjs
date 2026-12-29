@@ -86,7 +86,7 @@ export type RecordPageProps = PageProps &
   }>;
 
 export type AppPage = Readonly<{
-  /** Where it is in the app: `/tasks`. */
+  /** Where it is in the app: `/threads`. */
   path: string;
   /** What the navigation calls it. */
   title: string;
@@ -99,7 +99,7 @@ export type AppPage = Readonly<{
   Page: (props: PageProps) => ReactElement;
   /**
    * The page for one of its records, at `path` and then the record's key:
-   * `/tasks/42`. Shown to whoever may read one, which is a rule of its own.
+   * `/threads/42`. Shown to whoever may read one, which is a rule of its own.
    * Absent where the resource has no such page.
    */
   record?: Readonly<{

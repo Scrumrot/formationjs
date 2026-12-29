@@ -14,13 +14,15 @@ npm run test:e2e
 For every resource with a page it opens the list, makes a record through the form with the
 resource's own example, changes it, removes it, and types one value the schema refuses,
 which has to be said beside its field. A record whose state has moves is moved along one,
-where the app has a page for one record. All of it three times: in light, in dark and at a
-phone's width. The app has to have its styles, and on each page the run stops at nothing may
-run off the screen sideways and text has to stand out from what it is on by at least 4.5 to
-1 (`test/browser/look.ts` says what that cannot see). In a list, the buttons of a
-row have to be in sight without scrolling sideways. A resource you add is
-gone through too, where the app publishes an example to make its record from. One with
-none has its list opened and no more, and the run names it as a test left out. Where a form
+where the app has a page for one record and the resource has `update`. All of it three times:
+in light, in dark and at a phone's width. What is looked for on a record's page is what it
+shows (`layout.details` in `formation.config.json` says which fields those are). The app has
+to have its styles, and on each page the run stops at nothing may run off the screen
+sideways and text has to stand out from what it is on by at least 4.5 to 1
+(`test/browser/look.ts` says what that cannot see). In a list, the buttons of a row have to
+be in sight without scrolling sideways. A resource you add is gone through too, where the
+app publishes an example to make its record from. One with none has its list opened and no
+more, and the run names it as a test left out. Where a form
 is given a field (`layout.given` in `formation.config.json`), its page has no New button: the
 record is made at the service and then read, changed and removed on the page, and the run
 names making one with New as a test left out.

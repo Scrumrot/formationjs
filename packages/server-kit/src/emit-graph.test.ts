@@ -86,6 +86,10 @@ const lines = (module: string, words: string): readonly string[] =>
     .filter((line) => line.includes(words))
     .map((line) => line.trim());
 
+/** The lines of a module that begin with some words, each without what indents it. */
+const starting = (module: string, words: string): readonly string[] =>
+  lines(module, words).filter((line) => line.startsWith(words));
+
 describe("what one request may ask for", () => {
   it("is counted from what a page of a list is on the routes", () => {
     // The largest page and one record each of its records points at, and the
@@ -371,6 +375,80 @@ describe("what the module asks", () => {
     ]);
     expect(lines(module, "type Readable =")).toEqual(['type Readable = "threads";']);
     expect(lines(module, "type Listable =")).toEqual(['type Listable = "threads" | "messages";']);
+  });
+
+  // A table of no names is `never`, and to look a name up in it does not
+  // compile. That the modules compile is `project-graphql-compiles.test.ts` in
+  // the cli, which has a whole project to compile them in. This says what is
+  // written, and that nothing is left behind that nothing reads.
+  it("looks no record up where no resource has a read, and keeps nothing that only a read used", () => {
+    const listed = { options: { operations: ["list", "create"] } } as const;
+    const module = emitGraph(project([{ ...thread, ...listed }]));
+    const whole = emitGraph(project([thread]));
+
+    expect(lines(module, "type Readable =")).toEqual(["type Readable = never;"]);
+    expect(lines(whole, "reads[of](")).toHaveLength(1);
+    expect(lines(whole, "SERVED[follow.of]")).toHaveLength(1);
+    expect(lines(whole, "const reads:")).toHaveLength(1);
+    expect(lines(module, "const reads:")).toEqual([]);
+    expect(lines(module, "reads[of](")).toEqual([]);
+    expect(lines(module, "SERVED[follow.of]")).toEqual([]);
+    expect(starting(whole, "read: (")).toEqual([
+      "read: (of: Readable, key: string) => Promise<Answered>;",
+      "read: (of, asked) => {",
+    ]);
+    expect(starting(module, "read: (")).toEqual([
+      "read: (of: Readable, key: string) => Promise<Answered>;",
+      "read: () => Promise.resolve({ status: 404 }),",
+    ]);
+    // What only a read used, which `noUnusedLocals` would refuse.
+    expect(lines(whole, "const held = new Map")).toHaveLength(1);
+    expect(lines(whole, "const keyed =")).toHaveLength(1);
+    expect(lines(module, "const held = new Map")).toEqual([]);
+    expect(lines(module, "const keyed =")).toEqual([]);
+    // The list is asked as it is in any project.
+    expect(lines(module, "lists[of](")).toEqual(lines(whole, "lists[of]("));
+    expect(lines(module, "const turn =")).toHaveLength(1);
+  });
+
+  it("keeps how a key is cut where reads go on record, which is read from the query too", () => {
+    const listed = { options: { operations: ["list", "create"] } } as const;
+    const module = emitGraph(project([{ ...thread, ...listed }], "reads-and-writes"));
+
+    expect(lines(module, "const keyed =")).toHaveLength(1);
+    expect(lines(module, "keyed(")).not.toEqual([]);
+    expect(lines(module, "reads[of](")).toEqual([]);
+  });
+
+  it("asks for no page where no resource has a list, and keeps nothing that only a list used", () => {
+    const read = { options: { operations: ["read", "create", "update", "delete"] } } as const;
+    const module = emitGraph(
+      project([
+        { ...thread, ...read },
+        { ...message, ...read },
+      ]),
+    );
+    const whole = emitGraph(project([thread, message]));
+
+    expect(lines(module, "type Listable =")).toEqual(["type Listable = never;"]);
+    expect(lines(whole, "lists[of](")).toHaveLength(1);
+    expect(lines(whole, "const turn =")).toHaveLength(1);
+    expect(lines(whole, "const lists:")).toHaveLength(1);
+    expect(lines(module, "const lists:")).toEqual([]);
+    expect(lines(module, "lists[of](")).toEqual([]);
+    expect(lines(module, "const turn =")).toEqual([]);
+    expect(starting(whole, "list: (")).toEqual([
+      "list: (of: Listable, query: string) => Promise<Answered>;",
+      "list: (of, query) => {",
+    ]);
+    expect(starting(module, "list: (")).toEqual([
+      "list: (of: Listable, query: string) => Promise<Answered>;",
+      "list: () => Promise.resolve({ status: 404 }),",
+    ]);
+    // A record, and the record another points at, are asked as in any project.
+    expect(lines(module, "reads[of](")).toEqual(lines(whole, "reads[of]("));
+    expect(lines(module, "SERVED[follow.of]")).toEqual(lines(whole, "SERVED[follow.of]"));
+    expect(lines(module, 'by: "threadId"')).toHaveLength(1);
   });
 
   it("leaves out a resource the schema has nothing to ask of", () => {

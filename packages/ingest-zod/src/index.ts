@@ -29,6 +29,8 @@ export type ZodIngestOptions = Readonly<{
   exportName?: string;
   /** Overrides the name derived from the export. */
   name?: string;
+  /** Set where the schema is read as a resource and not as one form: see `JsonSchemaIngestOptions`. */
+  record?: true;
 }>;
 
 export type ZodIngestResult = Readonly<{
@@ -185,9 +187,104 @@ const missing = (schema: OverrideContext["zodSchema"]): Filled => {
   }
 };
 
+/** What every keyword of formation's own begins with, as the JSON Schema ingest reads one. */
+const OURS = "x-formation-";
+
+/** The keyword a schema says a field's moves under. */
+const MOVES = "x-formation-moves";
+
+/**
+ * Whether a value is an object as a document holds one: made by `{}`, or with
+ * no prototype at all. Asked of the prototype's own prototype and not of
+ * `Object.prototype`, since the module that made the value may have been run
+ * with another copy of it.
+ */
+const isPlain = (value: object): boolean => {
+  const prototype: unknown = Object.getPrototypeOf(value);
+
+  return prototype === null || Object.getPrototypeOf(prototype) === null;
+};
+
+/** What a value that JSON drops is called, in a message, or nothing for one it keeps. */
+const dropped = (value: unknown): string | undefined =>
+  value === undefined
+    ? "undefined"
+    : typeof value === "function"
+      ? "a function"
+      : typeof value === "symbol"
+        ? "a symbol"
+        : undefined;
+
+/**
+ * The moves a schema's metadata says, as something JSON holds without changing
+ * what they say.
+ *
+ * Metadata takes any value, and Zod writes its JSON Schema through JSON
+ * (`JSON.parse(JSON.stringify(...))`), which has no form for some of them and
+ * says nothing when it meets one. A `Map` becomes `{}`, and `{}` is a state
+ * with no moves at all: every change of the word a 409, and the table its
+ * author wrote dropped unsaid. A key that is a symbol is left out with its
+ * list, and so is a word whose list is `undefined`, which is what a name that
+ * is misspelt gives (`{ draft: LISTS.submited }`): a record then never leaves
+ * that word. A function is left out whole, and the keyword with it, so the
+ * field is no state and anybody changes it to anything.
+ *
+ * Each is replaced here, while the value is still what was written, by text
+ * that says what it was. Text is not an object of lists, so the ingest that
+ * reads the document refuses it as it refuses any other value of the wrong
+ * shape, in its own words and with the text in them (`schema/keyword-unusable`).
+ * What JSON keeps is handed on untouched: a plain object, frozen or with no
+ * prototype, and anything else a document could hold, right or wrong.
+ *
+ * Of this keyword alone. The other two a schema's author writes are one word
+ * each, and a wrong word of either is already refused. Only what JSON drops is
+ * replaced under those, and under one that is misspelt (`override`): a keyword
+ * that is gone is refused by nobody.
+ */
+const kept = (said: unknown): unknown => {
+  const named = dropped(said);
+
+  if (named !== undefined) return named;
+  // A list is refused by what reads the document, which shows what it holds.
+  if (typeof said !== "object" || said === null || Array.isArray(said)) return said;
+
+  if (!isPlain(said)) {
+    const made: unknown = (said as Readonly<{ constructor?: unknown }>).constructor;
+    const name = typeof made === "function" ? made.name : "";
+
+    return name === "" ? "an object that is not a plain one" : `an instance of ${name}`;
+  }
+
+  // One that is not enumerable is no key of a table, and nobody wrote it: the
+  // table a module exports (`import * as MOVES from "./moves.mjs"`) has one.
+  if (
+    Object.getOwnPropertySymbols(said).some((key) =>
+      Object.prototype.propertyIsEnumerable.call(said, key),
+    )
+  ) {
+    return "an object with a key that is a symbol";
+  }
+
+  // A word whose list JSON would drop keeps its place, with what is no list.
+  return Object.fromEntries(
+    Object.entries(said).map(([word, listed]) => [word, dropped(listed) ?? listed]),
+  );
+};
+
 const override = (context: OverrideContext): void => {
   const target = context.jsonSchema;
   const def = context.zodSchema._zod?.def;
+
+  // `undefined` is the keyword not said: `.meta({ "x-formation-moves": undefined })`.
+  Object.entries(target)
+    .filter(([keyword, said]) => keyword.startsWith(OURS) && said !== undefined)
+    .forEach(([keyword, said]) => {
+      const named = dropped(said);
+
+      // In a list, since text would be read as the word these hold: a resource
+      // called "a function".
+      target[keyword] = keyword === MOVES ? kept(said) : named === undefined ? said : [named];
+    });
 
   // Zod describes `.catch()` by writing the caught value over `default`. A
   // default is read here as what a missing value becomes, and under
@@ -314,7 +411,11 @@ export const fromZodModule = async (
 ): Promise<Outcome<ZodIngestResult>> => {
   // No module cache: in a long-lived process (a watch mode, the wizard) the
   // second run must see the edited schema, not the first run's copy.
-  const jiti = createJiti(import.meta.url, { moduleCache: false });
+  //
+  // And none on disk. The loader's is in the folder for temporary files, which
+  // on a machine with several users is one they all write in, and it runs a
+  // compiled copy it finds there by the module's name and text, whoever's it is.
+  const jiti = createJiti(import.meta.url, { moduleCache: false, fsCache: false });
 
   // Loading user code is a process boundary, and it can fail in ways only the
   // user can fix (a syntax error, a missing import). The failure is still
@@ -363,11 +464,12 @@ export const fromZodModule = async (
   const ingestOptions: JsonSchemaIngestOptions = {
     // A default export has no name of its own, so the file's name stands in:
     // `profile.ts` → `ProfileForm`.
-    name:
-      options.name ??
-      (picked.exportName === "default"
+    exportedAs:
+      picked.exportName === "default"
         ? basename(schemaFile, extname(schemaFile))
-        : picked.exportName),
+        : picked.exportName,
+    ...(options.name === undefined ? {} : { name: options.name }),
+    ...(options.record === undefined ? {} : { record: options.record }),
     source: schemaFile,
   };
   const outcome = fromJsonSchema(converted.document, ingestOptions);

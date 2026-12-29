@@ -94,6 +94,8 @@ export type ManagedField = Readonly<{
 export type ReferenceTarget = Readonly<{
   /** PascalCase singular: `Customer`. */
   name: string;
+  /** What its schema calls itself, where that is not its name (`FormIR.titled`): `CustomerSchema`. */
+  titled?: string;
   /** PascalCase plural: `Customers`. */
   plural: string;
   /** The plural as a URL segment: `customers`. */
@@ -319,7 +321,12 @@ export const pluralize = (word: string): string => {
       : `${word}s`;
 };
 
-const pluralName = (name: string): string => {
+/**
+ * `PurchaseOrder` → `PurchaseOrders`: what a resource's folder, path and table
+ * are named by where nobody gives it a plural. Its last word's plural, which
+ * is not always that of the whole read as one word.
+ */
+export const pluralName = (name: string): string => {
   const words = splitWords(name);
   const last = words[words.length - 1] ?? name;
 
@@ -1077,9 +1084,10 @@ const unreferable = (message: string, path: readonly string[]): Diagnostic => ({
 /** What of a resource another one's field has to know to point at it. */
 export const referenceTarget = (
   resource: Pick<Resource, "name" | "plural" | "slug" | "key" | "operations" | "label"> &
-    Pick<ReferenceTarget, "labelContains" | "labelSort">,
+    Pick<ReferenceTarget, "titled" | "labelContains" | "labelSort">,
 ): ReferenceTarget => ({
   name: resource.name,
+  ...(resource.titled === undefined ? {} : { titled: resource.titled }),
   plural: resource.plural,
   slug: resource.slug,
   key: resource.key,
@@ -1153,12 +1161,22 @@ const labelOf = (
 ): Readonly<{ label?: string; diagnostics: readonly Diagnostic[] }> => {
   if (stated !== undefined) {
     const field = fields.find((candidate) => nameOf(candidate) === stated);
+    // Only the fields that would be taken. Every field was offered once, and
+    // one chosen from that list was refused on the next run for what it holds.
+    const offered = fields
+      .filter(labelShaped)
+      .map((candidate) => `"${legible(nameOf(candidate))}"`)
+      .join(", ");
 
     return field === undefined
       ? {
           diagnostics: [
             unlabelled(
-              `"label" names "${legible(stated)}", and there is no top-level field of that name. It has to be one of ${fields.map((candidate) => `"${legible(nameOf(candidate))}"`).join(", ")}: the field a record is shown by where another one points at it. Name one, or leave "label" out.`,
+              `"label" names "${legible(stated)}", and there is no top-level field of that name. ${
+                offered === ""
+                  ? 'No field here holds one line of text or a number, which is what a record is shown by where another one points at it. Leave "label" out, and the key is shown.'
+                  : `It has to be one of ${offered}: a field of text or a number, which a record is shown by where another one points at it. Name one, or leave "label" out.`
+              }`,
             ),
           ],
         }
@@ -1211,7 +1229,13 @@ const referenceOf = (
   const name = nameOf(field);
   const asked = pascalCase(stated.resource);
   const known = [self, ...(others ?? []).filter((other) => other.name !== self.name)];
-  const to = known.find((candidate) => candidate.name === asked);
+  // By what its schema calls itself, too, where its name leaves a Schema off
+  // that, after any that is named so. Never by its name with a Schema put on
+  // it: an Event Schema that is not in the project is not the Event that is,
+  // and the key would be made to the wrong table with nothing said.
+  const to =
+    known.find((candidate) => candidate.name === asked) ??
+    known.find((candidate) => candidate.titled === asked);
   const refuse = (message: string) => ({ diagnostics: [unreferable(message, field.path)] });
 
   if (to === undefined) {
@@ -1420,7 +1444,13 @@ const unmovableBecause = (field: FieldNode, key: ResourceKey): readonly string[]
   const words = wordsOf(field);
   const moves = field.moves ?? [];
   const start = statedDefault(field);
-  const named = once(moves.flatMap((move) => [move.from, move.to]));
+  // Every word the schema wrote: in a pair, and with an empty list, which
+  // makes no pair. A word nothing follows is a word of the field or a
+  // misspelling of one, and only asking says which.
+  const named = once([
+    ...moves.flatMap((move) => [move.from, move.to]),
+    ...(field.movesEmpty ?? []),
+  ]);
   const pairs = moves.map((move) => JSON.stringify([move.from, move.to]));
 
   return [
@@ -1600,6 +1630,7 @@ export const targetFromForm = (
     : [
         referenceTarget({
           name: form.name,
+          ...(form.titled === undefined ? {} : { titled: form.titled }),
           plural,
           slug: slugOf(plural),
           key: lookup.key,
@@ -1760,6 +1791,7 @@ export const resourceFromForm = (
   const label = known.label;
   const self = referenceTarget({
     name: form.name,
+    ...(form.titled === undefined ? {} : { titled: form.titled }),
     plural,
     slug: slugOf(plural),
     key,

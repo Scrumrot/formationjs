@@ -59,7 +59,10 @@ const said = (run: Run): readonly string[] =>
 /** Every schema of a run as resources, read as a project of all of them reads them. */
 const resourcesOf = (schemas: readonly SchemaHeld[]): ReadonlyMap<string, Resource> => {
   const forms = schemas.map((schema) => {
-    const form = fromJsonSchema(schema.document);
+    const form = fromJsonSchema(schema.document, {
+      record: true,
+      ...(schema.name === undefined ? {} : { name: schema.name }),
+    });
 
     if (form.kind !== "ok") throw new Error(JSON.stringify(form.diagnostics));
 
@@ -379,6 +382,50 @@ describe("a database written the way a person writes one", () => {
     ]);
     expect(schema("people")?.plural).toBe("People");
     expect(schema("countries")?.key).toBe("code");
+  });
+
+  // A resource keeps the `Form` its name ends in, which a form does not, and
+  // a `Schema` at the end of a title is left off both. Read by its title
+  // alone, a table `form_schemas` was a second Form.
+  it("names each of the tables that end in forms and schemas for what it is", () => {
+    const run = fromDump(
+      [
+        "CREATE TABLE public.forms (id uuid DEFAULT gen_random_uuid() NOT NULL, name text NOT NULL);",
+        "CREATE TABLE public.consent_forms (id uuid DEFAULT gen_random_uuid() NOT NULL, form_schema_id uuid NOT NULL);",
+        "CREATE TABLE public.form_schemas (id uuid DEFAULT gen_random_uuid() NOT NULL, form_id uuid NOT NULL);",
+        "CREATE TABLE public.signatures (id uuid DEFAULT gen_random_uuid() NOT NULL, consent_form_id uuid NOT NULL);",
+        ...["forms", "consent_forms", "form_schemas", "signatures"].map(
+          (table) =>
+            `ALTER TABLE ONLY public.${table} ADD CONSTRAINT ${table}_pkey PRIMARY KEY (id);`,
+        ),
+        "ALTER TABLE ONLY public.consent_forms ADD CONSTRAINT c FOREIGN KEY (form_schema_id) REFERENCES public.form_schemas(id);",
+        "ALTER TABLE ONLY public.form_schemas ADD CONSTRAINT f FOREIGN KEY (form_id) REFERENCES public.forms(id);",
+        "ALTER TABLE ONLY public.signatures ADD CONSTRAINT s FOREIGN KEY (consent_form_id) REFERENCES public.consent_forms(id);",
+      ].join("\n"),
+    );
+
+    expect(run.schemas.map(({ title, name, plural }) => [title, name, plural])).toEqual([
+      ["Form", undefined, undefined],
+      ["ConsentForm", undefined, undefined],
+      ["FormSchema", "FormSchema", undefined],
+      ["Signature", undefined, undefined],
+    ]);
+    expect(said(run).filter((line) => !line.startsWith("dump/server-filled"))).toEqual([
+      "dump/resource-named form_schemas",
+    ]);
+    // Those are the tables formation makes, and where each foreign key goes.
+    expect(
+      [...resourcesOf(run.schemas)].map(([table, made]) => [
+        table,
+        tableDefinition(made).name,
+        ...made.references.map((reference) => reference.to.name),
+      ]),
+    ).toEqual([
+      ["forms", "forms"],
+      ["consent_forms", "consent_forms", "FormSchema"],
+      ["form_schemas", "form_schemas", "Form"],
+      ["signatures", "signatures", "ConsentForm"],
+    ]);
   });
 
   it("says what it could not carry over of a column, and asks what a name suggests", () => {

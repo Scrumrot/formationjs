@@ -5,6 +5,7 @@ import {
   jsonChanges,
   leavesOut,
   mergeJson,
+  shownValue,
   stepFor,
   withCliRange,
 } from "./upgrade-plan.js";
@@ -164,5 +165,58 @@ describe("what a package.json says differently", () => {
     expect(pairs.map(([range, version]) => leavesOut(range, version))).toEqual(
       pairs.map(([, , left]) => left),
     );
+  });
+});
+
+describe("a value of a JSON file, as a line of the run shows it", () => {
+  const DEV =
+    "tsx watch --clear-screen=false --env-file=dev.env --include=migrations/*.sql src/server.ts --migrate-embedded";
+  const dots = (text: string): number => text.split("...").length - 1;
+
+  it("is whole where it is short, and cut at its end where nothing is beside it", () => {
+    const long = "x".repeat(300);
+
+    expect(shownValue("^4.1.0", "^4.9.0")).toBe('"^4.1.0"');
+    expect(shownValue({ node: ">=22" })).toBe('{"node":">=22"}');
+    expect(shownValue(long)).toBe(`"${"x".repeat(96)}...`);
+    expect(shownValue(long)).toHaveLength(100);
+  });
+
+  // The one script 0.8.0 changed in two templates: 111 characters as JSON, and
+  // changed after the last of them. Cut at 97, what it was and what it is were
+  // one text.
+  it("is cut round the first place it differs from the one beside it, where it is long", () => {
+    const next = `${DEV} --wait-for-migrations`;
+    const [was, is] = [shownValue(DEV, next), shownValue(next, DEV)];
+
+    expect(was).toBe('...s/*.sql src/server.ts --migrate-embedded"');
+    expect(is).toBe('...s/*.sql src/server.ts --migrate-embedded --wait-for-migrations"');
+    expect(was).not.toBe(is);
+  });
+
+  it("shows two long values apart wherever they differ: at the start, in the middle, at the end", () => {
+    const pairs = [
+      [`a${DEV}`, `b${DEV}`],
+      [`${DEV} one ${DEV}`, `${DEV} two ${DEV}`],
+      [`${DEV}${DEV}1`, `${DEV}${DEV}2`],
+      // One a beginning of the other, and one short beside one long.
+      [DEV, `${DEV}${DEV}`],
+      ["run", `${DEV}${DEV}`],
+      // Not text: a list, which a line shows as JSON too.
+      [
+        [DEV, "a"],
+        [DEV, "b"],
+      ],
+    ] as const;
+    const shown = pairs.map(([from, to]) => [shownValue(from, to), shownValue(to, from)] as const);
+
+    expect(shown).toHaveLength(6);
+    expect(shown.filter(([was, is]) => was === is)).toEqual([]);
+    // Never longer than the line had room for, and cut at two places at most.
+    expect(shown.flat().filter((text) => text.length > 100 || dots(text) > 2)).toEqual([]);
+    // From its start where that is where they differ, so that it is known which value it is.
+    expect(shown[0]?.[0]).toMatch(/^"atsx watch/);
+    expect(shown[1]?.[0]).toContain(" one ");
+    expect(shown[1]?.[1]).toContain(" two ");
   });
 });

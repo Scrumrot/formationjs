@@ -11,12 +11,19 @@
  * by `listed` now, where the flag is read, and the help says nothing of it.
  */
 
-/** A flag's text as the entries it lists: split at commas, trimmed, the empty ones dropped. */
-export const list = (value: string): readonly string[] =>
-  value
+/**
+ * A flag's text as the entries it lists: split at commas, trimmed, the empty ones
+ * dropped. After those of the same flag given before it, which commander hands over: a
+ * flag given twice kept its last value and dropped the first with nothing said, and
+ * `--resources thread.json --resources message.json` made a project with no thread in it.
+ */
+export const list = (value: string, before: readonly string[] = []): readonly string[] => [
+  ...before,
+  ...value
     .split(",")
     .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0);
+    .filter((entry) => entry.length > 0),
+];
 
 /** What a list flag was given, and an empty list where it was not given at all. */
 export const listed = (value: unknown): readonly string[] =>

@@ -76,6 +76,7 @@ export {
   UNSUPPORTED_ERROR,
   unsupportedMessage,
   MAX_LIMIT,
+  UUID_SPELLING,
   WHOLE_PATTERN,
   emitHandlers,
   forbids,

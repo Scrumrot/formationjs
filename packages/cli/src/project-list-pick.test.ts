@@ -1,6 +1,8 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { FILTER_MESSAGES } from "@formationjs/resource";
+import { UUID_SPELLING } from "@formationjs/server-kit";
 import { describe, expect, it } from "vitest";
 
 import { create, errors, inDirectory, run } from "./project.test-kit.js";
@@ -37,8 +39,10 @@ const pageOf = async (
   key: object,
   options: Readonly<Record<string, unknown>>,
   entry: Readonly<Record<string, unknown>> = {},
-): Promise<Readonly<{ page: string; hook: string; paths: readonly string[] }>> => {
-  const found: { page: string; hook: string; paths: readonly string[] }[] = [];
+): Promise<
+  Readonly<{ page: string; hook: string; handlers: string; paths: readonly string[] }>
+> => {
+  const found: { page: string; hook: string; handlers: string; paths: readonly string[] }[] = [];
 
   await inDirectory(async (directory) => {
     await mkdir(join(directory, "mine"));
@@ -83,6 +87,7 @@ const pageOf = async (
     found.push({
       page: textOf("JobListPage.tsx"),
       hook: textOf("useJobListPage.ts"),
+      handlers: textOf("handlers.ts"),
       paths: synced.files.flatMap(({ path, status }) => (status === "removed" ? [] : [path])),
     });
   });
@@ -95,6 +100,12 @@ const pageOf = async (
 };
 
 const PICK = "src/resources/jobs/JobListPick.tsx";
+
+/**
+ * A generated text without its spaces, and without the comma a call that was broken over
+ * lines ends in: a project made here is laid out at a width that is not the repository's.
+ */
+const bare = (text: string): string => text.replace(/\s+/g, "").replaceAll(",)", ")");
 
 describe("the control over a list for a field that points at a record", () => {
   it.each([
@@ -125,6 +136,44 @@ describe("the control over a list for a field that points at a record", () => {
       expect(hook).toContain(`customerId: (held) => ${reads}`);
     },
   );
+
+  it.each([{ ui: "mui" }, { ui: "shadcn" }])(
+    "holds a uuid that is picked to the routes' own rule, in their words, with $ui",
+    async (options) => {
+      // The pick takes what is typed for the key once a question of its own
+      // was refused. What is typed there may be part of a name, and sent as
+      // it is the routes refuse it of the whole request.
+      const { hook, handlers } = await pageOf(UUID, options);
+
+      // The one pattern and the one sentence, in both files, from where each
+      // is stated.
+      expect(bare(handlers)).toContain(`constUUID=/${UUID_SPELLING}/i;`);
+      expect(bare(hook)).toContain(`holds:(held)=>/${UUID_SPELLING}/i.test(held)`);
+      expect(
+        [hook, handlers].map((text) => text.includes(JSON.stringify(FILTER_MESSAGES.uuid))),
+      ).toEqual([true, true]);
+      // Held to it by name, said beside the control, and nothing asked meanwhile.
+      expect(hook).toMatch(/const RULES\b[^=]*= \{\s*customerId: UUID,\s*\};/);
+      expect(hook).toContain('error: wrongIn(view.narrowing, "customerId"),');
+      expect(hook).toMatch(
+        /NARROWED\.some\(\(name\) => wrongIn\(narrowed, name\) !== undefined\)\s*\? held/,
+      );
+    },
+  );
+
+  it("has no rule for a key that is text, and the rule for a whole number where it is one", async () => {
+    const [text, number] = await Promise.all([
+      pageOf(TEXT, { ui: "mui" }),
+      pageOf(NUMBER, { ui: "mui" }),
+    ]);
+
+    // Any text is a key: nothing is said of it, and nothing held back.
+    expect(text.hook).toContain("customerId: (held) => ({ customerId: held })");
+    expect(text.hook).not.toContain("wrongIn");
+    expect(text.hook).not.toContain(UUID_SPELLING);
+    expect(bare(number.hook)).toMatch(/constRULES:[^;]*=\{customerId:WHOLE,/);
+    expect(number.hook).not.toContain(UUID_SPELLING);
+  });
 
   it("is none for a uuid of a resource whose records cannot be listed", async () => {
     const { page, hook, paths } = await pageOf(

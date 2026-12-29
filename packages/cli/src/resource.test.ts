@@ -705,6 +705,41 @@ describe("where the validator comes from", () => {
     }
   });
 
+  it("names a resource by its schema's export, the Form that ends in included", async () => {
+    // A form of it would be Consent, whose component is `ConsentForm`.
+    const scratch = fileURLToPath(
+      new URL(`../../../examples/golden-api/.formation/form-test-${process.pid}`, import.meta.url),
+    );
+
+    await mkdir(scratch, { recursive: true });
+    await writeFile(
+      join(scratch, "consent.ts"),
+      [
+        'import { z } from "zod";',
+        "",
+        "export const consentForm = z.object({ name: z.string().min(1) });",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+
+    try {
+      const outcome = await generateResource({
+        schemaPath: join(scratch, "consent.ts"),
+        schemaLibrary: "zod",
+        server: { api: "hono", database: "postgres" },
+        outDir,
+      });
+
+      if (outcome.kind === "failed") throw new Error(JSON.stringify(outcome.diagnostics));
+
+      expect([outcome.value.name, outcome.value.folder]).toEqual(["ConsentForm", "consent-forms"]);
+      expect(contentOf(outcome.value, "model.ts")).toContain("export type ConsentForm = ");
+    } finally {
+      await rm(scratch, { recursive: true, force: true });
+    }
+  });
+
   it("emits a Zod schema for a document, which could describe data but not check it", async () => {
     const book = await generate("library.yaml", { select: "Book" });
 

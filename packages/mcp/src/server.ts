@@ -11,6 +11,7 @@ import {
   executeGenerate,
   executeResource,
   executeSync,
+  forgetFormatterConfig,
   isTemplatePath,
   jsonText,
   likePartsSaid,
@@ -21,7 +22,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 
-import { argumentsOf, refusedArguments } from "./arguments.js";
+import { argumentsOf, heldTo } from "./arguments.js";
 
 /**
  * formation's generators as MCP tools.
@@ -58,6 +59,12 @@ import { argumentsOf, refusedArguments } from "./arguments.js";
  *   resource's files were written somewhere else. So every run is also told
  *   this directory (`within`), and asks where each file it would write
  *   leads before it writes any (`run/outside`).
+ *
+ *   One thing is read from above it on purpose: how to lay a file out.
+ *   Prettier looks for its configuration beside a file and then in each
+ *   folder above it, and stopping at this directory would lay files out
+ *   as the project's own Prettier does not. A configuration that is a
+ *   module is run, as Prettier runs it, by a dry run too.
  *
  * A project does not have to be that directory. An agent starts the server
  * above the project it is about to create, and cannot `cd` afterwards. So the
@@ -180,6 +187,9 @@ const turns = new Map<string, Promise<unknown>>();
  * later one wait, and fail once it had waited ten seconds. Queued here, it is
  * simply run next, however long the one before it takes.
  *
+ * With nothing kept from the run before of how files are laid out, so that a
+ * configuration somebody added since is the one it goes by.
+ *
  * Never a throw, because the SDK turns one into a bare error string, where
  * every other result is a run an agent can read the problem off.
  */
@@ -193,7 +203,7 @@ const serially =
     const task = (): Promise<RunResult> =>
       // Called inside `then`, so that a throw before the first `await` is
       // caught like a rejection.
-      Promise.resolve()
+      forgetFormatterConfig()
         .then(() => execute(...args))
         .catch((cause: unknown) => crashedRun({ command }, cause));
     // After the run before it, however that one ended.
@@ -303,8 +313,9 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
   const server = new McpServer({ name: "formation", version: buildProgram().version() ?? "0.0.0" });
   /**
    * The one way a tool is registered here, so that none can be without the
-   * check: a call with an argument the tool does not have is refused before
-   * the tool is asked. `command` is the run the refusal is answered as.
+   * check: a call with an argument the tool does not have, one of the wrong
+   * kind or a required one missing is refused before the tool is asked.
+   * `command` is the run the refusal is answered as.
    */
   const offer = <Shape extends z.ZodRawShape>(
     name: string,
@@ -321,13 +332,14 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
     execute: (args: z.infer<z.ZodObject<Shape>>) => Promise<ToolAnswer>,
   ): void => {
     server.registerTool(name, { ...said, inputSchema: argumentsOf(inputSchema) }, async (args) => {
-      const refused = refusedArguments(command, args, inputSchema);
+      const held = heldTo(command, args, inputSchema);
 
-      return refused === undefined
-        ? // The SDK has held them to that schema by now, and hands them on
-          // untyped, since the schema was put together from the shape.
-          execute(args as z.infer<z.ZodObject<Shape>>)
-        : answer(lean(refused, false), true);
+      switch (held.kind) {
+        case "taken":
+          return execute(held.args);
+        case "refused":
+          return answer(lean(held.run, false), true);
+      }
     });
   };
   // Every run in this server's directory goes through one queue, whichever
@@ -546,7 +558,7 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
     {
       title: "Create a project",
       description:
-        "Start a new project from a template: its layout, toolchain and entry point, with a first resource already generated and mounted. Use this instead of scaffolding a service by hand. The service template is an HTTP API on Hono, Express or Fastify (api) and Postgres that runs with no database installed (an embedded Postgres) and passes its own tests as created. The rust-service template is the same API as a Rust crate on axum. The fullstack template is the service with a React app in front of it (Vite and MUI, or shadcn/ui with ui: a page for every resource, navigation, npm run dev starts both); with auth oidc its app signs people in at an OpenID Connect provider, and npm run dev starts a password-less provider for development only; deployed, the same image also serves the app (node dist/web-server.js), with the service behind /api. The rust-fullstack template is the Rust crate with that same app in front of it, in a package of its own in web/ (npm install and npm run dev there start both; its tests ask the real service, so cargo build comes first); with auth oidc or client-certificate it is created with both halves of that way and with tests of the app that sign somebody in at the built service (with oidc, npm run dev in web/ starts the same development provider and tells both halves of it); deployed it is two images, the crate's and the one that serves the app (web/Dockerfile). The rust-fullstack-single template is that crate and that app as one container: the program serves the built app itself (src/web.rs, told where it is by WEB_ROOT, which the image sets), with its API under /api, and no Node runs once it is deployed; it is created with open routes only (auth none), and the one Dockerfile at the root builds both halves. A created Node service puts every attempt to change a record on record (resource, operation, key, status, and the caller where one is asked for), printed as a line of JSON marked log: audit unless createApp is handed somewhere else to put it. The result names the project's directory: pass that as directory to add_resource and sync_project from then on, which is how they find the project. After this, add entities with add_resource.",
+        "Start a new project from a template: its layout, toolchain and entry point, with a first resource already generated and mounted. Use this instead of scaffolding a service by hand. The service template is an HTTP API on Hono, Express or Fastify (api) and Postgres that runs with no database installed (an embedded Postgres) and passes its own tests as created. The rust-service template is the same API as a Rust crate on axum. The fullstack template is the service with a React app in front of it (Vite and MUI, or shadcn/ui with ui: a page for every resource, navigation, npm run dev starts both); with auth oidc its app signs people in at an OpenID Connect provider, and npm run dev starts a password-less provider for development only; deployed, the same image also serves the app (node dist/web-server.js), with the service behind /api. The rust-fullstack template is the Rust crate with that same app in front of it, in a package of its own in web/ (npm install and npm run dev there start both; its tests ask the real service, so cargo build comes first); with auth oidc or client-certificate it is created with both halves of that way and with tests of the app that sign somebody in at the built service (with oidc, npm run dev in web/ starts the same development provider and tells both halves of it); deployed it is two images, the crate's and the one that serves the app (web/Dockerfile). The rust-fullstack-single template is that crate and that app as one container: the program serves the built app itself (src/web.rs, told where it is by WEB_ROOT, which the image sets), with its API under /api, and no Node runs once it is deployed; it takes the same three ways of auth, and the one Dockerfile at the root builds both halves. A created Node service puts every attempt to change a record on record (resource, operation, key, status, and the caller where one is asked for), printed as a line of JSON marked log: audit unless createApp is handed somewhere else to put it. The result names the project's directory: pass that as directory to add_resource and sync_project from then on, which is how they find the project. After this, add entities with add_resource.",
       inputSchema: {
         directory: z
           .string()
@@ -722,7 +734,7 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
     {
       title: "Add a resource to the project",
       description:
-        "Add an entity to a formation project: writes it into the project's formation.config.json, generates its folder (validator, repository, routes, table, client, an example record the project's tests write with), mounts it in the app and, where the project keeps migrations, writes the one that creates its table. Where the config has a web section its web side is written too (its form, table and pages, and its page in the module that lists them): into the same folder beside TypeScript routes, and in a project whose service is in Rust into a folder of its own under that section's out. Use this, not generate_resource, for a project that has a formation.config.json, so the app that mounts the resources stays in step. Say which project with directory; left out, it is the directory this server runs in. Adding a schema that is already there changes its options instead of adding it twice. For a new kind that is like one the project has, and for one refused because it points at records not everybody may see, like copies that one's rules and layout. Nothing is written, and the result says why, when two resources would share a name or a folder, or when the config names a path outside the directory this server runs in.",
+        "Add an entity to a formation project: writes it into the project's formation.config.json, generates its folder (validator, repository, routes, table, client, an example record the project's tests write with), mounts it in the app and, where the project keeps migrations, writes the one that creates its table. Where the config has a web section its web side is written too (its form, table and pages, and its page in the module that lists them): into the same folder beside TypeScript routes, and in a project whose service is in Rust into a folder of its own under that section's out. Use this, not generate_resource, for a project that has a formation.config.json, so the app that mounts the resources stays in step. Say which project with directory; left out, it is the directory this server runs in. A schema the config has already is not added twice: what is given here changes its entry, what is left out stays as the entry has it, whatever default is named below, and the result says what was kept. For a new kind that is like one the project has, and for one refused because it points at records not everybody may see, like copies that one's rules and layout. Nothing is written, and the result says why, when two resources would share a name or a folder, or when the config names a path outside the directory this server runs in.",
       inputSchema: {
         ...located,
         ...source,
@@ -744,7 +756,9 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
         operations: z
           .array(z.string())
           .optional()
-          .describe("A subset of list, read, create, update, delete. Default: all five."),
+          .describe(
+            "A subset of list, read, create, update, delete. Default, for a new resource: all five.",
+          ),
         all: z
           .boolean()
           .optional()

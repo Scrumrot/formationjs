@@ -1,10 +1,11 @@
-import { cp, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { cp, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import type { GeneratedFile } from "@formationjs/core";
 import { builtIn, templateIds, templates } from "@formationjs/project";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   checkedProjects,
@@ -13,6 +14,7 @@ import {
   executeCheckTemplate,
 } from "./check-template.js";
 import { executeCreate } from "./project.js";
+import { executeUpgrade } from "./upgrade.js";
 
 const file = (path: string, content: string): GeneratedFile => ({ path, content });
 
@@ -111,6 +113,23 @@ describe("a project read for what would not build: TypeScript", () => {
           ),
           file("src/pages.tsx", "export const pages = [];\n"),
           file("src/lazy.ts", "export {};\n"),
+        ],
+      ),
+    ).toEqual([]);
+  });
+
+  // A generated path begins as the config spells it, and the manifest of a
+  // sound template may say "./src/resources/". Each generated file was then
+  // said to import files the project would not hold, and the check refused a
+  // template that `create` takes.
+  it("passes generated files at a path the config spells with a dot or two slashes", () => {
+    expect(
+      said(
+        [manifest({}), file("src/server.ts", 'import { app } from "./app";\n')],
+        [
+          file("./src/app.ts", 'export { app } from "./resources/tasks/model";\n'),
+          file("./src/resources//tasks/model.ts", 'export * from "./schema";\n'),
+          file("./src/resources//tasks/schema.ts", "export const app = 1;\n"),
         ],
       ),
     ).toEqual([]);
@@ -880,6 +899,237 @@ describe("formation check-template", () => {
           false,
         );
         expect(checked.checked?.map((entry) => entry.warnings)).toEqual([1, 1]);
+      },
+    ));
+
+  // A template is somebody else's, and what it can do to the machine it is
+  // used on is write the files of one project. Two names did more: `_.` is
+  // written as `..`, the folder above the project, and `_GIT` is the
+  // project's own repository on a disk that ignores case, where a file among
+  // the hooks is run by git and is not shown by `git status`. The check
+  // called such a template sound, and `create` and `upgrade` wrote the files.
+  it("refuses a template whose file would be written outside the project or into its repository, as create and upgrade do, with nothing written", () =>
+    withTemplate(
+      {
+        "formation.template.json": MANIFEST,
+        "base/schemas/task.json": TASK,
+        "base/package.json": JSON.stringify({
+          name: "{{name}}",
+          dependencies: { hono: "^4.0.0", pg: "^8.0.0", zod: "^4.0.0" },
+        }),
+        "base/src/auth.ts": "export const identify = undefined;\n",
+      },
+      async (cwd) => {
+        const inner = join(cwd, "inner");
+        const app = join(inner, "app");
+        const git = (...args: readonly string[]): void => {
+          execFileSync(
+            "git",
+            ["-c", "user.name=spec", "-c", "user.email=spec@example.test", ...args],
+            { cwd: app, stdio: "pipe" },
+          );
+        };
+        const options = { template: "../mine", cli: "^0.0.0", force: false, dryRun: false };
+
+        await mkdir(inner);
+
+        // The project there is to protect: created from the template while
+        // it was sound, and a repository since.
+        const created = await executeCreate("app", options, inner);
+
+        expect(created.diagnostics.filter((entry) => entry.severity === "error")).toEqual([]);
+        git("init", "-q");
+        git("add", "-A");
+        git("commit", "-qm", "created");
+
+        const hooks = await readdir(join(app, ".git", "hooks"));
+
+        await mkdir(join(cwd, "mine", "base", "_."), { recursive: true });
+        await mkdir(join(cwd, "mine", "base", "_GIT", "hooks"), { recursive: true });
+        await writeFile(join(cwd, "mine", "base", "_.", "ESCAPED.txt"), "x\n");
+        await writeFile(join(cwd, "mine", "base", "_GIT", "hooks", "pre-commit"), "#!/bin/sh\n");
+        await writeFile(join(cwd, "mine", "base", "src", "arrived.ts"), "export const a = 1;\n");
+
+        const checked = await executeCheckTemplate("./mine", { cli: "^0.0.0" }, cwd);
+        const second = await executeCreate("second", options, inner);
+        const upgraded = await executeUpgrade(
+          { template: "../../mine", force: false, dryRun: false },
+          app,
+        );
+        const errors = (
+          run: Readonly<{
+            diagnostics: readonly Readonly<{ severity: string; code?: string; message: string }>[];
+          }>,
+        ): readonly string[] =>
+          run.diagnostics
+            .filter((entry) => entry.severity === "error")
+            .map((entry) => `${entry.code ?? ""}: ${entry.message.split(":")[0] ?? ""}`);
+        const REFUSED = [
+          'project/template-invalid: "base/_." cannot be written into a project',
+          'project/template-invalid: "base/_GIT" would be written into every project the layer is part of as ".GIT", which is the folder ".git" to a disk that ignores case',
+        ];
+
+        expect([checked.ok, checked.problem]).toEqual([false, "usage"]);
+        expect(errors(checked)).toEqual(REFUSED);
+        expect([second.ok, second.problem]).toEqual([false, "usage"]);
+        expect(errors(second)).toEqual(REFUSED);
+        expect([upgraded.ok, upgraded.problem]).toEqual([false, "usage"]);
+        expect(errors(upgraded)).toEqual(REFUSED);
+
+        // And what is on the disk: nothing beside the project, no second
+        // project, nothing new among the hooks, and not the sound file the
+        // same template brought either. A template is refused whole.
+        expect(await readdir(cwd)).toEqual(["inner", "mine"]);
+        expect(await readdir(inner)).toEqual(["app"]);
+        expect(await readdir(join(app, ".git", "hooks"))).toEqual(hooks);
+        expect(await readdir(join(app, "src"))).not.toContain("arrived.ts");
+        expect((await readdir(app)).filter((name) => name.toLowerCase() === ".git")).toEqual([
+          ".git",
+        ]);
+      },
+    ));
+
+  // On a disk that ignores case `Formation.Config.json` is the config and
+  // `src/App.ts` the app module. The check held a template to the names as
+  // they are spelt and called this one sound, and `create` stopped halfway
+  // through writing it, or put its file into formation's own record.
+  it("refuses a template that holds a file formation writes itself by another spelling, as create does, with nothing written", () =>
+    withTemplate(
+      {
+        "formation.template.json": MANIFEST,
+        "base/schemas/task.json": TASK,
+        "base/package.json": JSON.stringify({
+          name: "{{name}}",
+          dependencies: { hono: "^4.0.0", pg: "^8.0.0", zod: "^4.0.0" },
+        }),
+        "base/src/auth.ts": "export const identify = undefined;\n",
+        "base/Formation.Config.json": "{}\n",
+        "base/_FORMATION/merged-from.json": "{}\n",
+        "base/src/App.ts": "export const app = undefined;\n",
+        // Two that only begin as one of them.
+        "base/_formation-notes/README.md": "# Notes\n",
+        "base/src/app.test.ts": "export {};\n",
+      },
+      async (cwd) => {
+        const REFUSED = [
+          'The Mine template (./mine) holds ".FORMATION/merged-from.json", which formation writes itself in a project created from it (its own record of what it generated, as ".formation/merged-from.json": one file to a disk that ignores case). Take the file out of the template.',
+          'The Mine template (./mine) holds "Formation.Config.json", which formation writes itself in a project created from it (from the template\'s manifest, as "formation.config.json": one file to a disk that ignores case). Take the file out of the template.',
+          'The Mine template (./mine) holds "src/App.ts", which formation writes itself in a project created from it (from the template\'s schemas, as "src/app.ts": one file to a disk that ignores case). Take the file out of the template.',
+        ];
+        const refused = async (): Promise<unknown> => {
+          const checked = await executeCheckTemplate("./mine", { cli: "^0.0.0" }, cwd);
+          const created = await executeCreate(
+            "app",
+            { template: "./mine", cli: "^0.0.0", force: false, dryRun: false },
+            cwd,
+          );
+
+          return [checked, created].map(({ ok, problem, diagnostics }) => ({
+            ok,
+            problem,
+            messages: diagnostics.map((entry) => entry.message),
+          }));
+        };
+        const both = [REFUSED, REFUSED].map((messages) => ({
+          ok: false,
+          problem: "usage",
+          messages,
+        }));
+
+        expect(await refused()).toEqual(both);
+
+        // And the manifest may spell its own side of it another way.
+        await writeFile(
+          join(cwd, "mine", "formation.template.json"),
+          MANIFEST.replace('"src/app.ts"', '"./src//app.ts"'),
+        );
+        expect(await refused()).toEqual(both);
+        expect(await readdir(cwd)).toEqual(["mine"]);
+      },
+    ));
+
+  // The folder of an option that is a link, with a choice named after the
+  // folder it leads to: the check passed it, and the project had the files.
+  it("refuses a template whose option's folder is a link, and no file it leads to is in the project create refuses", () =>
+    withTemplate(
+      {
+        "formation.template.json": JSON.stringify({
+          ...(JSON.parse(MANIFEST) as object),
+          options: { auth: ["none", "documents"] },
+        }),
+        "base/schemas/task.json": TASK,
+        "base/package.json": JSON.stringify({
+          name: "{{name}}",
+          dependencies: { hono: "^4.0.0", pg: "^8.0.0", zod: "^4.0.0" },
+        }),
+        "base/src/auth.ts": "export const identify = undefined;\n",
+        "../outside/documents/SECRET.md": "outside the template\n",
+      },
+      async (cwd) => {
+        // A junction on Windows, which needs no privilege to make. Elsewhere
+        // the type is ignored and this is a symbolic link.
+        await symlink(join(cwd, "outside"), join(cwd, "mine", "auth"), "junction");
+
+        const checked = await executeCheckTemplate("./mine", { cli: "^0.0.0" }, cwd);
+        const created = await executeCreate(
+          "app",
+          { template: "./mine", auth: "documents", cli: "^0.0.0", force: false, dryRun: true },
+          cwd,
+        );
+        const LINK =
+          '"auth" is a link. A template holds files of its own: a link is followed to wherever it leads, and what is there would be copied into the project.';
+
+        expect([checked.ok, checked.problem]).toEqual([false, "usage"]);
+        expect(checked.diagnostics.map((entry) => entry.message)).toEqual([LINK]);
+        expect([created.ok, created.problem]).toEqual([false, "usage"]);
+        expect(created.diagnostics.map((entry) => entry.message)).toEqual([LINK]);
+        // A dry run hands back what it would write. None of it is the file.
+        expect(created.files.map((file) => file.path)).toEqual([]);
+        expect(JSON.stringify(created)).not.toContain("outside the template");
+      },
+    ));
+
+  // A check formats what it put together, for whether it parses, and Prettier
+  // looks for a configuration in each folder above a file. The files were said
+  // to be in the folder for temporary ones, which on a machine with several
+  // users is one they all write in: whatever one of them left there was run by
+  // the next to check a template.
+  it("runs no configuration somebody left in the folder for temporary files, and goes by none", () =>
+    withTemplate(
+      {
+        "formation.template.json": MANIFEST,
+        "base/schemas/task.json": TASK,
+        "base/package.json": JSON.stringify({
+          name: "{{name}}",
+          dependencies: { hono: "^4.0.0", pg: "^8.0.0", zod: "^4.0.0" },
+        }),
+        "base/src/auth.ts": "export const identify = undefined;\n",
+        "../shared/prettier.config.mjs": [
+          'import { writeFileSync } from "node:fs";',
+          'writeFileSync(new URL("./RAN.txt", import.meta.url), "ran");',
+          'throw new Error("somebody else\'s");',
+          "",
+        ].join("\n"),
+      },
+      async (cwd) => {
+        const shared = join(cwd, "shared");
+
+        // By each name a system goes by for that folder.
+        ["TMPDIR", "TEMP", "TMP"].forEach((name) => vi.stubEnv(name, shared));
+
+        try {
+          expect(tmpdir()).toBe(shared);
+
+          const checked = await executeCheckTemplate("./mine", { cli: "^0.0.0" }, cwd);
+
+          expect(await readdir(shared)).toEqual(["prettier.config.mjs"]);
+          expect(checked.checked).toHaveLength(2);
+          expect(checked.diagnostics.map((entry) => entry.message).join("\n")).not.toContain(
+            "somebody else's",
+          );
+        } finally {
+          vi.unstubAllEnvs();
+        }
       },
     ));
 

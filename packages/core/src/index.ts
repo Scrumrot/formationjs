@@ -228,5 +228,6 @@ export {
   startingWithArticle,
   withArticle,
 } from "./casing.js";
+export { unusedName } from "./unused-name.js";
 
 export type { Held, RemoteList, RemotePaging, RemoteRecord, RemoteRoutes } from "./routes.js";

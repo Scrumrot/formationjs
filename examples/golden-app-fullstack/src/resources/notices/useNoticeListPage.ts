@@ -37,6 +37,9 @@ export type NoticeListPageOptions = Readonly<{
   may: NoticeListPageMay;
 }>;
 
+/** How many of what was told are kept: the newest. Where there are as many, the line says that there are more. */
+const MOST_TOLD = 1_000;
+
 /** A notice as it was at one moment: its key, and when it had last been changed. */
 type Version = Readonly<{ key: string; at: string }>;
 
@@ -87,7 +90,7 @@ const withTold = (news: News, about: string, record: NoticeWire, changed: boolea
               before?.changed ?? (changed || news.mine.some((one) => one.key === version.key)),
             asked: false,
           },
-        ],
+        ].slice(-MOST_TOLD),
       };
 };
 
@@ -122,17 +125,16 @@ const onceAnswered = (news: News, listed: boolean): News => ({
 /** Followed from here on, with what there is now being no news. */
 const anew = (news: News): News => ({ ...news, turn: news.turn + 1, told: [] });
 
+/** `more` is that there are at least so many, and that the rest were not kept. */
+type Counts = Readonly<{ fresh: number; changed: number; more: boolean }>;
+
 /**
  * How many are new and how many were changed, less what the rows in view have
  * already: a notice is told a moment after it is stored, and a list asked for in that
  * moment has it. One that is in view and was changed after it was told as new is a
  * change, to whoever looks at that row.
  */
-const countsOf = (
-  news: News,
-  about: string,
-  rows: readonly NoticeWire[],
-): Readonly<{ fresh: number; changed: number }> => {
+const countsOf = (news: News, about: string, rows: readonly NoticeWire[]): Counts => {
   const inView = new Map(rows.map((row) => [versionOf(row).key, versionOf(row).at]));
   const unseen = (news.about === about ? news.told : []).filter(({ key, at }) => {
     const shown = inView.get(key);
@@ -141,7 +143,7 @@ const countsOf = (
   });
   const changed = unseen.filter((one) => one.changed || inView.has(one.key)).length;
 
-  return { fresh: unseen.length - changed, changed };
+  return { fresh: unseen.length - changed, changed, more: news.told.length >= MOST_TOLD };
 };
 
 /**
@@ -151,17 +153,14 @@ const countsOf = (
  * service that is starting again and is over in a second. Short enough, with the
  * counts before it, for one line of a phone: a second line would move the table.
  */
-const newsOf = (
-  { fresh, changed }: Readonly<{ fresh: number; changed: number }>,
-  following: NoticeFollowing,
-): string =>
+const newsOf = ({ fresh, changed, more }: Counts, following: NoticeFollowing): string =>
   [
     ...(fresh + changed === 0
       ? []
       : [
           [
-            ...(fresh === 0 ? [] : [`${fresh} new`]),
-            ...(changed === 0 ? [] : [`${changed} changed`]),
+            ...(fresh === 0 ? [] : [`${fresh}${more ? "+" : ""} new`]),
+            ...(changed === 0 ? [] : [`${changed}${more ? "+" : ""} changed`]),
           ].join(", "),
         ]),
     ...(following.kind === "waiting" && following.failures > 1

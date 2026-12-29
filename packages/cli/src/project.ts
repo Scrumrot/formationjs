@@ -22,7 +22,7 @@ import {
   emitGraphRoutes as emitHonoGraphRoutes,
   emitToolRoutes as emitHonoToolRoutes,
 } from "@formationjs/api-hono";
-import { planMigration } from "@formationjs/db-postgres";
+import { planMigration, tableName } from "@formationjs/db-postgres";
 import type { Diagnostic, GeneratedFile, Outcome } from "@formationjs/core";
 import { failed, hasErrors, legible, ok } from "@formationjs/core";
 import type { TextRead } from "./read-text.js";
@@ -40,9 +40,11 @@ import type {
 } from "@formationjs/project";
 import {
   CONFIG_FILE,
+  RESOURCE_KEYS,
   STARTER_ACCESS,
   builtIn,
   chooseOptions,
+  compared,
   configFor,
   layerFileOf,
   loadTemplate,
@@ -63,6 +65,7 @@ import type {
   CallerAuthId,
   DatabaseId,
   SchemaLibraryId,
+  ServerSelection,
   ServerStack,
 } from "@formationjs/registry";
 import {
@@ -100,6 +103,7 @@ import {
 import type {
   AppComposer,
   GraphRoutesInput,
+  MigrationOutput,
   MigrationPlanner,
   Mounted,
   ToolRoutesInput,
@@ -141,6 +145,8 @@ import {
   configAsked,
   keysOf,
   testsRefusals,
+  isHeld,
+  shutOption,
   uiRefusals,
   withPackages,
 } from "./create-keys.js";
@@ -189,10 +195,11 @@ import { toSelection } from "./stack-command.js";
 import { themeFile, themeNotes, themeProblems } from "./theme.js";
 import { cliNamedAmong } from "./upgrade-plan.js";
 import type { OwnSchema, Starter } from "./own-schemas.js";
-import { ownSchemas, speakingOf, starterOf } from "./own-schemas.js";
+import { ownSchemas, speakingOf, starterOf, withoutExample } from "./own-schemas.js";
 import type { Published } from "./published.js";
 import { publishedFrom } from "./published.js";
 import type { PruneScope } from "./write.js";
+import { parseManifest } from "./write.js";
 
 /**
  * A project: several resources that have to stay in step, described by one
@@ -1706,6 +1713,23 @@ type Asked = Readonly<{
   path: readonly string[];
 }>;
 
+/** What each option of a server is called in a config. A key missing here is one a mistake could not be put at. */
+const SERVER_KEY_OF: Readonly<Record<keyof ServerSelection, keyof ProjectConfig["server"]>> = {
+  api: "api",
+  database: "db",
+  client: "client",
+  auth: "auth",
+  graphql: "graphql",
+  mcp: "mcp",
+};
+
+/**
+ * A message of the registry's in a config's words. It names the options by
+ * their flags, and neither `sync` nor `add` has them: there each is a key.
+ */
+const inConfigWords = (message: string): string =>
+  message.replace(/--(api|db|client|auth)\b/g, '"$1"');
+
 /**
  * Everything about a project that is not a resource, held to the config's
  * rules. Apart from `generateProject` so that `add --all` can ask one schema
@@ -1734,7 +1758,12 @@ const settleProject = async (
     // Reported as the config's problem, at the key that holds it: in a project
     // there are no flags to have got wrong.
     return failed(
-      resolution.diagnostics.map((diagnostic) => invalidConfig(diagnostic.message, ["server"])),
+      resolution.problems.map(({ option, diagnostic }) =>
+        invalidConfig(
+          inConfigWords(diagnostic.message),
+          option === undefined ? ["server"] : ["server", SERVER_KEY_OF[option]],
+        ),
+      ),
     );
   }
 
@@ -2025,6 +2054,240 @@ const settleProject = async (
 };
 
 /**
+ * What a resource's folder and the migrations directory would share, as the
+ * config's problem.
+ *
+ * A migration is written once and is the project's from then on: a runner
+ * reads that directory, and nothing in it is ever removed by a run. A resource
+ * written into it leaves its modules there for good, and its `table.sql`, a
+ * second `create table`, beside the migrations that made the table. `adopt`
+ * keeps the migrations in the folder the resources are in, so there it took no
+ * more than a resource called Migration.
+ *
+ * Compared with case set aside, since a disk that does so has the two as one.
+ *
+ * 0.8.0 wrote a project so. Its resource has a table with rows in it, and the
+ * way out for a new one, another plural, is a migration that drops that table.
+ * So the refusal has a way out for that project too, and says which files go:
+ * with the directory named and nothing moved, the next run finds no snapshot
+ * and writes a first migration for tables that are there.
+ */
+const amongMigrations = (
+  config: ProjectConfig,
+  root: string,
+  entries: readonly Entry[],
+): readonly Diagnostic[] => {
+  const { migrations, out } = config.server;
+
+  if (migrations === undefined) return [];
+
+  const placeOf = (...path: readonly string[]): string => resolve(root, ...path).toLowerCase();
+  const kept = placeOf(migrations);
+  const moved =
+    "Move any migrations there are to the new directory (the numbered files and snapshot.json), and have what applies them read that one.";
+
+  // No resource's name is at fault then, and no other name moves one out.
+  if (holds(kept, placeOf(out))) {
+    return [
+      invalidConfig(
+        `"migrations" under "server" (${JSON.stringify(posixPath(migrations))}) is or holds "out" under "server" (${JSON.stringify(posixPath(out))}), the directory each resource's folder is written in. Nothing in or under the migrations directory is ever removed by a run, and what applies them reads it, so no resource can be written there. Give each a directory of its own, such as "src/resources" and "migrations". ${moved}`,
+        ["server", "migrations"],
+      ),
+    ];
+  }
+
+  return entries.flatMap(({ index, resource }) => {
+    const folder = placeOf(out, resource.folder);
+
+    return holds(folder, kept)
+      ? [
+          invalidConfig(
+            `"${resource.name}" would be written into "${posixPath(out)}/${resource.folder}", which ${folder === kept ? "is" : "holds"} the directory "migrations" under "server" names (${JSON.stringify(posixPath(migrations))}). What applies migrations reads that directory, and nothing there is ever removed by a run. Give the resource a different "plural". Where its table is in use already, name another directory as "migrations" instead: a different plural is a different table, and the migration to it deletes this one with its rows. ${moved}`,
+            ["resources", String(index), "plural"],
+          ),
+        ]
+      : [];
+  });
+};
+
+/** What a name that ends so was read without, before 0.8.1: its schema's name or one its entry gave. */
+const READ_WITHOUT = /(Form|Schema)$/;
+
+/**
+ * Resources this run would rename though nobody asked it to, as the config's
+ * problem.
+ *
+ * Until 0.8.1 a `Form` or a `Schema` at the end of a resource's name was
+ * left off, whether the name was its schema's or its entry's. So a schema
+ * titled `Consent Form` is the resource `Consent` in every project generated
+ * until then: in the folder `consents`, served at `/consents`, kept in the
+ * table `consents`. Read now, the same entry is `ConsentForm`. A run that
+ * took that for a change would remove the one folder and write the other, and
+ * write a migration that makes one table and drops the other with every row
+ * in it. A migration that drops a table is otherwise written, with a warning,
+ * since somebody took a resource out or renamed it. Here nobody did: a newer
+ * formation read the same config, and a warning is too little. So the run is
+ * refused until the entry says which is meant, which is one line.
+ *
+ * Told in two ways, and either is enough.
+ *
+ * By the migration this run would write: it makes the table of the name as it
+ * is read now, and drops the one of the name as it was read. That is the loss
+ * itself, and it is seen where nothing else is left to see: a project that
+ * keeps what is generated out of its repository has its migrations and no
+ * folder.
+ *
+ * And by the folders, which a project with no migrations has too: the one the
+ * old name gave is in formation's record of what it generated from the
+ * config, and the one the new name gives is not. Where there is no such list
+ * (the record deleted, or kept out of a repository and the project cloned),
+ * the folders themselves are asked for.
+ *
+ * Where another resource of this run has what the old name had, nothing would
+ * go, and something else may: until 0.8.1 no project could hold a Consent
+ * and a Consent Form, so one of the two is new, and nothing here says which.
+ * If the new one is the Consent, it would take the folder, the path and the
+ * table that the other one's records are in. So that is asked too, once.
+ *
+ * Only of a project whose record does not say what its resources were called
+ * (`Manifest.resources`). From 0.8.1 a run writes that down, so a record
+ * that has it was written by a run that read names as this one does: what is
+ * renamed there was renamed by somebody, and is told as every other rename
+ * is, by the migration's own warning. That is what lets this stop asking, and
+ * the next release that reads a name another way has the old names to go by.
+ *
+ * An entry that gives the plural is never stopped. The plural is what the
+ * table, the folder and the path are named by, and one that is written down
+ * is not changed by how a name is read. So it is also how to say that the new
+ * ones are meant, for a name the entry gives as for the schema's own: an
+ * entry's `"name": "ConsentForm"` was read without its last word too, and
+ * cannot be what says so.
+ */
+const renamedUnasked = async (
+  config: ProjectConfig,
+  root: string,
+  entries: readonly Entry[],
+  known: SettledProject["known"],
+  tables: MigrationOutput["tables"],
+): Promise<readonly Diagnostic[]> => {
+  const candidates = entries.flatMap(({ index, resource }) => {
+    const entry = config.resources[index];
+    const formerly = resource.name.replace(READ_WITHOUT, "");
+
+    return entry === undefined ||
+      entry.plural !== undefined ||
+      formerly === resource.name ||
+      formerly === ""
+      ? []
+      : [{ index, entry, resource, formerly }];
+  });
+
+  // Nothing is read for a project with no such name, which is nearly all.
+  if (candidates.length === 0) return [];
+
+  const record = await readText(join(root, RECORDS, "manifest.json"));
+  const manifest = record.kind === "text" ? parseManifest(record.text) : undefined;
+
+  // Written by a run that read names as this one does: nothing to ask.
+  if (manifest?.resources !== undefined) return [];
+
+  const listed = manifest?.fromConfig;
+  const out = keyAt(root, config.server.out);
+  const there = (folder: string): Promise<boolean> =>
+    listed === undefined
+      ? readdir(resolve(root, config.server.out, folder)).then(
+          () => true,
+          () => false,
+        )
+      : Promise.resolve(listed.some((path) => path.startsWith(`${out}/${folder}/`)));
+  /** The folder the old name gave, where it is there and the new name's is not. */
+  const folderOf = async (
+    resource: GeneratedResource,
+    was: ReferenceTarget,
+  ): Promise<string | undefined> => {
+    if (await there(resource.folder)) return undefined;
+
+    // As a TypeScript resource's folder is spelt, and as a Rust module is.
+    const spelt = [was.slug, was.slug.replaceAll("-", "_")];
+
+    return (
+      await Promise.all(spelt.map(async (one) => ((await there(one)) ? [one] : [])))
+    ).flat()[0];
+  };
+  const found = await Promise.all(
+    candidates.map(async ({ index, entry, resource, formerly }) => {
+      // Read again under the old name, for the plural that name gave: it is
+      // a word's own (`PlanY` is `PlanYs`, where the rule for one word
+      // would say `Planies`), and what the table and the folder were called
+      // by is not to be guessed.
+      const [was] = (await known([{ ...entry, name: formerly }])).targets;
+
+      if (was === undefined) return [];
+
+      const had = tableName({ plural: was.plural });
+      const made = tableNames(resource.table).find((table) => tables?.made.includes(table));
+      const dropped = made !== undefined && tables?.dropped.includes(had) === true;
+      const folder = await folderOf(resource, was);
+      // The table of the old name, where this run makes the new one's and
+      // not that one: it is there already, and stays.
+      const kept = made !== undefined && tables?.made.includes(had) === false;
+      // Another resource of this run that has what the old name had: the
+      // folder, the table, or both. Which of the two it has is said.
+      const others = entries.flatMap((one) => {
+        const takes = {
+          folder: folder !== undefined && one.resource.folder === folder,
+          table: kept && tableNames(one.resource.table).includes(had),
+        };
+
+        return one.index !== index && (takes.folder || takes.table) ? [{ ...one, takes }] : [];
+      });
+      const [other] = others;
+      // The whole name ends in Form or in Schema, and the plural of either is
+      // made with an s.
+      const plural = `${resource.name}s`;
+
+      if (other !== undefined) {
+        const schema = legible(entry.schema);
+        const theirs = legible(config.resources[other.index]?.schema ?? other.resource.name);
+        const places = [
+          ...(folder === undefined ? [] : [`${out}/${folder}`]),
+          ...(other.takes.table ? [`the table "${had}"`] : []),
+        ];
+        const both = places.length > 1;
+        const which = both ? "both" : folder === undefined ? "that table" : "that folder";
+
+        return [
+          invalidConfig(
+            `"${schema}" is the resource "${resource.name}" in this run. Until 0.8.1 a "Form" or a "Schema" at the end of a resource's name was left off, so a project synced before then would have it as "${formerly}", in ${places.join(" and in ")}. This project has ${which}, this run gives ${both ? "them" : "it"} to "${theirs}" (the resource "${other.resource.name}"), and formation's record of the project does not say it was synced since 0.8.1. So one of the two is new here, and nothing says which. Say it in ${CONFIG_FILE}. If "${schema}" is the new one, give its entry "plural": "${plural}" (--plural ${plural} where formation add writes the entry). If it is the one the project has had, give its entry "name": "${formerly}", which leaves it as it is, and give the other entry another name: as the two stand, the other one takes ${other.takes.table ? "its table with every row in it, and " : ""}its folder and its path.`,
+            ["resources", String(index)],
+          ),
+        ];
+      }
+
+      if (!dropped && folder === undefined) return [];
+
+      const would = [
+        ...(dropped
+          ? [`the next migration would make "${made}" and would drop "${had}" with every row in it`]
+          : []),
+        ...(folder === undefined
+          ? []
+          : [`${out}/${resource.folder} would be written in place of ${out}/${folder}`]),
+      ].join(", and ");
+
+      return [
+        invalidConfig(
+          `"${legible(entry.schema)}" would be the resource "${resource.name}" from this run on, and the "${formerly}" this project has would go: ${would}. Until 0.8.1 a "Form" or a "Schema" at the end of a resource's name was left off, so in a project synced before then the two are one resource, which nobody asked to rename. Say in its entry in ${CONFIG_FILE} which is meant: "name": "${formerly}" leaves everything as it is, and "plural": "${plural}" has the new ${dropped ? "table, folder and path" : "folder and path"} made and the old ones removed.`,
+          ["resources", String(index)],
+        ),
+      ];
+    }),
+  );
+
+  return found.flat();
+};
+
+/**
  * Every resource in the config, and the module that mounts them.
  *
  * `schemaRoot` is where the config's schema paths are resolved from. It is the
@@ -2085,6 +2348,7 @@ export const generateProject = async (
     ...diagnostics,
     ...clashes,
     ...taken,
+    ...amongMigrations(config, root, entries),
     ...(server.graphql === undefined || config.server.app === undefined
       ? []
       : graphAnsweredTwice(
@@ -2198,13 +2462,23 @@ export const generateProject = async (
             resource.table === undefined ? [] : [resource.table],
           ),
         });
+  // Not asked of a project that is being created, whose schemas are read from
+  // its template: what is on record there, and in its migrations, is of
+  // whatever stood in the directory before, and a create writes a config of
+  // its own.
+  const unasked =
+    schemaRoot === root
+      ? await renamedUnasked(config, root, entries, settled.value.known, planned?.tables)
+      : [];
   const everything = [
     // What was said of the config itself, and stopped nothing.
     ...settled.diagnostics,
     ...all,
     ...(past?.previous.diagnostics ?? []),
     ...(past?.existing.diagnostics ?? []),
-    ...(planned?.diagnostics ?? []),
+    // The migration's own are about a file, and none is written by a run that
+    // is stopped over it.
+    ...(unasked.length > 0 ? unasked : (planned?.diagnostics ?? [])),
   ];
 
   if (hasErrors(everything)) return failed(everything);
@@ -2671,6 +2945,15 @@ const graphOf = (
  * Only of a `package.json` at the project's root that could be read: where
  * there is none, the project's dependencies are kept somewhere this does not
  * know of, and nothing is said of a file that was not read.
+ *
+ * Listed for development only, it is there for `npm run dev`, the tests and
+ * the typecheck, and not in an image installed without development packages
+ * around a bundle that leaves packages out, which is how a created service
+ * is built: the service starts and has no `graphql` to import. That is said
+ * too, as a note and not a warning, since a project that bundles its packages
+ * keeps it there rightly and this cannot tell the two apart. The command
+ * says `--save-prod`: without it npm keeps a package in the section it is
+ * already listed in.
  */
 const graphUnlisted = async (root: string): Promise<readonly Diagnostic[]> => {
   const read = await readText(join(root, "package.json"));
@@ -2687,22 +2970,23 @@ const graphUnlisted = async (root: string): Promise<readonly Diagnostic[]> => {
       return undefined;
     }
   };
-  const listed = (text: string): boolean => {
-    const manifest = manifestOf(text);
+  const lists = (section: unknown): boolean =>
+    typeof section === "object" &&
+    section !== null &&
+    Object.hasOwn(section, GRAPH_DEPENDENCY.name);
+  const manifest = read.kind === "text" ? manifestOf(read.text) : undefined;
 
-    return (
-      manifest === undefined ||
-      [manifest.dependencies, manifest.devDependencies].some(
-        (section) =>
-          typeof section === "object" &&
-          section !== null &&
-          Object.hasOwn(section, GRAPH_DEPENDENCY.name),
-      )
-    );
-  };
+  if (manifest === undefined || lists(manifest.dependencies)) return [];
 
-  return read.kind !== "text" || listed(read.text)
-    ? []
+  return lists(manifest.devDependencies)
+    ? [
+        {
+          severity: "info",
+          code: "graphql/package-missing",
+          message: `"graphql" is set, and what answers it imports the package ${GRAPH_DEPENDENCY.name} when the service runs. package.json lists it under devDependencies only, and an install without those (npm ci --omit=dev, which a created service's image runs) leaves it out. Unless the build bundles it, move it: npm install --save-prod ${GRAPH_DEPENDENCY.name}@${GRAPH_DEPENDENCY.range}`,
+          source: "package.json",
+        },
+      ]
     : [
         {
           severity: "warning",
@@ -3048,18 +3332,19 @@ const pruneScope = (config: ProjectConfig, cwd: string): PruneScope => ({
 /**
  * What every project run tells the delivery of the project, for the record
  * the next run goes by: which files came from the config, which directories
- * the config named for them, and which single files it named by a key.
- * `create` records it and removes nothing; `sync` and `add` add what
- * removing needs.
+ * the config named for them, which single files it named by a key, and what
+ * it called each resource. `create` records it and removes nothing; `sync`
+ * and `add` add what removing needs.
  */
 const recordOf = (
   config: ProjectConfig,
   cwd: string,
-  files: readonly GeneratedFile[],
+  { files, resources }: GeneratedProject,
 ): Readonly<{
   generated: readonly string[];
   folders: readonly string[];
   named: Readonly<Record<string, string>>;
+  resources: readonly string[];
 }> => ({
   generated: generatedFrom(config, files),
   folders: foldersOf(config, cwd),
@@ -3067,6 +3352,7 @@ const recordOf = (
     ...(config.server.app === undefined ? {} : { [SERVER_APP]: keyAt(cwd, config.server.app) }),
     ...(config.web?.app === undefined ? {} : { [WEB_APP]: keyAt(cwd, config.web.app) }),
   },
+  resources,
 });
 
 /**
@@ -3122,7 +3408,7 @@ export const syncProject = async (
         ...options,
         ...(within === undefined ? {} : { within }),
         project: {
-          ...recordOf(config.value, cwd, project.value.files),
+          ...recordOf(config.value, cwd, project.value),
           prune: pruneScope(config.value, cwd),
         },
       }),
@@ -3181,7 +3467,7 @@ export const startProject = async (
       force: false,
       dryRun: options.dryRun,
       alongside: [{ path: CONFIG_FILE, content }],
-      project: recordOf(config, cwd, project.value.files),
+      project: recordOf(config, cwd, project.value),
     }),
     project.diagnostics,
   );
@@ -3426,6 +3712,109 @@ const entriesToAdd = async (
   });
 };
 
+/** The keys of an entry a flag of `add` writes. The rest are written by hand, or copied by `--like`. */
+const BY_FLAG: ReadonlySet<string> = new Set([
+  "schema",
+  "library",
+  "select",
+  "export",
+  "name",
+  "key",
+  "plural",
+  "operations",
+] satisfies readonly (keyof ResourceEntry)[]);
+
+/**
+ * What an entry that was there already kept, since no flag of this run named
+ * it. Said, because the run was asked about one key of it and the others
+ * decide the table and who may write to it.
+ */
+const keptSaid = (
+  before: ProjectConfig,
+  added: readonly ResourceEntry[],
+  source: string,
+): readonly Diagnostic[] =>
+  before.resources.flatMap((existing, index) => {
+    const entry = added.find((one) => sameResource(existing, one));
+    const kept =
+      entry === undefined
+        ? []
+        : RESOURCE_KEYS.filter(
+            (key) =>
+              existing[key] !== undefined &&
+              entry[key] === undefined &&
+              // Goes with the `follow` it is said of: see `withResource`.
+              !(key === "wake" && entry.follow !== undefined),
+          );
+
+    return kept.length === 0
+      ? []
+      : [
+          {
+            severity: "info" as const,
+            code: "project/entry-kept" as const,
+            message: `"${legible(existing.schema)}" is in the config already, and what this run did not name is as the entry had it: ${kept
+              .map((key) => {
+                const value = existing[key];
+
+                // A name is short and says which table it is. A rule or a layout is read in the file.
+                return typeof value === "string"
+                  ? `"${key}" (${JSON.stringify(value)})`
+                  : `"${key}"`;
+              })
+              .join(
+                ", ",
+              )}. A flag changes the one it names, and any of them is changed or taken out in ${source}, then formation sync.`,
+            path: ["resources", String(index)],
+          },
+        ];
+  });
+
+/**
+ * After a refusal of a new entry: that it was not written, and how to write it.
+ *
+ * A refusal says which key of the entry to add or change, and puts it at the
+ * entry's place in the config. For a key no flag writes ("records", which a
+ * resource that points at hidden records has to have) that is advice `add`
+ * cannot be given, at a place that is not in the file. So the entry is given,
+ * as it would have been written, for whoever goes on by hand.
+ */
+const byHandSaid = (
+  before: ProjectConfig,
+  config: ProjectConfig,
+  diagnostics: readonly Diagnostic[],
+  liked: boolean,
+): readonly Diagnostic[] => {
+  const refused = config.resources.flatMap((entry, index) => {
+    const keys = diagnostics.flatMap(({ severity, path = [] }) =>
+      severity === "error" &&
+      path[0] === "resources" &&
+      path[1] === String(index) &&
+      path[2] !== undefined &&
+      !BY_FLAG.has(path[2])
+        ? [path[2]]
+        : [],
+    );
+
+    return keys.length === 0 || before.resources.some((one) => sameResource(one, entry))
+      ? []
+      : [{ entry, keys }];
+  });
+  const keys = [...new Set(refused.flatMap((one) => one.keys))].map((key) => `"${key}"`);
+
+  return refused.length === 0
+    ? []
+    : [
+        {
+          severity: "info",
+          code: "project/schema-passed-over",
+          message: `Nothing was written, so ${CONFIG_FILE} has no such ${refused.length === 1 ? "entry" : "entries"} yet, and add has no flag for ${keys.join(" or ")}. ${liked ? "Write" : "Where another resource has rules that fit, --like copies them. Otherwise write"} ${refused.length === 1 ? "it" : "each"} under "resources" by hand, with ${keys.join(" and ")} as the refusal says, then run formation sync:\n${refused
+            .map(({ entry }) => `  ${JSON.stringify(entry)}`)
+            .join("\n")}`,
+        },
+      ];
+};
+
 const addResource = async (
   schemaArgument: string,
   options: AddOptions,
@@ -3533,6 +3922,7 @@ const addResource = async (
               copiedRefused(like.from, like.copied, project.diagnostics, at, options.without ?? []),
             )
             .slice(0, 1)),
+      ...byHandSaid(parsed.value, config, project.diagnostics, like !== undefined),
       // Each schema was fine by itself, so unless something was wrong before
       // this run, it is two of them together. The message above then asks for
       // a key of a config entry that was never written.
@@ -3561,7 +3951,7 @@ const addResource = async (
       alongside: content === existing ? [] : [{ path: CONFIG_FILE, content }],
       ...(within === undefined ? {} : { within }),
       project: {
-        ...recordOf(config, cwd, project.value.files),
+        ...recordOf(config, cwd, project.value),
         prune: pruneScope(config, cwd),
       },
     }),
@@ -3576,6 +3966,7 @@ const addResource = async (
               places.length === 1 ? (places[0] ?? ["resources"]) : ["resources"],
             ),
           ]),
+      ...keptSaid(parsed.value, added, CONFIG_FILE),
       ...started,
       ...project.diagnostics,
     ],
@@ -3901,28 +4292,65 @@ export const unparsedIn = (
     }),
   );
 
+/** A file formation writes itself, and what it writes it from. */
+type Claim = Readonly<{ path: string; from: string }>;
+
 /**
  * The template's files that formation writes itself in every project: the
  * config, its own records, and whatever the template's schemas generate. A
  * template that ships one of those has two authors for one file, and whichever
  * was written second would win without a word.
+ *
+ * However it is spelt: `src/App.ts` is the app module on a disk that ignores
+ * case. A create stopped there halfway through writing the project, and a
+ * check had called the template sound.
+ *
+ * An upgrade asks it of the first two, with nothing generated. It ends in a
+ * sync, which goes by both: the config says where formation writes and what it
+ * reads, and the record what is its own to replace. A template that brought a
+ * config of its own had the sync write above the project, and run a module the
+ * template held. What the project's schemas generate is not asked there. They
+ * are not the template's, so its author cannot know, and the sync writes it.
  */
-const claimedTwice = (
+export const claimedTwice = (
   source: TemplateSource,
   skeleton: readonly GeneratedFile[],
   generated: readonly GeneratedFile[],
 ): readonly Diagnostic[] => {
-  const written = new Set([CONFIG_FILE, ...generated.map((file) => file.path)]);
-  const state = `${posixPath(dirname(LOCK_FILE))}/`;
+  const written = new Map(
+    [
+      ...generated.map(
+        // A config may say "./src/app.ts", and no file of a template is spelt so.
+        ({ path }): Claim => ({
+          path: posix.normalize(posixPath(path)),
+          from: "from the template's schemas",
+        }),
+      ),
+      { path: CONFIG_FILE, from: "from the template's manifest" },
+    ].map((claim) => [compared(claim.path), claim]),
+  );
+  const claimOn = (path: string): Claim | undefined => {
+    const [top = "", ...rest] = path.split("/");
 
-  return skeleton
-    .filter((file) => written.has(file.path) || file.path.startsWith(state))
-    .map((file) => ({
-      severity: "error" as const,
-      code: "project/template-invalid" as const,
-      message: `The ${calledAs(source)} holds "${file.path}", which formation writes itself in a project created from it${file.path === CONFIG_FILE ? " (from the template's manifest)" : file.path.startsWith(state) ? " (its own record of what it generated)" : " (from the template's schemas)"}. Take the file out of the template.`,
-      source: source.root,
-    }));
+    return compared(top) === RECORDS
+      ? { path: [RECORDS, ...rest].join("/"), from: "its own record of what it generated" }
+      : written.get(compared(path));
+  };
+
+  return skeleton.flatMap(({ path }) => {
+    const claim = claimOn(path);
+
+    return claim === undefined
+      ? []
+      : [
+          {
+            severity: "error" as const,
+            code: "project/template-invalid" as const,
+            message: `The ${calledAs(source)} holds "${path}", which formation writes itself in a project created from it (${claim.from}${claim.path === path ? "" : `, as "${claim.path}": one file to a disk that ignores case`}). Take the file out of the template.`,
+            source: source.root,
+          },
+        ];
+  });
 };
 
 /**
@@ -4017,6 +4445,57 @@ const severalIn = (diagnostics: readonly Diagnostic[]): readonly Diagnostic[] =>
     : [];
 
 /**
+ * What a refusal's advice asks to be set on one resource: by a flag of `add`, or by a key
+ * of its entry. With the word before the key, since a schema's own field may be called
+ * `name`, and a refusal about that field asks for nothing of the kind.
+ */
+const SET_ON_ONE = /--(?:name|plural|key)\b|\b(?:another|different|shorter) "(?:name|plural|key)"/;
+
+/**
+ * What is added where a refusal says to give one resource another name, plural or key.
+ * The generators say it to whoever runs `add`, which has a flag for each, or keeps a
+ * config, which has a key for each. `create` has neither: its `--name` is the package's,
+ * and the config it would have written is not there. So whoever did as they were told
+ * was told the same again.
+ *
+ * Asked of the advice and not of the diagnostic's code, as `severalIn` is: the codes
+ * are of what is wrong, and one of them is on refusals of both kinds.
+ */
+const saidToCreate = (
+  diagnostics: readonly Diagnostic[],
+  own: readonly OwnSchema[],
+): readonly Diagnostic[] => {
+  const asking = diagnostics.filter(
+    ({ severity, message }) => severity === "error" && SET_ON_ONE.test(message),
+  );
+  // The files it is about, where the refusal says which entry it is at.
+  const about = own.filter(({ from }, at) =>
+    asking.some(
+      ({ path, source }) =>
+        source === from || (path?.[0] === "resources" && path[1] === String(at)),
+    ),
+  );
+  // With one schema it can be no other. With several and none of them named, the reader
+  // is told what to run and not on which.
+  const [named] = about.length === 1 ? about : own.length === 1 ? own : [];
+  const file = named === undefined ? "<schema>" : `schemas/${legible(basename(named.path))}`;
+
+  return asking.length === 0
+    ? []
+    : [
+        {
+          severity: "error",
+          code: "project/resources-unusable",
+          message: `create sets no name, plural or key for one resource: its --name is the package's, and no formation.config.json was written. ${
+            about.length === 0
+              ? ""
+              : `This is about ${about.map(({ path }) => `"${legible(basename(path))}"`).join(" and ")}. `
+          }A resource is named by its schema's "title", or after its file where there is none, its plural is made from that name, and its key is the property "id": change the schema. Or create the project without that schema, then put it in the project and add it with the flag for what has to differ: formation add ${file} --name <Name>, --plural <Plural> or --key <field>.`,
+        },
+      ];
+};
+
+/**
  * The resource a template's files are to speak of in a project that begins with its
  * own schemas. Read as the generators read them, beside each other.
  */
@@ -4058,14 +4537,6 @@ export const draftProject = async (
   ours: boolean,
   own?: readonly OwnSchema[],
 ): Promise<Outcome<Draft>> => {
-  const read = await readTemplate(source.root, variables, choices, source.below);
-
-  if (read.kind === "failed") return read;
-
-  // With the packages the config's keys need listed, before anything reads
-  // the manifest: what is created, what is checked and what a later upgrade
-  // expects are then one text.
-  const packaged = withPackages(read.value, config);
   const reading =
     own === undefined
       ? config
@@ -4076,11 +4547,34 @@ export const draftProject = async (
             schema: own.find(({ path }) => path === entry.schema)?.from ?? entry.schema,
           })),
         };
+  // Known before the template is read, since its files are asked what they say of
+  // their example as they are read, and not once the project's name is in them
+  // (`speakingOf`). Nothing where the schemas read as no resource: generating
+  // from them says why, below.
+  const starter = own === undefined ? undefined : await starterFor(reading, root, own);
+  const read = await readTemplate(
+    source.root,
+    variables,
+    choices,
+    source.below,
+    starter === undefined ? undefined : speakingOf(starter),
+  );
+
+  if (read.kind === "failed") return read;
+
+  // With the packages the config's keys need listed, before anything reads
+  // the manifest: what is created, what is checked and what a later upgrade
+  // expects are then one text.
+  const packaged = withPackages(read.value, config);
   const project = await generateProject(reading, root, templateDirectory(source.root));
 
   // The schemas are whoever ran this's, and so is what is wrong with one.
   if (project.kind === "failed" && own !== undefined) {
-    return failed([...project.diagnostics, ...severalIn(project.diagnostics)]);
+    return failed([
+      ...project.diagnostics,
+      ...severalIn(project.diagnostics),
+      ...saidToCreate(project.diagnostics, own),
+    ]);
   }
 
   if (project.kind === "failed") {
@@ -4100,11 +4594,10 @@ export const draftProject = async (
     );
   }
 
-  const starter = own === undefined ? undefined : await starterFor(reading, root, own);
   const skeleton =
     own === undefined
       ? packaged.files
-      : speakingOf(packaged.files, source.template.config.resources, starter);
+      : withoutExample(packaged.files, source.template.config.resources);
   const twice = claimedTwice(source, skeleton, project.value.files);
 
   return twice.length > 0
@@ -4125,6 +4618,20 @@ export const draftProject = async (
         ],
       });
 };
+
+/**
+ * A directory as a step to paste names it. Bare where every shell reads it as it is, and
+ * between double quotes where one would not: a space ends a word in all of them, and a
+ * backslash outside quotes is taken out by a POSIX shell. Double quotes are the ones that
+ * `cmd` reads too. What is still read inside them (`$`, a backtick, `!`, a double quote)
+ * goes between single quotes, which a POSIX shell and PowerShell read.
+ */
+const quotedForShells = (directory: string): string =>
+  /^[\p{L}\p{N}._/][\p{L}\p{N}._/:-]*$/u.test(directory)
+    ? directory
+    : /[$`!"]/.test(directory)
+      ? `'${directory.replaceAll("'", `'\\''`)}'`
+      : `"${directory}"`;
 
 /**
  * `formation create <directory>`: a new project, from a template.
@@ -4167,8 +4674,14 @@ export const executeCreate = async (
   if (untested.length > 0) return failedRun({ command: "create" }, "usage", untested);
 
   const chosen = chooseOptions(template, {
-    ...(options.api === undefined ? {} : { api: options.api }),
-    ...(options.auth === undefined ? {} : { auth: options.auth }),
+    // One that names what a template is written for, where it leaves that option shut, is
+    // let through as what leaving it out means, as a kit is below.
+    ...(options.api === undefined || isHeld(template, "api", options.api)
+      ? {}
+      : { api: options.api }),
+    ...(options.auth === undefined || isHeld(template, "auth", options.auth)
+      ? {}
+      : { auth: options.auth }),
     // One that names the kit a template is drawn with, where it leaves none
     // open, has been let through as what leaving it out means.
     ...(options.ui === undefined || template.options.ui === undefined ? {} : { ui: options.ui }),
@@ -4187,7 +4700,7 @@ export const executeCreate = async (
         code: "stack/unknown-option",
         message:
           chosen.offered.length === 0
-            ? `The ${calledAs(source)} does not leave --${chosen.option} open.`
+            ? shutOption(calledAs(source), template, chosen.option)
             : `The ${calledAs(source)} does not offer --${chosen.option} "${chosen.value}". It offers: ${chosen.offered.join(", ")}.`,
       },
     ]);
@@ -4238,6 +4751,9 @@ export const executeCreate = async (
   }
 
   const own = given?.value;
+  // What a resource was called where its schema does not say. Beside a refusal too,
+  // which may be about that very name.
+  const called = given?.diagnostics ?? [];
   const root = resolve(cwd, directory);
 
   return exclusively({ root, command: "create", dryRun: options.dryRun }, async () => {
@@ -4276,7 +4792,11 @@ export const executeCreate = async (
         ? asked.value
         : withStarterAccess({
             ...asked.value,
-            resources: own.map(({ path }) => ({ schema: path })),
+            resources: own.map(({ path, name: from }) => ({
+              schema: path,
+              // Of a document that says no name of its own (`namingOf`).
+              ...(from === undefined ? {} : { name: from }),
+            })),
           });
     const rust = languageOf(config) === "rust";
     // A name taken from the directory is used only where it can be the
@@ -4309,7 +4829,7 @@ export const executeCreate = async (
       return failedRun(
         { command: "create", name },
         own !== undefined ? generationProblem(drafted.diagnostics) : ours ? "bug" : "usage",
-        drafted.diagnostics,
+        [...called, ...drafted.diagnostics],
       );
     }
 
@@ -4364,7 +4884,7 @@ export const executeCreate = async (
       // Recorded, so that the project's first `sync` already knows which files
       // came from the config, which directories it named for them, and
       // which file each `app` was. Nothing is removed by a create.
-      project: recordOf(config, root, project.value.files),
+      project: recordOf(config, root, project.value),
     });
 
     if (delivery.kind === "unformattable") {
@@ -4390,6 +4910,7 @@ export const executeCreate = async (
       },
       delivery,
       [
+        ...called,
         ...project.diagnostics,
         ...replacedWarning(
           directory,
@@ -4409,7 +4930,7 @@ export const executeCreate = async (
       // have the script ours have, or be a package at all.
       next: rust
         ? [
-            `cd ${directory}`,
+            `cd ${quotedForShells(directory)}`,
             "cargo test",
             // A crate with an app in a package beside it is run from there,
             // where the one script starts both: the tests first all the
@@ -4424,7 +4945,7 @@ export const executeCreate = async (
                 ]),
           ]
         : [
-            `cd ${directory}`,
+            `cd ${quotedForShells(directory)}`,
             ...(scripts === undefined ? [] : ["npm install"]),
             // Before the app is run: it imports them.
             ...copyInSteps(project.value, skeleton),

@@ -5,6 +5,7 @@ import { referenceTarget, resourceFromForm } from "@formationjs/resource";
 import { emitServerKit } from "@formationjs/server-kit";
 import { afterAll, describe, expect, it } from "vitest";
 
+import { hiddenWithin } from "../../framework-react/src/said-twice.test-kit.js";
 import { createAllSql, emitTable, postgresAdapter } from "./index.js";
 
 // The statements and conversions the golden project's resources do not
@@ -33,8 +34,12 @@ const heldAsDate: FieldShape = { kind: "date", time: false, encoding: "date-obje
 // optional to send, and in every value the validator returns.
 const filled = { optional: true, requiredInOutput: true } as const;
 
-const repository = (fields: readonly FieldNode[], options: ResourceOptions = {}): string => {
-  const outcome = resourceFromForm({ name: "Order", fields, diagnostics: [] }, options);
+const repository = (
+  fields: readonly FieldNode[],
+  options: ResourceOptions = {},
+  name = "Order",
+): string => {
+  const outcome = resourceFromForm({ name, fields, diagnostics: [] }, options);
 
   if (outcome.kind === "failed") throw new Error("resource did not derive");
 
@@ -778,6 +783,9 @@ describe("reading values", () => {
 });
 
 describe("a revise", () => {
+  const uuid: FieldShape = { kind: "string", format: "uuid" };
+  const itself = field("refusalId", uuid, { references: { resource: "Refusal" } });
+
   it("reads a row with its version and writes only over that version", () => {
     const source = repository([field("total", whole), field("note", text)]);
 
@@ -830,6 +838,24 @@ describe("a revise", () => {
     expect(source).not.toContain("REVISE");
     expect(source).not.toContain("OrderRevision");
     expect(source).toContain("const changed = await change(record);");
+  });
+
+  // What it is refused with is a type parameter, whose name is the kit's to
+  // give (`ServerNames`). Each way a revise and a remove are written is asked:
+  // where a write can point at nothing, where nothing is written, and neither.
+  it.each<readonly [string, readonly FieldNode[], string]>([
+    ["that points at its own kind", [field("total", whole), itself], "releasing<RefusalRemoval<"],
+    ["that points at nothing", [field("total", whole)], "rows(REVISE, "],
+    ["a client can write nothing of", [field("id", uuid, { readOnly: true })], "change(record)"],
+  ])("can say the record of a resource called Refusal %s", (_, fields, written) => {
+    const source = repository(fields, {}, "Refusal");
+
+    expect(source).toContain(written);
+    expect(source).toContain(
+      "revise: async <Refused>(id: RefusalKey, change: RefusalChange<Refused>)",
+    );
+    expect(source).toContain("remove: async <Refused>(");
+    expect(hiddenWithin(source, "repository.postgres.ts")).toEqual([]);
   });
 
   it("is not there without an update", () => {

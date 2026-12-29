@@ -30,7 +30,7 @@ import type { RunResult } from "./run.js";
 //   project-browser.test.ts   the `web` section, and every refusal of one
 //   project-pages.test.ts     the module of pages, and a list that is followed
 //
-// And seven written since, each as a file of its own from the start:
+// And eight written since, each as a file of its own from the start:
 //
 //   project-graphql.test.ts      a project that answers GraphQL
 //   project-create-keys.test.ts  `create --data` and `create --graphql`
@@ -38,6 +38,7 @@ import type { RunResult } from "./run.js";
 //   project-create-tests.test.ts `create --tests`, a browser's own run of the app
 //   project-create-ui.test.ts    `create --ui`, what the app is drawn with
 //   own-schemas.test.ts          `create --resources`, a project of one's own schemas
+//   own-schemas-names.test.ts    what each of those is called, and what `create` refuses
 //   project-list-pick.test.ts    the control over a list for a field that points at a record
 //
 // A file here should stay under a few minutes run alone. A `describe` that

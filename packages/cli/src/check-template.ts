@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { builtinModules } from "node:module";
-import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 
 import type { Diagnostic, GeneratedFile } from "@formationjs/core";
@@ -33,6 +32,7 @@ import {
 } from "./project.js";
 import type { CheckedChoices, RunResult } from "./run.js";
 import { failedRun } from "./run.js";
+import { TOP } from "./rustfmt.js";
 
 /**
  * `formation check-template <template>`: what is wrong with a template, said
@@ -749,7 +749,11 @@ const problemsIn = (
 ): Found => {
   const files: readonly Authored[] = [
     ...skeleton.map((file) => ({ file, by: "template" as const })),
-    ...generated.map((file) => ({ file, by: "formation" as const })),
+    // At the path it would be at, and not as the config spells that one.
+    ...generated.map((file) => ({
+      file: { ...file, path: posix.normalize(file.path) },
+      by: "formation" as const,
+    })),
   ];
   const drafted: Drafted = { files, paths: new Set(files.map((entry) => entry.file.path)) };
 
@@ -1089,7 +1093,8 @@ const everyProject = async (
   // Where the project would go: nowhere. A draft reads its starter schemas
   // from the template, and nothing is written, so this only has to be a
   // directory that is not there, as an empty one being created into is not.
-  const root = join(tmpdir(), `formation-check-template-${randomUUID()}`);
+  // With nothing above it that a formatter could find: see `TOP`.
+  const root = join(TOP, `formation-check-template-${randomUUID()}`);
 
   const drafts = await Promise.all(
     // As `create` would: one it refuses is a project nobody can have.

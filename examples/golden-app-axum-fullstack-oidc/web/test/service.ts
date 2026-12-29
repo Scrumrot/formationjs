@@ -410,8 +410,14 @@ export const servedWith = async (told: Readonly<Record<string, string>>): Promis
   return { url: service.url, said: service.said };
 };
 
-/** What formation.config.json says, as far as a test of the app reads it. */
-const CONFIG = JSON.parse(readFileSync(join(ROOT, "formation.config.json"), "utf8")) as Readonly<{
+/**
+ * What formation.config.json says, as far as a test of the app reads it. Read
+ * without the mark some editors begin a file with (U+FEFF): formation takes
+ * it off the same file, and `JSON.parse` refuses it.
+ */
+const CONFIG = JSON.parse(
+  readFileSync(join(ROOT, "formation.config.json"), "utf8").replace(/^\uFEFF/, ""),
+) as Readonly<{
   server: Readonly<{ out: string; app?: string }>;
   resources?: readonly Readonly<{ access?: Readonly<Record<string, unknown>> }>[];
 }>;

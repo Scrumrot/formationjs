@@ -544,6 +544,32 @@ describe("the keywords of formation's own", () => {
       ]);
     });
 
+    // A list of pairs has no place for a word nothing follows, and whether it
+    // is a word of the field at all still has to be asked where a resource is
+    // read: `"aproved": []` was dropped here and passed in silence.
+    it("carries the words given an empty list beside the pairs, in the order written", () => {
+      const emptied = (moves: unknown): unknown => {
+        const read = fromJsonSchema(object({ status: { ...words, "x-formation-moves": moves } }));
+
+        return read.kind === "ok"
+          ? read.value.fields.map((field) => [
+              field.moves,
+              "movesEmpty" in field ? field.movesEmpty : "unsaid",
+            ])
+          : read.diagnostics.map((entry) => entry.code);
+      };
+
+      expect(emptied({ draft: ["submitted"], bogus: [], approved: [] })).toEqual([
+        [[{ from: "draft", to: "submitted" }], ["bogus", "approved"]],
+      ]);
+      expect(emptied({ draft: [] })).toEqual([[[], ["draft"]]]);
+      // Nothing is carried where no word has one: the field is as it was read before.
+      expect(emptied({ draft: ["submitted"] })).toEqual([
+        [[{ from: "draft", to: "submitted" }], "unsaid"],
+      ]);
+      expect(emptied({})).toEqual([[[], "unsaid"]]);
+    });
+
     it("reads the words every object has as words, from a document as JSON gives it", () => {
       // An object literal written here would be given a prototype by
       // `__proto__`, and hold no such key: a parsed document holds it as its

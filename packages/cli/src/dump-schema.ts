@@ -108,6 +108,7 @@ const SEVERITY: Readonly<Record<Extract<DiagnosticCode, `dump/${string}`>, Diagn
   "dump/server-filled": "info",
   "dump/type-changed": "info",
   "dump/key-named": "warning",
+  "dump/resource-named": "warning",
   "dump/plural-named": "warning",
   "dump/name-kept": "info",
   "dump/name-changed": "warning",

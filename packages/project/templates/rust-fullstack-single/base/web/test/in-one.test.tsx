@@ -153,12 +153,22 @@ describe("the program, serving the app as well as its API", () => {
     expect(script.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
     expect(script.headers.get("x-content-type-options")).toBe("nosniff");
 
-    // A script that is missing is missing, however it is asked for: answered
-    // with the page, it fails in the browser as nonsense.
-    const missing = await fetch(`${url}/assets/app-0000.js`, asPage);
+    // A script that is missing is missing to whatever loads it: answered
+    // with the page, it fails in the browser as nonsense. Asked as a page
+    // loads one, which never says it wants HTML.
+    const missing = await fetch(`${url}/assets/app-0000.js`, { headers: { accept: "*/*" } });
 
     expect(missing.status).toBe(404);
     expect(await missing.text()).not.toContain('<div id="root"></div>');
+
+    // A visit to an address under that folder is the app's page, whatever
+    // the name ends in: a resource called Asset has its records there, and a
+    // key may end as a file does. Without it a record's address was a 404 on
+    // a reload, in a new tab and from a link.
+    const visited = await fetch(`${url}/assets/srv-01.example.js`, asPage);
+
+    expect(visited.status).toBe(200);
+    expect(await visited.text()).toContain('<div id="root"></div>');
   });
 
   it("answers under /api what it answers at the root with no app to serve", async () => {

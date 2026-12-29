@@ -59,6 +59,13 @@ export type JsonSchemaIngestOptions = Readonly<{
   select?: string;
   /** Overrides the name derived from the schema. */
   name?: string;
+  /** What a module exports the schema by: the schema's own name, ahead of its title. */
+  exportedAs?: string;
+  /**
+   * Set where the schema is read as a resource and not as one form. What is
+   * left off the end of a name differs (`recordName`).
+   */
+  record?: true;
   /** Stamped on diagnostics so a multi-file run says which file each came from. */
   source?: string;
 }>;
@@ -2857,12 +2864,17 @@ const callerOf = (
  * keys are read with `Object.entries`, which gives an object's own keys and
  * so gives `__proto__` where a JSON document wrote it. Whether each word is
  * one of the field's, and the rest of what the keyword takes of a field, is
- * asked where a resource is read.
+ * asked where a resource is read. A word with an empty list makes no pair,
+ * and is handed on beside them (`movesEmpty`) so that it is asked about too.
  */
 const movesOf = (
   record: JsonRecord,
   context: Context,
-): Readonly<{ moves?: readonly FieldMove[]; diagnostics: readonly Diagnostic[] }> => {
+): Readonly<{
+  moves?: readonly FieldMove[];
+  movesEmpty?: readonly string[];
+  diagnostics: readonly Diagnostic[];
+}> => {
   const said = own(record, MOVES);
 
   if (said === undefined) return { diagnostics: [] };
@@ -2884,6 +2896,9 @@ const movesOf = (
     ([, to]) =>
       !Array.isArray(to) || !(to as readonly unknown[]).every((word) => typeof word === "string"),
   );
+  const emptied = entries.flatMap(([from, to]) =>
+    Array.isArray(to) && to.length === 0 ? [from] : [],
+  );
 
   return unlisted.length > 0
     ? {
@@ -2895,6 +2910,7 @@ const movesOf = (
         moves: entries.flatMap(([from, to]) =>
           (to as readonly string[]).map((word) => ({ from, to: word })),
         ),
+        ...(emptied.length === 0 ? {} : { movesEmpty: emptied }),
         diagnostics: [],
       };
 };
@@ -2951,6 +2967,7 @@ const fieldOf = (
       ...(pointed.reference === undefined ? {} : { references: pointed.reference }),
       ...(filled.caller === undefined ? {} : { caller: filled.caller }),
       ...(moved.moves === undefined ? {} : { moves: moved.moves }),
+      ...(moved.movesEmpty === undefined ? {} : { movesEmpty: moved.movesEmpty }),
       shape: shaped.shape,
     },
     diagnostics: [
@@ -2964,12 +2981,36 @@ const fieldOf = (
 
 // ---- Entry ------------------------------------------------------------------
 
-/** `profileSchema` / `Profile` / `profile_form` → `Profile`: the component adds its own `Form`. */
-const baseName = (raw: string | undefined): string => {
+/** A name as an identifier, with an ending left off, where one is, unless it is all there is. */
+const nameWithout = (ending: RegExp | undefined, raw: string | undefined): string => {
   const pascal = pascalCase(raw ?? "");
-  const trimmed = pascal.replace(/(Schema|Form)$/, "");
+  const trimmed = ending === undefined ? pascal : pascal.replace(ending, "");
 
   return trimmed.length > 0 ? trimmed : pascal.length > 0 ? pascal : "Generated";
+};
+
+/** `profileSchema` / `Profile` / `profile_form` → `Profile`: the component adds its own `Form`. */
+const formName = (raw: string | undefined): string => nameWithout(/(Schema|Form)$/, raw);
+
+/**
+ * `orderSchema` / `Order` → `Order`, and `Consent Form` → `ConsentForm`.
+ *
+ * A resource's name is what its table, its path and its type are called, and a
+ * consent form is a thing to store. With `Form` left off, as it is for a
+ * form's component, it came out as Consent with nothing said, a field that
+ * pointed at it by its title found nothing, and it could not stand beside a
+ * Consent. `Schema` is still left off: it says what the document is. A name
+ * somebody gives (`--name`, `"name"` in a config) is taken whole, or there
+ * would be no way to have one that ends so.
+ */
+const recordName = (raw: string | undefined, given: boolean): string =>
+  nameWithout(given ? undefined : /Schema$/, raw);
+
+/** What a schema calls itself, where that is not the name it was read as: see `FormIR.titled`. */
+const titledAs = (raw: string | undefined, name: string): string | undefined => {
+  const whole = nameWithout(undefined, raw);
+
+  return whole === name ? undefined : whole;
 };
 
 /**
@@ -3023,6 +3064,19 @@ export const readsAsObject = (schema: unknown, document: unknown): boolean => {
   const normalized = normalize(schema, document, [schema]);
 
   return normalized.kind !== "unsupported" && looksLikeObject(normalized.record);
+};
+
+/**
+ * The title a schema in a document has, its own or that of what it refers to, which is
+ * what `fromJsonSchema` names a form by where nothing else names it. For whoever has to
+ * know before the schema is read whether it says what it is. A document may be a
+ * reference and the definitions beside it (many a generator of schemas writes one so),
+ * and then the title is not where `selectSchema` looks for it.
+ */
+export const titleOf = (schema: unknown, document: unknown): string | undefined => {
+  const normalized = normalize(schema, document, [schema]);
+
+  return normalized.kind === "unsupported" ? undefined : stringOf(own(normalized.record, "title"));
 };
 
 /**
@@ -3111,9 +3165,13 @@ export const fromJsonSchema = (
     ...blankAllowed(fields, options.source),
   ];
   const title = stringOf(own(normalized.record, "title"));
-  const stated = options.name ?? selection.name ?? title;
+  const stated = options.name ?? options.exportedAs ?? selection.name ?? title;
+  const name =
+    options.record === true ? recordName(stated, options.name !== undefined) : formName(stated);
   const read = {
-    name: baseName(stated),
+    name,
+    // Nothing points at a form, so only a resource's is kept.
+    ...optional("titled", options.record === true ? titledAs(stated, name) : undefined),
     ...optional("description", stringOf(own(normalized.record, "description"))),
     fields,
     ...optional("examples", examplesOf(normalized.record)),
@@ -3124,7 +3182,7 @@ export const fromJsonSchema = (
   // function), so no way in is left unasked.
   //
   // The name is asked about apart from the rest, and before it is made into
-  // one. `baseName` keeps the letters and digits and drops what is between
+  // one. Making it keeps the letters and digits and drops what is between
   // them, so a title with a zero-width space in it gave a tidy name and no
   // sign that the title was not what it looked like.
   const namedAs = `The schema's name, "${legible(stated ?? "")}" (its title, the name it is selected by, or the one given for it)`;

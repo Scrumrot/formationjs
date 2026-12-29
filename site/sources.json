@@ -4,13 +4,13 @@
   },
   "getting-started.mdx": {
     "README.md#Use it": "4e775c66c1b6e46b",
-    "packages/project/templates/fullstack/base/README.md#Add a resource": "c3c4b51353ca1923",
-    "packages/project/templates/fullstack/base/README.md#When a schema changes": "292ddfd09688703e"
+    "packages/project/templates/fullstack/base/README.md#Add a resource": "19e35d25f7bff9d1",
+    "packages/project/templates/fullstack/base/README.md#When a schema changes": "a999255d5de1a46e"
   },
   "guides/agents.md": {
-    "README.md#For coding agents": "7f4eb6ab3b2ccff2",
+    "README.md#For coding agents": "cc92abcf874b682b",
     "skills/formation/SKILL.md#Read the result": "b948cf91f3f32474",
-    "skills/formation/SKILL.md#MCP tools": "09c6fb671e3d1c6a"
+    "skills/formation/SKILL.md#MCP tools": "f8ef017ba983f052"
   },
   "guides/deploying.md": {
     "packages/project/templates/service/base/README.md#In a container": "f2290475b1eb9be8",
@@ -25,36 +25,36 @@
   },
   "guides/forms.md": {
     "README.md#Use it": "4e775c66c1b6e46b",
-    "README.md#What you get": "5c25e8d95b454a8a"
+    "README.md#What you get": "5906f9e708610d78"
   },
   "guides/projects.md": {
     "packages/project/templates/fullstack/base/README.md#What is here": "d9725467a8661af8",
-    "packages/project/templates/fullstack/base/README.md#Add a resource": "c3c4b51353ca1923",
-    "packages/project/templates/fullstack/base/README.md#When a schema changes": "292ddfd09688703e",
-    "packages/project/TEMPLATES.md#What a template is": "807656d59756b211",
+    "packages/project/templates/fullstack/base/README.md#Add a resource": "19e35d25f7bff9d1",
+    "packages/project/templates/fullstack/base/README.md#When a schema changes": "a999255d5de1a46e",
+    "packages/project/TEMPLATES.md#What a template is": "f1ac8f6aafe8a08b",
     "packages/project/TEMPLATES.md#The manifest": "196dc75013b75bbd"
   },
   "guides/resources-in-the-browser.md": {
-    "README.md#The server side": "34059c6414729ce9",
-    "skills/formation/reference/server.md#Generate an entity's server side": "b3c23fd3e571646c"
+    "README.md#The server side": "1915a72b6b2c7433",
+    "skills/formation/reference/server.md#Generate an entity's server side": "2ee3803ebe4af2f2"
   },
   "guides/resources.md": {
-    "README.md#The server side": "34059c6414729ce9",
-    "skills/formation/reference/server.md#Generate an entity's server side": "b3c23fd3e571646c"
+    "README.md#The server side": "1915a72b6b2c7433",
+    "skills/formation/reference/server.md#Generate an entity's server side": "2ee3803ebe4af2f2"
   },
   "guides/schemas.md": {
     "skills/formation/reference/schema.md#Shape the schema, not the output": "d969544fd2046c9d",
-    "skills/formation/reference/diagnostics.md#Diagnostics": "cad58765d5c595dd",
+    "skills/formation/reference/diagnostics.md#Diagnostics": "5dae33cb574fd2d2",
     "README.md#What a schema's text may hold": "f3764938d2e8a0d9"
   },
   "guides/signing-in.md": {
-    "README.md#Who may call it": "3f7cc773b9381055",
+    "README.md#Who may call it": "2073c3e5080376ba",
     "packages/project/templates/fullstack/base/README.md#Signing in": "788f7a2c4e5312dc",
-    "packages/project/templates/fullstack/base/README.md#Who is calling": "f316387a7f6d0c41"
+    "packages/project/templates/fullstack/base/README.md#Who is calling": "69bba5e6fdfd53e4"
   },
   "guides/what-it-refuses.md": {
-    "README.md#Who may call it": "3f7cc773b9381055",
-    "packages/project/templates/service/base/README.md#Who is calling": "b624ef8e16e05a92",
+    "README.md#Who may call it": "2073c3e5080376ba",
+    "packages/project/templates/service/base/README.md#Who is calling": "e010003adeefccd3",
     "packages/project/templates/service/base/README.md#A write from another site": "d7a3a3ecae8ac824",
     "packages/project/templates/service/base/README.md#Who changed what": "7805b5d639e8adce",
     "packages/project/templates/service/base/README.md#What is not here": "4d639d2e849405c4",
@@ -71,14 +71,14 @@
   "index.mdx": {},
   "reference/commands.md": {},
   "reference/configuration.md": {
-    "skills/formation/reference/config.md#The config file": "ccf41df593ea1073"
+    "skills/formation/reference/config.md#The config file": "00dda0575d68e7d7"
   },
   "reference/glossary.md": {
-    "skills/formation/reference/config.md#The config file": "ccf41df593ea1073"
+    "skills/formation/reference/config.md#The config file": "00dda0575d68e7d7"
   },
   "reference/stacks.md": {},
   "reference/templates.md": {
-    "packages/project/TEMPLATES.md#What a template is": "807656d59756b211"
+    "packages/project/TEMPLATES.md#What a template is": "f1ac8f6aafe8a08b"
   },
   "see-it-work.mdx": {}
 }

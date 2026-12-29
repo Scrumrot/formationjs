@@ -1,7 +1,7 @@
 import type { FieldNode, FieldShape } from "@formationjs/core";
 import { LIST_RANGE_DAYS } from "@formationjs/core";
 import { FILTER_MESSAGES } from "@formationjs/resource";
-import { DECIMAL_PATTERN, WHOLE_PATTERN } from "@formationjs/server-kit";
+import { DECIMAL_PATTERN, UUID_SPELLING, WHOLE_PATTERN } from "@formationjs/server-kit";
 import { describe, expect, it } from "vitest";
 
 import type { GeneratedListPage, ListPageSource, ViewTarget } from "./pipeline.js";
@@ -77,10 +77,12 @@ const text: FieldShape = { kind: "string" };
 const rules: NonNullable<ListPageSource["filter"]>["rules"] = {
   whole: WHOLE_PATTERN,
   decimal: DECIMAL_PATTERN,
+  uuid: UUID_SPELLING,
   said: {
     integer: FILTER_MESSAGES.integer,
     number: FILTER_MESSAGES.number,
     day: FILTER_MESSAGES.day,
+    uuid: FILTER_MESSAGES.uuid,
   },
 };
 

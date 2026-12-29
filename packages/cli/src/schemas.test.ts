@@ -159,52 +159,58 @@ describe("formation schemas", () => {
 });
 
 describe("what formation add makes of it", () => {
-  it("adds every schema written, in the order it says, to a project, and refuses none", async () => {
-    await inDirectory(async (directory) => {
-      const root = join(directory, "app");
-      const created = await executeCreate(
-        "app",
-        { force: false, dryRun: false, template: "service", cli: "^0.0.0" },
-        directory,
+  /** A new project, for the schemas of a dump to be added to. */
+  const project = async (directory: string): Promise<string> => {
+    const created = await executeCreate(
+      "app",
+      { force: false, dryRun: false, template: "service", cli: "^0.0.0" },
+      directory,
+    );
+
+    // The template's own task.json is in the folder too, and is left be.
+    expect(errors(created)).toEqual([]);
+
+    return join(directory, "app");
+  };
+
+  /**
+   * Each `formation add` a run named, run as it named it. One at a time, and
+   * each on the project the last one left: a reference is only taken where
+   * what it points at is in the project already.
+   */
+  const addedAs = (lines: readonly string[], root: string): Promise<readonly RunResult[]> =>
+    lines.reduce<Promise<readonly RunResult[]>>(async (before, line) => {
+      const done = await before;
+      const [, , path, ...flags] = line.split(" ");
+      const flag = (option: "name" | "key" | "plural"): Readonly<Record<string, string>> => {
+        const value = flags[flags.indexOf(`--${option}`) + 1];
+
+        return flags.includes(`--${option}`) && value !== undefined ? { [option]: value } : {};
+      };
+      const result = await executeAdd(
+        path ?? "",
+        {
+          force: false,
+          dryRun: false,
+          operations: [],
+          ...flag("name"),
+          ...flag("key"),
+          ...flag("plural"),
+        },
+        root,
       );
 
-      // The template's own task.json is in the folder too, and is left be.
-      expect(errors(created)).toEqual([]);
+      return [...done, result];
+    }, Promise.resolve([]));
 
+  it("adds every schema written, in the order it says, to a project, and refuses none", async () => {
+    await inDirectory(async (directory) => {
+      const root = await project(directory);
       const written = await executeSchemas(dump("handmade.sql"), options, root);
 
       expect(errors(written)).toEqual([]);
 
-      // Each `formation add` it named, run as it named it. One at a time,
-      // and each on the project the last one left: a reference is only
-      // taken where what it points at is in the project already.
-      const added = await (written.next ?? []).reduce<Promise<readonly RunResult[]>>(
-        async (before, line) => {
-          const done = await before;
-          const [, , path, ...flags] = line.split(" ");
-          const flag = (name: string): string | undefined => {
-            const at = flags.indexOf(name);
-
-            return at === -1 ? undefined : flags[at + 1];
-          };
-          const key = flag("--key");
-          const plural = flag("--plural");
-          const result = await executeAdd(
-            path ?? "",
-            {
-              force: false,
-              dryRun: false,
-              operations: [],
-              ...(key === undefined ? {} : { key }),
-              ...(plural === undefined ? {} : { plural }),
-            },
-            root,
-          );
-
-          return [...done, result];
-        },
-        Promise.resolve([]),
-      );
+      const added = await addedAs(written.next ?? [], root);
 
       expect(added.flatMap(errors)).toEqual([]);
       expect(added.every((result) => result.ok)).toBe(true);
@@ -222,4 +228,40 @@ describe("what formation add makes of it", () => {
       );
     });
   }, 120_000);
+
+  // A `Schema` at the end of a title is left off, so the line printed for the
+  // second of these was refused: there was a Form already.
+  it("adds a table of form schemas beside a table of forms", async () => {
+    await inDirectory(async (directory) => {
+      const root = await project(directory);
+
+      await writeFile(
+        join(root, "theirs.sql"),
+        [
+          ...["forms", "form_schemas", "answers"].map(
+            (table) =>
+              `CREATE TABLE public.${table} (id uuid DEFAULT gen_random_uuid() NOT NULL, form_schema_id uuid);`,
+          ),
+          ...["forms", "form_schemas", "answers"].map(
+            (table) =>
+              `ALTER TABLE ONLY public.${table} ADD CONSTRAINT ${table}_pkey PRIMARY KEY (id);`,
+          ),
+          "ALTER TABLE ONLY public.answers ADD CONSTRAINT a FOREIGN KEY (form_schema_id) REFERENCES public.form_schemas(id);",
+        ].join("\n"),
+        "utf8",
+      );
+
+      const written = await executeSchemas(join(root, "theirs.sql"), options, root);
+
+      expect(written.next).toEqual([
+        "formation add schemas/form.json",
+        "formation add schemas/form-schema.json --name FormSchema",
+        "formation add schemas/answer.json",
+      ]);
+      expect((await addedAs(written.next ?? [], root)).flatMap(errors)).toEqual([]);
+      expect(await readFile(join(root, "src/resources/answers/table.sql"), "utf8")).toContain(
+        'foreign key ("form_schema_id") references "form_schemas" ("id")',
+      );
+    });
+  }, 60_000);
 });

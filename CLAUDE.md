@@ -95,11 +95,11 @@ in every brief.
   `pnpm verify --only build --only format:check --only typecheck:tests --only test --only check:packages`.
   CI carries the rest, on pull requests only
 - A pull request runs the jobs its paths reach (`scripts/ci-jobs.mjs`, and
-  the run's summary says which were left out and why): `check` alone for
-  docs, everything for a path no rule knows. All of them are about 300
-  job-minutes, which a public repository is not charged for, and three
-  quarters of an hour to wait for. So put work that reaches the same jobs in
-  one pull request, and do not add a path to a rule to save a run.
+  the run's summary says which were left out and why): `check` and `goldens`
+  alone for docs, everything for a path no rule knows. All of them are about
+  300 job-minutes, which a public repository is not charged for, and a good
+  half hour to wait for. So put work that reaches the same jobs in one pull
+  request, and do not add a path to a rule to save a run.
   `gh workflow run CI --ref <branch>` runs every job for a branch
 - After a push, read every workflow of the head commit (`gh pr checks <n>`): CI, Site
   and Advisories. Green CI alone is not a green pull request

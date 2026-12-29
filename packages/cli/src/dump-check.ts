@@ -19,20 +19,39 @@ import { said } from "./dump-schema.js";
  * is named (`tableName`, `mappedColumns`). What `add` would refuse is said,
  * and so is every table and column formation would call something other
  * than the dump does. A plural that gives the table's name back where the
- * default does not is found here, and is what the run tells the person to
- * pass.
+ * default does not is found here, and so is a name `add` would not read off
+ * the title whole. Both are what the run tells the person to pass.
  */
 
 export type SchemaHeld = SchemaWritten &
   Readonly<{
+    /** The name `add` has to be told, where the one it reads off the title is another. */
+    name?: string;
     /** The plural `add` has to be told, where formation's own would name the table otherwise. */
     plural?: string;
   }>;
 
 type Read = Readonly<{
   schema: SchemaWritten;
+  name?: string;
   form: ReturnType<typeof fromJsonSchema>;
 }>;
+
+/**
+ * A schema as `add` reads it: by its title, or by a name where that says
+ * another thing. A `Schema` at the end of a title is left off, and here the
+ * title was made from a table's name and not by somebody who wrote a document.
+ * So a table `form_schemas` came out as a resource Form, and beside a table of
+ * forms `add` refused the line this run had printed for it.
+ */
+const readOf = (schema: SchemaWritten): Read => {
+  const form = fromJsonSchema(schema.document, { record: true });
+  const whole = fromJsonSchema(schema.document, { record: true, name: schema.title });
+
+  return form.kind === "ok" && whole.kind === "ok" && form.value.name !== whole.value.name
+    ? { schema, name: whole.value.name, form: whole }
+    : { schema, form };
+};
 
 const refused = (
   schema: SchemaWritten,
@@ -72,16 +91,14 @@ const pluralFor = (
 export const heldToFormation = (
   schemas: readonly SchemaWritten[],
 ): Readonly<{ schemas: readonly SchemaHeld[]; diagnostics: readonly Diagnostic[] }> => {
-  const read: readonly Read[] = schemas.map((schema) => ({
-    schema,
-    form: fromJsonSchema(schema.document),
-  }));
-  const planned = read.map(({ schema, form }) => {
+  const planned = schemas.map(readOf).map((read) => {
     const target =
-      form.kind === "ok" ? targetFromForm(form.value, { key: schema.key })[0] : undefined;
-    const plural = target === undefined ? undefined : pluralFor(schema, target.plural);
+      read.form.kind === "ok"
+        ? targetFromForm(read.form.value, { key: read.schema.key })[0]
+        : undefined;
+    const plural = target === undefined ? undefined : pluralFor(read.schema, target.plural);
 
-    return { schema, form, target, plural };
+    return { ...read, target, plural };
   });
   const named = (entry: (typeof planned)[number]): string | undefined =>
     entry.plural?.kind === "named" ? entry.plural.plural : undefined;
@@ -100,7 +117,7 @@ export const heldToFormation = (
       : [];
   });
   const held = planned.map((entry) => {
-    const { schema, form } = entry;
+    const { schema, name, form } = entry;
     const plural = named(entry);
     const resource =
       form.kind === "ok"
@@ -112,6 +129,16 @@ export const heldToFormation = (
         : undefined;
     const path = [schema.table];
     const naming: readonly Diagnostic[] =
+      name === undefined
+        ? []
+        : [
+            said(
+              "dump/resource-named",
+              `formation leaves off a "Schema" at the end of a schema's title, so ${schema.title} would be added under a shorter name. Add the schema with --name ${name}, or give its entry in formation.config.json "name": "${name}".`,
+              path,
+            ),
+          ];
+    const tabled: readonly Diagnostic[] =
       entry.plural?.kind === "named"
         ? [
             said(
@@ -152,10 +179,18 @@ export const heldToFormation = (
       ...refused(schema, form.diagnostics),
       ...(resource === undefined ? [] : refused(schema, resource.diagnostics)),
       ...naming,
+      ...tabled,
       ...columns,
     ];
 
-    return { schema: { ...schema, ...(plural === undefined ? {} : { plural }) }, diagnostics };
+    return {
+      schema: {
+        ...schema,
+        ...(name === undefined ? {} : { name }),
+        ...(plural === undefined ? {} : { plural }),
+      },
+      diagnostics,
+    };
   });
 
   return {

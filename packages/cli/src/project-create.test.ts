@@ -861,7 +861,7 @@ describe("creating a project", () => {
         'The service template does not offer --api "axum". It offers: hono, express, fastify.',
       );
       expect(errors(onRust)[0]?.message).toBe(
-        "The rust-service template does not leave --api open.",
+        "The rust-service template does not leave --api open: it is written for axum alone. Leave --api out, or create from a template that leaves it open: service (hono, express, fastify); fullstack (hono, express, fastify).",
       );
     }));
 

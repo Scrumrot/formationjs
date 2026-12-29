@@ -1,8 +1,10 @@
 import type { Diagnostic, Outcome } from "@formationjs/core";
 import { failed, ok, withoutByteOrderMark } from "@formationjs/core";
 
-import type { ProjectConfig } from "./config.js";
+import type { ProjectConfig, ResourceEntry } from "./config.js";
 import { parseConfig } from "./config.js";
+import type { Landing } from "./landing.js";
+import { landing } from "./landing.js";
 import type { Template, TemplateOption, TemplateOptions } from "./template.js";
 import { invalidTemplate, isConfigured, sectionOf, templateOptionNames } from "./template.js";
 
@@ -78,10 +80,48 @@ const wanders = (path: string): boolean =>
   /^([A-Za-z]:|\/|~)/.test(path) ||
   path.split("/").some((segment) => segment === "..");
 
+/**
+ * Where a path that does not wander lands, asked as it is asked of a file
+ * in a layer (`landing`). These are the paths formation writes what it
+ * generates at, so a template needs no file of its own to have one written:
+ * `"app": ".GIT/hooks/pre-commit"` had the app module written among a
+ * repository's hooks on a disk that ignores case, and `"out"` in
+ * `node_modules` put the resources where an install puts packages.
+ *
+ * `./src` and `src/` are spellings of `src` that have always been taken,
+ * so a name that is `.` or empty is left out before the rest is asked.
+ */
+const landingOf = (path: string): Landing => {
+  const names = path.split("/").filter((name) => name !== "." && name !== "");
+
+  // With no name left it is the directory it starts in, which is inside.
+  return names.length === 0 ? { kind: "inside" } : landing(names.join("/"));
+};
+
+const landingProblem = (key: string, path: string, lands: Landing): string | undefined => {
+  switch (lands.kind) {
+    case "inside":
+      return undefined;
+    case "kept":
+      return `"${key}" is ${JSON.stringify(path)}, which is in the folder "${lands.name}" of a project, however it is spelt. That is git's own record and "node_modules" is an install's: a template has nothing written in either.`;
+    case "outside":
+      return `"${key}" is ${JSON.stringify(path)}, and "${lands.segment}" ${lands.why}.`;
+  }
+};
+
 const DOCUMENT_EXTENSIONS = [".json", ".yaml", ".yml"];
 
 const isDocument = (path: string): boolean =>
   DOCUMENT_EXTENSIONS.some((extension) => path.toLowerCase().endsWith(extension));
+
+/**
+ * Whether a schema is read by running it: a Zod schema is a module. That is
+ * the user's own code in a project of theirs, and a stranger's where a
+ * template brings it, which is asked when a project is created and again when
+ * an upgrade changes one.
+ */
+export const isModule = ({ library, schema }: Pick<ResourceEntry, "library" | "schema">): boolean =>
+  library === "zod" || !isDocument(schema);
 
 const configProblems = (config: ProjectConfig, source: string): readonly Diagnostic[] => {
   const paths: readonly Readonly<{ key: readonly string[]; path: string | undefined }>[] = [
@@ -97,21 +137,22 @@ const configProblems = (config: ProjectConfig, source: string): readonly Diagnos
   ];
 
   return [
-    ...paths.flatMap((entry) =>
-      entry.path !== undefined && wanders(entry.path)
-        ? [
-            invalidTemplate(
-              `"${entry.key[entry.key.length - 1] ?? ""}" is ${JSON.stringify(entry.path)}. A template's paths are relative and written with forward slashes, and none leads out of the directory it starts in: no "..", no drive and no leading slash.`,
-              source,
-              ["config", ...entry.key],
-            ),
-          ]
-        : [],
-    ),
-    // A Zod schema is a module, and reading one runs it. That is the user's
-    // own code in a project of theirs, and a stranger's in a template.
+    ...paths.flatMap((entry) => {
+      if (entry.path === undefined) return [];
+
+      const key = entry.key[entry.key.length - 1] ?? "";
+      // One thing said of a path: where it wanders, that, and only of one
+      // that stays where it lands.
+      const problem = wanders(entry.path)
+        ? `"${key}" is ${JSON.stringify(entry.path)}. A template's paths are relative and written with forward slashes, and none leads out of the directory it starts in: no "..", no drive and no leading slash.`
+        : landingProblem(key, entry.path, landingOf(entry.path));
+
+      return problem === undefined
+        ? []
+        : [invalidTemplate(problem, source, ["config", ...entry.key])];
+    }),
     ...config.resources.flatMap((entry, index) =>
-      entry.library === "zod" || !isDocument(entry.schema)
+      isModule(entry)
         ? [
             invalidTemplate(
               `"${entry.schema}" is not a document. A template's starter schemas are JSON Schema or OpenAPI documents (${DOCUMENT_EXTENSIONS.join(", ")}): creating a project runs nothing from its template, and a Zod schema is a module that has to be run to be read.`,

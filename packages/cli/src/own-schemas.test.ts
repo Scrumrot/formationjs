@@ -1,11 +1,13 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { templateIds, templates } from "@formationjs/project";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 import { create, errors, inDirectory, paths, run, statuses } from "./project.test-kit.js";
 import { executeCreate, executeSync } from "./project.js";
+import { speakingOf } from "./own-schemas.js";
 import type { RunResult } from "./run.js";
 import { executeUpgrade } from "./upgrade.js";
 
@@ -261,5 +263,406 @@ describe("what a project cannot be begun with", () => {
       expect(errors(refused).map(({ code }) => code)).toEqual(["project/resources-unusable"]);
       expect(errors(refused)[0]?.message).toContain("begins with resources of its own");
     });
+  });
+});
+
+// ---- What the README says, of names that are awkward for it ---------------------------
+//
+// A template's README is written about a task, and a create puts the project's own
+// resource in its place. It was done by looking for the word in the finished text, one
+// rule after another: so a rule read what an earlier rule had written, and every rule
+// read the project's own name. What follows is the names that went wrong that way.
+
+/** A schema of two plain fields under a title, and whatever else a case is about. */
+const titled = (
+  title: string,
+  properties: Readonly<Record<string, unknown>> = {},
+): Readonly<Record<string, unknown>> => ({
+  title,
+  type: "object",
+  required: ["id", "name"],
+  properties: {
+    id: { type: "string", format: "uuid", readOnly: true },
+    name: { type: "string", minLength: 1 },
+    ...properties,
+  },
+});
+
+/** The fenced blocks of a README in one language, without their fences. */
+const fenced = (readme: string, language: string): readonly string[] =>
+  [...readme.matchAll(new RegExp(`\`\`\`${language}\\n([\\s\\S]*?)\`\`\``, "g"))].map(
+    (found) => found[1] ?? "",
+  );
+
+describe("a README about a resource that holds the example's own word", () => {
+  const cases = [
+    {
+      why: "a path that ends in it, and a field called by it",
+      file: "sub-task.json",
+      schema: titled("SubTask", { tasks: { type: "string", minLength: 1 } }),
+      says: [
+        "curl localhost:3000/sub-tasks\n",
+        "curl 'localhost:3000/sub-tasks?limit=10'\n",
+        '"tasks":"',
+        '"resource": "sub-tasks"',
+        '"schema": "schemas/sub-task.json"',
+      ],
+      never: ["sub-sub", "sub tasks'", "/sub tasks", '"sub tasks"'],
+    },
+    {
+      why: "a field and a schema's file called by it",
+      file: "user-tasks.json",
+      schema: titled("Order", { tasks: { type: "array", items: { type: "string" } } }),
+      says: ["curl localhost:3000/orders\n", '"tasks":["', '"schema": "schemas/user-tasks.json"'],
+      never: ["user-orders", '"orders":'],
+    },
+    {
+      why: "a schema's file that is the example's plural",
+      file: "tasks.json",
+      schema: titled("WorkItem"),
+      says: ["curl localhost:3000/work-items\n", '"schema": "schemas/tasks.json"'],
+      never: ["schemas/work-items.json"],
+    },
+  ];
+
+  it.each(
+    ["service", "fullstack", "rust-fullstack-single"].flatMap((template) =>
+      cases.map((one) => ({ ...one, template })),
+    ),
+  )("$why, from $template", async ({ template, file, schema, says, never }) => {
+    await begun({ [file]: schema }, [`mine/${file}`], { template, dryRun: true }, (created) => {
+      const readme = contentOf(created, "README.md");
+
+      expect(errors(created)).toEqual([]);
+      expect(says.filter((text) => !readme.includes(text))).toEqual([]);
+      expect(never.filter((text) => readme.includes(text))).toEqual([]);
+    });
+  });
+
+  // The same project under a name that holds the word and under one that does not
+  // differ in the name and in nothing else. Both names are as long, so that a table
+  // the formatter lines up is the same table.
+  it.each([
+    ...every
+      .filter(({ auth }) => auth === "none")
+      .map(({ template }) => ({ template, name: "tasks-api", plain: "zebra-api" })),
+    { template: "service", name: "tasks", plain: "zebra" },
+    { template: "rust-fullstack-single", name: "tasks", plain: "zebra" },
+  ])(
+    "writes a project called $name by its name, from $template",
+    async ({ template, name, plain }) => {
+      const files = { "ticket.json": titled("Ticket") };
+      const named = ["mine/ticket.json"];
+      // A crate is spelt with an underscore where the package has a hyphen.
+      const without = (text: string, called: string): string =>
+        text.replaceAll(called, "@").replaceAll(called.replaceAll("-", "_"), "@");
+
+      await begun(files, named, { template, name, dryRun: true }, async (created, directory) => {
+        const other = await executeCreate(
+          "other",
+          { ...create, template, name: plain, dryRun: true, resources: named },
+          directory,
+        );
+        const readme = contentOf(created, "README.md");
+
+        expect(errors(created)).toEqual([]);
+        expect(errors(other)).toEqual([]);
+        expect(readme.split("\n")[0]).toBe(`# ${name}`);
+        expect(readme).toContain("curl localhost:3000/tickets\n");
+        expect(without(readme, name)).toBe(without(contentOf(other, "README.md"), plain));
+      });
+    },
+  );
+});
+
+describe("the page of one's own that the README gives whole", () => {
+  const pageIn = (readme: string): string =>
+    fenced(readme, "tsx").find((code) => code.includes("export const FirstPage")) ?? "";
+
+  /** What a compiler says of the file's syntax, which is where a reserved word shows. */
+  const syntaxOf = (code: string): readonly string[] =>
+    (
+      ts.transpileModule(code, {
+        fileName: "FirstPage.tsx",
+        reportDiagnostics: true,
+        compilerOptions: {
+          jsx: ts.JsxEmit.Preserve,
+          module: ts.ModuleKind.ESNext,
+          target: ts.ScriptTarget.ESNext,
+        },
+      }).diagnostics ?? []
+    ).map(({ messageText }) => ts.flattenDiagnosticMessageText(messageText, "\n"));
+
+  /** The names the page declares for what it holds: the list, its setter, and one of the list. */
+  const declaredIn = (page: string): readonly string[] => [
+    ...(/const \[(\w+), (\w+)\] = useState<readonly \w+Wire\[\]>/.exec(page)?.slice(1) ?? []),
+    ...(/\.map\(\((\w+)\) =>/.exec(page)?.slice(1) ?? []),
+  ];
+
+  // Each is a name a resource may have, and a word a variable may not be called, or
+  // one the page already uses for something else.
+  it.each(
+    [
+      ...["Case", "Return", "Class", "Package", "New", "Default", "Await", "Arguments"].map(
+        (title) => ({ title, template: "fullstack" }),
+      ),
+      { title: "Problem", template: "fullstack" },
+      { title: "SubTask", template: "fullstack" },
+      { title: "Case", template: "rust-fullstack" },
+      { title: "Return", template: "rust-fullstack-single" },
+    ].map((one) => ({ ...one, file: `${one.title.toLowerCase()}.json` })),
+  )("parses for a resource called $title, from $template", async ({ title, template, file }) => {
+    await begun(
+      { [file]: titled(title) },
+      [`mine/${file}`],
+      { template, dryRun: true },
+      (created) => {
+        const page = pageIn(contentOf(created, "README.md"));
+        const imported = [...page.matchAll(/from "\.\.\/(resources\/[^"]+)"/g)].map(
+          (found) => found[1] ?? "",
+        );
+
+        expect(errors(created)).toEqual([]);
+        expect(page).toContain(`create${title}Client({`);
+        expect(page).toContain(`useState<readonly ${title}Wire[]>`);
+        expect(syntaxOf(page)).toEqual([]);
+        // Not named after the resource, so no resource's name is a variable.
+        expect(declaredIn(page)).toEqual(["records", "setRecords", "record"]);
+        expect(page).toContain("<li key={record.id}>{record.name}</li>");
+        // And what it imports from is there.
+        expect(imported).toHaveLength(2);
+        expect(
+          imported.filter(
+            (module) => !paths(created).some((path) => path.endsWith(`/${module}.ts`)),
+          ),
+        ).toEqual([]);
+      },
+    );
+  });
+
+  // Asked of the rewriting and not of a create: the key and the shown field that a create
+  // finds are identifiers today, and one that is not would come of a rule that changed.
+  it("reads a field whose name is no identifier between brackets", async () => {
+    const template = await readFile(
+      new URL("../../project/templates/fullstack/base/README.md", import.meta.url),
+      "utf8",
+    );
+    const said = speakingOf({
+      schemas: "schemas/contact.json",
+      schema: "schemas/contact.json",
+      name: "Contact",
+      plural: "Contacts",
+      slug: "contacts",
+      key: "contact-id",
+      shown: "class",
+      fields: "class",
+      create: "{}",
+      change: "{}",
+    });
+    const page = pageIn(
+      said("README.md", template)
+        .map((piece) => (typeof piece === "string" ? piece : piece.own))
+        .join(""),
+    );
+
+    expect(page).toContain('<li key={record["contact-id"]}>{record.class}</li>');
+    expect(syntaxOf(page)).toEqual([]);
+  });
+});
+
+describe("the layout the README shows", () => {
+  /** A list, a value inside a value, a secret and a state with moves, before anything plain. */
+  const PARCEL = {
+    title: "Parcel",
+    type: "object",
+    required: ["id", "status", "name"],
+    properties: {
+      id: { type: "string", format: "uuid", readOnly: true },
+      tags: { type: "array", items: { type: "string" } },
+      address: {
+        type: "object",
+        properties: { street: { type: "string" }, city: { type: "string" } },
+      },
+      passphrase: { type: "string", format: "password", minLength: 8 },
+      status: {
+        type: "string",
+        enum: ["packed", "sent", "delivered"],
+        default: "packed",
+        "x-formation-moves": { packed: ["sent"], sent: ["delivered"] },
+      },
+      name: { type: "string", minLength: 1 },
+      weight: { type: "number" },
+    },
+  };
+
+  type Shown = Readonly<{
+    schema: string;
+    layout: Readonly<{
+      form?: readonly Readonly<{ fields: readonly string[]; wide?: readonly string[] }>[];
+      list?: readonly string[];
+    }>;
+  }>;
+
+  const shownIn = (readme: string): Shown | undefined => {
+    const block = fenced(readme, "json").find(
+      (code) => code.includes('"layout"') && code.includes('"schema"'),
+    );
+
+    return block === undefined ? undefined : (JSON.parse(block) as Shown);
+  };
+
+  /** What a sync says of the project once the README's example is its config's. */
+  const pasted = async (app: string, shown: Shown): Promise<RunResult> => {
+    const path = join(app, "formation.config.json");
+    const config = JSON.parse(await readFile(path, "utf8")) as Readonly<{
+      resources: readonly Readonly<{ schema: string }>[];
+    }>;
+
+    expect(config.resources.map(({ schema }) => schema)).toContain(shown.schema);
+    await writeFile(
+      path,
+      JSON.stringify({
+        ...config,
+        resources: config.resources.map((entry) =>
+          entry.schema === shown.schema ? { ...entry, ...shown } : entry,
+        ),
+      }),
+      "utf8",
+    );
+
+    return executeSync({ ...run, dryRun: true }, app);
+  };
+
+  it.each([
+    {
+      why: "a list among the first fields",
+      file: "article.json",
+      schema: titled("Article", { tags: { type: "array", items: { type: "string" } } }),
+      form: ["name", "tags"],
+      list: ["name"],
+    },
+    {
+      why: "a secret among them",
+      file: "account.json",
+      schema: titled("Account", {
+        password: { type: "string", format: "password", minLength: 8 },
+        email: { type: "string", format: "email" },
+      }),
+      form: ["name", "password", "email"],
+      list: ["name", "email"],
+    },
+    {
+      why: "a list, a nested value, a secret and a state with moves first",
+      file: "parcel.json",
+      schema: PARCEL,
+      // The state has no control in the form: a page moves it.
+      form: ["tags", "address", "passphrase", "name"],
+      list: ["status", "name", "weight"],
+    },
+    {
+      why: "nothing a client sends that a table can show",
+      file: "bag.json",
+      schema: {
+        title: "Bag",
+        type: "object",
+        required: ["id"],
+        properties: {
+          id: { type: "string", format: "uuid", readOnly: true },
+          tags: { type: "array", items: { type: "string" } },
+        },
+      },
+      form: ["tags"],
+      // The key, which a record is shown by where nothing else can.
+      list: ["id"],
+    },
+  ])("is one a sync takes as it is written, with $why", async ({ file, schema, form, list }) => {
+    await begun(
+      { [file]: schema },
+      [`mine/${file}`],
+      { template: "fullstack" },
+      async (created, directory) => {
+        const app = join(directory, "app");
+        const shown = shownIn(await readFile(join(app, "README.md"), "utf8"));
+
+        expect(errors(created)).toEqual([]);
+        expect(shown?.schema).toBe(`schemas/${file}`);
+
+        const synced = await pasted(app, shown ?? { schema: "", layout: {} });
+
+        expect(errors(synced)).toEqual([]);
+        expect(synced.ok).toBe(true);
+        // And which fields it is of: the first that each part can place.
+        expect(shown?.layout.form?.map(({ fields }) => fields)).toEqual([form]);
+        expect(shown?.layout.form?.[0]?.wide).toEqual(form.slice(-1));
+        expect(shown?.layout.list).toEqual(list);
+      },
+    );
+  });
+
+  // A project created by 0.8.0 has the names of its fields on record and not which of
+  // them a table can show. An upgrade writes its README from that record.
+  it.each([
+    {
+      why: "the field a record is known by",
+      file: "parcel.json",
+      schema: PARCEL,
+      path: "/parcels",
+      form: ["tags", "address", "passphrase", "status"],
+      list: ["name"],
+    },
+    {
+      // Known by its key, which this schema does not declare: a column of it is refused.
+      why: "no list where a record is known by its key",
+      file: "case.json",
+      schema: {
+        title: "Case",
+        type: "object",
+        required: ["summary"],
+        properties: { summary: { type: "string", minLength: 1 } },
+      },
+      path: "/cases",
+      form: ["summary"],
+      list: undefined,
+    },
+  ])("is one a sync takes from a record that says nothing of kinds, with $why", async (one) => {
+    await begun(
+      { [one.file]: one.schema },
+      [`mine/${one.file}`],
+      { template: "fullstack" },
+      async (_, directory) => {
+        const app = join(directory, "app");
+        const path = join(app, ".formation", "manifest.json");
+        const held = JSON.parse(await readFile(path, "utf8")) as Readonly<{
+          template: Readonly<{ starter: Readonly<Record<string, string>> }>;
+        }>;
+        const { form, list, ...older } = held.template.starter;
+
+        // What this version put there, so that taking it out is taking something out.
+        expect([typeof form, typeof list]).toEqual(["string", "string"]);
+        expect(Object.keys(older).length).toBeGreaterThan(5);
+        await writeFile(
+          path,
+          JSON.stringify({ ...held, template: { ...held.template, starter: older } }),
+          "utf8",
+        );
+
+        const upgraded = await executeUpgrade(run, app);
+        const readme = await readFile(join(app, "README.md"), "utf8");
+        const shown = shownIn(readme);
+
+        expect(errors(upgraded)).toEqual([]);
+        // Still of its own resource, and of no task.
+        expect(readme).toContain(`curl localhost:3000${one.path}\n`);
+        expect(readme).not.toMatch(/\btasks\b/);
+
+        const synced = await pasted(app, shown ?? { schema: "", layout: {} });
+
+        expect(errors(synced)).toEqual([]);
+        expect(synced.ok).toBe(true);
+        // And which fields it is of: any the client sends in the form, and one column at most.
+        expect(shown?.layout.form?.map(({ fields }) => fields)).toEqual([one.form]);
+        expect(shown?.layout.list).toEqual(one.list);
+      },
+    );
   });
 });

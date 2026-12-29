@@ -28,6 +28,9 @@ export type LateOrderChoiceListPageOptions = Readonly<{
   related?: LateOrderChoiceListPageRelated | undefined;
 }>;
 
+/** How many of what was told are kept: the newest. Where there are as many, the line says that there are more. */
+const MOST_TOLD = 1_000;
+
 /** What has been told of the list since it was last asked for. */
 type News = Readonly<{
   /** Which following this is of. Another begins anew, from what there is then. */
@@ -47,7 +50,7 @@ const NO_NEWS: News = { turn: 0, about: "", told: [] };
 const withTold = (news: News, about: string, key: string): News => ({
   ...news,
   about,
-  told: [...(news.about === about ? news.told : []), { key, asked: false }],
+  told: [...(news.about === about ? news.told : []), { key, asked: false }].slice(-MOST_TOLD),
 });
 
 /** The list is asked for. */
@@ -76,10 +79,11 @@ const anew = (news: News): News => ({ ...news, turn: news.turn + 1, told: [] });
  * say that there is nothing. Not for a first failure, which is most often a
  * service that is starting again and is over in a second. Short enough, with a
  * count before it, for one line of a phone: a second line would move the table.
+ * `more` is that there are at least so many, and that the rest were not kept.
  */
-const newsOf = (fresh: number, following: LateOrderChoiceFollowing): string =>
+const newsOf = (fresh: number, more: boolean, following: LateOrderChoiceFollowing): string =>
   [
-    ...(fresh === 0 ? [] : [`${fresh} new`]),
+    ...(fresh === 0 ? [] : [`${fresh}${more ? "+" : ""} new`]),
     ...(following.kind === "waiting" && following.failures > 1
       ? ["Cannot check for new ones"]
       : following.kind === "ended"
@@ -588,11 +592,24 @@ const DAY: Rule = {
 };
 
 /**
+ * A uuid, as the routes read one, in either case. The control that holds one
+ * picks a record and holds its key, and takes what is typed for the key once
+ * a question of its own was refused. What is typed there may be part of a
+ * name, which sent as it is the routes refuse of the whole request.
+ */
+const UUID: Rule = {
+  holds: (held) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(held),
+  says: "Must be a uuid",
+};
+
+/**
  * The controls that can hold something that cannot be asked for, each with
  * the rule it is held to. One that is not here takes whatever it holds: any
- * text is something to look for, and a choice is picked from what there is.
+ * other text is something to look for, and a choice is picked from what there is.
  */
 const RULES: Readonly<Partial<Record<Narrowed, Rule>>> = {
+  threadId: UUID,
+  questionId: UUID,
   "createdAt.from": DAY,
   "createdAt.to": DAY,
 };
@@ -942,12 +959,14 @@ export const useLateOrderChoiceListPage = ({
       threadId: {
         value: view.narrowing.threadId,
         setValue: (value: string): void => hold("threadId", value),
+        error: wrongIn(view.narrowing, "threadId"),
         // What it is picked from, and `undefined` where there is nothing to pick from.
         from: pointed.threadId.offers,
       },
       questionId: {
         value: view.narrowing.questionId,
         setValue: (value: string): void => hold("questionId", value),
+        error: wrongIn(view.narrowing, "questionId"),
         // What it is picked from, and `undefined` where there is nothing to pick from.
         from: pointed.questionId.offers,
       },
@@ -1014,7 +1033,7 @@ export const useLateOrderChoiceListPage = ({
      */
     news: {
       /** In words, for the line over the table. Empty while there is nothing to say. */
-      said: newsOf(fresh.length, following),
+      said: newsOf(fresh.length, news.told.length >= MOST_TOLD, following),
       /**
        * The list, asked for as the page is asking for it now. And followed
        * again, where that had ended.

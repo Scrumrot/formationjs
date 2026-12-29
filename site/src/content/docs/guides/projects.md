@@ -974,8 +974,11 @@ npx @formationjs/cli@latest upgrade
   `--graphql` and `--mcp` wrote are on record in `.formation/manifest.json`, and the run
   goes by that record.
 
-Nothing is fetched, and nothing is run but git. Afterwards run `npm install` and the
-tests.
+Nothing is fetched. The programs an upgrade runs are git and, where there is Rust,
+`rustfmt`. The sync it ends with also runs the modules it reads: a Zod schema with what it
+imports, and a Prettier configuration that is a module. In 0.8.0 that includes one the
+same upgrade has just changed, so read what a template of somebody else's brings before
+you upgrade to it. Afterwards run `npm install` and the tests.
 
 Commit `.formation/merged-from.json` once an upgrade has written it. It holds what each
 merged file was merged from and the text of each copy you were shown, and the next upgrade

@@ -478,6 +478,16 @@ const usePickAnchor = () => {
     focused: (event: Event): void => {
       if (within(event) && event.target instanceof HTMLInputElement) event.preventDefault();
     },
+    /**
+     * Puts the keyboard in the box. For the button that empties it, which is
+     * drawn only while the box holds something: the press that empties the
+     * box takes the button away, and the focus that was on it would be on
+     * nothing. The next Tab then starts from the top of the page in some
+     * browsers, and in a dialog the dialog takes the focus for itself.
+     */
+    toBox: (): void => {
+      ref.current?.querySelector("input")?.focus();
+    },
   };
 };`,
   uses: ["useRef"],
@@ -580,7 +590,12 @@ const drawnPick = (
                           staticProp("type", "button"),
                           staticProp("variant", "ghost"),
                           exprProp("aria-label", raw("`Clear ${label}`")),
-                          eventProp("click", raw("() => pick.choose(null)")),
+                          // Emptied, and then the box: this button is gone
+                          // once the box holds nothing (see `toBox`).
+                          eventProp(
+                            "click",
+                            raw("() => {\n  pick.choose(null);\n  anchor.toBox();\n}"),
+                          ),
                         ],
                         [text("Clear")],
                       ),

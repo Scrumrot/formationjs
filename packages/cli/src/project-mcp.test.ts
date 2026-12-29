@@ -135,6 +135,30 @@ describe("a project with tools for an agent", () => {
       ).toEqual(["hono", "node:crypto", "zod"]);
     }));
 
+  // The tools refuse a page by two headers a browser writes, and what serves
+  // the app of a `fullstack` project hands neither on: it keeps the rule in
+  // their place. The tools are generated and it is a file of the template's,
+  // so nothing but this holds the one to the other's address, headers and words.
+  it("has its rule against a page kept by what serves the app, as the tools keep it", () =>
+    inDirectory(async (directory) => {
+      const created = await executeCreate(
+        "shop",
+        { ...create, template: "fullstack", mcp: "tools", dryRun: true },
+        directory,
+      );
+      const front = contentOf(created, "src/front.ts");
+      const said = (path: string, pattern: RegExp): string =>
+        pattern.exec(contentOf(created, path))?.[1] ?? `nothing in ${path}`;
+      const address = said("src/app.ts", /app\.route\("\/([^"]+)", createRoutesForTools/);
+      const tools = "src/mcp/tools.ts";
+
+      expect(errors(created)).toEqual([]);
+      expect(front).toContain(`const TOOLS = "${address}";`);
+      expect(front).toContain(said(tools, /(const FROM_A_BROWSER: [^;]+;)/));
+      expect(front).toContain(said(tools, /("Forbidden: this endpoint is not for a page[^"]+")/));
+      expect(front).toContain(`code: ${said(tools, /const NOT_READ = ([^;]+);/)},`);
+    }));
+
   it("is handed who is calling and the record where the project has them", () =>
     inService({ auth: "oidc" }, async ({ saying }) => {
       const asking = await saying(tooled);
@@ -289,7 +313,7 @@ describe("a project with tools for an agent", () => {
 
         expect(ran.ok).toBe(false);
         expect(errors(ran).map((diagnostic) => diagnostic.message)).toEqual([
-          `mcp "tools" is built beside --api hono, where an agent lists, reads and creates records through the handlers the routes ask. Beside --api ${api} it is on the roadmap but not implemented yet.`,
+          `mcp "tools" is built beside "api" hono, where an agent lists, reads and creates records through the handlers the routes ask. Beside "api" ${api} it is on the roadmap but not implemented yet.`,
         ]);
       }),
   );
@@ -300,7 +324,7 @@ describe("a project with tools for an agent", () => {
 
       expect(ran.ok).toBe(false);
       expect(errors(ran).map((diagnostic) => diagnostic.message)).toEqual([
-        'mcp "tools" is built beside --api hono, where an agent lists, reads and creates records through the handlers the routes ask. Beside --api axum it is on the roadmap but not implemented yet.',
+        'mcp "tools" is built beside "api" hono, where an agent lists, reads and creates records through the handlers the routes ask. Beside "api" axum it is on the roadmap but not implemented yet.',
       ]);
     }));
 });

@@ -488,6 +488,26 @@ describe("files a run stopped producing", () => {
     expect("named" in settleManifest(manifest, [], manifest.fromConfig)).toBe(false);
   });
 
+  it("records what a project run called each resource, and keeps it through a run of another kind", () => {
+    const resources = ["ConsentForm", "Order"];
+    const settled = settleManifest(manifest, [], manifest.fromConfig, { resources });
+
+    expect(settled.resources).toEqual(resources);
+    expect(settleManifest(settled, [], undefined).resources).toEqual(resources);
+    // What the next project run calls them is what stays.
+    expect(
+      settleManifest(settled, [], manifest.fromConfig, { resources: ["Consent"] }).resources,
+    ).toEqual(["Consent"]);
+    // None is recorded as none, and not left out: that there is a list is
+    // what says the names were read as this release reads them.
+    expect(settleManifest(settled, [], manifest.fromConfig, { resources: [] }).resources).toEqual(
+      [],
+    );
+    // And a run of another kind does not give a list to a record that has
+    // none, which would say that of names nobody read.
+    expect("resources" in settleManifest(manifest, [], undefined)).toBe(false);
+  });
+
   it("keeps the list a project run made when a run of another kind writes the manifest", () => {
     expect(settleManifest(manifest, [], undefined).fromConfig).toEqual(manifest.fromConfig);
     // And adds none to a project that has only ever generated forms.
@@ -591,6 +611,17 @@ describe("parseManifest", () => {
       parseManifest('{"version":1,"files":{"a.ts":"abc"},"folders":["src/resources",7]}').folders,
     ).toEqual(["src/resources"]);
     expect("folders" in parseManifest('{"version":1,"files":{"a.ts":"abc"}}')).toBe(false);
+  });
+
+  it("keeps what the resources were called, and says nothing of a record that never held it", () => {
+    expect(
+      parseManifest('{"version":1,"files":{"a.ts":"abc"},"resources":["ConsentForm",7,"Order"]}')
+        .resources,
+    ).toEqual(["ConsentForm", "Order"]);
+    expect(parseManifest('{"version":1,"files":{},"resources":[]}').resources).toEqual([]);
+    // A record written before 0.8.1: no list, which is what that is told by.
+    expect("resources" in parseManifest('{"version":1,"files":{"a.ts":"abc"}}')).toBe(false);
+    expect(parseManifest('{"version":1,"files":{},"resources":"Order"}').resources).toBeUndefined();
   });
 
   it("keeps the list of files generated from the config", () => {

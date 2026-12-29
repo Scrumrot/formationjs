@@ -1736,6 +1736,8 @@ sync` writes two modules in an `mcp` folder beside the app module and the app mo
     which is what a rebound name is to a browser. No page is a client of this endpoint,
     so the tools refuse every request a browser marks. This is how MCP's rule about
     `Origin` is met. The cost: a client that runs in a web page cannot call it.
+    The front of a `fullstack` project hands neither header on, so it keeps this rule
+    itself, at `/api/mcp` (from 0.8.1).
   - A caller the handler cannot identify is a tool's error on HTTP 200 with the
     challenge, as on the graph. MCP's OAuth discovery is not built.
   - A list is handed its parameters and eight names more at the most, so a body of
@@ -1990,9 +1992,11 @@ tools` (`scripts/mcp-in-app.ts`, and nine faults planted for it in
   in the config in the order given, and in the first migration. All five templates take it, and
   `create-formation` and the MCP tool `create_project` do. The template's files speak of the
   first of them that points at no other, and what they were told is on record in
-  `.formation/manifest.json`, so that `upgrade` does not bring a task in.
+  `.formation/manifest.json`, so that `upgrade` does not bring a task in. A schema with no
+  `title` is named after its file, and the name is written into the config (0.8.1).
   - _Held by_ `own-schemas.test.ts` for every template and way of asking who is calling, by
-    a chat created beside `examples/golden-app-fullstack-oidc` whose own tests and browser's
+    `own-schemas-names.test.ts` for what a resource is called and what is refused, by a
+    chat created beside `examples/golden-app-fullstack-oidc` whose own tests and browser's
     run pass (`besideAChat` in `scripts/golden-app.mjs`), and by the same chat as a crate in
     `scripts/golden-app-rust.mjs`.
   - _Not built:_ a Zod module as one of them, a document of several schemas, and the option

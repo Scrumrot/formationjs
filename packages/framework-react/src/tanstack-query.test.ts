@@ -2,6 +2,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 import type { ListPageCall } from "./list-page.js";
+import { saidTwice } from "./said-twice.test-kit.js";
 import type { QueriesInput } from "./tanstack-query.js";
 import { emitDataProvider, emitQueries } from "./tanstack-query.js";
 
@@ -747,6 +748,67 @@ const settles = (promise: Promise<unknown> | undefined): Promise<boolean> =>
     ),
     new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 30)),
   ]);
+
+// The library's cache is a `QueryClient`, and a resource's client is a
+// `<Name>Client`: a resource called Query has a client of the library's name.
+// The module imported both under it, and meant either by it.
+describe("the module of queries of a resource whose client has a name the library has", () => {
+  const named = (name: string): QueriesInput => ({
+    name,
+    noun: name.toLowerCase(),
+    slug: `${name.toLowerCase()}s`,
+    client: { ...everything, type: `${name}Client` },
+  });
+  const query = emitQueries(named("Query")).file.content;
+
+  it("says no name twice", () => {
+    // The check is one that can find something: a module that does import a
+    // name twice is told so.
+    expect(
+      saidTwice('import type { A } from "a";\nimport type { A } from "b";\n', "twice.ts"),
+    ).toEqual(["A"]);
+    expect(syntaxErrors(query, "queries.ts")).toEqual([]);
+    expect(saidTwice(query, "queries.ts")).toEqual([]);
+  });
+
+  it("imports the library's cache under another name, and means the client by its own", () => {
+    expect(query).toContain(
+      'import type { QueryClient as AppCache } from "@tanstack/react-query";',
+    );
+    expect(query).toContain('import type { QueryClient } from "./client";');
+    // The resource's client, by the name its own module exports.
+    expect(query).toContain(
+      'export type QueryListQuestion = NonNullable<Parameters<QueryClient["list"]>[0]>;',
+    );
+    // And the cache, wherever one is handed in: never the client's type.
+    expect(query).toContain(
+      "export const queryReads = (cache: AppCache, client: QueryClient): QueryClient => ({",
+    );
+    expect(query).toContain("const told = async (cache: AppCache): Promise<void> => {");
+    expect(query).not.toMatch(/cache: QueryClient\b/);
+  });
+
+  it("is the module it always was for every other resource: the library's own name, and no other", () => {
+    const visit = written();
+
+    expect(visit).toContain('import type { QueryClient } from "@tanstack/react-query";');
+    expect(visit).toContain(
+      "export const visitReads = (cache: QueryClient, client: VisitClient): VisitClient => ({",
+    );
+    expect(visit).not.toContain("AppCache");
+    expect(saidTwice(visit, "queries.ts")).toEqual([]);
+  });
+
+  it.each(["Queries", "QueryClient", "Cache", "AppCache", "UseQuery", "Mutation"])(
+    "says no name twice for a resource called %s",
+    (name) => {
+      const module = emitQueries(named(name)).file.content;
+
+      expect(syntaxErrors(module, "queries.ts")).toEqual([]);
+      expect(saidTwice(module, "queries.ts")).toEqual([]);
+    },
+  );
+});
 
 describe("a client whose reads are asked through the cache", () => {
   it("asks the cache for each read under the key a page holds it by, and hands the rest of the client back as it was", async () => {

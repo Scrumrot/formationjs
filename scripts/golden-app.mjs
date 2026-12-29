@@ -42,6 +42,7 @@ import {
   inBrowser,
   lookFaults,
   makeFault,
+  plantBrowserFault,
   withMessagesFollowed,
   withNoticesFollowed,
   withRepliesHanded,
@@ -2174,9 +2175,9 @@ const pageFaults = [
     // A renamed field is written as a drop and an add. Applied before anybody has
     // read it, what the field held is gone.
     name: "a migration that deletes data, applied by npm run dev with nobody asked",
-    file: "src/server.ts",
-    from: "  if (destroying.length > 0) {\n",
-    to: "  if (destroying.length > pending.length) {\n",
+    file: "src/database.ts",
+    from: '      if (destroying.length > 0) return { kind: "left", pending, destroying };\n',
+    to: '      if (destroying.length > pending.length) return { kind: "left", pending, destroying };\n',
   },
   {
     // `tsx watch` starts the service again when a file changes, and running the
@@ -2225,12 +2226,17 @@ const inCopyOf = (directory, name, body) => {
 };
 
 /** Makes one fault in a copy of a golden app and checks that its tests fail. */
-const checkFault = (directory, fault, position, prepare = () => {}) =>
+const noticesFault = (directory, fault, position, prepare = () => {}) =>
   inCopyOf(directory, `fault-${position + 1}`, ({ copy, tool }) => {
     // What the copy is put through first, where the fault is in something
     // the app as created does not have.
     prepare(copy);
     makeFault(directory, fault, { copy, tool });
+
+    if (PLANTING) {
+      console.log(`${directory}, with ${fault.name}: can be made, and compiles`);
+      return;
+    }
 
     const tested = spawnSync(process.execPath, [tool("vitest", "vitest.mjs"), "run"], {
       cwd: copy,
@@ -2272,6 +2278,28 @@ const checkFault = (directory, fault, position, prepare = () => {}) =>
       }`,
     );
   });
+
+/**
+ * What is done with one fault, where a run only plants (`PLANTING`): a fault
+ * that cannot be made, or that does not compile, is said and the run goes on
+ * to the next, so that one run names every such fault and not the first.
+ */
+const planted = (made) => {
+  try {
+    made();
+  } catch (error) {
+    console.error(`\nFAILED: ${error instanceof Error ? error.message : String(error)}`);
+    process.exitCode = 1;
+  }
+};
+
+/** The same, where the fault is one this run is to make: see `part`. */
+const checkFault = (directory, fault, position, prepare) => {
+  if (!inPart(position)) return;
+  if (PLANTING) return planted(() => noticesFault(directory, fault, position, prepare));
+
+  noticesFault(directory, fault, position, prepare);
+};
 
 // ---- What only a browser notices ---------------------------------------------------
 //
@@ -2673,11 +2701,23 @@ const HAS_TO_ASK = {
   "examples/golden-app-fullstack-fastify": ["is refused by the service, wherever it asks"],
 };
 
-/** Makes one fault in a copy of an app, for its browser's run to notice. */
-const plantedForBrowser = (directory, fault, position) =>
-  inCopyOf(directory, `browser-fault-${position + 1}`, (project) =>
-    checkBrowserFault(directory, fault, project),
+/** Makes one fault in a copy of an app, for its browser's run to notice, where it is this run's to make. */
+const plantedForBrowser = (directory, fault, position) => {
+  if (!inPart(position)) return;
+
+  if (!PLANTING) {
+    return inCopyOf(directory, `browser-fault-${position + 1}`, (project) =>
+      checkBrowserFault(directory, fault, project),
+    );
+  }
+
+  planted(() =>
+    inCopyOf(directory, `browser-fault-${position + 1}`, (project) => {
+      plantBrowserFault(directory, fault, project);
+      console.log(`${directory}, with ${fault.name}: can be made, and compiles`);
+    }),
   );
+};
 
 // ---- A write from another site ---------------------------------------------------
 //
@@ -2810,6 +2850,47 @@ const crossSiteFaults = [
   ...arrivingFaults(ARRIVES["examples/golden-app"]).map((fault) =>
     fault.file === ROUTES ? { ...fault, caught: [...fault.caught, NOTICES.certifiedType] } : fault,
   ),
+];
+
+// ---- What serves the app, by two rules of its own ----------------------------------
+//
+// Two that are the front's and nobody else's, each with one test written for
+// it, which has to be among the ones that fail.
+//
+// The service's tools are for a program. The service tells a page from one by
+// two headers, and the front sends neither on, so the front keeps that rule
+// itself: left off, every page's request arrives at the tools as a program's.
+//
+// And a visit to an address under the build's own folder is the app's page: a
+// resource called Asset has its records there. Without that, a record's
+// address is a 404 on a reload, in a new tab and from a link.
+//
+// Made in the app that goes by a certificate, beside the other faults of what
+// serves an app.
+
+const frontFaults = [
+  {
+    // Asked of an address that is not the tools', so that the rule is still
+    // called, and refuses nothing.
+    name: "a request to the service's tools handed on to it, whoever sent it",
+    file: "src/front.ts",
+    from: '    if (toolsFromAPage(request.url ?? "/", request.rawHeaders)) {\n',
+    to: '    if (toolsFromAPage("/", request.rawHeaders)) {\n',
+    caught: [
+      "answers a request to the service's tools that a browser sent itself, 403 in the tools' own words, and the service is never asked",
+    ],
+  },
+  {
+    // As it was: nothing under the build's folder is a page, whoever asks.
+    // What a request wants is still read, so that the fault compiles.
+    name: "a visit to a record of a resource called Asset answered as a file that is not there",
+    file: "src/front.ts",
+    from: '  return accept.includes("text/html") || (!path.startsWith(LASTING) && extname(path) === "")\n',
+    to: '  return !path.startsWith(LASTING) && (accept.includes("text/html") || extname(path) === "")\n',
+    caught: [
+      "is the app's page for a browser visiting an address under the build's own folder, where a resource called Asset has its pages",
+    ],
+  },
 ];
 
 // ---- The whole app, on Express and on Fastify ---------------------------------------
@@ -3389,10 +3470,59 @@ const checkVariant = (directory, variant) =>
 
 // Named on the command line, only those apps are gone through: one app's
 // journey takes minutes, and a change to one template is about one of them.
-// CI names none and so runs them all.
+// CI names one on each of its runners.
 //
 //   node scripts/golden-app.mjs golden-app-fullstack
-const only = process.argv.slice(2);
+//
+// And of one app, one part. Its faults are made one after another, and an app
+// with a hundred of them is three quarters of an hour on a slow runner, where
+// three runners are done in a third of that. The first part is the app itself,
+// its variants, and its share of the faults. Any other makes the app again,
+// since a fault is planted in a copy of it, and then only its share.
+//
+//   node scripts/golden-app.mjs golden-app-oidc 2/3
+const PART = /^([1-9]\d?)\/([1-9]\d?)$/;
+const only = process.argv.slice(2).filter((asked) => !PART.test(asked));
+const parts = process.argv.slice(2).flatMap((asked) => {
+  const said = PART.exec(asked);
+
+  return said === null ? [] : [{ at: Number(said[1]), of: Number(said[2]) }];
+});
+const part = parts[0] ?? { at: 1, of: 1 };
+
+if (parts.length > 1 || part.at > part.of || (parts.length === 1 && only.length !== 1)) {
+  throw new Error(
+    "One part of one app is asked for as `golden-app-oidc 2/3`: the second of three.",
+  );
+}
+
+// With GOLDEN_FAULTS=plant in the environment, every fault of the apps named
+// is made and nothing is run on it: each app is created again, each fault is
+// planted in a copy of it, and the copy is compiled. That is all.
+//
+//   GOLDEN_FAULTS=plant node scripts/golden-app.mjs golden-app-oidc
+//
+// It is for a change to an emitter or a template, before the journeys: a fault
+// is one text put in the place of another, and a statement the generator now
+// writes differently is a fault that can no longer be made. A journey says so
+// where it gets to that fault, which may be an hour in, and this says it of
+// every one in minutes. It notices nothing, so it holds nothing: what a push
+// waits for is still the journey.
+const PLANTING = process.env.GOLDEN_FAULTS === "plant";
+
+if (PLANTING && parts.length > 0) {
+  throw new Error("GOLDEN_FAULTS=plant makes every fault of an app: name no part with it.");
+}
+
+/** Whether this run goes through the app itself: its first part does, and one that only plants does not. */
+const itself = part.at === 1 && !PLANTING;
+
+/**
+ * Whether a fault is one this run makes, by the number it has in its app. Every
+ * number is in one part and in no other, so a fault that is added is in one too,
+ * and nobody has to put it there.
+ */
+const inPart = (position) => PLANTING || position % part.of === part.at - 1;
 const unknown = only.filter((asked) => !apps.some((app) => app.directory.endsWith(`/${asked}`)));
 
 if (unknown.length > 0) {
@@ -3483,6 +3613,9 @@ apps
         stdio: "inherit",
       });
     }
+
+    // The rest is asked of the app itself, by whoever has its first part.
+    if (!itself) return;
 
     ["typecheck", "test", "build"].forEach((script) =>
       execSync(`pnpm --filter ${name} run ${script}`, inherit),
@@ -3717,7 +3850,7 @@ const overPostgres = async (directory, databaseUrl) => {
   }
 };
 
-if (chosen(apps[0].directory)) {
+if (chosen(apps[0].directory) && itself) {
   if (process.env.GOLDEN_DATABASE_URL !== undefined) {
     await overPostgres(apps[0].directory, process.env.GOLDEN_DATABASE_URL);
   } else if (process.env.CI !== undefined) {
@@ -3845,6 +3978,11 @@ GRAPH_BARE.filter(chosen).forEach((directory, at) => {
 (chosen(CERTIFIED) ? crossSiteFaults : []).forEach((fault, position) =>
   checkFault(CERTIFIED, fault, 100 + position),
 );
+// And the two of what serves it: see the note over `frontFaults`. Numbered
+// from a hundred and fifty, so that adding one above moves neither.
+(chosen(CERTIFIED) ? frontFaults : []).forEach((fault, position) =>
+  checkFault(CERTIFIED, fault, 150 + position),
+);
 // And the two of them that are a framework's, under each, as it was created.
 // Where the app answers GraphQL, a query from another site comes in by the
 // same door: with the rule left off what the service listens with, the test
@@ -3899,8 +4037,8 @@ BY_FRAMEWORK.filter(chosen).forEach((directory) =>
 (chosen(KIT_SIGNED) ? frameFaults : []).forEach((fault, position) =>
   checkFault(KIT_SIGNED, fault, 700 + position),
 );
-if (chosen(KIT_SIGNED)) besideCertificate(KIT_SIGNED);
-if (chosen(CACHED)) besideAChat(CACHED);
+if (chosen(KIT_SIGNED) && itself) besideCertificate(KIT_SIGNED);
+if (chosen(CACHED) && itself) besideAChat(CACHED);
 // And in the whole apps on Express and on Fastify: see the notes over
 // `onExpressFaults`. Numbered from eight hundred. Then each API asking nobody.
 [
@@ -3918,5 +4056,5 @@ if (chosen(CACHED)) besideAChat(CACHED);
         );
       }),
     );
-    besideNobody(directory, api);
+    if (itself) besideNobody(directory, api);
   });

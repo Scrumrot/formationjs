@@ -12,16 +12,21 @@ import { onTestFinished } from "vitest";
 export type Ask = (path: string, init?: RequestInit) => Promise<Response>;
 
 /**
- * A request with no body sent with exactly the header lines given, a name as
- * often as it is given, and resolved with the status it was answered. A
- * `fetch` cannot send that: it folds two lines of one name into one before
- * anything sees them. Each value is sent as the bytes its characters are in
- * Latin-1, which is what a `fetch` sends and what Node hands back.
+ * A request sent with exactly the header lines given, a name as often as it
+ * is given, and resolved with the status it was answered. A `fetch` cannot
+ * send that: it folds two lines of one name into one before anything sees
+ * them. Each value is sent as the bytes its characters are in Latin-1, which
+ * is what a `fetch` sends and what Node hands back.
+ *
+ * With `body`, that text follows the lines as UTF-8, and its length is said
+ * on a line of its own. What the body is called is the caller's to say, on as
+ * many lines as it likes: that is what there is to ask about.
  */
 export type AskInLines = (
   path: string,
   method: string,
   lines: readonly (readonly [name: string, value: string])[],
+  body?: string,
 ) => Promise<number>;
 
 /** What `cargo build` makes of this project. */
@@ -89,9 +94,10 @@ export const rustServiceHeard = async (
 
   return {
     ask: (path, init) => fetch(`http://127.0.0.1:${port}${path}`, init),
-    inLines: (path, method, lines) =>
+    inLines: (path, method, lines, body) =>
       new Promise<number>((resolve, reject) => {
         const socket = connect(Number(port), "127.0.0.1");
+        const sent = body === undefined ? undefined : Buffer.from(body, "utf8");
 
         socket.once("error", reject);
         // The status line comes first, and in the first chunk. The service
@@ -100,17 +106,22 @@ export const rustServiceHeard = async (
           resolve(Number(chunk.toString("latin1").split(" ")[1]));
         });
         socket.write(
-          Buffer.from(
-            [
-              `${method} ${path} HTTP/1.1`,
-              "Host: 127.0.0.1",
-              "Connection: close",
-              ...lines.map(([name, value]) => `${name}: ${value}`),
-              "",
-              "",
-            ].join("\r\n"),
-            "latin1",
-          ),
+          Buffer.concat([
+            Buffer.from(
+              [
+                `${method} ${path} HTTP/1.1`,
+                "Host: 127.0.0.1",
+                "Connection: close",
+                ...lines.map(([name, value]) => `${name}: ${value}`),
+                // In bytes: it is what the service counts the body by.
+                ...(sent === undefined ? [] : [`Content-Length: ${sent.byteLength}`]),
+                "",
+                "",
+              ].join("\r\n"),
+              "latin1",
+            ),
+            ...(sent === undefined ? [] : [sent]),
+          ]),
         );
       }),
     printed: () => [...printed],
@@ -195,11 +206,15 @@ export const inHono = (path: string, routes: Hono): Ask => {
 export const inHonoLines = (path: string, routes: Hono): AskInLines => {
   const app = new Hono().route(path, routes);
 
-  return async (url, method, lines) =>
+  return async (url, method, lines, body) =>
     (
       await app.request(
         url,
-        { method, headers: lines.map(([name, value]) => [name, value]) },
+        {
+          method,
+          headers: lines.map(([name, value]) => [name, value]),
+          ...(body === undefined ? {} : { body }),
+        },
         { incoming: { rawHeaders: lines.flat() } },
       )
     ).status;

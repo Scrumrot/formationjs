@@ -314,6 +314,12 @@ export type DeliverRequest = Readonly<{
      */
     named?: Readonly<Record<string, string>>;
     /**
+     * What the config's resources are called in this run, in its order.
+     * Recorded (see `Manifest.resources`), so that a run by a release that
+     * reads a name otherwise knows these were not read its way.
+     */
+    resources?: readonly string[];
+    /**
      * Given, a file the last run generated from the config and this one does
      * not is removed, if nobody edited it, wherever in the project the last
      * run put it, and outside the project under a directory `prune.under`
@@ -393,10 +399,37 @@ export const forget = async (
   const kept = Object.fromEntries(
     Object.entries(manifest.files).filter(([key]) => !keys.includes(key)),
   );
+  // Off the list of the template's files too. An upgrade keeps on it a file
+  // it is about to remove, so that one it could not remove is found there by
+  // the next run, and takes it off here once the file is gone.
+  const template =
+    manifest.template === undefined
+      ? undefined
+      : {
+          ...manifest.template,
+          files: manifest.template.files.filter((key) => !keys.includes(key)),
+        };
 
-  if (Object.keys(kept).length === Object.keys(manifest.files).length) return;
+  if (
+    Object.keys(kept).length === Object.keys(manifest.files).length &&
+    template?.files.length === manifest.template?.files.length
+  ) {
+    return;
+  }
 
-  await commit([{ destination: path, content: serialized({ ...manifest, files: kept }) }], disk);
+  await commit(
+    [
+      {
+        destination: path,
+        content: serialized({
+          ...manifest,
+          files: kept,
+          ...(template === undefined ? {} : { template }),
+        }),
+      },
+    ],
+    disk,
+  );
 };
 
 export const deliver = async (request: DeliverRequest, disk: Disk = fs): Promise<Delivery> => {
@@ -955,6 +988,9 @@ export const deliver = async (request: DeliverRequest, disk: Disk = fs): Promise
                 ],
               }),
           ...(request.project.named === undefined ? {} : { named: request.project.named }),
+          ...(request.project.resources === undefined
+            ? {}
+            : { resources: request.project.resources }),
         },
   );
   const record = serialized(settled);

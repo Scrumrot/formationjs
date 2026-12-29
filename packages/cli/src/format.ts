@@ -1,7 +1,7 @@
 import { basename, relative } from "node:path";
 
 import type { Diagnostic, GeneratedFile } from "@formationjs/core";
-import { format, getFileInfo, resolveConfig, resolveConfigFile } from "prettier";
+import { clearConfigCache, format, getFileInfo, resolveConfig, resolveConfigFile } from "prettier";
 
 import { attempt, messageOf } from "./cause.js";
 import { formatRust } from "./rustfmt.js";
@@ -180,6 +180,23 @@ export const generatedUnparsed = ({ path, message }: Unparsed): Diagnostic => ({
   code: "run/output-unparseable",
   message: `Generated ${path} did not parse (this is a bug in formation): ${message}`,
 });
+
+/**
+ * Has the next file formatted by the configuration there is then.
+ *
+ * Prettier keeps what it found for as long as the process lives, "there is
+ * none" included, and the MCP server is one process for many runs: a
+ * `.prettierrc` added after its first run was ignored until it was started
+ * again, and the files it wrote by then were ones the project's own Prettier
+ * rewrites. Only a configuration that is a module stays as it was first read,
+ * since Node keeps what it imported.
+ *
+ * For where a run begins, and never within one. An upgrade formats what is
+ * generated again once it has written the template's files. Asked for there,
+ * a configuration the template had just brought was found, and one that is a
+ * module was run by the command that brought it.
+ */
+export const forgetFormatterConfig = (): Promise<void> => clearConfigCache();
 
 /** Every file formatted, or the reason none of them can be written. */
 export const formatFiles = async (

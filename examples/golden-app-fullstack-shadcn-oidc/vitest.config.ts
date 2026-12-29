@@ -10,7 +10,8 @@ export default defineConfig({
   // The one thing the two share: how the kit's components are imported.
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   test: {
-    // What the kit asks of a browser and jsdom has not got.
+    // What the kit asks of a browser and jsdom has not got, and how long a test
+    // waits for what the app draws.
     setupFiles: ["test/jsdom.setup.ts"],
     // `.tsx` for the web app's, which draw it. Each of those says at its top
     // that it runs in a browser's environment; the rest run in Node's.

@@ -39,15 +39,17 @@ import {
 } from "../typescript/oddities";
 import { createMemoryTokenRepository, createTokenRoutes, tokenExample } from "../typescript/tokens";
 import { createMemoryVisitRepository, createVisitRoutes, visitExample } from "../typescript/visits";
-import type { Answer, Ask } from "./serving";
+import type { Answer, Ask, AskInLines } from "./serving";
 import {
   DATABASE_URL,
   dropSchemas,
   inHono,
+  inHonoLines,
   inMemory,
   inPostgres,
   isBuilt,
   rustService,
+  rustServiceHeard,
   send,
   sendHeld,
 } from "./serving";
@@ -3895,6 +3897,75 @@ describe("a body at the edge of what is taken", () => {
       others.map(({ asked, typescript }) => [asked, typescript]),
     );
     expect(others.map(({ rust: said }) => said.slice(0, 3))).toEqual(["415", "415", "404", "404"]);
+  });
+
+  // What a body is called can be said on two lines. A `fetch` cannot send
+  // that, since it folds them into one, so these go down a connection as they
+  // are written. Whatever stood in front of the service may have gone by the
+  // other line: one body, taken for two types. So two lines are no type at
+  // all, in both services, whichever is first and however each is spelt. The
+  // Rust service used to read the first line and take the body.
+  it("is not read under two Content-Type lines, whichever comes first, in either service", async () => {
+    const rust = await rustServiceHeard();
+    const routes = createOrderRoutes(createMemoryOrderRepository());
+    const typescript = { ask: inHono("/orders", routes), inLines: inHonoLines("/orders", routes) };
+    const body = JSON.stringify(orders.example.create);
+    const TWICE: readonly (readonly (readonly [string, string])[])[] = [
+      [
+        ["Content-Type", "application/json"],
+        ["Content-Type", "text/plain"],
+      ],
+      [
+        ["Content-Type", "text/plain"],
+        ["Content-Type", "application/json"],
+      ],
+      // A file of records is asked for by its type too, on the same route.
+      [
+        ["Content-Type", "text/csv"],
+        ["Content-Type", "application/json"],
+      ],
+      [
+        ["Content-Type", "application/json"],
+        ["Content-Type", "text/csv"],
+      ],
+      // The same type twice is two lines all the same.
+      [
+        ["Content-Type", "application/json"],
+        ["Content-Type", "application/json"],
+      ],
+      // A header's name is one name however it is written.
+      [
+        ["content-type", "application/json"],
+        ["CONTENT-TYPE", "text/plain"],
+      ],
+    ];
+    const ONCE: readonly (readonly (readonly [string, string])[])[] = [
+      [["Content-Type", "application/json"]],
+      [["content-type", "application/json; charset=utf-8"]],
+    ];
+    // One after another: what is stored at the end is counted.
+    const answered = (inLines: AskInLines): Promise<readonly number[]> =>
+      [...TWICE, ...ONCE].reduce<Promise<readonly number[]>>(
+        async (earlier, lines) => [
+          ...(await earlier),
+          await inLines("/orders", "POST", lines, body),
+        ],
+        Promise.resolve([]),
+      );
+    const stored = async (ask: Ask): Promise<number> =>
+      recordsIn(await send(ask, "GET", "/orders")).length;
+    const answers = {
+      typescript: await answered(typescript.inLines),
+      rust: await answered(rust.inLines),
+    };
+
+    expect(answers.rust).toEqual(answers.typescript);
+    expect(answers.rust).toEqual([...TWICE.map(() => 415), ...ONCE.map(() => 201)]);
+    // And nothing is stored but what was sent under one line.
+    expect([await stored(typescript.ask), await stored(rust.ask)]).toEqual([
+      ONCE.length,
+      ONCE.length,
+    ]);
   });
 
   /** A device whose reading is a list nested to a depth, the record itself being the first level. */

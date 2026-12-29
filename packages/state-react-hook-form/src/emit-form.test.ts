@@ -1,6 +1,7 @@
 import type { FieldNode, FormIR } from "@formationjs/core";
 import { describe, expect, it } from "vitest";
 
+import { saidTwice } from "../../framework-react/src/said-twice.test-kit.js";
 import { reactHookFormAdapter } from "./index.js";
 
 const field = (
@@ -195,6 +196,65 @@ describe("the form hook", () => {
   it("subscribes to form-level errors by name, not to every field's", () => {
     expect(source).toContain('useFormState({ control: untyped.control, name: "root" })');
   });
+});
+
+// A form's working values are `<Name>Values`, and react-hook-form's type for
+// any form's values is `FieldValues`: a form called Field declares the name
+// the module imports, and the module did not compile.
+describe("a form whose own type has a name the library has", () => {
+  const called = (name: string): string =>
+    reactHookFormAdapter({
+      form: { name, fields: kitchenSink, diagnostics: [] },
+      schemaModule: "schema",
+      schemaExport: `${name.charAt(0).toLowerCase()}${name.slice(1)}Schema`,
+    }).files[0]?.content ?? "";
+  const source = called("Field");
+  const flat = source.replace(/\s+/g, " ");
+
+  it("says no name twice", () => {
+    // The check is one that can find something.
+    expect(
+      saidTwice(
+        'import { type A } from "a";\nexport type A = Readonly<{ a: string }>;\n',
+        "form.ts",
+      ),
+    ).toEqual(["A"]);
+    expect(source).toContain("export type FieldValues = ");
+    expect(saidTwice(source, "form.ts")).toEqual([]);
+  });
+
+  it("imports the library's type under another name, and means its own values by theirs", () => {
+    expect(flat).toContain("type FieldValues as HookFormFieldValues,");
+    // The form's own, where the form is made and typed.
+    expect(flat).toContain(
+      "const fieldFormMade = createFormControl<FieldValues, unknown, FieldData>({",
+    );
+    // The library's, for the one place a form is addressed as any form.
+    expect(flat).toContain(
+      'const untyped = fieldForm as unknown as Omit<UseFormReturn<HookFormFieldValues>, "formState">;',
+    );
+  });
+
+  it("is the module it always was for any other form: the library's own names", () => {
+    const sample = moduleFor(kitchenSink);
+
+    expect(sample).toContain("type FieldValues,");
+    expect(sample).toContain(
+      'const untyped = sampleForm as unknown as Omit<UseFormReturn<FieldValues>, "formState">;',
+    );
+    expect(sample).not.toContain("HookForm");
+    expect(saidTwice(adapt(kitchenSink).files[0]?.content ?? "", "form.ts")).toEqual([]);
+  });
+
+  it.each(["Fields", "FieldValue", "Resolver", "UseFormReturn", "HookFormField", "Form", "Any"])(
+    "says no name twice for a form called %s",
+    (name) => {
+      const module = called(name);
+
+      expect(module).toContain(`export type ${name}Values = `);
+      expect(saidTwice(module, "form.ts")).toEqual([]);
+    },
+  );
 });
 
 describe("a form that uses little", () => {

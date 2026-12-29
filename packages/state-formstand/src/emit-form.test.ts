@@ -1,6 +1,7 @@
 import type { FieldNode, FormIR } from "@formationjs/core";
 import { describe, expect, it } from "vitest";
 
+import { hiddenWithin } from "../../framework-react/src/said-twice.test-kit.js";
 import { formstandAdapter } from "./index.js";
 
 const field = (
@@ -358,6 +359,23 @@ describe("a form that is given some of its fields", () => {
       '["threadId", "source", "internal", "tags"].forEach((name) => untyped.clearErrors(name));',
     );
     expect(source).toContain("const error = ofForm ?? ofFields;");
+  });
+
+  // `ofForm` is also the form itself, where a schema is called Of. The hook
+  // asked it for what is wrong with it under the name it was about to declare.
+  it("asks a form called Of by its name, and calls what it hears something else", () => {
+    const of =
+      formstandAdapter({
+        form: { name: "Of", fields: drawn, diagnostics: [] },
+        given,
+        schemaModule: "schema",
+        schemaExport: "ofSchema",
+      }).files[0]?.content ?? "";
+
+    expect(of).toContain("export const ofForm: typeof ofFormMade = {");
+    expect(of).toContain("const ofTheForm = useFormError(ofForm)?.[0];");
+    expect(of).toContain("const error = ofTheForm ?? ofFields;");
+    expect(hiddenWithin(of, "form.ts")).not.toContain("ofForm");
   });
 
   it("is written as it always was where it is given none", () => {

@@ -9,6 +9,8 @@ import { camelCase } from "@formationjs/core";
  *   beside it. `export const User = z.object(...)` beside `type User` is the
  *   idiom of Zod's own documentation, and the record type is `User` too;
  *   `ProfileForm` is the component.
+ * - `profileForm` is the form itself, as a form library holds it: the form's
+ *   module declares it, and imports the schema.
  * - `userInputSchema` is the resource's own, made from the schema.
  * - `z` is Zod, `checked` the schema as a form asks it, and a word JavaScript
  *   keeps (`export { s as delete }`) names an export and nothing else.
@@ -20,6 +22,7 @@ import { camelCase } from "@formationjs/core";
 export const schemaExportFor = (exportName: string, formName: string): string =>
   exportName === "default" ||
   exportName.startsWith(formName) ||
+  exportName === `${camelCase(formName)}Form` ||
   exportName === `${camelCase(formName)}InputSchema` ||
   TAKEN.includes(exportName)
     ? `${camelCase(formName)}Schema`

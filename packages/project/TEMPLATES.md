@@ -133,7 +133,9 @@ written in. A file of a kind the formatter does not know is written as it stands
 
 A path segment that begins with an underscore is written with a dot: `_gitignore` becomes
 `.gitignore`, `_github/workflows/ci.yml` becomes `.github/workflows/ci.yml`. npm leaves a
-`.gitignore` out of a published package, and this is how a template keeps one.
+`.gitignore` out of a published package, and this is how a template keeps one. What the
+name becomes is what is held to [the rules below](#what-is-refused-and-why): `_.` would be
+`..`, and is refused.
 
 ## A README a choice adds to
 
@@ -405,9 +407,10 @@ is caught for you: the check holds a `Cargo.toml` to what the generated files `u
 the event is a macro called by its path (`tracing::error!`), which is no `use`.
 
 `formation create --resources` (from 0.8.0) begins a project with schemas in place of the
-example, and is for the templates that ship with the CLI: their files name the example only
-in their READMEs and comments, where `create` puts the project's own in its place. A template
-of yours is refused with it, since what your files say of your resources is not known.
+example, and is for the templates that ship with the CLI. Their files name the example in
+their READMEs and comments, where `create` puts the project's own in its place, and in the
+code of a few tests, where `/tasks` is a path asked of a stand-in and stays. A template of
+yours is refused with it, since what your files say of your resources is not known.
 
 Two keys bring a package that no template has to list (from 0.8.0). `"data":
 "tanstack-query"` under `web` has the pages import `@tanstack/react-query`, and
@@ -728,14 +731,31 @@ message names the file or the key.
   documents (`.json`, `.yaml`, `.yml`). A Zod schema is a module, and reading one runs it.
   In your own project that is your code. In a template it is a stranger's.
 - **A path that leaves.** `out`, `app`, `migrations` and each `schema` are relative, are
-  written with forward slashes, and have no `..`, no drive and no leading slash.
+  written with forward slashes, and have no `..`, no drive and no leading slash. From 0.8.1
+  they are held to the names in the next rule too.
+- **A file whose name is not one place inside the project** (from 0.8.1). The name asked
+  about is the one it would be written under. No part of it is `.` or `..`, or holds a
+  backslash or a colon, or ends in a dot or a space, or is a name Windows keeps for a device
+  (`aux.ts`), or has the shape of a Windows short name (`git~1`). It is refused on every
+  system, since a template is checked on one and used on another.
 - **A link.** A link in a layer is followed by whoever reads it, and what it leads to
-  would be copied into the project. The template's own directory may be reached through a
+  would be copied into the project. So is a layer that is a link, and an option's directory
+  that is one (from 0.8.1). The template's own directory may be reached through a
   link, which is how a package manager keeps one.
 - **A file that is not text.** Every file is rendered and written as UTF-8 text. An image
   would not come out as it went in, so it is named and refused rather than written wrong.
+  From 0.8.1 a file with a NUL character in it is not text either. A program has them, and a
+  text can write the character as an escape.
+- **A file that has a program run by being there** (from 0.8.1). There are two. A
+  `rust-toolchain.toml` that names a toolchain by its path: formation starts the `rustfmt` of
+  the toolchain named there, and at a path that can be any program. Name a channel. And a file
+  called `HEAD`: with three more beside it git takes the folder for a repository, and a
+  `git status` runs what its `config` names. `formation upgrade` asks for the status.
 - **A file formation writes.** `formation.config.json`, anything under `.formation/`, and
-  whatever the schemas generate (the resources, the app module, the migrations).
+  whatever the schemas generate (the resources, the app module, the migrations). From 0.8.1
+  however it is spelt, since `Formation.Config.json` is the config on a disk that ignores
+  case. From 0.8.1 `formation upgrade` refuses the first two as well: it ends in a sync,
+  which writes where the config says and reads the schemas it names.
 - **A layer the manifest does not list**, such as `api/expres/`. It is almost always a
   misspelling, and without the check `--api express` would create the base alone.
 - **A folder beside `base` that is no option the manifest lists**, such as `auths/` (from
@@ -744,7 +764,9 @@ message names the file or the key.
   `auth`, `ui` and `tests` name an option you may not offer yet, except that a layer in `api`
   or `auth` is then refused by the rule above. So is a `node_modules` beside `base`.
 - **What an install or git leaves in a layer**: a `node_modules` or a `.git` inside `base` or
-  a choice's directory (from 0.8.0). All of it would go into every project.
+  a choice's directory (from 0.8.0). All of it would go into every project. From 0.8.1 the
+  two are refused however they are spelt: `_GIT/hooks` is a repository's hooks on a disk that
+  ignores case, and git runs what is there.
 - **A file that does not parse**, since every file is formatted ([above](#what-a-template-is)).
   From 0.8.0 the message names the file and its layer.
 - **A Markdown file whose blocks do not fit**: a block for a place the file under it
@@ -758,9 +780,10 @@ A stack nothing can be generated for (a framework formation does not have, a cli
 language without one) is reported with what the generator said, as the template's to fix.
 
 One thing this does not cover: the project a template creates is its author's code. Its
-`package.json` has scripts and dependencies, and its Dockerfile and CI workflow do what
-they say. Read a template you did not write before running what it made, as you would
-any code you were handed.
+`package.json` has scripts and dependencies, its Dockerfile and CI workflow do what they
+say, and a Prettier configuration in it that is a module is run by the project's next
+`formation sync`. Read a template you did not write before running what it made, as you
+would any code you were handed.
 
 ## Checking one
 
@@ -884,7 +907,9 @@ What is the template's and what is the project's:
 - **A file edited on both sides** is merged, a `package.json` by name and any other by line. Where
   one line changed on both sides the project's file is left as it was, with the template's text
   in `.formation/upgrade/`. Deleting that copy settles it (from 0.8.0): the file is not spoken of
-  again until your template changes it once more.
+  again until your template changes it once more. To have it settled in every clone too, the
+  upgrade is run once more after that and what it writes is committed. A clone that has neither
+  that nor a commit with the copy has the conflict open still (from 0.8.1).
 - **`formation.config.json` is the project's from the day it is created.** A change to the
   `config` in your manifest reaches new projects only. One that existing projects need is theirs
   to make by hand, so say so where you announce the change.
@@ -894,6 +919,9 @@ What is the template's and what is the project's:
   project's resource is generated from it. Where the changed one does not go with the project's
   config (it points at a resource the project does not have), the run is refused with nothing
   written, and so is the dry run.
+- **A module of yours that the project's config lists as a schema is left as it was**, with your
+  version in `.formation/upgrade/` (from 0.8.1). The sync an upgrade ends in would run it
+  before anybody there had read it.
 
 Merging needs the text that was first written into the project, which is looked for in its git
 history. Where an edit was made before the first commit it is not there, and the run says how to

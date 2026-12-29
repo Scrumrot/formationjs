@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { AppPageInput } from "./app-pages.js";
 import { emitAppPages } from "./app-pages.js";
+import { hiddenWithin, saidTwice } from "./said-twice.test-kit.js";
 
 /**
  * The module that lists an app's pages, as text. That an app drawn from it
@@ -39,6 +40,23 @@ const record: NonNullable<AppPageInput["record"]> = {
   component: "PurchaseOrderDetailsPage",
   key: "id",
 };
+
+describe("the path the comments give as an example", () => {
+  const examples = (source: string): readonly string[] =>
+    [...source.matchAll(/^ *(?:\/\*\*|\*).*?`\/([a-z-]+)(?:\/42)?`/gm)]
+      .map((found) => found[1] ?? "")
+      // What the API is under, which is no page.
+      .filter((path) => path !== "api");
+
+  // It was `/tasks`, of an app whose pages may be of anything.
+  it("is of the app's first page, and of no resource it has not", () => {
+    expect(examples(emitAppPages({ pages: [page({ slug: "chat-threads" })] }))).toEqual([
+      "chat-threads",
+      "chat-threads",
+    ]);
+    expect(examples(emitAppPages({ pages: [] }))).toEqual(["orders", "orders"]);
+  });
+});
 
 describe("a page for one record beside a resource of that name", () => {
   it("is two components and not one declared twice", () => {
@@ -92,6 +110,151 @@ const syntaxErrors = (source: string): readonly string[] =>
       compilerOptions: { jsx: ts.JsxEmit.ReactJSX },
     }).diagnostics ?? []
   ).map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"));
+
+/** A page named as the CLI names one: every name of it made from the resource's. */
+const called = (name: string, extra: Partial<AppPageInput> = {}): AppPageInput => {
+  const slug = `${name.toLowerCase()}s`;
+
+  return page({
+    name,
+    title: name,
+    slug,
+    client: {
+      from: `../resources/${slug}/client`,
+      factory: `create${name}Client`,
+      record: `${name}Wire`,
+    },
+    page: {
+      from: `../resources/${slug}/${name}ListPage`,
+      component: `${name}ListPage`,
+      can: { create: true, edit: true, remove: true },
+    },
+    record: {
+      from: `../resources/${slug}/${name}DetailsPage`,
+      component: `${name}DetailsPage`,
+      key: "id",
+      moves: { grants: [{ to: "approved", grant: { kind: "signed-in" } }] },
+    },
+    access: guarded.access ?? {},
+    theirs: { update: "record.owner === subject" },
+    ...extra,
+  });
+};
+
+// A page's own component is `<Name>Page`, and it is drawn with one imported as
+// `<Name>ListPage`. The page of a Task List came out under the name of a
+// Task's list page, which the module imports: it did not compile, and a Task's
+// page drew the Task List's.
+describe("two resources whose names make one name between them", () => {
+  const module = (names: readonly string[]): string =>
+    emitAppPages({ authentication: "oidc", pages: names.map((name) => called(name)) });
+
+  it("draws a Task's own list, and gives the page of a Task List a name nothing has", () => {
+    const source = module(["TaskList", "Task"]);
+
+    expect(saidTwice(source, "pages.tsx")).toEqual([]);
+    expect(source).toContain('import { TaskListPage } from "../resources/tasks/TaskListPage";');
+    expect(source).toContain("const TaskListAppPage = (");
+    // Each entry of the navigation is given its own resource's page.
+    expect(flat(source)).toMatch(/path: "\/tasklists",[^}]*Page: TaskListAppPage,/);
+    expect(flat(source)).toMatch(/path: "\/tasks",[^}]*Page: TaskPage,/);
+    // And a Task's page draws the list that is imported from its folder.
+    expect(source.slice(source.indexOf("const TaskPage = "))).toContain("<TaskListPage\n");
+  });
+
+  it("draws an Order's own page for one record beside a resource called Order Details", () => {
+    const source = module(["Order", "OrderDetails"]);
+
+    expect(saidTwice(source, "pages.tsx")).toEqual([]);
+    expect(source).toContain(
+      'import { OrderDetailsPage } from "../resources/orders/OrderDetailsPage";',
+    );
+    expect(flat(source)).toMatch(/path: "\/orderdetailss",[^}]*Page: OrderDetailsAppPage,/);
+  });
+
+  it.each([
+    [["Task", "TaskList", "TaskListApp"]],
+    [["TaskList", "TaskListList", "TaskListDetails", "Task"]],
+    [["Order", "OrderRecord", "OrderOneRecord", "OrderOneOneRecord"]],
+    // Drawn in capitals, these are one name: `HTML_FILE_OPEN_TO`.
+    [["HtmlFile", "HtmlFILE"]],
+    // What the module declares itself.
+    [["App", "Record", "PageProps", "Navigation", "Viewer", "Api", "Grant"]],
+  ])("says no name twice for %j", (names) => {
+    const source = module(names);
+
+    expect(syntaxErrors(source)).toEqual([]);
+    expect(saidTwice(source, "pages.tsx")).toEqual([]);
+    expect(source.match(/^ {4}path: "\//gm)).toHaveLength(names.length);
+  });
+
+  it("names every page as it always did where no two meet", () => {
+    const source = module(["Task", "TaskPage", "Listing"]);
+
+    expect(source.match(/^const \w+(?= = \(\{)/gm)).toEqual([
+      "const TaskPage",
+      "const TaskRecordPage",
+      "const TaskPagePage",
+      "const TaskPageRecordPage",
+      "const ListingPage",
+      "const ListingRecordPage",
+    ]);
+  });
+});
+
+// A page whose records point at another resource makes a client of that one,
+// and calls it after the resource: `<name>Client`. A Create Order's came out as
+// `createOrderClient`, which is what the module imports to make an Order's
+// with. A page that needed both called a client to make one: it did not
+// compile.
+describe("a page handed the client of a resource called Create Order, beside an Order", () => {
+  const asked = (name: string): string => `${name.charAt(0).toLowerCase()}${name.slice(1)}`;
+  const names = ["Order", "CreateOrder", "Line"];
+  const pages = names.map((name) => {
+    const { client, ...rest } = called(name, {
+      // A Line points at both, and each of the two at the other and at itself.
+      related: ["Order", "CreateOrder"].map((to) => ({ field: `${asked(to)}Id`, to })),
+    });
+
+    return {
+      ...rest,
+      client: {
+        ...client,
+        through: { from: `../resources/${rest.slug}/queries`, name: `${asked(name)}Reads` },
+      },
+    };
+  });
+  const data = { from: "./data", provider: "DataProvider", cache: "cacheFor" } as const;
+
+  it.each([
+    ["with no cache", emitAppPages({ authentication: "oidc", pages })],
+    ["with one", emitAppPages({ authentication: "oidc", pages, data })],
+  ])("hides nothing the module imports, %s", (_, source) => {
+    // The check is one that can find something.
+    expect(
+      hiddenWithin(
+        'import { a } from "a";\nconst b = () => {\n  const a = 1;\n  return a;\n};\n',
+        "b.ts",
+      ),
+    ).toEqual(["a"]);
+    expect(syntaxErrors(source)).toEqual([]);
+    expect(source).toContain('import { createOrderClient } from "../resources/orders/client";');
+    expect(hiddenWithin(source, "pages.tsx")).toEqual([]);
+  });
+
+  it("makes each resource's client by its own maker, and hands it to the field that points there", () => {
+    const line = flat(emitAppPages({ pages })).split("const LinePage = ")[1] ?? "";
+
+    expect(line).toContain(
+      "const orderClient = useMemo( () => createOrderClient({ url: `${api.url}/orders`, fetch: api.fetch }),",
+    );
+    expect(line).toContain(
+      "const createOrderAppClient = useMemo( () => createCreateOrderClient({ url: `${api.url}/createorders`, fetch: api.fetch }),",
+    );
+    expect(line).toContain("orderId: { client: orderClient,");
+    expect(line).toContain("createOrderId: { client: createOrderAppClient,");
+  });
+});
 
 describe("the module that lists an app's pages", () => {
   it("parses, whatever it is asked to list", () => {

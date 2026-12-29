@@ -1,4 +1,5 @@
 import type { GeneratedFile } from "@formationjs/core";
+import { unusedName } from "@formationjs/core";
 
 import type { ListPageCall } from "./list-page.js";
 import { inOrder, quoted } from "./sayings.js";
@@ -59,6 +60,18 @@ import { inOrder, quoted } from "./sayings.js";
 
 /** The package the two modules import. */
 const LIBRARY = "@tanstack/react-query";
+
+/**
+ * The library's type of a cache, and what a resource's module calls it where
+ * something of the resource's own has that name. A client's type is
+ * `<Name>Client`, so a resource called Query has a `QueryClient` of its own,
+ * and the module imports both: it was written with the one name imported
+ * twice, and meant either by it. The client keeps its name, which its own
+ * module exports. The library's is what gives way, and only in the module of
+ * a resource that needs it to: every other one is written as it always was.
+ */
+const CACHE_TYPE = "QueryClient";
+const CACHE_TYPE_APART = "AppCache";
 
 /** The module of one resource's hooks, in its folder, without extension. */
 export const QUERIES_MODULE = "queries";
@@ -202,6 +215,24 @@ export const emitQueries = (input: QueriesInput): Queries => {
   const heldType = `${name}Held`;
   const questionType = `${name}ListQuestion`;
   const keys = `${lowerFirst(name)}Keys`;
+  // Round everything here that is named after the resource. The module's
+  // other names are its own and the same for every resource, and none is this.
+  const cacheType = unusedName(
+    CACHE_TYPE,
+    [
+      clientType,
+      listHook,
+      recordHook,
+      writesHook,
+      readsHook,
+      through,
+      heardHook,
+      heldType,
+      questionType,
+      keys,
+    ],
+    () => CACHE_TYPE_APART,
+  );
   // Only the ones this client's writes can be told: a list of every kind
   // there is would say of a resource with open routes that it can refuse a
   // caller, in a file somebody reads to learn what it does.
@@ -236,7 +267,7 @@ export const emitQueries = (input: QueriesInput): Queries => {
 
   const content = `import { useMemo } from "react";
 import { ${imported.join(", ")} } from ${quoted(LIBRARY)};
-import type { QueryClient } from ${quoted(LIBRARY)};
+import type { ${cacheType === CACHE_TYPE ? CACHE_TYPE : `${CACHE_TYPE} as ${cacheType}`} } from ${quoted(LIBRARY)};
 import type { ${clientType} } from ${quoted(input.client.from)};
 
 // What the ${noun} routes answered, kept in the app's cache, which every
@@ -405,7 +436,7 @@ const unknownCaller = (held: unknown): boolean =>
  * write that is told, or when its page asks.
  */
 const answered = <Reply extends Readonly<{ kind: string }>>(
-  cache: QueryClient,
+  cache: ${cacheType},
   reply: Reply,
   answering?: readonly unknown[],
 ): Reply => {
@@ -504,7 +535,7 @@ const UNASKED =
  * and nothing else in the tab would run. The read comes to \`none\` then too.
  */
 const asked = <Reply${when(refuses, " extends Readonly<{ kind: string }>")}>(
-  cache: QueryClient,
+  cache: ${cacheType},
   queryKey: readonly unknown[],
   ask: () => Promise<Reply>,
   none: (cause: string) => Promise<Reply>,
@@ -610,7 +641,7 @@ ${when(refuses, "  const cache = useQueryClient();\n")}  const query = useQuery(
  * point at, and makes them with this. A file of the list to save and a list
  * that is followed are not answers a page keeps, and go as they went.
  */
-export const ${through} = (cache: QueryClient, client: ${clientType}): ${clientType} => ({
+export const ${through} = (cache: ${cacheType}, client: ${clientType}): ${clientType} => ({
   ...client,
   ${list.name}: (question) =>
     asked(
@@ -683,7 +714,7 @@ const UNSTORED: readonly string[] = [${unstored.map(quoted).join(", ")}];
  * It settles once that is under way, and not once the answers are in: whoever
  * wrote is told what came of the write, and the pages catch up behind it.
  */
-const told = async (cache: QueryClient): Promise<void> => {
+const told = async (cache: ${cacheType}): Promise<void> => {
   // Noted before they are called off: after it nothing says which of the
   // questions at rest were being asked.
   const unread = cache
@@ -709,7 +740,7 @@ const told = async (cache: QueryClient): Promise<void> => {
  */
 const telling =
   <Sent extends readonly unknown[], Reply extends Readonly<{ kind: string }>>(
-    cache: QueryClient,
+    cache: ${cacheType},
     write: (...sent: Sent) => Promise<Reply>,
   ) =>
   async (...sent: Sent): Promise<Reply> => {

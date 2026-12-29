@@ -105,11 +105,17 @@ export type DiagnosticCode =
   | "project/name-invalid"
   | "project/cli-range-invalid"
   | "project/resources-unusable"
+  // Beside a project that was created: a schema that says no name a resource
+  // can have whole, and what its resource is called instead.
+  | "project/resource-named"
   | "project/template-invalid"
   | "project/access-started"
   // What `add --like` took from another entry of the config, and beside a
   // refusal, which of the refused lines it was that took them.
   | "project/copied"
+  // What `add` of a schema the config has already left as the entry had it,
+  // since no flag of the run named it.
+  | "project/entry-kept"
   // A list is followed, and the entry point the project was created with does
   // not close its streams when the process stops: the lines that do.
   | "project/follow-unclosed"
@@ -185,6 +191,7 @@ export type DiagnosticCode =
   | "dump/server-filled"
   | "dump/type-changed"
   | "dump/key-named"
+  | "dump/resource-named"
   | "dump/plural-named"
   | "dump/name-kept"
   | "dump/name-changed"

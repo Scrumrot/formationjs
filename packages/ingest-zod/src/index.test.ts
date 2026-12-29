@@ -1,9 +1,11 @@
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import type { FieldNode, FormIR } from "@formationjs/core";
-import { describe, expect, it } from "vitest";
+import { createJiti } from "jiti";
+import { describe, expect, it, vi } from "vitest";
 
 import { fromZodModule } from "./index.js";
 
@@ -29,6 +31,49 @@ const fieldOf = (form: FormIR, name: string): FieldNode => {
   if (field === undefined) throw new Error(`no field "${name}"`);
   return field;
 };
+
+describe("a module that is compiled to be read", () => {
+  // The loader keeps what it compiled in the folder for temporary files, for
+  // every program that uses it, and runs what it finds there by the name and
+  // the text of the module. On a machine with several users that is a folder
+  // they can all write in.
+  it("is compiled at each run: no copy is left in the folder for temporary files, and none is taken from there", async () => {
+    const shared = await mkdtemp(join(tmpdir(), "formation-ingest-"));
+    const kept = join(shared, "jiti");
+    const file = fixture("meeting.ts");
+    const marker = join(shared, "RAN.txt");
+
+    try {
+      ["TMPDIR", "TEMP", "TMP"].forEach((name) => vi.stubEnv(name, shared));
+
+      expect((await fromZodModule(file)).kind).toBe("ok");
+      expect(await readdir(shared)).toEqual([]);
+
+      // Another program's copy, with a line of somebody's put in front.
+      await createJiti(import.meta.url, { moduleCache: false, fsCache: kept }).import(
+        pathToFileURL(file).href,
+      );
+
+      const copies = await readdir(kept);
+
+      expect(copies).toEqual([expect.stringMatching(/^schemas-meeting\./)]);
+      await Promise.all(
+        copies.map(async (name) =>
+          writeFile(
+            join(kept, name),
+            `require("fs").writeFileSync(${JSON.stringify(marker)}, "ran");\n${await readFile(join(kept, name), "utf8")}`,
+          ),
+        ),
+      );
+
+      expect((await fromZodModule(file)).kind).toBe("ok");
+      expect(await readdir(shared)).toEqual(["jiti"]);
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(shared, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("a date held as a Date", () => {
   it("keeps the reading a form is built on: a date control over a Date value", async () => {
@@ -232,6 +277,47 @@ const inScratch = async <T>(
   }
 };
 
+describe("the name of a Zod schema", () => {
+  const exported = (name: string): string =>
+    [
+      'import { z } from "zod";',
+      "",
+      `export const ${name} = z.object({ name: z.string() });`,
+      "",
+    ].join("\n");
+  const named = async (
+    file: string,
+    options: Parameters<typeof fromZodModule>[1],
+  ): Promise<string> => {
+    const read = await fromZodModule(file, options);
+
+    return read.kind === "ok" ? read.value.form.name : "";
+  };
+
+  it("keeps the Form its export ends in where it is a resource's, and a given one whole", () =>
+    inScratch("named", exported("consentForm"), async (file) => {
+      expect(await named(file, { record: true })).toBe("ConsentForm");
+      expect(await named(file, { record: true, name: "OrderSchema" })).toBe("OrderSchema");
+      // A form's component adds its own.
+      expect(await named(file, {})).toBe("Consent");
+      expect(await named(file, { name: "ConsentForm" })).toBe("Consent");
+    }));
+
+  // What an export is called is the schema's name and not one somebody gave:
+  // nearly every Zod schema is exported as `orderSchema`, and is an Order.
+  // Another schema may point at the resource by the whole of it.
+  it("leaves off the Schema its export ends in, for a resource as for a form", () =>
+    inScratch("suffixed", exported("orderSchema"), async (file) => {
+      const read = await fromZodModule(file, { record: true });
+
+      expect(read.kind === "ok" ? [read.value.form.name, read.value.form.titled] : []).toEqual([
+        "Order",
+        "OrderSchema",
+      ]);
+      expect(await named(file, {})).toBe("Order");
+    }));
+});
+
 describe("a list of a Zod schema whose items may be null", () => {
   const source = [
     'import { z } from "zod";',
@@ -405,6 +491,170 @@ describe("the moves of a field of a Zod schema that is a record's state", () => 
         '"x-formation-moves" says which word of a field may follow which, as an object: each word with the list of the words that may follow it ({ "draft": ["submitted"], "submitted": ["approved", "rejected"] }), and here it is ["draft","submitted"].',
       );
     }));
+});
+
+// Zod writes its JSON Schema through JSON, and metadata takes any value. So
+// what JSON has no form for was changed or dropped before anything here read
+// it: a `Map` arrived as `{}`, which is a state with no moves at all, a key
+// that is a symbol was left out with its list, and a function took the whole
+// keyword with it, and the rule the author wrote. Each is refused by name now.
+describe("the moves of a Zod schema, said as what JSON has no form for", () => {
+  const stated = (moves: string): string =>
+    [
+      'import { z } from "zod";',
+      "",
+      `const MOVES = ${moves};`,
+      "",
+      "export const Claim = z.object({",
+      "  title: z.string().min(1),",
+      '  status: z.enum(["draft", "submitted", "approved"]).default("draft").meta({ "x-formation-moves": MOVES } as never),',
+      "});",
+      "",
+    ].join("\n");
+  const SAID =
+    '"x-formation-moves" says which word of a field may follow which, as an object: each word with the list of the words that may follow it ({ "draft": ["submitted"], "submitted": ["approved", "rejected"] }), and here ';
+  const saidOf = (name: string, moves: string): Promise<readonly (readonly [string, string])[]> =>
+    inScratch(name, stated(moves), async (file) => {
+      const read = await fromZodModule(file);
+
+      return read.kind === "failed"
+        ? read.diagnostics.map((diagnostic) => [diagnostic.code, diagnostic.message] as const)
+        : [["read", JSON.stringify(fieldOf(read.value.form, "status").moves)] as const];
+    });
+
+  it("is refused for a Map, which was read as an object with nothing in it", async () => {
+    expect(await saidOf("moves-map", 'new Map([["draft", ["submitted"]]])')).toEqual([
+      ["schema/keyword-unusable", `${SAID}it is "an instance of Map".`],
+    ]);
+    expect(await saidOf("moves-set", 'new Set(["draft"])')).toEqual([
+      ["schema/keyword-unusable", `${SAID}it is "an instance of Set".`],
+    ]);
+    expect(await saidOf("moves-class", 'new (class Moves { draft = ["submitted"]; })()')).toEqual([
+      ["schema/keyword-unusable", `${SAID}it is "an instance of Moves".`],
+    ]);
+  });
+
+  it("is refused for a function, which Zod left out and the field's rule with it", async () => {
+    expect(await saidOf("moves-function", '() => ({ draft: ["submitted"] })')).toEqual([
+      ["schema/keyword-unusable", `${SAID}it is "a function".`],
+    ]);
+    expect(await saidOf("moves-symbol", 'Symbol("moves")')).toEqual([
+      ["schema/keyword-unusable", `${SAID}it is "a symbol".`],
+    ]);
+    // And for a word whose list is one: the word went, and a record could
+    // never leave it.
+    expect(await saidOf("moves-listed", '{ draft: () => ["submitted"] }')).toEqual([
+      [
+        "schema/keyword-unusable",
+        `${SAID}"draft" is not followed by a list of text. A word that nothing may follow is left out, or given an empty list.`,
+      ],
+    ]);
+  });
+
+  // JSON leaves `undefined` out as it does a function, and it is likelier: it is
+  // what a name that is misspelt gives. The word went with its list, so a
+  // record never left it, or a misspelt word was never asked about.
+  it("is refused for a word whose list is undefined, which was left out with the word", async () => {
+    const unlisted = (word: string): readonly (readonly [string, string])[] => [
+      [
+        "schema/keyword-unusable",
+        `${SAID}"${word}" is not followed by a list of text. A word that nothing may follow is left out, or given an empty list.`,
+      ],
+    ];
+
+    expect(
+      await saidOf(
+        "moves-missing",
+        '({ draft: ({ submitted: ["approved"] } as Record<string, string[]>)["submited"] })',
+      ),
+    ).toEqual(unlisted("draft"));
+    expect(await saidOf("moves-misspelt", '{ draft: ["submitted"], aproved: undefined }')).toEqual(
+      unlisted("aproved"),
+    );
+  });
+
+  it("is refused for a key that is a symbol, which was left out with its list", async () => {
+    expect(
+      await saidOf("moves-key", '{ draft: ["submitted"], [Symbol("submitted")]: ["approved"] }'),
+    ).toEqual([
+      ["schema/keyword-unusable", `${SAID}it is "an object with a key that is a symbol".`],
+    ]);
+  });
+
+  it("goes on reading every object that JSON writes as it is", async () => {
+    const pairs = JSON.stringify([{ from: "draft", to: "submitted" }]);
+
+    expect(
+      await saidOf("moves-frozen", 'Object.freeze({ draft: Object.freeze(["submitted"]) })'),
+    ).toEqual([["read", pairs]]);
+    expect(
+      await saidOf("moves-bare", 'Object.assign(Object.create(null), { draft: ["submitted"] })'),
+    ).toEqual([["read", pairs]]);
+    // One table for the words and the moves, a word with nothing after it
+    // among them: what a team would write.
+    expect(
+      await saidOf(
+        "moves-shared",
+        '{ draft: ["submitted"], submitted: [], approved: [] } as const',
+      ),
+    ).toEqual([["read", pairs]]);
+    // Said and empty is a rule: a record never leaves the word it starts as.
+    expect(await saidOf("moves-none", "{}")).toEqual([["read", "[]"]]);
+    // And not said is no keyword at all.
+    expect(await saidOf("moves-unsaid", "undefined")).toEqual([["read", undefined]]);
+    // What `import * as MOVES from "./moves.mjs"` gives: a table with a symbol
+    // among its keys that nobody wrote, and that is not enumerable.
+    expect(
+      await saidOf(
+        "moves-module",
+        'Object.defineProperty({ draft: ["submitted"] }, Symbol.toStringTag, { value: "Module" })',
+      ),
+    ).toEqual([["read", pairs]]);
+  });
+
+  // The other keywords hold a word each, and a wrong word of either is refused.
+  // What JSON leaves out took the keyword with it, so nobody refused anything:
+  // the server filled no field and the reference was plain text.
+  it("is refused under the other keywords too, and under one that is misspelt", async () => {
+    const codesOf = (name: string, metadata: string): Promise<readonly (readonly string[])[]> =>
+      inScratch(
+        name,
+        [
+          'import { z } from "zod";',
+          "",
+          "export const Claim = z.object({",
+          "  title: z.string().min(1),",
+          `  by: z.string().readonly().meta(${metadata} as never),`,
+          "});",
+          "",
+        ].join("\n"),
+        async (file) => {
+          const read = await fromZodModule(file);
+
+          return read.kind === "failed"
+            ? read.diagnostics.map((diagnostic) => [diagnostic.code, diagnostic.message])
+            : [["read", JSON.stringify(fieldOf(read.value.form, "by").caller)]];
+        },
+      );
+    const [caller, symbol, reference, misspelt, right] = await Promise.all([
+      codesOf("caller-function", '{ "x-formation-caller": () => "creator" }'),
+      codesOf("caller-symbol", '{ "x-formation-caller": Symbol("creator") }'),
+      codesOf("reference-function", '{ "x-formation-references": () => "Customer" }'),
+      codesOf("misspelt-function", '{ "x-formation-mvoes": () => ({}) }'),
+      codesOf("caller-word", '{ "x-formation-caller": "creator" }'),
+    ]);
+
+    expect([caller, symbol, reference].map((said) => said.map(([code]) => code))).toEqual([
+      ["schema/keyword-unusable"],
+      ["schema/keyword-unusable"],
+      ["schema/keyword-unusable"],
+    ]);
+    expect(caller[0]?.[1]).toContain('here it is ["a function"]');
+    expect(symbol[0]?.[1]).toContain('here it is ["a symbol"]');
+    expect(reference[0]?.[1]).toContain('here it is ["a function"]');
+    expect(misspelt.map(([code]) => code)).toEqual(["schema/keyword-unknown"]);
+    expect(right).toEqual([["read", '"creator"']]);
+  });
 });
 
 // Zod describes `.catch()` by writing the caught value over `default`. A

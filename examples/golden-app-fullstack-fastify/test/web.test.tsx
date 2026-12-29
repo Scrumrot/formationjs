@@ -390,13 +390,17 @@ describe("the app", () => {
 // the app's half of the rule: that it is theirs alone, and that it goes when
 // the app stops drawing pages for them or the routes stop knowing them.
 
-/** What formation.config.json says the pages read through, or nothing. */
+/**
+ * What formation.config.json says the pages read through, or nothing. Read
+ * without the mark some editors begin a file with (U+FEFF): formation takes
+ * it off the same file, and `JSON.parse` refuses it.
+ */
 const DATA = (
   JSON.parse(
     readFileSync(
       join(dirname(fileURLToPath(import.meta.url)), "..", "formation.config.json"),
       "utf8",
-    ),
+    ).replace(/^\uFEFF/, ""),
   ) as Readonly<{ web?: Readonly<{ data?: string }> }>
 ).web?.data;
 

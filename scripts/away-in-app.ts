@@ -23,13 +23,22 @@ import { expect, it, onTestFinished, vi } from "vitest";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
-/** A port nothing listens on. */
+/**
+ * A port nothing listens on, from below those a system hands out to whoever asks for
+ * any (32768 and up on Linux, 49152 on Windows and macOS). One that is asked for like
+ * that and let go is soon given to a test beside these, which open them by the
+ * hundred. Then something answers where a service has to stay away: the page's
+ * requests go there, and nobody is told that the service is missing.
+ */
 const freePort = async (): Promise<number> => {
+  const port = 20_000 + Math.floor(Math.random() * 10_000);
   const server = listening();
+  const taken = await new Promise<boolean>((resolve) => {
+    server.once("error", () => resolve(true));
+    server.listen(port, "127.0.0.1", () => resolve(false));
+  });
 
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-
-  const { port } = server.address() as AddressInfo;
+  if (taken) return freePort();
 
   await new Promise((resolve) => server.close(resolve));
 

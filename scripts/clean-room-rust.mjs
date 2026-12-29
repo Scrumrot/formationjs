@@ -499,13 +499,22 @@ const clean = mkdtempSync(join(tmpdir(), "formation-clean-room-rust-"));
 const cleaned = [];
 
 const tidy = () => {
-  cleaned.splice(0).forEach((undo) => {
+  // Up to the first that docker does not answer (`putAway`): it answers none
+  // of the others either, and waiting for each in turn takes a journey that has
+  // failed, and said so, past the time its job has. A job that is ended from
+  // outside may leave no log to read it in.
+  const unanswered = cleaned.splice(0).some((undo) => {
     try {
-      undo();
+      return undo().cutShort !== "";
     } catch {
       // Tidying up is best effort: what matters has been reported already.
+      return false;
     }
   });
+
+  if (unanswered) {
+    console.error("\ndocker did not answer, so what this journey made with it may still be there.");
+  }
   if (KEEP) return;
 
   // Tried for a few seconds, and then left and said: on Windows a folder
@@ -638,6 +647,10 @@ const sh = (command, args, { timeout = LIMIT, ...options } = {}) => {
     shell: WINDOWS && SCRIPTS.includes(command),
     maxBuffer: 64 * 1024 * 1024,
     timeout,
+    // Not Node's own choice, SIGTERM, which `docker` catches: it tells the
+    // daemon and waits for the answer, and where the daemon is what stopped
+    // answering, a command past its limit was waited for all the same.
+    killSignal: "SIGKILL",
     ...options,
   });
 
@@ -648,6 +661,14 @@ const sh = (command, args, { timeout = LIMIT, ...options } = {}) => {
     cutShort: cutShort(ran, timeout),
   };
 };
+
+/**
+ * Something of docker's to be taken away when the journey is over, however it
+ * ends. Two minutes, where each takes seconds: these are the last things a
+ * run does, and a docker that has stopped answering is one way it ends.
+ */
+const putAway = (args, options) =>
+  cleaned.push(() => sh("docker", args, { timeout: 2 * MINUTE, ...options }));
 
 /** The end of what a command said, and why it did not finish where it did not, for a failure to quote. */
 const tail = (result) =>
@@ -1278,13 +1299,11 @@ if (docker.status !== 0) {
   // before compose is taken down, since a network that still has a container
   // of somebody else's on it is one compose cannot remove, and this run's
   // network after every container that was on it.
-  cleaned.push(() => sh("docker", ["rm", "--force", standIn]));
-  cleaned.push(() => sh("docker", ["rm", "--force", container]));
-  cleaned.push(() =>
-    sh("docker", [...compose, "down", "--volumes", "--rmi", "local"], { cwd: project }),
-  );
-  cleaned.push(() => sh("docker", ["rmi", "--force", image]));
-  cleaned.push(() => sh("docker", ["network", "rm", network]));
+  putAway(["rm", "--force", standIn]);
+  putAway(["rm", "--force", container]);
+  putAway([...compose, "down", "--volumes", "--rmi", "local"], { cwd: project });
+  putAway(["rmi", "--force", image]);
+  putAway(["network", "rm", network]);
 
   await step("docker build: the project's own Dockerfile makes an image", () => {
     const built = sh("docker", ["build", "--tag", image, "."], { cwd: project });
@@ -1293,8 +1312,8 @@ if (docker.status !== 0) {
   });
 
   if (front) {
-    cleaned.push(() => sh("docker", ["rm", "--force", appContainer]));
-    cleaned.push(() => sh("docker", ["rmi", "--force", appImage]));
+    putAway(["rm", "--force", appContainer]);
+    putAway(["rmi", "--force", appImage]);
 
     // As the project's files word it: the folder `web` is what is sent to
     // the build, and nothing of the crate is in it.
@@ -1968,7 +1987,7 @@ if (docker.status !== 0) {
         return attempt();
       };
 
-      cleaned.push(() => sh("docker", ["rm", "--force", "--volumes", cluster]));
+      putAway(["rm", "--force", "--volumes", cluster]);
 
       const started = sh("docker", [
         "run",
@@ -1999,14 +2018,14 @@ if (docker.status !== 0) {
       // cluster does not look in the machine's own Docker.
       const tagged = sh("docker", ["tag", image, `${slug}:local`]);
 
-      cleaned.push(() => sh("docker", ["rmi", "--force", `${slug}:local`]));
+      putAway(["rmi", "--force", `${slug}:local`]);
 
       // And what serves the app, where that is an image of its own, under
       // the name the files ask for it by: none of these, or the one.
       const apps = front ? [`${slug}-web:local`] : [];
       const taggedApps = apps.map((name) => sh("docker", ["tag", appImage, name]));
 
-      apps.forEach((name) => cleaned.push(() => sh("docker", ["rmi", "--force", name])));
+      apps.forEach((name) => putAway(["rmi", "--force", name]));
 
       const saved = sh("docker", [
         "save",
@@ -2380,14 +2399,14 @@ if (docker.status !== 0) {
         return "a new field was not written into the app's half: web/src/resources/tasks/schema.ts does not name it";
       }
 
-      cleaned.push(() => sh("docker", ["rmi", "--force", second]));
+      putAway(["rmi", "--force", second]);
 
       const built = sh("docker", ["build", "--tag", second, "."], { cwd: project });
 
       if (built.status !== 0) return tail(built);
 
       if (front) {
-        cleaned.push(() => sh("docker", ["rmi", "--force", appSecond]));
+        putAway(["rmi", "--force", appSecond]);
 
         const builtApp = sh("docker", ["build", "--tag", appSecond, "web"], { cwd: project });
 
@@ -2489,7 +2508,7 @@ if (docker.status !== 0) {
     },
   );
 
-  cleaned.push(() => sh("docker", ["volume", "rm", "--force", providers]));
+  putAway(["volume", "rm", "--force", providers]);
 
   await step(
     "terraform fmt, validate and test: the project's Terraform for AWS, against providers that make nothing",

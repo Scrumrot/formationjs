@@ -204,10 +204,15 @@ edit them to pass it. For a `documents` resource whose `owner` is such a field, 
 ```ts
 const managed = { documents: () => ({ owner: "someone" }) };
 
-createApp(postgresRepositories(database.client, managed), INFO);
+createApp(postgresRepositories(database.client, managed), INFO, identify, undefined, {
+  leaving: leaving.signal,
+});
 ```
 
-and in the tests, `memoryRepositories(managed)`.
+That is the call the file already has, with `managed` added and nothing else changed. Keep
+the rest: without `identify` the app is not told who is calling, and without `leaving` a
+stop waits for whoever is following a list. In the tests it is
+`memoryRepositories(managed)`.
 
 ## When a schema changes
 
@@ -261,17 +266,27 @@ embedded database in `.data/`, and starts again when a file arrives in `migratio
 changes, so the API is back by itself after `npm run sync` or `formation add`. It names
 each file before it applies it. Read each one all the same, before you commit it. One you
 correct after it was applied is not applied again: delete `.data/` and the next start makes
-the database afresh. A migration that fails stops the API with the file, the line and what
-Postgres said, and saving a corrected file starts it again.
+the database afresh. A migration that fails stops the API with the file, what Postgres said
+and, where Postgres says where, the line. Saving a corrected file starts it again.
 
-**A migration that deletes data waits for you**, there too. With one pending that says so
-(`DESTROYS DATA`), `npm run dev` applies nothing, says which file it is and what would go,
-and lets the database go. If you renamed the field, put the file's own statements for that
-in the place of the add and the drop, take out its `DESTROYS DATA` lines and save it: it is
-then applied, and the data kept. If the data is to go, run `npm run migrate` in another
-terminal. Either way the API is back by itself. At any other time do not run `npm run
-migrate` beside `npm run dev` on the embedded database: a database in a folder is one
-process's at a time.
+**A migration that deletes data waits for you**, there too. With one pending, `npm run dev`
+applies nothing, says which file it is and what would go, and lets the database go. If you
+renamed the field, put the file's own statements for that in the place of the add and the
+drop, and take out its `DESTROYS DATA` lines last: at that save it is applied, and the data
+kept. If the data is to go, run `npm run migrate` in another terminal. Either way the API is
+back by itself. At any other time do not run `npm run migrate` beside `npm run dev` on the
+embedded database: a database in a folder is one process's at a time.
+
+A file waits while a line of it starts `-- DESTROYS DATA`, and while a statement in it drops
+a table or a column, truncates, or deletes rows, whatever its comments say. So taking out
+the header alone applies nothing, and `npm run migrate` is the one way to have such a
+statement run. Take the header out last all the same. A file with neither the header nor the
+drop is applied as it is at that save: before the rename is in it, that leaves what was
+written in the old column, and the file is not applied again.
+
+The statements are read and not run. An `update` that writes over what was there, or a
+function that deletes when it is called, is not seen. Start a migration of your own that has
+one with `-- DESTROYS DATA`, and it waits too.
 
 With `DATABASE_URL` set, `npm run dev` changes nothing that `npm start` would not. With
 migrations pending it waits, where `npm start` ends: run `npm run migrate` with the same
@@ -308,8 +323,11 @@ finish: a connection that goes to Postgres itself, or a pooler in session mode.
 A run that something other than a migration stopped says so in one line and exits 1: the
 connection lost, the session ended from the other side, or a statement stopped by a
 limit on how long it may wait for a lock or run (`lock_timeout`, `statement_timeout`). A
-migration that fails is reported by the name of its file and the line, with everything
-Postgres said of it.
+migration that fails is reported by the name of its file, with everything Postgres said of
+it. Its line is there where Postgres says where, which it does for a word out of place, or
+for a function or a type that is not there. It gives no place for what it finds as a
+statement runs: a table that is there already, a column to drop that is not, a null in a
+column that takes none, or a row that breaks a check.
 
 ## Who is calling
 
@@ -516,12 +534,12 @@ Where the file is depends on where the server runs:
   `kubectl rollout restart deployment/formationjs-example-golden-app --namespace formationjs-example-golden-app` starts the servers
   again.
 
-What has been tried is in this project's own tests (`test/auth.test.ts`), which make an
-authority and a provider it signed for: the keys are not fetched untold, are with the
-file, and are not with another authority's in it. What has not been tried is a real
-organisation's certificates, and a pod reading the file on a cluster. What these
-manifests build has been read as text, and no server has been started from them with
-such a provider beside it.
+What has been tried is in the tests of a project created with `--auth oidc`
+(`test/auth.test.ts`), which make an authority and a provider it signed for: the keys are
+not fetched untold, are with the file, and are not with another authority's in it. What has
+not been tried is a real organisation's certificates, and a pod reading the file on a
+cluster. What these manifests build has been read as text, and no server has been started
+from them with such a provider beside it.
 
 In a project created with `--auth client-certificate`, `src/auth.ts` checks nothing
 itself. A proxy in front of the project (a gateway, an Ingress controller, a cloud's load

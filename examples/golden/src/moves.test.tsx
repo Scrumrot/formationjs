@@ -914,6 +914,52 @@ describe("the moves of a record's state, through the app's cache", () => {
     expect(offered()).toEqual(["Accepted", "Withdrawn"]);
   });
 
+  it("makes no move from what the cache held, until the routes have answered the page", async () => {
+    if (way === undefined) throw new Error("There is no cached way.");
+
+    const service = serving(way, MODERATOR);
+    const id = await proposalAt(service, "draft");
+    // One kit takes the pointer off a button that is disabled, and this presses it anyway.
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    const viewer = viewerOf(MODERATOR);
+    const pressable = (to: string): boolean => !(move(to) as HTMLButtonElement).disabled;
+    /** The app, on the proposal's page or on another of its pages. */
+    const app = (on: "proposal" | "another") => (
+      <way.Around api={service.api} viewer={viewer}>
+        {on === "proposal" ? (
+          <way.Record api={service.api} viewer={viewer} id={id} />
+        ) : (
+          <p>Another page</p>
+        )}
+      </way.Around>
+    );
+    const { rerender } = render(app("proposal"));
+
+    await waitFor(() => expect(offered()).toEqual(["Proposed"]));
+    expect(pressable("Proposed")).toBe(true);
+    rerender(app("another"));
+    // Moved on by somebody else, which this cache is not told.
+    await service.client.revise(id, { status: "proposed" });
+
+    const door = service.holdReads();
+
+    service.forget();
+    rerender(app("proposal"));
+    // Drawn at once from what is held, which is behind by a version.
+    expect(statusShown()).toBe("Draft");
+    expect(offered()).toEqual(["Proposed"]);
+    expect(pressable("Proposed")).toBe(false);
+    await user.click(move("Proposed"));
+    expect(service.sent("PATCH")).toEqual([]);
+
+    door.open();
+    await waitFor(() => expect(offered()).toEqual(["Accepted", "Withdrawn"]));
+    await waitFor(() => expect(pressable("Withdrawn")).toBe(true));
+    await user.click(move("Withdrawn"));
+    await waitFor(() => expect(statusShown()).toBe("Withdrawn"));
+    expect(service.sent("PATCH")).toHaveLength(1);
+  });
+
   // The cache settles a write once it has asked again, and not once it has
   // been answered: a refusal is drawn over the proposal as it was, with the
   // button that was pressed still there, and the word changes after.

@@ -230,10 +230,11 @@ every note a `sync` that changed nothing only counts. `--json` always has all of
 
 Three details keep that rule from misfiring. Generated files are formatted with your
 project's own Prettier configuration, `.editorconfig` included, so your formatter leaves
-them as they were written. A JSON file counts as edited only when the value it holds has
-changed, not when something re-flowed it. And runs in one directory take turns: a run holds
-`.formation/lock` while it works, and a second one waits up to ten seconds for it before
-it fails and says which run is in the way.
+them as they were written. It is found as Prettier finds it, beside the file or in a folder
+above, and one that is a module (`prettier.config.mjs`) is run. A JSON file counts as edited
+only when the value it holds has changed, not when something re-flowed it. And runs in one
+directory take turns: a run holds `.formation/lock` while it works, and a second one waits
+up to ten seconds for it before it fails and says which run is in the way.
 
 ## A whole project
 
@@ -266,19 +267,24 @@ name cannot be made into such a name gives a project called `app`. `--force` wri
 directory that already has files, replacing files of the same name, and the run lists the
 ones it replaced that formation had not written.
 
-`--resources` begins the project with schemas you have, in place of `task` (from 0.8.0). It
-takes JSON Schema or OpenAPI documents (`.json`, `.yaml`, `.yml`) with commas between them,
-one resource in each. Each is copied into the project's `schemas/` and listed in
+`--resources` begins the project with schemas you have, in place of `task` (from 0.8.0).
+It takes JSON Schema or OpenAPI documents (`.json`, `.yaml`, `.yml`) with commas between
+them, one resource in each. Each is copied into the project's `schemas/` and listed in
 `formation.config.json` in the order you gave, and the first migration makes their tables.
-Nothing in the project is about a task then: its README's examples speak of the first of
-your resources that points at no other. A schema that points at another
-(`x-formation-references`) may come before or after it, and both have to be given. Every
-template formation ships takes it, the Rust ones included. A template of your own is
-refused: its files may be written for the resources it begins with. So is a Zod module,
-which may import files that would not be copied with it: create the project with a
-document, put the module in it, and run `formation add`. A document that holds several
-schemas is refused too, since `create` has no `--select`. `formation upgrade` knows such a
-project and brings no task into it.
+The project has no task then, and its README's examples speak of the first of your
+resources that points at no other. The word is left in a few of the template's own tests,
+which ask a stand-in at `/tasks` and no resource. A resource is named by its schema's
+`title`, or by its file where the schema has none (from 0.8.1): `purchase-order.json`
+gives a `PurchaseOrder`, the run says so, and the name is written into the config. Where
+neither gives a name the run is refused. `create` has no flag for one resource's name,
+plural or key (its `--name` is the package's), so change the schema, or `add` it
+afterwards. A schema that points at another (`x-formation-references`) may come before or
+after it, and both have to be given. Every template formation ships takes it, the Rust
+ones included. A template of your own is refused: its files may be written for the
+resources it begins with. So is a Zod module, which may import files that would not be
+copied with it: create the project with a document, put the module in it, and run
+`formation add`. A document that holds several schemas is refused too, since `create` has
+no `--select`. `formation upgrade` knows such a project and brings no task into it.
 
 Three things a project can have from its first run are asked for by name (from 0.8.0):
 
@@ -339,9 +345,16 @@ have a name. Text over a picture is one thing it cannot measure, and
 `test/browser/look.ts` in the project lists the rest. The tests name no resource, so one
 you add is gone through too, where it has an example to make a record from, and has its
 list opened where it has none. One whose form is given a field (`layout.given`) has no New
-button: its record is made at the service, and is read, changed and removed on the page. It lists one package, `@playwright/test`, and the browser is a
-download made once (`npx playwright install chromium`), which is why a project that does
-not ask has none of this. `service` and `rust-service` have no app, and refuse it.
+button: its record is made at the service, and is read, changed and removed on the page.
+From 0.8.1 the run looks on a record's page for what that page shows: where
+`layout.details` names the fields, the text of those and of no other, and the word of the
+state only where it is one of them. It moves a record only where the resource has
+`update`, which is where the page has the buttons. And it fills in a field that may have
+one of several shapes (`oneOf`), where the run of 0.8.0 stopped. No record's page shows
+one, so it is held to what the service answered. The run needs `@playwright/test` and a
+browser, which is a download made once (`npx playwright install chromium`). That is why a
+project that does not ask has none of this. `service` and `rust-service` have no app, and
+refuse it.
 
 In a Rust project the run is in `web/`, and the service it starts is the program
 `cargo build` left, so build that first: the run compiles nothing, and one that finds no
@@ -374,6 +387,12 @@ passed over and why: the words of an enum, a list, a name already taken. It cann
 record from a request body (`NewPet` beside `Pet`), so look with `--dry-run` first and leave
 those out with `--except NewPet,PetUpdate`. Entries that are in the config already are left
 as they are, so the same command run again adds what the document has gained since.
+
+Adding one schema that is in the config already changes the options its flags name. The
+rest of the entry stays as it was, and the run says what it kept (from 0.8.1; before, a
+`plural`, `name`, `key`, `label` or `operations` that was not given again was dropped, and
+a dropped `plural` moved the resource to another table). To take one out, edit the config
+and run `formation sync`.
 
 A new kind of record is often one the project has settled already: the same people may do
 the same things with it, and it is laid out the same way. `--like` copies that from a
@@ -440,7 +459,8 @@ npx @formationjs/cli schemas schema.sql --out schemas --table customers,orders
 
 It reads the file and nothing else: formation is never given a way into the database, and the
 dump holds no rows. Under the files it prints the `formation add` line for each schema, with
-the `--key` and `--plural` it needs, a table that points at others after them.
+the `--key`, the `--plural` and (from 0.8.1) the `--name` it needs, a table that points at
+others after them.
 
 - **What a schema holds is what the dump states:** each column's type, NOT NULL (a nullable
   column is `["string", "null"]`), a default that is a value, the checks a schema can say
@@ -866,9 +886,11 @@ exception is `npm run dev` with no `DATABASE_URL`: it applies what is pending to
 embedded database, and starts the API again when `sync` writes one. From 0.8.0 a migration
 that deletes data is not applied there by itself. The service says which file it is and what
 would go, and waits: for `npm run migrate`, or for the file to be made the rename it may
-have been. With `DATABASE_URL` set, `npm run dev` waits for `npm run migrate` too (before
-0.8.0 it ended), and in both cases the API is back by itself. A page of a full-stack app that
-is open meanwhile waits with it, and has the new field without being loaded again.
+have been. From 0.8.1 it goes by the statements as well as by the `DESTROYS DATA` lines, so a
+file saved with those lines out and the drop still in waits too. With `DATABASE_URL` set,
+`npm run dev` waits for `npm run migrate` too (before 0.8.0 it ended), and in both cases the
+API is back by itself. A page of a full-stack app that is open meanwhile waits with it, and
+has the new field without being loaded again.
 
 Two tests are behind it. For a series of schema changes, a database migrated step by step
 is compared, catalog to catalog in a real Postgres, with one created fresh from the final
@@ -1017,7 +1039,10 @@ What does not hold, and what it means for an app:
   it makes whatever the computer's clock says: it goes when the routes answer the new
   holder, with their rows or with a refusal, and when the request fails. While it is
   there on a list, the buttons on its rows are disabled, so nothing is opened from it.
-  A record's page has no such buttons.
+  On a record's page the buttons that move the record along (`x-formation-moves`) are
+  disabled as well, from 0.8.1, until the routes have answered that page. In 0.8.0 they
+  were not: a press sent the version that was held, and the routes decided as the caller
+  who pressed.
 - An app of your own that keeps drawing pages after a sign-in ran out is not emptied by
   the second rule. The fifth still drops what is held at the first 401, as it says. A
   hook of `queries.ts` on a screen of your own whose answer was dropped then hands back
@@ -1488,6 +1513,8 @@ points at hidden records; hidden records under a key a client chooses or a whole
 that counts up, either of which would tell of them; and a resource that points at hidden
 records and states no `"records"` of its own (the sentence offers the field as `"read"`
 only where the field can be the rule; `"access"` is held after, once the rule is stated).
+`add` has no flag for `"records"`, so where it refuses a new entry for the want of them it
+gives the entry to write into the config by hand (from 0.8.1).
 
 It also refuses `"access"` that is wider than the hidden records it reaches. Whether a
 caller is given the record a field points at is asked of that record's `"records"`, never
@@ -2063,17 +2090,28 @@ file nobody edited is replaced. One edited here and changed there is merged, a
 is left as it was, with the template's version in `.formation/upgrade/` beside it. Carry
 over what is wanted and delete that copy. While the copy is there every upgrade says so
 again. Once it is gone the conflict is settled (from 0.8.0): the run is quiet about the file
-until the template changes it, and the next merge starts from the text you were shown. What
-the project deleted stays deleted, and a file it would merge has to be committed first, so
+until the template changes it, and the next merge starts from the text you were shown.
+Gone means deleted, in this checkout or in a commit (from 0.8.1). To have it settled in
+every clone too, run the upgrade once more after deleting the copy and commit what it
+writes. Where nothing says the copy was deleted, as in a clone of a project that never
+committed it, the conflict is open: the run puts the copy back and says so. What the
+project deleted stays deleted, and a file it would merge has to be committed first, so
 that what it did can be read (`git diff`) and undone. Merging needs the text formation
 first wrote. It is looked for in the project's own git history, and where it was never
 committed the run says how to make it again with the version that wrote it
-(`--from`). Nothing is fetched and nothing is run but git. A project created before 0.4 has
+(`--from`). A project created before 0.4 has
 no record of its template: say it once, `--template fullstack`. One created from a template
 of your own is told where that is each time, `--template ../templates/api`, since only the
 template's label is on record (from 0.8.0). Also from 0.8.0, another template than the one on
 record is refused unless `--change-template` says it is meant, and a schema that
 `formation.config.json` lists is kept where the template no longer has it.
+
+Nothing is fetched, and the programs an upgrade runs are git and, where there is Rust,
+`rustfmt`. Its sync also runs the modules it reads: a Zod schema with what it imports, and a
+Prettier configuration that is one. Neither is run as the same upgrade changed it. A schema
+stays as it was, with the template's version in `.formation/upgrade/` (from 0.8.1), and a
+Prettier configuration is gone by from the next run on. Only a file that a schema imports is
+run as the upgrade left it.
 
 The run says of each file what became of it (merged with the template's changes, already
 as the template has it, left as it was) and names every line of `package.json` it changed,
@@ -2082,7 +2120,8 @@ project's: it stays unless `--cli` says another, and the run says so when that r
 leaves out the version you are upgrading with. What a merged file was merged from, and
 the text of each copy put beside a file, is kept in `.formation/merged-from.json`, and the
 next upgrade needs it. Commit it, with
-`.formation/manifest.json`.
+`.formation/manifest.json`, and with any copy in `.formation/upgrade/` you have not dealt
+with yet.
 
 What a created project is made of is fetched from three places, and each is named once,
 where a build can say otherwise: the image it starts from (`--build-arg NODE_IMAGE=...`,
@@ -2464,7 +2503,8 @@ back, and the same entries on record. Under all three:
   two lines and what serves a Hono app hands on both, joined into one. Left to each, the
   same request was run under Express and Fastify, and under Hono refused or run by
   whether the first line had a parameter (`application/json; charset=utf-8`). A resource's routes keep the
-  same rule under all three, for a JSON body and for a file of records.
+  same rule under all three, for a JSON body and for a file of records, and from 0.8.1 the
+  routes written in Rust keep it too.
 - `/graphql` is the address, as written. `/graphql/`, `/GraphQL` and `/graphql/x` are not,
   and nor is any method but POST: an OPTIONS and a HEAD are a 404 like a GET, and a header
   that names another method (`X-HTTP-Method-Override`) is not read. A request line that
@@ -2688,7 +2728,10 @@ protocol's own client):
   the project's rule against writes from another site, which stands in front of `/mcp`
   as it does every route, lets a request from the service's own origin through, and a
   rebound name is that origin to a browser. So an MCP client that runs in a web page
-  cannot call the endpoint directly.
+  cannot call the endpoint directly. In a `fullstack` project a browser reaches the
+  service through what serves the app (`src/front.ts`), which hands neither header on.
+  So it answers the same 403 itself, at `/api/mcp` (from 0.8.1; before, the tools
+  answered a page of the app's own origin there).
 - What an agent sends is read as hostile: names every object has (`__proto__`,
   `constructor`) as arguments and as tool names, arguments nested thousands deep, an id
   or a method of the wrong kind, a numeric id too large to be said back as it was sent, text with a null byte, a name sent twice in the JSON
@@ -3142,7 +3185,12 @@ const following = useMessageFollow({
   long after as a full service says, and otherwise after 1, 2, 4 and up to 30 seconds), and
   `ended` with `because` and `again()`. `ended` is a refusal the routes would repeat
   (`unauthenticated`, `forbidden`, `invalid`), an answer that is not theirs, or `onRecord` or
-  `onChanged` having thrown.
+  `onChanged` having thrown. It stays ended until `again()` is called or it begins anew,
+  from 0.8.1 also where the tab is hidden and shown. Putting `enabled` off and on tries again.
+- **What it remembers is bounded** (from 0.8.1). Once it has caught up, each new connection, at
+  least one every quarter of an hour, goes on with the keys of the newest 20,000 it told and
+  lets the others go. That is twice what a connection remembers. Where it is given
+  `onChanged`, it keeps those of the 20,000 changed last as well.
 - **With `from` left out** it asks for the newest 20 records first, or the 20 changed last
   where it is given `onChanged`, to know where now is, and not for the whole list.
 
@@ -3153,7 +3201,8 @@ order and place. Nothing is put among the rows by itself, so no row moves under 
 What was made or imported on the page itself is not counted. Where the records carry an
 `updatedAt`, the line counts those that somebody else changed as well: "2 new, 1 changed". A
 record is counted once, and one that is new and then changed is new. The list is followed as it is
-narrowed, by every filter the page has. A page that cannot follow says so after a second
+narrowed, by every filter the page has. The page keeps the newest thousand it was told of, and says
+"1000+ new" where there are as many (from 0.8.1). A page that cannot follow says so after a second
 failure, and Refresh tries again where it had given up. A page of a list that is not
 followed is written as it was.
 
@@ -3321,7 +3370,9 @@ const orders = createOrderClient({ url: "/orders" });
   Where they are not handed over, are refused, or are more than 200 with a label that
   cannot be searched, a key that is a uuid has no control, since a key is nothing a person
   types, and one that is text or a number has a box that asks for exactly that key. A uuid
-  that points at nothing has none.
+  that points at nothing has none. Where a search fails while the page is open, the
+  combobox takes a key typed or pasted. From 0.8.1 text there that is no uuid is said
+  beside it, "Must be a uuid", and is not sent.
 - **It narrows the list to a range.** After those controls come two for each field the
   routes narrow a list to a range of, a least and a most, drawn as one group under the
   field's name and each named on its own ("Total from", "Total to"). That is every whole
@@ -3621,9 +3672,16 @@ What the Rust target leaves out, it refuses by name:
   no default).
 
 `--select`, `--export`, `--schema`, `--dry-run` and `--force` mean what they mean for
-`generate`. `--name` names the resource, and the record type is exported under it, so a
-name the generated modules already use for something else (`Record`, `Response`,
-`Promise`, `Date`, `Row`, `SqlClient`; the whole list is `RESERVED_NAMES` in
+`generate`. `--name` names the resource, and is taken as it is given. Left out, the
+resource is named after its schema, with a `Schema` at the end left off. A `Form` at the
+end stays (from 0.8.1): a schema titled `Consent Form` is the resource `ConsentForm`,
+where `generate` makes the form `ConsentForm` of it. A project synced before 0.8.1 has it
+as `Consent`, and is not renamed unasked: `sync` stops and says what to write in the
+config. It asks once. A run that goes through notes in `.formation/manifest.json` what it
+called each resource, and a name that changes after that is a rename of yours. The record
+type is exported under the name, so a name the generated modules
+already use for something else (`Record`, `Response`, `Promise`, `Date`, `Row`,
+`SqlClient`; the whole list is `RESERVED_NAMES` in
 [`packages/resource/src/reserved.ts`](./packages/resource/src/reserved.ts)) is refused
 with `resource/name-reserved`. A `--plural` with no letter from a to z and no digit in it
 (`顧客`) is refused with `resource/plural-unusable`: the folder and the path are made of
@@ -3857,9 +3915,12 @@ Three things make the generators usable without a person in the loop:
   of `create_project` names the value to pass. Nothing leaves the directory the server was
   started in: a schema, an output directory, a project's directory, and every path a
   project's `formation.config.json` names are refused when they lead outside it, as
-  written or through a link. An argument a tool does not have is refused before the tool
-  does anything, with the ones it has and the one likely meant (from 0.8.0), so a misspelt
-  `write` is never a run that writes. Runs in one server take turns.
+  written or through a link. A formatter's settings are found above it too, as the
+  formatter looks for them, and two of them are run, by a dry run too: a Prettier
+  configuration that is a module, and the `rustfmt` a `rust-toolchain.toml` names. An
+  argument a tool does not have is refused before the tool does anything, with the ones it
+  has and the one likely meant (from 0.8.0), so a misspelt `write` is never a run that
+  writes. Runs in one server take turns.
 
 ```json
 {

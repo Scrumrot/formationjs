@@ -365,6 +365,45 @@ describe("the hook that follows a list", () => {
     expect(hook.now()).toEqual({ kind: "starting" });
   });
 
+  it("does not try again because the tab was hidden and shown, once it has ended", async () => {
+    const fake = following();
+    const hook = drawn(fake);
+
+    await (await fake.stream(1)).end({ kind: "unauthenticated" });
+    await waitFor(() => expect(hook.now()).toMatchObject({ kind: "ended" }));
+
+    const asked = fake.asked.length;
+
+    tabIs("hidden");
+    await settled();
+    tabIs("visible");
+    await settled();
+
+    const now = hook.now();
+
+    // What it ended with stands, and nothing was sent to be refused again.
+    expect(now).toMatchObject({ kind: "ended", because: "unauthenticated" });
+    expect(fake.streams).toHaveLength(1);
+    expect(fake.asked).toHaveLength(asked);
+
+    act(() => (now.kind === "ended" ? now.again() : undefined));
+    await fake.stream(2);
+    expect(hook.now()).toEqual({ kind: "starting" });
+  });
+
+  it("tries again where it is put off and on, once it has ended", async () => {
+    const fake = following();
+    const hook = drawn(fake);
+
+    await (await fake.stream(1)).end({ kind: "unauthenticated" });
+    await waitFor(() => expect(hook.now()).toMatchObject({ kind: "ended" }));
+    hook.rerender({ enabled: false });
+    expect(hook.now()).toEqual({ kind: "off" });
+    hook.rerender({ enabled: true });
+    await fake.stream(2);
+    expect(fake.open()).toHaveLength(1);
+  });
+
   it("ends where the list itself is refused, and opens no connection", async () => {
     const fake = following({ list: () => ({ kind: "unauthenticated" }) });
     const hook = drawn(fake);
@@ -630,6 +669,27 @@ describe.each([
     // was asked and says that there are three.
     expect(said()).toBe("");
     expect(fake.streams).toHaveLength(1);
+  });
+
+  it("keeps the newest thousand it was told, and says where there are more", async () => {
+    const { user, stream } = await opened([notice(1)]);
+    // Drawn once for all of them, and not once for each.
+    const told = (from: number, count: number): Promise<void> =>
+      act(() =>
+        Array.from({ length: count }, (_, place) => notice(from + place)).reduce(
+          (before, one) => before.then(() => stream.tell(record(one))),
+          Promise.resolve(),
+        ),
+      );
+
+    await told(2, 999);
+    expect(said()).toBe("999 new");
+    await told(1_001, 6);
+    expect(said()).toBe("1000+ new");
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(said()).toBe(""));
+    await stream.tell(record(notice(2_000)));
+    expect(said()).toBe("1 new");
   });
 
   it("asks again as the page is asking: the same filter, order and place", async () => {

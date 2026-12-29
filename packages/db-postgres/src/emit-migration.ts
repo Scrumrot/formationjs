@@ -236,8 +236,19 @@ const storedAs = (type: string): Stored =>
 
 /** One scalar type read as another. */
 type ScalarChange =
-  /** Through Postgres's own casts, in order. A list is cast the same way, item by item. */
-  | Readonly<{ kind: "cast"; through: readonly string[]; notes: readonly string[] }>
+  /**
+   * Through Postgres's own casts, in order. A list is cast the same way, item by item.
+   *
+   * `unheld` is what the cast arrives at for some stored value and no record
+   * can hold, as literals of the new type. The statement fails on a value
+   * that reads as one of them (`castOf`).
+   */
+  | Readonly<{
+      kind: "cast";
+      through: readonly string[];
+      notes: readonly string[];
+      unheld?: readonly string[];
+    }>
   /** By an expression that is about one value and has no form for a list of them. */
   | Readonly<{ kind: "rendered"; using: (column: string) => string; notes: readonly string[] }>
   /** Not converted: some stored value would quietly become another. */
@@ -299,10 +310,21 @@ const SCALAR_CHANGES: Readonly<Record<string, Readonly<Record<string, ScalarChan
       "Fails if a stored value does not read as a whole number that fits in an integer.",
     ),
     bigint: cast(["bigint"], "Fails if a stored value does not read as a whole number."),
-    "double precision": cast(
-      ["double precision"],
-      "Fails if a stored value does not read as a number.",
-    ),
+    // Postgres reads more words as a double than a record can hold: NaN,
+    // Infinity, inf, in any case, signed, with spaces around. No request can
+    // send one (JSON has no spelling for them), a rule such as `>= 0` passes
+    // two of the three, and a row that holds one is read back as text where
+    // the record's type says a number. So the cast is held to what it arrives
+    // at, and not to a list of spellings that Postgres may add to.
+    "double precision": {
+      kind: "cast",
+      through: ["double precision"],
+      notes: [
+        "Fails if a stored value does not read as a number, and on NaN, Infinity and",
+        "-Infinity: Postgres reads those words as numbers, and no record holds one.",
+      ],
+      unheld: ["NaN", "Infinity", "-Infinity"],
+    },
     boolean: cast(
       ["boolean"],
       "Fails if a stored value does not read as a boolean. Postgres reads true, false,",
@@ -402,6 +424,47 @@ const notAttempted = (why: string): Conversion => ({ kind: "not-attempted", why 
 const casts = (value: string, through: readonly string[], suffix = ""): string =>
   `${value}${through.map((type) => `::${type}${suffix}`).join("")}`;
 
+/**
+ * Words of this file's own as a SQL string. Not for text out of a schema,
+ * which may hold what a standard literal cannot (`text` in emit-table.ts).
+ */
+const quoted = (words: string): string => `'${words.replace(/'/g, "''")}'`;
+
+/** What a conversion says of a stored value that reads as one no record can hold, before the value. */
+const NOT_HELD = "not a number a record can hold: ";
+
+/**
+ * A cast as it is written after `using`, held to what a record can hold.
+ *
+ * Where the change names values no record holds, the cast is asked what it
+ * arrived at, and a stored value that arrived at one of them is put through
+ * a second cast that cannot succeed: SQL has no other way to fail from inside
+ * an expression. What Postgres then says quotes the sentence and the stored
+ * value. The text that fails is built from the column and is not a constant,
+ * since a constant in a `case` is worked out when the statement is planned,
+ * and would fail a table with no such row in it.
+ *
+ * `text` is the stored value as text, for that sentence. A list is asked
+ * whether it holds one (`&&`), which Postgres answers by the equality it
+ * sorts by, and under that NaN is equal to NaN.
+ */
+const castOf = (
+  change: Extract<ScalarChange, { kind: "cast" }>,
+  value: string,
+  text: string,
+  suffix = "",
+): string => {
+  const plain = casts(value, change.through, suffix);
+  const type = `${change.through.at(-1) ?? "text"}${suffix}`;
+  const unheld = (change.unheld ?? []).map(quoted).join(", ");
+  const arrives =
+    suffix === "" ? `${plain} in (${unheld})` : `${plain} && array[${unheld}]::${type}`;
+
+  return change.unheld === undefined
+    ? plain
+    : `case when ${arrives} then (${quoted(NOT_HELD)} || ${text})::${type} else ${plain} end`;
+};
+
 const itemByItem = (notes: readonly string[]): readonly string[] =>
   notes.map((note, index) => (index === 0 ? `Item by item. ${note}` : note));
 
@@ -435,7 +498,7 @@ const fromScalar = (from: string, to: Stored, column: string): Conversion => {
       return change.kind === "refused"
         ? notAttempted(change.why)
         : converted(
-            change.kind === "cast" ? casts(column, change.through) : change.using(column),
+            change.kind === "cast" ? castOf(change, column, column) : change.using(column),
             change.notes,
           );
     }
@@ -467,7 +530,7 @@ const fromArray = (of: string, to: Stored, column: string): Conversion => {
       // Only a cast has a form for lists: Postgres casts an array by casting
       // each of its items.
       return change.kind === "cast"
-        ? converted(casts(column, change.through, "[]"), itemByItem(change.notes))
+        ? converted(castOf(change, column, `${column}::text`, "[]"), itemByItem(change.notes))
         : notAttempted(
             change.kind === "refused" ? change.why : noConversion(`${of}[]`, `${to.of}[]`),
           );
@@ -499,7 +562,7 @@ const fromDocument = (to: Stored, column: string): Conversion => {
       const change = scalarChange("text", to.type);
 
       return change.kind === "cast"
-        ? converted(casts(`(${text})`, change.through), [
+        ? converted(castOf(change, `(${text})`, `(${text})`), [
             "Read through its text: a string as it is, anything else by its JSON spelling.",
             ...change.notes,
             "A stored JSON null becomes null.",
@@ -522,7 +585,7 @@ const fromDocument = (to: Stored, column: string): Conversion => {
 
       return change.kind === "cast"
         ? converted(
-            casts(items, change.through, "[]"),
+            castOf(change, items, `${items}::text`, "[]"),
             [
               "Fails if a stored document is not a list. Then item by item, through its text:",
               ...change.notes,
@@ -1283,6 +1346,8 @@ const planFrom = (previous: Snapshot, input: MigrationInput): MigrationOutput =>
     Math.max(highest(previous.migrations), highest(input.existing)) + 1,
     changes,
   );
+  const tablesOf = (kind: TableChange["kind"]): readonly string[] =>
+    changes.filter((change) => change.kind === kind).map((change) => change.table);
 
   return {
     migration: { path: name, content: render(name, changes) },
@@ -1291,6 +1356,7 @@ const planFrom = (previous: Snapshot, input: MigrationInput): MigrationOutput =>
       migrations: [...previous.migrations, name],
       tables,
     }),
+    tables: { made: tablesOf("create"), dropped: tablesOf("drop") },
     diagnostics: diagnosticsOf(name, changes),
   };
 };

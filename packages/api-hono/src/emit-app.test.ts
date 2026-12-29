@@ -508,6 +508,96 @@ describe("a graph beside the routes", () => {
   });
 });
 
+/** A resource as it is mounted, named as the kit names one called this. */
+const called = (name: string, slug: string): Mounted => ({
+  slug,
+  name: slug,
+  from: `./resources/${slug}`,
+  routes: `create${name}Routes`,
+  listable: true,
+  writes: true,
+  reads: true,
+  repositoryType: `${name}Repository`,
+  memoryRepository: `createMemory${name}Repository`,
+  database: { factory: `createPostgres${name}Repository`, clientType: "SqlClient" },
+});
+
+/** Every name the module's import lines put in scope, as it is called there. */
+const importedBy = (app: string): readonly string[] =>
+  [...app.matchAll(/^import (?:type )?\{([^}]*)\} from /gm)].flatMap(([, names = ""]) =>
+    names
+      .split(",")
+      .map((name) => name.trim().replace(/^type /, ""))
+      .filter((name) => name.length > 0)
+      .map((name) => name.split(" as ").at(-1) ?? name),
+  );
+
+// A resource's routes are made by `create<Name>Routes`, and the graph's by
+// `createGraphRoutes`: a resource called Graph exports the graph's own name,
+// and the app imports both. It was written with the one name imported twice,
+// which does not compile.
+describe("a graph beside a resource called Graph", () => {
+  const graph = { from: "./graphql/routes", identifies: false, records: false };
+
+  it("imports no name twice, and mounts each by a name of its own", () => {
+    const app = composeApp([tasks, called("Graph", "graphs")], { graph });
+    const imported = importedBy(app);
+
+    expect(imported).toContain("createGraphRoutes");
+    expect(imported.filter((name, at) => imported.indexOf(name) !== at)).toEqual([]);
+    // The resource keeps the name its folder exports, which an app's own
+    // files import. The graph's is what gives way, and only here.
+    expect(app).toContain(
+      'import { createGraphRoutes as createRoutesForGraph } from "./graphql/routes";',
+    );
+    expect(app).toContain('app.route("/graphs", createGraphRoutes(repositories.graphs, audit));');
+    expect(app).toContain('app.route("/graphql", createRoutesForGraph(repositories));');
+  });
+
+  it("is handed who is calling and the record under that name too", () => {
+    expect(
+      composeApp([called("Graph", "graphs")], {
+        graph: { ...graph, identifies: true, records: true },
+      }),
+    ).toContain('app.route("/graphql", createRoutesForGraph(repositories, identify, audit));');
+  });
+
+  it.each([
+    ["Graphs", "graphses"],
+    ["GraphNode", "graph-nodes"],
+    ["RoutesForGraph", "routes-for-graphs"],
+  ])("is imported by its own name beside a resource called %s", (name, slug) => {
+    const app = composeApp([called(name, slug)], { graph });
+    const imported = importedBy(app);
+
+    expect(imported.filter((one, at) => imported.indexOf(one) !== at)).toEqual([]);
+    expect(app).toContain('import { createGraphRoutes } from "./graphql/routes";');
+    expect(app).toContain('app.route("/graphql", createGraphRoutes(repositories));');
+  });
+
+  it("steps round whatever a resource exports, the second name it would have had among them", () => {
+    // No resource's routes are called this: the kit ends each in `Routes`.
+    // Held all the same, since a binding names what it mounts.
+    const second: Mounted = { ...called("Other", "others"), routes: "createRoutesForGraph" };
+    const app = composeApp([called("Graph", "graphs"), second], { graph });
+    const imported = importedBy(app);
+
+    expect(imported.filter((name, at) => imported.indexOf(name) !== at)).toEqual([]);
+    expect(app).toContain('app.route("/graphql", createRoutesForGraph_(repositories));');
+  });
+
+  it("leaves the tools' name alone, which no resource's routes can have", () => {
+    const app = composeApp([called("Graph", "graphs"), called("Tool", "tools")], {
+      graph,
+      tools: { from: "./mcp/routes", identifies: false, records: false },
+    });
+    const imported = importedBy(app);
+
+    expect(imported.filter((name, at) => imported.indexOf(name) !== at)).toEqual([]);
+    expect(app).toContain('import { createRoutesForTools } from "./mcp/routes";');
+  });
+});
+
 // Tools for an agent beside the routes (`"mcp": "tools"` under `"server"`):
 // one more thing the app mounts, handed what the resources' routes are handed
 // and the name the service says of itself.

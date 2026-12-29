@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { BLOCKS, finished, withBlocks } from "./blocks.js";
 import type { ProjectConfig } from "./config.js";
 import {
+  RESOURCE_KEYS,
   STARTER_ACCESS,
   identifiesCallers,
   parseConfig,
@@ -479,6 +480,46 @@ describe("adding a resource", () => {
     expect(withResource(base, { schema: "schemas/task.json", key: "slug" }).resources).toEqual([
       { schema: "schemas/task.json", key: "slug" },
     ]);
+  });
+
+  // Every key of an entry, so that one added later is asked about here. The
+  // plural is the folder and the table: dropped because a run that changed the
+  // operations did not repeat it, it came out as a migration that drops the table.
+  it("keeps every key the new entry does not state, and lets go of the ones it does", () => {
+    const whole = {
+      schema: "schemas/task.json",
+      library: "json-schema",
+      name: "Chore",
+      key: "slug",
+      plural: "Chores",
+      label: "title",
+      operations: ["list", "read"],
+      access: { read: "anyone" },
+      records: { read: "all" },
+      moves: { done: "signed-in" },
+      follow: true,
+      wake: "never",
+      layout: { list: ["title"] },
+    };
+    const held = config({ resources: [{ schema: "a.json" }, whole] });
+    const again = (entry: object): unknown =>
+      withResource(held, { schema: "schemas/task.json", ...entry }).resources[1];
+
+    // All but the two that say which schema of a document an entry is: with
+    // another of those it is another resource.
+    expect([...Object.keys(whole), "select", "export"].sort()).toEqual([...RESOURCE_KEYS].sort());
+    expect(held.resources[1]).toEqual(whole);
+    expect(again({})).toEqual(whole);
+    expect(again({ operations: ["list"] })).toEqual({ ...whole, operations: ["list"] });
+    expect(again({ plural: "Tasks", label: "id" })).toEqual({
+      ...whole,
+      plural: "Tasks",
+      label: "id",
+    });
+    // And the entry beside it is as it was.
+    expect(withResource(held, { schema: "schemas/task.json", key: "id" }).resources[0]).toEqual({
+      schema: "a.json",
+    });
   });
 
   it("treats two schemas out of one document as two resources", () => {
@@ -1948,7 +1989,6 @@ describe("what this package's templates are put together from", () => {
       'import { fileURLToPath } from "node:url";',
       'import tailwindcss from "@tailwindcss/vite";',
       'resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },',
-      'setupFiles: ["test/jsdom.setup.ts"],',
       '"paths": { "@/*": ["./src/*"] },',
     ];
     const files = await everyFile("web-app");
@@ -1986,6 +2026,32 @@ describe("what this package's templates are put together from", () => {
         expect(content.split("\n").map((held) => held.trim())).toContain(line),
       ),
     );
+  });
+
+  // A test that draws a page waits for what it asks after, and left alone the
+  // library waits one second. That is a created project's test failing on a busy
+  // machine with nothing wrong, so each look says how long, in a file its
+  // config names. The kit's is a copy with more in it, and could lose this.
+  it("has the tests of a created app wait longer than a second for what is drawn, in either look", async () => {
+    const files = await everyFile("web-app");
+    const configs = files.filter(({ path }) => path === "vitest.config.ts");
+
+    expect(configs.map(({ layer }) => layer).sort()).toEqual(["base", "ui/shadcn"]);
+    configs.forEach(({ layer, content }) => {
+      const read = files.find(
+        (file) => file.layer === layer && file.path === "test/jsdom.setup.ts",
+      );
+
+      expect(content, layer).toContain('setupFiles: ["test/jsdom.setup.ts"],');
+      expect(
+        Number(
+          /^configure\(\{ asyncUtilTimeout: ([\d_]+) \}\);$/m
+            .exec(read?.content ?? "")?.[1]
+            ?.replace("_", ""),
+        ),
+        layer,
+      ).toBeGreaterThan(1_000);
+    });
   });
 
   it("draws the ring that says where the keyboard is so that it is seen, on the page and on a card, in both modes", async () => {

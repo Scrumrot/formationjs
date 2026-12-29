@@ -216,12 +216,17 @@ export const checkInBrowser = (directory, name, asks = [], env = process.env) =>
   }
 };
 
+/** Makes one fault that is for the browser's run in a copy, with what the copy is put through first. */
+export const plantBrowserFault = (directory, fault, project) => {
+  (fault.prepare ?? (() => {}))(project.copy);
+  makeFault(directory, fault, project);
+};
+
 /** Makes one fault in a copy, and checks that the browser's run fails for it and nothing else of the project does. */
 export const checkBrowserFault = (directory, fault, project) => {
   const { copy, tool, env = process.env } = project;
 
-  (fault.prepare ?? (() => {}))(copy);
-  makeFault(directory, fault, project);
+  plantBrowserFault(directory, fault, project);
 
   const tested = spawnSync(process.execPath, [tool("vitest", "vitest.mjs"), "run"], {
     cwd: copy,

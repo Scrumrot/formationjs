@@ -47,7 +47,11 @@ export type NoticeFollowing =
    * starting again, and not worth a word to anybody.
    */
   | Readonly<{ kind: "waiting"; because: NoticeFollowInterrupted; failures: number }>
-  /** Over, and not tried again until `again` is called, which goes on from the last place. */
+  /**
+   * Over, and not tried again until `again` is called, which goes on from the last
+   * place. A tab that is hidden and shown does not try it. `enabled` put off and on
+   * again does, and so does anything that begins anew.
+   */
   | Readonly<{ kind: "ended"; because: NoticeFollowEnded; again: () => void }>;
 
 export type NoticeFollowOptions = Readonly<{
@@ -97,10 +101,16 @@ type Place = Readonly<{
   /** The place the next connection goes on from. */
   after: string | undefined;
   /**
-   * The keys of what is not to be told, or not again. A connection that goes
-   * on from a place begins a little before it, so some come twice.
+   * The keys of what is not to be told, or not again, each with when that one was
+   * made. A connection that goes on from a place begins a little before it, so some
+   * come twice. The newest only (`bounded`).
    */
-  told: ReadonlySet<string>;
+  told: ReadonlyMap<string, string>;
+  /**
+   * Since when everything that was told is still known by its key, where some of it
+   * is not kept any more. A place the service refuses is let go of for this moment.
+   */
+  known?: string;
 }>;
 
 const keyOf = (record: NoticeWire): string => String(record.id);
@@ -113,6 +123,35 @@ const NEWEST = 20;
  * milliseconds: how far the routes read back, and so how far this does.
  */
 const LATE = 30_000;
+
+/**
+ * How many of the newest that were told are kept, so that a page left open for days
+ * keeps no more than one of an hour. Twice what a connection of the service remembers
+ * having sent, which bounds how many it can be going back over.
+ */
+const KEPT = 20_000;
+
+/**
+ * What a new connection goes on with: the place, and no more than the newest of what
+ * was told.
+ *
+ * What is not kept would be taken for new, if it came again. No place goes back so far.
+ * Where there is no place any more, `known` is where to begin instead: just after the
+ * oldest that is kept, since others of that same moment may not be.
+ *
+ * Only for a connection after one that had caught up. Before that, a notice that is
+ * still to come may be no later than that moment, and would never be told.
+ */
+const bounded = (place: Place): Place => {
+  if (place.told.size <= KEPT) return place;
+
+  const newest = [...place.told]
+    .sort(([, one], [, other]) => Date.parse(other) - Date.parse(one))
+    .slice(0, KEPT);
+  const oldest = Math.max(...newest.slice(-1).map(([, made]) => Date.parse(made)));
+
+  return { ...place, told: new Map(newest), known: new Date(oldest + 1).toISOString() };
+};
 
 /**
  * Since when to follow, for only what is new to be told: a little before the
@@ -154,7 +193,7 @@ const beginning = async (
   filter: NoticeFilter | undefined,
 ): Promise<Readonly<{ kind: "begun"; place: Place }> | Exclude<ListReply, { kind: "ok" }>> => {
   if (from === "start") {
-    return { kind: "begun", place: { filter, after: undefined, told: new Set() } };
+    return { kind: "begun", place: { filter, after: undefined, told: new Map() } };
   }
 
   const reply = await client.list({
@@ -174,7 +213,7 @@ const beginning = async (
     place: {
       filter: since === undefined ? filter : { ...filter, "createdAt.from": since },
       after: undefined,
-      told: new Set(newest.map(keyOf)),
+      told: new Map(newest.map((record) => [keyOf(record), record.createdAt] as const)),
     },
   };
 };
@@ -290,8 +329,9 @@ export const useNoticeFollow = ({
   // What is followed, and how far it has got: another for anything that makes
   // it another list. It outlives a connection and a tab that is hidden. It is
   // written to as records come, and nothing that is drawn is read from it.
-  const list = useMemo<{ place: Place | undefined }>(
-    () => ({ place: undefined }),
+  // `caughtUp` is whether the last connection had told all there was.
+  const list = useMemo<{ place: Place | undefined; over: boolean; caughtUp: boolean }>(
+    () => ({ place: undefined, over: false, caughtUp: false }),
     [client, viewer, narrowed, from, turn],
   );
   const [stood, setStood] = useState<Readonly<{ of: unknown; now: NoticeFollowing }>>();
@@ -306,13 +346,32 @@ export const useNoticeFollow = ({
   });
 
   useEffect(() => {
-    if (!enabled) return undefined;
+    if (!enabled) {
+      // Whoever puts it on again asks for it to be tried: somebody who has signed in,
+      // for example.
+      list.over = false;
+
+      return undefined;
+    }
+
+    // It ended, and nobody has asked for it again: the tab was hidden or shown.
+    // What it stands at is left as it is.
+    if (list.over) return undefined;
 
     const leaving = new AbortController();
     const { signal } = leaving;
     const stands = (now: NoticeFollowing): void => setStood({ of: list, now });
-    const over = (because: NoticeFollowEnded): void =>
-      stands({ kind: "ended", because, again: () => setTries((times) => times + 1) });
+    const over = (because: NoticeFollowEnded): void => {
+      list.over = true;
+      stands({
+        kind: "ended",
+        because,
+        again: () => {
+          list.over = false;
+          setTries((times) => times + 1);
+        },
+      });
+    };
 
     const tried = async (failures: number): Promise<void> => {
       // Waited for whatever it is. React draws a component twice while
@@ -330,11 +389,13 @@ export const useNoticeFollow = ({
       if (signal.aborted || (hidden && begun.kind === "begun")) return;
 
       const heard = { something: false };
-      const followed = (place: Place): Promise<Outcome> => {
+      const followed = (from: Place): Promise<Outcome> => {
+        const place = list.caughtUp ? bounded(from) : from;
         // Added to as they come: a copy for each would be a copy of thousands.
-        const told = new Set(place.told);
+        const told = new Map(place.told);
 
         list.place = { ...place, told };
+        list.caughtUp = false;
 
         return client.follow(
           {
@@ -347,6 +408,7 @@ export const useNoticeFollow = ({
             heard.something = true;
 
             if (event.kind === "current") {
+              list.caughtUp = true;
               stands({ kind: "following" });
 
               return;
@@ -358,7 +420,7 @@ export const useNoticeFollow = ({
 
             if (told.has(key)) return;
 
-            told.add(key);
+            told.set(key, event.record.createdAt);
             latest.current.onRecord(event.record);
           },
           signal,
@@ -370,9 +432,17 @@ export const useNoticeFollow = ({
 
       // The place itself may be what was refused: one kept from before the
       // service was changed. It is let go of once, and what then comes again is
-      // known by its key.
+      // known by its key: all of it, or all since the moment that is kept for this.
       if (reply.kind === "invalid" && list.place?.after !== undefined) {
-        list.place = { ...list.place, after: undefined };
+        const { known } = list.place;
+
+        list.place = {
+          ...list.place,
+          after: undefined,
+          ...(known === undefined
+            ? {}
+            : { filter: { ...list.place.filter, "createdAt.from": known } }),
+        };
 
         return tried(failures);
       }

@@ -152,6 +152,22 @@ fn naming(arrived: &Arrived, mut response: Response) -> Response {
     response
 }
 
+/// What a request says its body is: its `Content-Type`, where it has one line
+/// of it. `None` for a request with two such lines, whatever they say and
+/// even where they agree: asked for one, the headers answer the first and say
+/// nothing of the second, and whatever stood in front of this service may
+/// have gone by the last. One body, taken for two types. So two are none, as
+/// in the TypeScript output, and the body is not read. A line that is not
+/// plain text is none as well.
+fn content_type_of(headers: &HeaderMap) -> Option<&str> {
+    let mut said = headers.get_all(header::CONTENT_TYPE).iter();
+
+    match (said.next(), said.next()) {
+        (Some(value), None) => value.to_str().ok(),
+        _ => None,
+    }
+}
+
 /// A request body as the handlers take one: read up to the limit they declare
 /// and no further, as UTF-8 whatever a header claims of its letters, and
 /// parsed as JSON. Whatever is wrong with it is a value, and theirs to answer.
@@ -160,7 +176,8 @@ fn naming(arrived: &Arrived, mut response: Response) -> Response {
 /// not read at all, and is `Unsupported`: asked first, before a byte of it is
 /// taken, so that a body a page of another site had a browser send, which
 /// cannot be called JSON, is never parsed. axum's own `Json` asks the same of
-/// a request, and answers one it refuses itself, in words of its own.
+/// a request, and answers one it refuses itself, in words of its own. What
+/// the request says is its one `Content-Type` line (`content_type_of`).
 ///
 /// Nothing is read until this is awaited, and a route does not await it: it
 /// hands the handlers the future, and they wait for it only after they have
@@ -179,12 +196,7 @@ fn naming(arrived: &Arrived, mut response: Response) -> Response {
 /// in place of any the app has set for every route: this is the one the
 /// handlers declare.
 async fn body_of(mut request: Request) -> DeviceBody {
-    if !handlers::sends_json(
-        request
-            .headers()
-            .get(header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok()),
-    ) {
+    if !handlers::sends_json(content_type_of(request.headers())) {
         return DeviceBody::Unsupported;
     }
 
@@ -357,11 +369,7 @@ async fn create<R: DeviceRepository, A: Audit>(
     request: Request,
 ) -> Response {
     let arrived = arrived_of(&headers, peer);
-    let answer = if handlers::sends_csv(
-        headers
-            .get(header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok()),
-    ) {
+    let answer = if handlers::sends_csv(content_type_of(&headers)) {
         handlers::create_from_csv(&*repository, file_of(request)).await
     } else {
         handlers::create(&*repository, body_of(request)).await

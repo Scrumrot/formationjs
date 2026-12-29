@@ -819,7 +819,31 @@ export const sameResource = (left: ResourceEntry, right: ResourceEntry): boolean
   left.schema === right.schema && left.select === right.select && left.export === right.export;
 
 /**
- * The config with a resource added, or replaced where it was if it is already
+ * An entry with what a second one for the same resource says over it. What the
+ * second does not say is kept, whichever key it is: somebody wrote it, and
+ * leaving it out of a command line is not asking for it to go.
+ *
+ * No flag writes the rules, the layout or the label at all, and lost to
+ * changing a key they would reopen who may delete a record, or which records
+ * each caller is given. A flag writes `plural`, and that is the resource's
+ * folder and its table: dropped because it was not repeated, it came out as a
+ * migration that drops the table with every row in it. To take a key out is an
+ * edit of the file.
+ */
+const over = (existing: ResourceEntry, entry: ResourceEntry): ResourceEntry => {
+  const { wake, ...rest } = existing;
+
+  return {
+    ...rest,
+    // With the `follow` it stands beside, and not without it: an entry that
+    // says its own `follow` says all of it.
+    ...(entry.follow === undefined && wake !== undefined ? { wake } : {}),
+    ...entry,
+  };
+};
+
+/**
+ * The config with a resource added, or changed where it was if it is already
  * there, so adding the same schema twice changes its options instead of
  * generating it twice.
  */
@@ -827,39 +851,7 @@ export const withResource = (config: ProjectConfig, entry: ResourceEntry): Proje
   ...config,
   resources: config.resources.some((existing) => sameResource(existing, entry))
     ? config.resources.map((existing) =>
-        sameResource(existing, entry)
-          ? // Its rules are kept where the new entry states none. They are
-            // written by hand and never by a flag, and adding a
-            // schema again to change its key must not reopen who may delete it,
-            // nor which records each caller is given, nor who may move one. Whether its list is followed,
-            // whether a write wakes it, and its layout are kept for the same reason:
-            // no flag writes any of them.
-            {
-              ...entry,
-              ...(entry.access === undefined && existing.access !== undefined
-                ? { access: existing.access }
-                : {}),
-              ...(entry.records === undefined && existing.records !== undefined
-                ? { records: existing.records }
-                : {}),
-              ...(entry.moves === undefined && existing.moves !== undefined
-                ? { moves: existing.moves }
-                : {}),
-              ...(entry.follow === undefined && existing.follow !== undefined
-                ? { follow: existing.follow }
-                : {}),
-              // With the `follow` it stands beside, and not without it: an entry that
-              // says its own `follow` says all of it.
-              ...(entry.follow === undefined &&
-              entry.wake === undefined &&
-              existing.wake !== undefined
-                ? { wake: existing.wake }
-                : {}),
-              ...(entry.layout === undefined && existing.layout !== undefined
-                ? { layout: existing.layout }
-                : {}),
-            }
-          : existing,
+        sameResource(existing, entry) ? over(existing, entry) : existing,
       )
     : [...config.resources, entry],
 });

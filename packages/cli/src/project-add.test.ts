@@ -1,9 +1,9 @@
-import { copyFile, readdir, writeFile } from "node:fs/promises";
+import { copyFile, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { executeAdd } from "./project.js";
+import { executeAdd, executeSync } from "./project.js";
 import type { Project } from "./project.test-kit.js";
 import { errors, fixture, inProject, paths, run } from "./project.test-kit.js";
 import type { RunResult } from "./run.js";
@@ -110,6 +110,87 @@ describe("adding a resource", () => {
       expect(config.resources).toEqual([
         { schema: "schemas/task.json", operations: ["list", "read"] },
       ]);
+    }));
+
+  /** The project's one entry, with more in it, synced and so with its table's migration written. */
+  const entered = async (root: string, more: object): Promise<void> => {
+    const path = join(root, "formation.config.json");
+    const config = JSON.parse(await readFile(path, "utf8")) as object;
+
+    await writeFile(
+      path,
+      JSON.stringify({ ...config, resources: [{ schema: "schemas/task.json", ...more }] }),
+      "utf8",
+    );
+
+    const synced = await executeSync(run, root);
+
+    if (!synced.ok) throw new Error(JSON.stringify(synced.diagnostics));
+  };
+  const keptSaid = (result: RunResult): readonly string[] =>
+    result.diagnostics
+      .filter(({ code }) => code === "project/entry-kept")
+      .map(({ message }) => message);
+
+  // The run that changed the operations let go of the plural, which is the
+  // table's name: the next migration dropped the table and every row in it.
+  it("keeps what an entry says that the run does not name, says so, and drops no table for it", () =>
+    inProject(async ({ root, read }) => {
+      await entered(root, { plural: "Chores", label: "title" });
+
+      const before = await readdir(join(root, "migrations"));
+      const added = await executeAdd(
+        "schemas/task.json",
+        { ...add, operations: ["list", "read", "create", "update"] },
+        root,
+      );
+
+      expect(added.ok).toBe(true);
+      expect(JSON.parse((await read("formation.config.json")) ?? "{}")).toMatchObject({
+        resources: [
+          {
+            schema: "schemas/task.json",
+            plural: "Chores",
+            label: "title",
+            operations: ["list", "read", "create", "update"],
+          },
+        ],
+      });
+      // No migration: the table is the one there was.
+      expect(before.length).toBeGreaterThan(0);
+      expect(await readdir(join(root, "migrations"))).toEqual(before);
+      expect(added.diagnostics.map(({ code }) => code)).not.toContain("migration/destructive");
+      expect(await read("src/resources/chores/table.sql")).toContain('create table "chores"');
+      expect(await read("src/resources/tasks/table.sql")).toBeUndefined();
+      expect(keptSaid(added)).toEqual([
+        '"schemas/task.json" is in the config already, and what this run did not name is as the entry had it: "plural" ("Chores"), "label" ("title"). A flag changes the one it names, and any of them is changed or taken out in formation.config.json, then formation sync.',
+      ]);
+    }));
+
+  it("changes a plural its flag names, and says nothing was kept where nothing was", () =>
+    inProject(async ({ root, read }) => {
+      await entered(root, { plural: "Chores" });
+
+      const added = await executeAdd("schemas/task.json", { ...add, plural: "Duties" }, root);
+
+      expect(added.ok).toBe(true);
+      expect(JSON.parse((await read("formation.config.json")) ?? "{}")).toMatchObject({
+        resources: [{ schema: "schemas/task.json", plural: "Duties" }],
+      });
+      expect(keptSaid(added)).toEqual([]);
+      // Asked for by name, and so the table does go, with the warning it always had.
+      expect(added.diagnostics.map(({ code }) => code)).toContain("migration/destructive");
+    }));
+
+  it("says nothing of keeping where the schema is new", () =>
+    inProject(async ({ root }) => {
+      await entered(root, { label: "title" });
+      await copyFile(fixture("product.json"), join(root, "schemas/product.json"));
+
+      const added = await executeAdd("schemas/product.json", { ...add, key: "sku" }, root);
+
+      expect(added.ok).toBe(true);
+      expect(keptSaid(added)).toEqual([]);
     }));
 
   it("keeps the $schema key an editor put in the config", () =>

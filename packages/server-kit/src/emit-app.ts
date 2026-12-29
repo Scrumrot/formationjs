@@ -1,4 +1,4 @@
-import { isIdentifier, jsonText, tsString } from "@formationjs/core";
+import { isIdentifier, jsonText, tsString, unusedName } from "@formationjs/core";
 import type { Audited, Grant } from "@formationjs/resource";
 import { isGuarded, movesFrom, operations, recordRules, rolesNamed } from "@formationjs/resource";
 
@@ -167,17 +167,17 @@ const needsManaged = (mounted: readonly Mounted[]): boolean =>
 const slugs = (mounted: readonly Mounted[]): string =>
   mounted.map((entry) => tsString(entry.slug)).join(", ");
 
-/** A resource's imports from its own folder: types on one line, values on the next. */
-const imports = (
+/** What the app module imports from a resource's own folder, each by the name it has there. */
+const importedFrom = (
   entry: Mounted,
   withDatabase: boolean,
   withDescription: boolean,
-): readonly string[] => {
-  const types = [
+): Readonly<{ types: readonly string[]; values: readonly string[] }> => ({
+  types: [
     entry.repositoryType,
     ...(entry.managed === undefined ? [] : [entry.managed.inputType, entry.managed.managedType]),
-  ];
-  const values = [
+  ],
+  values: [
     entry.memoryRepository,
     ...(withDatabase && entry.database !== undefined ? [entry.database.factory] : []),
     entry.routes,
@@ -185,13 +185,64 @@ const imports = (
     ...(entry.example === undefined
       ? []
       : [entry.example.bodies, entry.example.refused, entry.example.inputSchema]),
-  ];
+  ],
+});
+
+/** A resource's imports from its own folder: types on one line, values on the next. */
+const imports = (
+  entry: Mounted,
+  withDatabase: boolean,
+  withDescription: boolean,
+): readonly string[] => {
+  const { types, values } = importedFrom(entry, withDatabase, withDescription);
 
   return [
     `import type { ${types.join(", ")} } from ${tsString(entry.from)};`,
     `import { ${values.join(", ")} } from ${tsString(entry.from)};`,
   ];
 };
+
+/**
+ * What the app module calls the factory of a surface beside the routes (the
+ * graph, the tools for an agent), and the line that imports it.
+ *
+ * Its own name, where no resource's import has it. A resource's routes are
+ * made by `create<Name>Routes`, so one called `Graph` exports the very name
+ * the graph's module does, and the app imports from both: the module was
+ * written with one name imported twice, and did not compile. The resource
+ * keeps its name, which an app's own files import from its folder. The
+ * surface's is what gives way, and only in this module: its own module
+ * exports it as it always did.
+ */
+const besideResources = (
+  factory: string,
+  from: string,
+  another: string,
+  taken: readonly string[],
+): Readonly<{ name: string; imported: readonly string[] }> => {
+  const name = unusedName(factory, taken, () => another);
+
+  return {
+    name,
+    imported:
+      name === factory
+        ? [`import { ${factory} } from ${tsString(from)};`]
+        : [
+            `// Under another name here: a resource's own folder exports ${factory} too.`,
+            `import { ${factory} as ${name} } from ${tsString(from)};`,
+          ],
+  };
+};
+
+/**
+ * What each surface's factory is called where a resource's import has its
+ * name. The graph's is said the way the tools' always is, which no resource's
+ * routes can be: the kit ends each of those in `Routes`. The tools' has one
+ * all the same, since what a resource's routes are called is its binding's to
+ * say.
+ */
+const GRAPH_ROUTES_APART = "createRoutesForGraph";
+const TOOLS_ROUTES_APART = "createRoutesForAnAgent";
 
 /**
  * What it takes to write to each resource, published for whatever tests the
@@ -871,6 +922,32 @@ export const composeAppWith =
       records ? `audit: ${AUDIT_TYPE} = toOutput` : `_audit?: ${AUDIT_TYPE}`,
       followed ? `following: ${FOLLOWING_TYPE} = {}` : `_following?: ${FOLLOWING_TYPE}`,
     ].join(", ");
+    // Every name a resource's folder puts in this module's scope, which what
+    // is mounted beside the resources is imported round.
+    const fromResources = [
+      ...mounted.flatMap((entry) => {
+        const { types, values } = importedFrom(entry, database, described !== undefined);
+
+        return [...types, ...values];
+      }),
+      ...(database && first?.database !== undefined ? [first.database.clientType] : []),
+    ];
+    const graph =
+      options.graph === undefined
+        ? undefined
+        : besideResources(
+            GRAPH_ROUTES_FACTORY,
+            options.graph.from,
+            GRAPH_ROUTES_APART,
+            fromResources,
+          );
+    const tools =
+      options.tools === undefined
+        ? undefined
+        : besideResources(TOOLS_ROUTES_FACTORY, options.tools.from, TOOLS_ROUTES_APART, [
+            ...fromResources,
+            ...(graph === undefined ? [] : [graph.name]),
+          ]);
     const routes = [
       ...(followed
         ? [
@@ -892,22 +969,22 @@ export const composeAppWith =
       ),
       // After every resource, and handed what they are: the same storage, the
       // same way of finding out who is calling, the same record.
-      ...(options.graph === undefined
+      ...(options.graph === undefined || graph === undefined
         ? []
         : [
             binding.mount(
               GRAPH_PATH,
-              `${GRAPH_ROUTES_FACTORY}(repositories${options.graph.identifies ? ", identify" : ""}${options.graph.records ? ", audit" : ""})`,
+              `${graph.name}(repositories${options.graph.identifies ? ", identify" : ""}${options.graph.records ? ", audit" : ""})`,
             ),
           ]),
       // And the tools for an agent last, handed the same three and the name
       // the app says of itself, which is what it tells a client that says hello.
-      ...(options.tools === undefined
+      ...(options.tools === undefined || tools === undefined
         ? []
         : [
             binding.mount(
               TOOLS_PATH,
-              `${TOOLS_ROUTES_FACTORY}(repositories, info${options.tools.identifies ? ", identify" : ""}${options.tools.records ? ", audit" : ""})`,
+              `${tools.name}(repositories, info${options.tools.identifies ? ", identify" : ""}${options.tools.records ? ", audit" : ""})`,
             ),
           ]),
     ];
@@ -921,12 +998,8 @@ export const composeAppWith =
       ...(database && first?.database !== undefined
         ? [`import type { ${first.database.clientType} } from ${tsString(first.from)};`]
         : []),
-      ...(options.graph === undefined
-        ? []
-        : [`import { ${GRAPH_ROUTES_FACTORY} } from ${tsString(options.graph.from)};`]),
-      ...(options.tools === undefined
-        ? []
-        : [`import { ${TOOLS_ROUTES_FACTORY} } from ${tsString(options.tools.from)};`]),
+      ...(graph?.imported ?? []),
+      ...(tools?.imported ?? []),
       "",
       "/** One repository per resource: everything the app asks of storage. */",
       mounted.length === 0

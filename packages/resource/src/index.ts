@@ -106,6 +106,7 @@ export {
   ownOrderFields,
   placeFields,
   placeHeldFields,
+  pluralName,
   pluralize,
   rangeFields,
   readOnByCursor,

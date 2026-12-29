@@ -65,6 +65,7 @@ export type {
   ServedAgentSurfaceId,
   ServedGraphId,
   ServerLanguage,
+  ServerProblem,
   ServerResolution,
   ServerSelection,
   ServerStack,

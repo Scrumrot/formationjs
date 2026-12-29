@@ -116,6 +116,9 @@ describe("a project whose list is followed", () => {
     // Told with the routes' own number, and asked by the routes' own parameter.
     expect(files[HOOK]).toContain("const LATE = 30_000;");
     expect(files[HOOK]).toContain('"createdAt.from": since');
+    // It keeps twice what a connection of the routes beside it remembers.
+    expect(files[`${FOLDER}/handlers.ts`]).toContain("const FOLLOW_SENT = 10_000;");
+    expect(files[HOOK]).toContain("const KEPT = 20_000;");
     expect(files[STATE]).toContain('from "./useNoticeFollow"');
     expect(files[PAGE]).toMatch(/aria-live="polite" aria-atomic="true">\s*\{page\.news\.said\}/);
     expect(files[PAGE]).toContain("onClick={page.news.again}");

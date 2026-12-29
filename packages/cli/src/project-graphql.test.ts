@@ -249,6 +249,66 @@ describe("a project that answers GraphQL", () => {
       expect(missing(await saying(graphed))).toEqual([]);
     }));
 
+  it("says where the package is listed only for development, which a build without those leaves out", () =>
+    inService({}, async ({ root, saying }) => {
+      const said = (result: RunResult) =>
+        result.diagnostics.filter((diagnostic) => diagnostic.code === "graphql/package-missing");
+      const manifest = JSON.parse(await readFile(join(root, "package.json"), "utf8")) as Readonly<{
+        dependencies: Readonly<Record<string, string>>;
+        devDependencies: Readonly<Record<string, string>>;
+      }>;
+      const listing = async (sections: Readonly<Record<string, unknown>>): Promise<RunResult> => {
+        await writeFile(
+          join(root, "package.json"),
+          JSON.stringify({ ...manifest, ...sections }),
+          "utf8",
+        );
+
+        return saying(graphed);
+      };
+      const forDevelopment = { ...manifest.devDependencies, graphql: "^16.15.0" };
+      const only = await listing({ devDependencies: forDevelopment });
+
+      // A created service's image installs with `--omit=dev` around a bundle
+      // that leaves packages out, so the service would start with no graphql
+      // to import. Nothing was said of it: the package was "listed".
+      expect(only.ok).toBe(true);
+      expect(said(only)).toEqual([
+        {
+          severity: "info",
+          code: "graphql/package-missing",
+          message:
+            '"graphql" is set, and what answers it imports the package graphql when the service runs. package.json lists it under devDependencies only, and an install without those (npm ci --omit=dev, which a created service\'s image runs) leaves it out. Unless the build bundles it, move it: npm install --save-prod graphql@^16.15.0',
+          source: "package.json",
+        },
+      ]);
+      // In both, it is where a running service finds it: nothing to say.
+      expect(
+        said(
+          await listing({
+            dependencies: { ...manifest.dependencies, graphql: "^16.15.0" },
+            devDependencies: forDevelopment,
+          }),
+        ),
+      ).toEqual([]);
+      // A section that is not one lists nothing, whichever it is. One at a
+      // time: they share the one manifest.
+      const aList = said(await listing({ devDependencies: ["graphql"] }));
+      const nothing = said(await listing({ devDependencies: null }));
+      const aWord = said(
+        await listing({ devDependencies: forDevelopment, dependencies: "graphql" }),
+      );
+
+      expect([aList, nothing, aWord].map((found) => found.map((one) => one.severity))).toEqual([
+        ["warning"],
+        ["warning"],
+        ["info"],
+      ]);
+      // And not said of a project that was not asked for a graph.
+      await listing({ devDependencies: forDevelopment });
+      expect(said(await saying((given) => given))).toEqual([]);
+    }));
+
   it("refuses a project with no app module, which has nothing to mount the route", () =>
     inService({}, async ({ saying }) => {
       const ran = await saying((given) => {
@@ -328,7 +388,7 @@ describe("a project that answers GraphQL", () => {
 
       expect(ran.ok).toBe(false);
       expect(errors(ran).map((diagnostic) => diagnostic.message)).toEqual([
-        'graphql "graph" is built beside --api hono, express or fastify, where it answers reads and the record a reference points at. Beside --api axum it is on the roadmap but not implemented yet.',
+        'graphql "graph" is built beside "api" hono, express or fastify, where it answers reads and the record a reference points at. Beside "api" axum it is on the roadmap but not implemented yet.',
       ]);
     }));
 });

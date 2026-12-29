@@ -38,6 +38,9 @@ export type NoticeListPageOptions = Readonly<{
   may: NoticeListPageMay;
 }>;
 
+/** How many of what was told are kept: the newest. Where there are as many, the line says that there are more. */
+const MOST_TOLD = 1_000;
+
 /** What has been told of the list since it was last asked for. */
 type News = Readonly<{
   /** Which following this is of. Another begins anew, from what there is then. */
@@ -62,7 +65,7 @@ const withTold = (news: News, about: string, key: string): News =>
     : {
         ...news,
         about,
-        told: [...(news.about === about ? news.told : []), { key, asked: false }],
+        told: [...(news.about === about ? news.told : []), { key, asked: false }].slice(-MOST_TOLD),
       };
 
 /** One was made on this page, which may be told before the answer to that is here. */
@@ -98,10 +101,11 @@ const anew = (news: News): News => ({ ...news, turn: news.turn + 1, told: [] });
  * say that there is nothing. Not for a first failure, which is most often a
  * service that is starting again and is over in a second. Short enough, with a
  * count before it, for one line of a phone: a second line would move the table.
+ * `more` is that there are at least so many, and that the rest were not kept.
  */
-const newsOf = (fresh: number, following: NoticeFollowing): string =>
+const newsOf = (fresh: number, more: boolean, following: NoticeFollowing): string =>
   [
-    ...(fresh === 0 ? [] : [`${fresh} new`]),
+    ...(fresh === 0 ? [] : [`${fresh}${more ? "+" : ""} new`]),
     ...(following.kind === "waiting" && following.failures > 1
       ? ["Cannot check for new ones"]
       : following.kind === "ended"
@@ -1165,7 +1169,7 @@ export const useNoticeListPage = ({ client, pageSize, may }: NoticeListPageOptio
      */
     news: {
       /** In words, for the line over the table. Empty while there is nothing to say. */
-      said: newsOf(fresh.length, following),
+      said: newsOf(fresh.length, news.told.length >= MOST_TOLD, following),
       /**
        * The list, asked for as the page is asking for it now. And followed
        * again, where that had ended.

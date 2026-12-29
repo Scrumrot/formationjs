@@ -2,7 +2,7 @@ import type { FieldNode, FieldShape, FormIR } from "@formationjs/core";
 import { describe, expect, it } from "vitest";
 
 import { RESERVED_NAMES } from "./reserved.js";
-import type { Resource, ResourceOptions } from "./resource.js";
+import type { ReferenceTarget, Resource, ResourceOptions } from "./resource.js";
 import {
   AFTER_PARAMETER,
   CALLER_SUBJECT_MAX,
@@ -1624,6 +1624,41 @@ describe("one record that points at another", () => {
     ).toEqual(["PurchaseOrder", "PurchaseOrder", "PurchaseOrder", "PurchaseOrder"]);
   });
 
+  // A resource's name leaves off the Schema its title ends in, and a field
+  // that points at it by that title points at it.
+  it("finds a resource by a title that ends in Schema, unless one is named so", () => {
+    const titled = targetFromForm({
+      ...form([field("note", text)], "Order"),
+      titled: "OrderSchema",
+    });
+    const named = targetFromForm(form([field("total", whole)], "OrderSchema"));
+    const line = [field("orderId", uuid, { references: { resource: "Order Schema" } })];
+    const found = (others: readonly ReferenceTarget[]) =>
+      resource(line, { others }, "Line").references[0]?.to.name;
+
+    expect(found(titled)).toBe("Order");
+    expect(found([...titled, ...named])).toBe("OrderSchema");
+
+    // And one of its own kind, read with no other.
+    const own = resourceFromForm({ ...form(line, "Order"), titled: "OrderSchema" });
+
+    expect(own.kind === "ok" ? own.value.references[0]?.to.name : "").toBe("Order");
+  });
+
+  // The Order would be the wrong table to make the key to, and nothing would
+  // say that it was: an Order Schema is another thing, which is not here yet.
+  it("does not take an Order for an Order Schema that is not in the project", () => {
+    const [refusal, ...more] = derive(
+      [field("orderId", uuid, { references: { resource: "Order Schema" } })],
+      { others: targetFromForm(form([field("note", text)], "Order")) },
+      "Line",
+    ).diagnostics;
+
+    expect(more).toEqual([]);
+    expect(refusal?.code).toBe("resource/reference-unusable");
+    expect(refusal?.message).toContain("no resource of that name. It has Line, Order.");
+  });
+
   it("lets a record point at one of its own kind, with no other resource known", () => {
     const employee = resource(
       [field("managerId", uuid, { nullable: true, references: { resource: "Employee" } })],
@@ -1726,12 +1761,63 @@ describe("what a record is known by where another points at it", () => {
 
   it("refuses a field the config names that is not there, or holds no one line", () => {
     expect(refusals([field("name", text)], { label: "title" })).toEqual([
-      'resource/label-unusable: "label" names "title", and there is no top-level field of that name. It has to be one of "name": the field a record is shown by where another one points at it. Name one, or leave "label" out.',
+      'resource/label-unusable: "label" names "title", and there is no top-level field of that name. It has to be one of "name": a field of text or a number, which a record is shown by where another one points at it. Name one, or leave "label" out.',
     ]);
     expect(
       refusals([field("name", text), field("done", { kind: "boolean" })], { label: "done" }),
     ).toEqual([
       'resource/label-unusable: "label" names "done", which holds a boolean and not one line of text or a number, so it cannot stand for a record where another one points at it. Name a field of text or a number, or leave "label" out and the key is shown.',
+    ]);
+  });
+
+  it("offers, for a name that is no field, the fields that can be the label and no other", () => {
+    const account = [
+      field("code", text),
+      field("email", { kind: "string", format: "email" }, { nullable: true }),
+      field("secret", { kind: "string", format: "password" }),
+      field("tier", { kind: "enum", options: [{ value: "free", label: "Free" }] }),
+      field("seats", whole, { optional: true }),
+      field("active", { kind: "boolean" }),
+      field("openedOn", { kind: "date", time: false, encoding: "iso-string" }),
+    ];
+    const [said = ""] = refusals(account, { label: "nope" });
+    // The names it offers, as they are written: each between quotes.
+    const offered = [
+      ...(/It has to be one of ([^:]*):/.exec(said)?.[1] ?? "").matchAll(/"([^"]*)"/g),
+    ].map((found) => found[1] ?? "");
+
+    expect(offered).toEqual(["code", "email", "seats"]);
+    // Each of them is taken, which is what offering one says.
+    expect(offered.map((name) => refusals(account, { label: name }))).toEqual([[], [], []]);
+    // And each field left out is one that would be refused on the next run.
+    expect(
+      ["secret", "tier", "active", "openedOn"].map((name) =>
+        refusals(account, { label: name }).map((line) => line.split(":")[0]),
+      ),
+    ).toEqual([
+      ["resource/label-unusable"],
+      ["resource/label-unusable"],
+      ["resource/label-unusable"],
+      ["resource/label-unusable"],
+    ]);
+    expect(said).toBe(
+      'resource/label-unusable: "label" names "nope", and there is no top-level field of that name. It has to be one of "code", "email", "seats": a field of text or a number, which a record is shown by where another one points at it. Name one, or leave "label" out.',
+    );
+  });
+
+  it("offers none where no field can be the label, and says the key is shown", () => {
+    expect(
+      refusals(
+        [
+          field("done", { kind: "boolean" }),
+          field("openedOn", { kind: "date", time: false, encoding: "iso-string" }),
+        ],
+        {
+          label: "name",
+        },
+      ),
+    ).toEqual([
+      'resource/label-unusable: "label" names "name", and there is no top-level field of that name. No field here holds one line of text or a number, which is what a record is shown by where another one points at it. Leave "label" out, and the key is shown.',
     ]);
   });
 
@@ -2150,6 +2236,58 @@ describe("a field that is a record's state, and the moves between its words", ()
     expect(
       refused({ ...status, shape: words("draft", "submitted"), moves: FLOW.slice(0, 2) }),
     ).toEqual(because('"approved" is not one of its words ("draft", "submitted")'));
+  });
+
+  // A word with an empty list makes no pair, so it was dropped where the
+  // schema was read and never asked about: `"aproved": []` went through in
+  // silence, where `"aproved": ["draft"]` was refused. The documents say every
+  // key is one of the field's words.
+  it("is refused where a word given an empty list is no word of the field", () => {
+    expect(
+      refused({ ...status, moves: [{ from: "draft", to: "submitted" }], movesEmpty: ["bogus"] }),
+    ).toEqual(
+      because('"bogus" is not one of its words ("draft", "submitted", "approved", "rejected")'),
+    );
+    // With nothing else said, and beside a pair that is wrong too: each once.
+    expect(refused({ ...status, moves: [], movesEmpty: ["aproved"] })).toEqual(
+      because('"aproved" is not one of its words ("draft", "submitted", "approved", "rejected")'),
+    );
+    expect(
+      refused({
+        ...status,
+        moves: [{ from: "draft", to: "sent" }],
+        movesEmpty: ["sent", "archived", "approved"],
+      }),
+    ).toEqual(
+      because(
+        '"sent", "archived" are not of its words ("draft", "submitted", "approved", "rejected")',
+      ),
+    );
+    // One an `allOf` took out of the set is no word of it either.
+    expect(
+      refused({
+        ...status,
+        shape: words("draft", "submitted"),
+        moves: FLOW.slice(0, 1),
+        movesEmpty: ["approved"],
+      }),
+    ).toEqual(because('"approved" is not one of its words ("draft", "submitted")'));
+  });
+
+  it("takes a word of the field with an empty list, which is a word nothing follows", () => {
+    const stated = { ...status, moves: FLOW, movesEmpty: ["approved"] };
+    const claim = resource([field("title", text), stated], {}, "Claim");
+
+    expect(refused(stated)).toEqual([]);
+    // What is generated from is the same with the word left out.
+    expect(claim.moves).toEqual(resource([field("title", text), status], {}, "Claim").moves);
+    // Every word of the field may be given one, the word a record starts as too.
+    expect(
+      refused({ ...status, moves: [], movesEmpty: ["draft", "submitted", "approved", "rejected"] }),
+    ).toEqual([]);
+    // And a word that has a list and an empty one is two lists for one word,
+    // which a document cannot say and this does not guess at.
+    expect(refused({ ...status, moves: FLOW, movesEmpty: ["draft"] })).toEqual([]);
   });
 
   it("is refused where a word lists itself, or lists a word twice", () => {

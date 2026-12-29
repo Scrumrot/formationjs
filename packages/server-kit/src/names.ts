@@ -1,4 +1,4 @@
-import { camelCase, isIdentifier, splitWords, tsString } from "@formationjs/core";
+import { camelCase, isIdentifier, splitWords, tsString, unusedName } from "@formationjs/core";
 import type { KeyType, Resource } from "@formationjs/resource";
 
 /**
@@ -40,6 +40,13 @@ export type ServerNames = Readonly<{
   /** What a remove is handed to decide with, and what it comes to; only declared with a delete. */
   partingType: string;
   removalType: string;
+  /**
+   * What a revise and a remove are refused with: the type parameter of the
+   * four types above and of the two methods. Within its reach nothing else has
+   * its name, so where a resource is called `Refusal` it is the parameter that
+   * is called something else, which no file but the repositories' sees.
+   */
+  refusalType: string;
   /** What says a record may go; only declared where a rule says whose a record is to delete. */
   leaveType: string;
   repositoryType: string;
@@ -164,6 +171,7 @@ export const serverNames = (resource: Resource): ServerNames => {
     revisionType: `${name}Revision`,
     partingType: `${name}Parting`,
     removalType: `${name}Removal`,
+    refusalType: unusedName("Refusal", [name], () => "Refused"),
     leaveType: `${name}Leave`,
     repositoryType: `${name}Repository`,
     managedType: `${name}Managed`,

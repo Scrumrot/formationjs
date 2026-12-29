@@ -904,6 +904,96 @@ describe("a move made through the app's cache", () => {
     expect(page.sent()).toEqual([["7", { status: "submitted" }, "v0"]]);
   });
 
+  it("makes no move from what the cache held as the page came to it, until the routes have answered this page", () => {
+    const page = movingOver();
+    // What some page was answered before this one was opened, and maybe
+    // somebody else: the cache hands it over at once, and asks the routes.
+    const lent = { reply: foundAt("draft", "v0"), asking: true };
+    const shown = page.draw(lent);
+
+    // Drawn meanwhile, with the buttons it would have and none of them live.
+    expect(shown).toMatchObject({
+      record: { status: "draft" },
+      loading: false,
+      busy: true,
+      moving: undefined,
+    });
+    expect(shown.moves.map(({ word }) => word)).toEqual(["submitted"]);
+    // And a press that got past a button asks nothing.
+    shown.moves[0]?.make();
+    expect(page.draw(lent)).toMatchObject({ busy: true, moving: undefined });
+    expect(page.sent()).toEqual([]);
+
+    // The routes answered this page: the same record, under the version it has now.
+    const answered = page.draw({ reply: foundAt("draft", "v1") });
+
+    expect(answered).toMatchObject({ busy: false, moving: undefined });
+    answered.moves[0]?.make();
+    expect(page.sent()).toEqual([["7", { status: "submitted" }, "v1"]]);
+  });
+
+  it("goes on making moves from its own answer while the cache asks for it again", () => {
+    const page = movingOver();
+
+    // Opened with nothing held: what comes is the routes' answer to this page.
+    expect(page.draw({ asking: true })).toMatchObject({ loading: true, busy: false });
+
+    const own = { reply: foundAt("draft", "v0") };
+
+    expect(page.draw(own).busy).toBe(false);
+    // Another page wrote, or this one was told to load again: the buttons
+    // stay as they are, and a button somebody is on is not taken from them.
+    const again = page.draw({ ...own, asking: true });
+
+    expect(again.busy).toBe(false);
+    again.moves[0]?.make();
+    expect(page.sent()).toEqual([["7", { status: "submitted" }, "v0"]]);
+  });
+
+  it("takes what the cache holds for its own once the routes are no longer asked, whatever came of asking", () => {
+    const page = movingOver();
+    const lent = { reply: foundAt("draft", "v0"), asking: true };
+
+    expect(page.draw(lent).busy).toBe(true);
+    // The one request the page made as it opened is over, and the cache holds
+    // what it held: as on the list's page, that is then what there is.
+    expect(page.draw({ ...lent, asking: false }).busy).toBe(false);
+    // And it is not withheld again when the cache next asks.
+    expect(page.draw(lent).busy).toBe(false);
+  });
+
+  it("takes another answer for its own, though the cache is asking again before it is drawn", () => {
+    const page = movingOver();
+
+    expect(page.draw({ reply: foundAt("draft", "v0"), asking: true }).busy).toBe(true);
+
+    // The routes answered this page, and a write made elsewhere had the cache
+    // ask once more in the same moment. What it holds is not what it held.
+    const answered = page.draw({ reply: foundAt("draft", "v1"), asking: true });
+
+    expect(answered.busy).toBe(false);
+    answered.moves[0]?.make();
+    expect(page.sent()).toEqual([["7", { status: "submitted" }, "v1"]]);
+  });
+
+  it("withholds again at another address, and at the first one when the page comes back to it", () => {
+    const page = movingOver();
+    const first = { reply: foundAt("draft", "v0") };
+    const other = { reply: { kind: "found", record: { id: "8", status: "draft" }, version: "w0" } };
+
+    expect(page.draw({ ...first, asking: true }, "7").busy).toBe(true);
+    expect(page.draw({ reply: foundAt("draft", "v1") }, "7").busy).toBe(false);
+    // Another record, which the cache holds from before.
+    expect(page.draw({ ...other, asking: true }, "8")).toMatchObject({
+      record: { id: "8" },
+      busy: true,
+    });
+    page.draw({ ...other, asking: true }, "8").moves[0]?.make();
+    expect(page.sent()).toEqual([]);
+    // Back at the first: what was answered there is by now what the cache held.
+    expect(page.draw({ reply: foundAt("draft", "v1"), asking: true }, "7").busy).toBe(true);
+  });
+
   it("draws what the move was answered with until the cache holds another answer, and moves on from that version", async () => {
     const page = movingOver();
     const before = { reply: foundAt("draft", "v0") };

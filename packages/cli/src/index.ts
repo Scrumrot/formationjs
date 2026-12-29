@@ -50,6 +50,9 @@ export { CHOICES, PRODUCES, describeProgram } from "./describe.js";
 // description of the same argument is written from this and not by hand.
 export { likePartsSaid } from "./like.js";
 export { executeGenerate } from "./execute-generate.js";
+// For whatever is one process for many runs, which the MCP server is: each of
+// them begins with this.
+export { forgetFormatterConfig } from "./format.js";
 export { buildProgram } from "./program.js";
 export type { CheckTemplateOptions } from "./check-template.js";
 export { combinations, draftProblems, executeCheckTemplate } from "./check-template.js";

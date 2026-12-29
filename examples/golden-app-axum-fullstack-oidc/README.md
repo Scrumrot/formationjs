@@ -662,13 +662,16 @@ It does four things.
   disk. A file the build named after its contents (`/assets/…`) may be kept by a browser
   for good; the page is fetched again each time. A path that is no file is answered with
   the page, because `/tasks` is a page only the app knows. A file that is missing is
-  answered 404.
+  answered 404. Under `/assets/` only a browser visiting an address (its `Accept` names
+  `text/html`) is given the page, so a resource called Asset has its records there too.
 - **Hands `/api` to the service**, with the `/api` taken off, at `API_URL`. One origin for
   both halves, as while developing: no CORS, and the service needs no address a browser
   can reach. When the service does not answer, the browser is told 502, and the app
   still loads. Of a request's headers the service is handed a short list and no other,
   each as it arrived, a header sent twice as two, and a request with too many header
-  lines is refused: more on all of it below.
+  lines is refused: more on all of it below. A page is answered 403 at `/api/mcp`, the
+  address kept for a service with tools for an agent. This service has none, and a
+  resource whose address would be `/mcp` needs another `plural`.
 - **Sends a Content-Security-Policy with no `unsafe-inline` in it.** Scripts from this
   origin only. MUI writes `<style>` elements as it draws, so styles are let in from this
   origin or carrying a number made for that one answer, which `web/src/web/main.tsx`

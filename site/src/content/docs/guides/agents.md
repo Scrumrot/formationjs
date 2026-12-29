@@ -90,7 +90,11 @@ says which was likely meant. There is no `dryRun`: it is `write: false`.
   that directory is refused, whether it is written that way or reached through a link.
   That covers a schema, an output directory, a project's directory and every path a
   project's config names. The run writes nothing and names the path. A file that a run
-  would write outside through a linked folder is reported as `run/outside`.
+  would write outside through a linked folder is reported as `run/outside`. A formatter's
+  settings are found above it too, as the formatter looks for them: Prettier's
+  configuration, and for Rust `rustfmt.toml` and `rust-toolchain.toml`. Two of them are
+  run, by a dry run too: a Prettier configuration that is a module, and the `rustfmt` that
+  a `rust-toolchain.toml` names.
 - **The server cannot change directory.** When it runs above a project, pass the project's
   `directory` to `add_resource` and `sync_project`. The result of `create_project` names the
   value to pass.

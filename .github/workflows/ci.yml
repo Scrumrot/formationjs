@@ -38,11 +38,11 @@ jobs:
   # Which of the jobs below this run needs, from the paths it changes.
   #
   # Every job ran on every pull request, and a run was 254 minutes of runner:
-  # a page of docs/ paid for eleven journeys. Now each job but `check` waits
-  # for this one and runs only if it is named in what this one answers. The
-  # rules, and what keeps them honest, are `scripts/ci-jobs.mjs`: a path no
-  # rule knows runs everything, and so does the weekly run and a run asked
-  # for by hand, which is how to run them all for a branch:
+  # a page of docs/ paid for eleven journeys. Now each job but `check` and
+  # `goldens` waits for this one and runs only if it is named in what this one
+  # answers. The rules, and what keeps them honest, are `scripts/ci-jobs.mjs`:
+  # a path no rule knows runs everything, and so does the weekly run and a run
+  # asked for by hand, which is how to run them all for a branch:
   #
   #   gh workflow run CI --ref <branch>
   #
@@ -80,39 +80,15 @@ jobs:
 
   check:
     runs-on: ubuntu-latest
-    # Nine and a half minutes on one run and thirteen and a half on the next,
-    # for the same work: the runners a private repository gets are not all
-    # one speed. The limit is for a job that hangs, not for a slow machine.
-    # It was 25, and a run that passed took 24m10s of it: the work has grown
-    # since those two, and ten seconds slower would have been a failure that
-    # says nothing about the code. Then 40, and it happened again: 25m30s on
-    # one pull request, and on the next the same suites took 1.7 times as
-    # long each (the root tests 1200s for 677s, the forms 606s for 367s) and
-    # the job was stopped with its last suite four minutes in.
+    # The runners are not all one speed: the same work has taken 32 minutes on
+    # one run and 57 on another (27 and 29 December 2026). The limit is for a
+    # job that hangs, not for a slow machine, and 57 was three minutes from
+    # failing with nothing wrong. So the generated forms and server, nearly
+    # half of it, are the next job now. What is left here is 17 minutes on
+    # the quick one of those two runs and 31 on the slow one.
     #
-    # Under 60 the slowest so far is 37m45s (24 December 2026), on a runner
-    # that took 80 seconds over the format check where the two runs before
-    # it took 47, and they ended in 23 and 25 minutes. So about 1.7 times
-    # again, and the work is two fifths of the limit on an ordinary runner.
-    # If an ordinary one comes near 35, split the job; do not raise this.
+    # If a quick one comes near 35, split it again; do not raise this.
     timeout-minutes: 60
-    # A Postgres server, for the one thing the embedded one cannot stand in
-    # for: generated SQL going through a driver to a server, which is what a
-    # created project does in production. The golden API's examples spec runs
-    # against it when GOLDEN_DATABASE_URL is set, and fails on CI when it is
-    # not, so this cannot be dropped without a test saying so.
-    services:
-      postgres:
-        image: postgres:18
-        env:
-          POSTGRES_PASSWORD: golden
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready --username postgres"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -148,12 +124,51 @@ jobs:
       - name: Packages are fit to publish
         run: pnpm check:packages
 
-      # Layer 3 of docs/plan.md §10, for both halves of a stack. Forms:
-      # regenerate them with the CLI as built, typecheck them against each
-      # supported MUI major's real declarations, then render and drive them in
-      # a DOM on each major. Server: regenerate each resource, typecheck it,
-      # drive its routes through Hono and run its table in Postgres (PGlite).
-      # The third suite, whole created projects, is the job below.
+  # Layer 3 of docs/plan.md §10, for both halves of a stack. Forms:
+  # regenerate them with the CLI as built, typecheck them against each
+  # supported MUI major's real declarations, then render and drive them in
+  # a DOM on each major. Server: regenerate each resource, typecheck it,
+  # drive its routes through Hono and run its table in Postgres (PGlite).
+  # The third suite, whole created projects, is the job below.
+  #
+  # Beside `check` and like it never skipped. It was the second half of it
+  # and waits for nothing the first half does.
+  goldens:
+    runs-on: ubuntu-latest
+    # Fifteen minutes on the quick run named above and twenty-six on the slow.
+    timeout-minutes: 50
+    # A Postgres server, for the one thing the embedded one cannot stand in
+    # for: generated SQL going through a driver to a server, which is what a
+    # created project does in production. The golden API's examples spec runs
+    # against it when GOLDEN_DATABASE_URL is set, and fails on CI when it is
+    # not, so this cannot be dropped without a test saying so.
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: golden
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready --username postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
       - name: Golden forms and server
         run: pnpm golden:forms && pnpm golden:server
         env:
@@ -179,7 +194,7 @@ jobs:
   # a half minutes of a job whose other work took eleven, and the fifth
   # project took that job past its limit with nothing wrong.
   #
-  # One runner for each project, and one for the showcase. On one runner they
+  # A runner for each project at least, and one for the showcase. On one they
   # took 54m53s of an hour, and the next change, which gave every project
   # faults of its own to be caught, was stopped at the hour with three
   # projects' faults still to make. Raising the limit again would have made
@@ -196,27 +211,31 @@ jobs:
         # the command line: scripts/ci-jobs.test.ts holds this list to that
         # one, so a new project cannot be left out of CI by being left out
         # here.
-        app:
-          - golden-app
-          - golden-app-express
-          - golden-app-fastify
-          - golden-app-oidc
-          - golden-app-fullstack
-          - golden-app-fullstack-shadcn
-          - golden-app-fullstack-oidc
-          - golden-app-fullstack-client-certificate
-          - golden-app-fullstack-shadcn-oidc
-          - golden-app-fullstack-express
-          - golden-app-fullstack-fastify
-          - showcase
+        #
+        # One has three runners. A hundred faults are planted in it, one after
+        # another, and it took 49 minutes where the next slowest took 15. Each
+        # runner has a part of them, and which fault is in which part is the
+        # script's to say. The same test holds the parts to being all of them.
+        include:
+          - app: golden-app
+          - app: golden-app-express
+          - app: golden-app-fastify
+          - { app: golden-app-oidc, part: 1/3 }
+          - { app: golden-app-oidc, part: 2/3 }
+          - { app: golden-app-oidc, part: 3/3 }
+          - app: golden-app-fullstack
+          - app: golden-app-fullstack-shadcn
+          - app: golden-app-fullstack-oidc
+          - app: golden-app-fullstack-client-certificate
+          - app: golden-app-fullstack-shadcn-oidc
+          - app: golden-app-fullstack-express
+          - app: golden-app-fullstack-fastify
+          - app: showcase
     runs-on: ubuntu-latest
-    # Twenty-seven minutes on one run, against the thirty this limit was:
-    # one slow runner away from failing with nothing wrong. Well clear of
-    # that, for the reason given on the job above: the limit is for a job
-    # that hangs. And then the same again: 38m14s on a later run, against
-    # the forty-five it was raised to, with nothing added to the suite but
-    # what earlier changes had already put there.
-    timeout-minutes: 60
+    # For a job that hangs, as on the jobs above, and more than twice the
+    # slowest of these on a slow runner. Where one comes near half of it, give
+    # its faults more runners; do not raise this.
+    timeout-minutes: 45
     # A Postgres server, for the one thing a created project's own tests
     # cannot do on the embedded one they bring: two migrators at once, and a
     # server waiting for one. The suite fails on CI when GOLDEN_DATABASE_URL
@@ -284,7 +303,7 @@ jobs:
 
       - name: Golden apps
         if: matrix.app != 'showcase'
-        run: pnpm golden:app ${{ matrix.app }}
+        run: pnpm golden:app ${{ matrix.app }} ${{ matrix.part }}
         env:
           GOLDEN_DATABASE_URL: postgres://postgres:golden@localhost:5432/postgres
           # As on the job above: said here and not left to a small machine.
@@ -315,41 +334,10 @@ jobs:
     needs: changes
     if: contains(fromJSON(needs.changes.outputs.jobs), 'rust')
     runs-on: ubuntu-latest
-    # Fourteen and a half minutes before the Rust golden app gained a project
-    # with an app in front of it. That one is a crate of its own, checked,
-    # tested and built as the others are and built once more with a resource
-    # added (which is two more rounds of clippy, tests and a build), and then
-    # its app's package typechecked, built, and its tests run four times
-    # over: as created, with no program built, with the resources added, and
-    # with a fault planted. Twenty-five was already less than twice a slow
-    # run of the old work, and as on the jobs above the limit is for a job
-    # that hangs, not for a slow machine.
-    #
-    # With that one project in front the job took 13m30s, against forty. It
-    # is now three, one for each way of asking who is calling. Nothing but
-    # each one's own crate is compiled for them (they build where the
-    # projects with no app built the same crates), and the two faults are
-    # planted in the first alone, so the two that are new are less than
-    # twice the first: 106 and 153 seconds on the machine they were written
-    # on, where the first is 151. That is an estimate of twenty to
-    # twenty-five minutes here, not a measurement, and forty is less than
-    # twice the slow end of it.
-    #
-    # The two that are new then give the resources they add rules that name
-    # a role, before the round of clippy, tests and a build those resources
-    # already had. Nothing is compiled or run a second time for it: it is a
-    # sync, two cases of the app's tests that were skipped until then, and a
-    # reading of what the test runner wrote down. On that machine it is
-    # five seconds on the one and three on the other (141 and 108 with it,
-    # 136 and 105 without, run one after another on one day, where the
-    # first was 112), which is less than the same project differs by between
-    # two runs. The estimate is where it was, and so is the limit.
-    #
-    # Three of the projects then have their app gone through in a browser
-    # (scripts/golden-app-rust-browser.mjs): a run in three looks each, and
-    # eight faults, each with the app's tests and one look of the run. The
-    # one crate that is compiled for it again has a resource added.
-    timeout-minutes: 50
+    # Nine minutes of it are the project's own on a quick runner and sixteen on
+    # a slow one, with what it is built from in the cache below. With nothing
+    # cached it compiles all of that first.
+    timeout-minutes: 40
     # A Postgres server, for the same reason the job above has one: the Rust
     # service is asked everything twice, once keeping its records in memory
     # and once through the repository and the table generated for Postgres.
@@ -401,6 +389,67 @@ jobs:
         env:
           GOLDEN_DATABASE_URL: postgres://postgres:golden@localhost:5432/postgres
 
+      - name: Rust golden project is up to date
+        run: git diff --exit-code -- examples/golden-rust/src examples/golden-rust/followed examples/golden-rust/typescript examples/golden-rust/web examples/golden/src/generated/zustand-mui9-axum examples/golden-rust/Cargo.lock
+
+  # The Rust templates, each made into a project and gone through, beside the
+  # job above and not after it. The two were one, and took 47 minutes of its
+  # fifty on a slow runner. Nothing here reads what that one makes: these
+  # projects are built in a folder of their own.
+  rust-apps:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'rust-apps')
+    runs-on: ubuntu-latest
+    # Thirteen minutes on a quick runner and thirty-three on a slow one, four
+    # of those the browser's download. Nothing it compiles is cached.
+    timeout-minutes: 50
+    # A Postgres server, for the reason the job above has one, and for what a
+    # deploy does over one: migrators started together, in either language.
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: golden
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready --username postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # The CLI as built is what creates each project.
+      - name: Build
+        run: pnpm build
+
+      # As on the job above, which says why it is installed by name.
+      - name: Rust toolchain
+        run: |
+          channel="$(awk -F'"' '/^channel/ { print $2 }' examples/golden-rust/rust-toolchain.toml)"
+          rustup toolchain install "$channel" --profile minimal --component clippy --component rustfmt
+
+      # Read and never written. The crates' sources are the same as the job
+      # above keeps under this key, and what else it keeps is its own: written
+      # by whichever of the two was done first, it would be without it.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            examples/golden-rust/target
+          key: rust-${{ runner.os }}-${{ hashFiles('examples/golden-rust/rust-toolchain.toml', 'examples/golden-rust/Cargo.lock') }}
+
       # Three of the projects below are created with a browser's own run. One
       # install is all three's: they list the one version.
       - name: Chromium, for the Rust apps that are gone through in one
@@ -431,8 +480,8 @@ jobs:
         env:
           GOLDEN_DATABASE_URL: postgres://postgres:golden@localhost:5432/postgres
 
-      - name: Rust goldens are up to date
-        run: git diff --exit-code -- examples/golden-rust/src examples/golden-rust/followed examples/golden-rust/typescript examples/golden-rust/web examples/golden/src/generated/zustand-mui9-axum examples/golden-rust/Cargo.lock examples/golden-app-axum examples/golden-app-axum-client-certificate examples/golden-app-axum-oidc examples/golden-app-axum-fullstack examples/golden-app-axum-fullstack-oidc examples/golden-app-axum-fullstack-client-certificate examples/golden-app-axum-single examples/golden-app-axum-single-oidc examples/golden-app-axum-single-client-certificate
+      - name: Rust golden apps are up to date
+        run: git diff --exit-code -- examples/golden-app-axum examples/golden-app-axum-client-certificate examples/golden-app-axum-oidc examples/golden-app-axum-fullstack examples/golden-app-axum-fullstack-oidc examples/golden-app-axum-fullstack-client-certificate examples/golden-app-axum-single examples/golden-app-axum-single-oidc examples/golden-app-axum-single-client-certificate
 
   # Everything above runs inside the workspace, where a created project finds
   # its dependencies and its CLI without installing either. This is the same
