@@ -1,4 +1,13 @@
-import { copyFile, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -493,6 +502,61 @@ describe("names across a project", () => {
         expect(refusals(around)).toEqual([["project/config-invalid", "server.migrations"]]);
         expect(said(around)).toContain('"out" under "server"');
         expect(said(around)).not.toContain('"plural"');
+      }));
+
+    // 0.8.0 wrote a project so, and its table may hold rows. A different
+    // "plural" would delete that table, so the refusal has another way out. This
+    // goes by it to the end: the files moved, the directory named, and nothing
+    // left for a migration to do.
+    it("says how a resource whose table is in use keeps it, with its migrations moved and none written", () =>
+      inProject(async (project) => {
+        const { root } = project;
+        const keepIn = (migrations: string): Promise<void> =>
+          reconfigure(project, (config) => ({
+            server: { ...config.server, migrations },
+            resources: [{ schema: "schemas/task.json" }, { schema: "schemas/migration.json" }],
+          }));
+        /** Moves the numbered files and the snapshot, and says which there were. */
+        const move = async (from: string, to: string): Promise<readonly string[]> => {
+          const held = (await readdir(join(root, from))).filter(
+            (name) => /^\d{4}_\w+\.sql$/.test(name) || name === "snapshot.json",
+          );
+
+          await mkdir(join(root, to), { recursive: true });
+          await Promise.all(
+            held.map((name) => rename(join(root, from, name), join(root, to, name))),
+          );
+
+          return [...held].sort();
+        };
+
+        await withSchema(root, "migration.json", "Migration", "step");
+        await keepIn("migrations");
+        expect((await executeSync(run, root)).ok).toBe(true);
+
+        const written = await move("migrations", "src/resources/migrations");
+
+        expect(written).toEqual([
+          "0001_create_tasks.sql",
+          "0002_create_migrations.sql",
+          "snapshot.json",
+        ]);
+        await keepIn("src/resources/migrations");
+
+        const refused = await executeSync(run, root);
+
+        expect(refusals(refused)).toEqual([["project/config-invalid", "resources.1.plural"]]);
+        expect(said(refused)).toContain('name another directory as "migrations" instead');
+        expect(said(refused)).toContain("(the numbered files and snapshot.json)");
+
+        await move("src/resources/migrations", "db");
+        await keepIn("db");
+
+        const synced = await executeSync(run, root);
+
+        expect(synced.ok, said(synced)).toBe(true);
+        expect(statuses(synced)).toEqual(["unchanged"]);
+        expect([...(await readdir(join(root, "db")))].sort()).toEqual(written);
       }));
 
     it("lets the migrations be kept in the resources' folder, and a resource be called Migration, where the two are apart", () =>

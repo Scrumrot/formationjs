@@ -331,6 +331,7 @@ describe("adding a resource like one the config has", () => {
       expect(byHand[0]?.message).toContain("Nothing was written");
       expect(byHand[0]?.message).toContain('add has no flag for "records"');
       expect(byHand[0]?.message).toContain("then run formation sync");
+      expect(byHand[0]?.message).toContain("--like copies them. Otherwise write it");
 
       // The entry it gives, with the key it asks for put in, is one sync takes.
       const given = JSON.parse(
@@ -343,6 +344,21 @@ describe("adding a resource like one the config has", () => {
       const synced = await bench.sync({ ...given, records: { read: "all", write: "all" } });
 
       expect(synced.ok, said(synced)).toBe(true);
+    }));
+
+  // Copied already, and refused for the part that was left out: the entry is
+  // the one the run made, copied parts and all, and no flag is offered again.
+  it("gives the entry with what was copied into it, and does not offer --like to whoever gave it", () =>
+    inBench(async (bench) => {
+      const run = await bench.add("late-choice", { like: "SpendDecision", without: ["records"] });
+      const byHand = run.diagnostics.find(({ message }) => message.includes("by hand"))?.message;
+
+      expect(run.ok).toBe(false);
+      expect(byHand).toContain('add has no flag for "records". Write it under "resources" by hand');
+      expect(byHand).not.toContain("--like");
+      expect(
+        JSON.parse(byHand?.split("\n").find((line) => line.trim().startsWith("{")) ?? ""),
+      ).toMatchObject({ operations: DECISION.operations, access: DECISION.access });
     }));
 
   it("does not say it of an entry that is there, nor of a refusal a flag answers", () =>

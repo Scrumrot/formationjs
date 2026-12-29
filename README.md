@@ -2089,10 +2089,11 @@ is left as it was, with the template's version in `.formation/upgrade/` beside i
 over what is wanted and delete that copy. While the copy is there every upgrade says so
 again. Once it is gone the conflict is settled (from 0.8.0): the run is quiet about the file
 until the template changes it, and the next merge starts from the text you were shown.
-Gone means deleted, in this checkout or in a commit (from 0.8.1). A clone that never had
-the copy, since it was not committed, has the conflict open: the run puts the copy back
-and says so. What
-the project deleted stays deleted, and a file it would merge has to be committed first, so
+Gone means deleted, in this checkout or in a commit (from 0.8.1). To have it settled in
+every clone too, run the upgrade once more after deleting the copy and commit what it
+writes. Where nothing says the copy was deleted, as in a clone of a project that never
+committed it, the conflict is open: the run puts the copy back and says so. What the
+project deleted stays deleted, and a file it would merge has to be committed first, so
 that what it did can be read (`git diff`) and undone. Merging needs the text formation
 first wrote. It is looked for in the project's own git history, and where it was never
 committed the run says how to make it again with the version that wrote it

@@ -729,7 +729,7 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
     {
       title: "Add a resource to the project",
       description:
-        "Add an entity to a formation project: writes it into the project's formation.config.json, generates its folder (validator, repository, routes, table, client, an example record the project's tests write with), mounts it in the app and, where the project keeps migrations, writes the one that creates its table. Where the config has a web section its web side is written too (its form, table and pages, and its page in the module that lists them): into the same folder beside TypeScript routes, and in a project whose service is in Rust into a folder of its own under that section's out. Use this, not generate_resource, for a project that has a formation.config.json, so the app that mounts the resources stays in step. Say which project with directory; left out, it is the directory this server runs in. Adding a schema that is already there changes its options instead of adding it twice. For a new kind that is like one the project has, and for one refused because it points at records not everybody may see, like copies that one's rules and layout. Nothing is written, and the result says why, when two resources would share a name or a folder, or when the config names a path outside the directory this server runs in.",
+        "Add an entity to a formation project: writes it into the project's formation.config.json, generates its folder (validator, repository, routes, table, client, an example record the project's tests write with), mounts it in the app and, where the project keeps migrations, writes the one that creates its table. Where the config has a web section its web side is written too (its form, table and pages, and its page in the module that lists them): into the same folder beside TypeScript routes, and in a project whose service is in Rust into a folder of its own under that section's out. Use this, not generate_resource, for a project that has a formation.config.json, so the app that mounts the resources stays in step. Say which project with directory; left out, it is the directory this server runs in. A schema the config has already is not added twice: what is given here changes its entry, what is left out stays as the entry has it, whatever default is named below, and the result says what was kept. For a new kind that is like one the project has, and for one refused because it points at records not everybody may see, like copies that one's rules and layout. Nothing is written, and the result says why, when two resources would share a name or a folder, or when the config names a path outside the directory this server runs in.",
       inputSchema: {
         ...located,
         ...source,
@@ -751,7 +751,9 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
         operations: z
           .array(z.string())
           .optional()
-          .describe("A subset of list, read, create, update, delete. Default: all five."),
+          .describe(
+            "A subset of list, read, create, update, delete. Default, for a new resource: all five.",
+          ),
         all: z
           .boolean()
           .optional()

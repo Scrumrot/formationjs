@@ -2062,6 +2062,12 @@ const settleProject = async (
  * more than a resource called Migration.
  *
  * Compared with case set aside, since a disk that does so has the two as one.
+ *
+ * 0.8.0 wrote a project so. Its resource has a table with rows in it, and the
+ * way out for a new one, another plural, is a migration that drops that table.
+ * So the refusal has a way out for that project too, and says which files go:
+ * with the directory named and nothing moved, the next run finds no snapshot
+ * and writes a first migration for tables that are there.
  */
 const amongMigrations = (
   config: ProjectConfig,
@@ -2074,12 +2080,14 @@ const amongMigrations = (
 
   const placeOf = (...path: readonly string[]): string => resolve(root, ...path).toLowerCase();
   const kept = placeOf(migrations);
+  const moved =
+    "Move any migrations there are to the new directory (the numbered files and snapshot.json), and have what applies them read that one.";
 
   // No resource's name is at fault then, and no other name moves one out.
   if (holds(kept, placeOf(out))) {
     return [
       invalidConfig(
-        `"migrations" under "server" (${JSON.stringify(posixPath(migrations))}) is or holds "out" under "server" (${JSON.stringify(posixPath(out))}), the directory each resource's folder is written in. Nothing in or under the migrations directory is ever removed by a run, and what applies them reads it, so no resource can be written there. Give each a directory of its own, such as "src/resources" and "migrations".`,
+        `"migrations" under "server" (${JSON.stringify(posixPath(migrations))}) is or holds "out" under "server" (${JSON.stringify(posixPath(out))}), the directory each resource's folder is written in. Nothing in or under the migrations directory is ever removed by a run, and what applies them reads it, so no resource can be written there. Give each a directory of its own, such as "src/resources" and "migrations". ${moved}`,
         ["server", "migrations"],
       ),
     ];
@@ -2091,7 +2099,7 @@ const amongMigrations = (
     return holds(folder, kept)
       ? [
           invalidConfig(
-            `"${resource.name}" would be written into "${posixPath(out)}/${resource.folder}", which ${folder === kept ? "is" : "holds"} the directory "migrations" under "server" names (${JSON.stringify(posixPath(migrations))}). What applies migrations reads that directory, and nothing there is ever removed by a run. Give the resource a different "plural".`,
+            `"${resource.name}" would be written into "${posixPath(out)}/${resource.folder}", which ${folder === kept ? "is" : "holds"} the directory "migrations" under "server" names (${JSON.stringify(posixPath(migrations))}). What applies migrations reads that directory, and nothing there is ever removed by a run. Give the resource a different "plural". Where its table is in use already, name another directory as "migrations" instead: a different plural is a different table, and the migration to it deletes this one with its rows. ${moved}`,
             ["resources", String(index), "plural"],
           ),
         ]
@@ -3709,7 +3717,7 @@ const byHandSaid = (
         {
           severity: "info",
           code: "project/schema-passed-over",
-          message: `Nothing was written, so ${CONFIG_FILE} has no such ${refused.length === 1 ? "entry" : "entries"} yet, and add has no flag for ${keys.join(" or ")}. Write ${refused.length === 1 ? "it" : "each"} under "resources" by hand, with ${keys.join(" and ")} as the refusal says, then run formation sync${liked ? "" : ", or copy the rules of a resource that has some that fit with --like"}:\n${refused
+          message: `Nothing was written, so ${CONFIG_FILE} has no such ${refused.length === 1 ? "entry" : "entries"} yet, and add has no flag for ${keys.join(" or ")}. ${liked ? "Write" : "Where another resource has rules that fit, --like copies them. Otherwise write"} ${refused.length === 1 ? "it" : "each"} under "resources" by hand, with ${keys.join(" and ")} as the refusal says, then run formation sync:\n${refused
             .map(({ entry }) => `  ${JSON.stringify(entry)}`)
             .join("\n")}`,
         },

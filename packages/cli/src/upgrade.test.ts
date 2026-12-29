@@ -75,6 +75,31 @@ type Project = Readonly<{
   root: string;
 }>;
 
+/** Git in a checkout, with a name to commit by and no line ending changed on the way. */
+const gitIn = (cwd: string, ...args: readonly string[]): void => {
+  execFileSync(
+    "git",
+    [
+      "-c",
+      "user.name=spec",
+      "-c",
+      "user.email=spec@example.test",
+      "-c",
+      "core.autocrlf=false",
+      ...args,
+    ],
+    { cwd, stdio: "pipe" },
+  );
+};
+
+/** Work done on a branch of its own and merged with a commit, as a pull request is. */
+const onBranch = async (project: Project, work: () => Promise<void>): Promise<void> => {
+  gitIn(project.root, "checkout", "-q", "-b", "upgrade");
+  await work();
+  gitIn(project.root, "checkout", "-q", "-");
+  gitIn(project.root, "merge", "-q", "--no-ff", "-m", "Merge the upgrade", "upgrade");
+};
+
 const inProject = async (
   body: (project: Project) => Promise<void>,
   {
@@ -102,21 +127,7 @@ const inProject = async (
       ...files,
     });
   };
-  const git = (...args: readonly string[]): void => {
-    execFileSync(
-      "git",
-      [
-        "-c",
-        "user.name=spec",
-        "-c",
-        "user.email=spec@example.test",
-        "-c",
-        "core.autocrlf=false",
-        ...args,
-      ],
-      { cwd: root, stdio: "pipe" },
-    );
-  };
+  const git = (...args: readonly string[]): void => gitIn(root, ...args);
 
   try {
     await template(first);
@@ -219,6 +230,36 @@ describe("carrying a template's changes into a project", () => {
       // The text both sides start from is in no commit: the merge was kept.
       expect(await project.read("src/server.ts")).toBe(
         lines("port = 3", "a = 1", "b = 1", "c = 1", "host = 9"),
+      );
+    }));
+
+  // Git leaves a merged branch out of a file's history where the merge came to
+  // the file as it was before. What an upgrade wrote there and somebody took
+  // back is what the record names, and only that branch's commits have it.
+  it("merges from a text that only the commits of a merged branch have", () =>
+    inProject(async (project) => {
+      const withEnds = (port: string, host: string): Readonly<Record<string, string>> => ({
+        ...FIRST,
+        "base/src/server.ts": lines(port, "a = 1", "b = 1", "c = 1", host),
+      });
+
+      await onBranch(project, async () => {
+        await project.template(withEnds("port = 2", "host = 1"));
+        expect(outcomes(await project.upgrade())["src/server.ts"]).toEqual(["written", "taken"]);
+        project.commit();
+        await project.write({
+          "src/server.ts": lines("port = 1", "a = 1", "b = 1", "c = 1", "host = 1"),
+        });
+        project.commit();
+      });
+      await project.template(withEnds("port = 2", "host = 3"));
+
+      const run = await project.upgrade();
+
+      expect(run.ok, said(run)).toBe(true);
+      expect(outcomes(run)["src/server.ts"]).toEqual(["written", "merged"]);
+      expect(await project.read("src/server.ts")).toBe(
+        lines("port = 1", "a = 1", "b = 1", "c = 1", "host = 3"),
       );
     }));
 
@@ -1517,21 +1558,6 @@ describe("a conflict that was settled by hand", () => {
       { first },
     ));
 
-  /** Git in a checkout, as the spec's own commits are made. */
-  const gitIn = (cwd: string, ...args: readonly string[]): void => {
-    execFileSync(
-      "git",
-      [
-        "-c",
-        "user.name=spec",
-        "-c",
-        "user.email=spec@example.test",
-        "-c",
-        "core.autocrlf=false",
-      ].concat(args),
-      { cwd, stdio: "pipe" },
-    );
-  };
   type Checkout = Pick<Project, "root" | "read" | "commit"> &
     Readonly<{ upgrade: (options?: Readonly<{ dryRun?: boolean }>) => Promise<RunResult> }>;
   /** A clone of the project beside it: what was committed, and nothing else. */
@@ -1585,7 +1611,7 @@ describe("a conflict that was settled by hand", () => {
 
         expect(left(run)).toEqual([CLASH]);
         expect(said(run)).not.toContain("Settled here");
-        expect(said(run)).toContain(`nothing says it was ever in this checkout:\n  ${CLASH}`);
+        expect(said(run)).toContain(`puts that on record for every clone:\n  ${CLASH}`);
         expect(await clone.read(COPY)).toBe(apart("one = 2", "two = 1"));
         expect(await clone.read(CLASH)).toBe(apart("one = 3", "two = 1"));
 
@@ -1628,6 +1654,47 @@ describe("a conflict that was settled by hand", () => {
 
         expect(left(run)).toEqual([]);
         expect(said(run)).toContain(`until the template changes it:\n  ${CLASH}`);
+        expect(await clone.read(COPY)).toBeUndefined();
+      },
+      { first },
+    ));
+
+  // Git leaves a merged branch out of a path's history where the merge came to
+  // what was there before it: no copy before, and none after. So no commit had
+  // ever had the copy, by what it answered, and the clone called it open.
+  it("is settled in a clone where the copy was committed and deleted on a branch that was merged", () =>
+    inProject(
+      async (project) => {
+        await onBranch(project, async () => {
+          await conflicted(project);
+          await settle(project);
+        });
+
+        const clone = cloneOf(project);
+        const run = await clone.upgrade();
+
+        expect(left(run)).toEqual([]);
+        expect(said(run)).toContain(`until the template changes it:\n  ${CLASH}`);
+        expect(await clone.read(COPY)).toBeUndefined();
+      },
+      { first },
+    ));
+
+  // What the run after the deletion writes is what a clone goes by. No commit
+  // has the copy here, so that nothing else would tell one.
+  it("is settled in every clone once an upgrade has run with the copy gone, and that was committed", () =>
+    inProject(
+      async (project) => {
+        await open(project);
+        await rm(join(project.root, COPY));
+        expect(left(await project.upgrade())).toEqual([]);
+        project.commit();
+
+        const clone = cloneOf(project);
+        const run = await clone.upgrade();
+
+        expect(outcomes(run)[CLASH]).toEqual(["unchanged", "kept"]);
+        expect(said(run)).not.toContain(CLASH);
         expect(await clone.read(COPY)).toBeUndefined();
       },
       { first },
@@ -1719,6 +1786,27 @@ describe("a conflict that was settled by hand", () => {
 
         expect(left(run)).toEqual([COPY]);
         expect(await project.read(COPY)).toBe(apart("one = 2", "two = 1"));
+      },
+      { first },
+    ));
+
+  // The run that let the file go named the copy, and said that every upgrade
+  // would. The next one asked only after the files the template has.
+  it("is said of a copy whose file the template no longer has, until the copy is deleted", () =>
+    inProject(
+      async (project) => {
+        await conflicted(project);
+        await project.template(
+          Object.fromEntries(Object.entries(first).filter(([path]) => path !== `base/${CLASH}`)),
+        );
+        expect(left(await project.upgrade())).toEqual([COPY]);
+        project.commit();
+        expect(left(await project.upgrade())).toEqual([COPY]);
+        // Said, and never removed: whether anybody has read it is not for a run to say.
+        expect(await project.read(COPY)).toBe(apart("one = 2", "two = 1"));
+        expect(await project.read(CLASH)).toBe(apart("one = 3", "two = 1"));
+        await settle(project);
+        expect(left(await project.upgrade())).toEqual([]);
       },
       { first },
     ));

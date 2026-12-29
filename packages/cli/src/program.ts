@@ -503,7 +503,7 @@ export const buildProgram = (): Command => {
     .command("add")
     .argument("<schema>", "a Zod schema module, or a JSON Schema / OpenAPI document (.json, .yaml)")
     .description(
-      'add a resource to formation.config.json, then sync: its folder, its place in the app and, with a "web" section, its web side and its page',
+      'add a resource to formation.config.json, then sync: its folder, its place in the app and, with a "web" section, its web side and its page. For a schema the config has already, the flags given change its entry and the rest of the entry is kept',
     )
     .option("--schema <id>", "what the input is written in (zod, json-schema, openapi); inferred")
     .option(
@@ -516,7 +516,7 @@ export const buildProgram = (): Command => {
     .option("--plural <Name>", "the plural, when adding an s is wrong (Person: People)")
     .option(
       "--operations <list>",
-      "comma-separated subset of list,read,create,update,delete. Left out, all five",
+      "comma-separated subset of list,read,create,update,delete. Left out, all five for a new resource",
       list,
     )
     .option(

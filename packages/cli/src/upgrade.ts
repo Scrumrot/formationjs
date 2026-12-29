@@ -110,8 +110,10 @@ const MANIFEST = `${RECORDS}/manifest.json`;
  * since the text itself is what the next merge starts from once it is settled.
  */
 const BASES = `${RECORDS}/merged-from.json`;
+const COPIES = `${RECORDS}/upgrade`;
+const COPY = ".new";
 /** Where the template's version of a file that could not be merged is put. */
-const asideOf = (key: string): string => `${RECORDS}/upgrade/${key}.new`;
+const asideOf = (key: string): string => `${COPIES}/${key}${COPY}`;
 
 type Ran = Readonly<{ code: number; out: string }>;
 
@@ -139,6 +141,51 @@ const textAt = async (path: string): Promise<string | undefined> => {
   if (codeOf(read.cause) === "ENOENT") return undefined;
 
   return Promise.reject(read.cause as Error);
+};
+
+/**
+ * The files whose copy lies in the project, read off the folder of copies and
+ * not off the template. A file the template no longer has left its copy there
+ * all the same: the run that let the file go named the copy, said that every
+ * upgrade would, and none did.
+ *
+ * No link in it is followed: what is behind one is not where a copy was put.
+ */
+const copiesIn = async (cwd: string, under = ""): Promise<readonly string[]> => {
+  const read = await attempt(() => fs.readdir(join(cwd, COPIES, under), { withFileTypes: true }));
+
+  // As for a file (`textAt`): not there is none, and one that may not be read
+  // is for the run to stop at.
+  if (read.kind === "threw") {
+    return codeOf(read.cause) === "ENOENT" ? [] : Promise.reject(read.cause as Error);
+  }
+
+  const found = await Promise.all(
+    read.value.map((entry) => {
+      const path = posix.join(under, entry.name);
+
+      return entry.isDirectory()
+        ? copiesIn(cwd, path)
+        : entry.isFile() && path.endsWith(COPY)
+          ? [path.slice(0, -COPY.length)]
+          : [];
+    }),
+  );
+
+  return found.flat();
+};
+
+/**
+ * The commits that changed a file, newest first, with those of every branch
+ * that was merged. Git leaves such a branch out where the merge came to the
+ * same file as before it. That is what a pull request does that adds a copy,
+ * deletes it once it was dealt with, and is merged: no commit had ever had the
+ * copy, by what git answered, and in every clone a settled conflict was open.
+ */
+const commitsOf = async (cwd: string, key: string): Promise<readonly string[]> => {
+  const log = await git(cwd, ["log", "--full-history", "--format=%H", "--", key]);
+
+  return log.code === 0 ? log.out.split("\n").filter(Boolean) : [];
 };
 
 /** The first of the revisions whose text of a file is the one recorded. */
@@ -180,11 +227,7 @@ const baseOf = async (
   if (before !== undefined) return before;
 
   // Oldest first: the text is usually the one the project was created with.
-  const log = await git(cwd, ["log", "--reverse", "--format=%H", "--", key]);
-
-  return log.code === 0
-    ? committedAs(cwd, key, recorded, log.out.split("\n").filter(Boolean))
-    : undefined;
+  return committedAs(cwd, key, recorded, [...(await commitsOf(cwd, key))].reverse());
 };
 
 /** Whether the project's git passes a path over. Asked of git, and not read from a `.gitignore`: there may be several, one above the project and one that is only this machine's. */
@@ -240,7 +283,8 @@ const writtenIn = async (checkout: Checkout): Promise<Readonly<Record<string, un
  * with the hash of its text, in place of the ones the last run did.
  *
  * Not being able to write it stops nothing: a copy with no note is one whose
- * going is not believed, and the cost of that is a conflict said once more.
+ * going is not believed, and the cost of that is a conflict that is said again
+ * until a commit has had its copy.
  */
 const noteWritten = async (
   checkout: Checkout | undefined,
@@ -294,7 +338,8 @@ type Dealt = Readonly<{
  * - or there is no git to ask. A folder copied whole has its copies.
  *
  * Anywhere else it is not known, and the conflict is open: the run puts the
- * copy back and says so (`neverHere`).
+ * copy back and says so (`neverHere`). That is so once for a copy 0.8.0 wrote,
+ * which left no note of it, where it was deleted before anything was committed.
  *
  * Where git ignores the copies and not the record of them, no commit has one
  * and every clone is without. There it never counts, and the run says why
@@ -335,13 +380,9 @@ const settledIn = async (
         return { key, shown, was: "here" as const };
       }
 
-      const log = await git(cwd, ["log", "--format=%H", "--", aside]);
-      const committed =
-        log.code === 0 &&
-        (await committedAs(cwd, aside, recorded, log.out.split("\n").filter(Boolean))) !==
-          undefined;
+      const committed = await committedAs(cwd, aside, recorded, await commitsOf(cwd, aside));
 
-      return { key, shown, was: committed ? ("here" as const) : ("never" as const) };
+      return { key, shown, was: committed === undefined ? ("never" as const) : ("here" as const) };
     }),
   );
 
@@ -1038,16 +1079,17 @@ const putsBeside = (step: Settled): boolean =>
  *
  * One that the record has and this checkout never did (`settledIn`) is put
  * back by the step that finds the conflict open, and that step's warning reads
- * as if nothing had gone before. So the run says what it went by: whoever
- * dealt with the conflict in another checkout is otherwise shown it again with
- * no reason given.
+ * as if nothing had gone before. So the run says what it went by, and what
+ * ends it: whoever dealt with the conflict in another checkout is otherwise
+ * shown it again with no reason given, and so is every clone after this one.
  *
  * And one that lies there with nothing left to settle. "While the copy is
  * there every upgrade says so again" is what the README says, and it was not
  * so for a file that had come to hold what the template changed, nor for a
  * conflict another checkout had settled and this one pulled, nor for a
- * `package.json` whose own lines were kept: no step looked for the copy. It is said, and never
- * removed: it may be the only place somebody has not read yet.
+ * `package.json` whose own lines were kept, nor for a file the template no
+ * longer has: no step looked for the copy. It is said, and never removed:
+ * whether anybody has read it is not for a run to say.
  */
 const copiesSaid = (
   steps: readonly Settled[],
@@ -1062,11 +1104,13 @@ const copiesSaid = (
       ? []
       : [
           info(
-            `The record says an earlier upgrade put the template's copy beside a file, and the copy is not here. A copy that is gone settles a conflict where somebody deleted it. This one is in no commit and no upgrade wrote it here, as in a clone of a project that committed ${BASES} and not the copy, so the conflict is open and is said again: nothing says it was ever in this checkout:${below(back)}`,
+            `Still open, and the template's copy is put back beside each. The record has that copy, but no commit here has it and there is no note that an upgrade wrote it here (0.8.1 is the first to leave one), so nothing says it was read and deleted, which is what settles a conflict. A clone finds it so where ${BASES} was committed and the copy was not. Where it was dealt with already, delete the copy and run the upgrade once more, which puts that on record for every clone:${below(back)}`,
           ),
         ]),
     ...[...lying]
       .filter((key) => !beside.has(key))
+      // In one order wherever it is run: a disk lists a folder as it likes.
+      .sort()
       .map((key) =>
         warning(
           `${asideOf(key)} is the template's copy of ${key} from an earlier upgrade, and this one found nothing left to settle in that file. Once it has been read, delete it. While it is there every upgrade says this again.`,
@@ -1373,16 +1417,19 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
   const keptBefore = strings(parsed(basesBefore ?? "{}"));
   const recordIgnored = await ignores(cwd, BASES);
   // Read once, for the two that ask: a copy that is there keeps its conflict
-  // open, and is itself something to say where no conflict is left.
-  const lying = new Set(
-    (
+  // open, and is itself something to say where no conflict is left. By name
+  // for the template's files, however a disk spells or reaches one, and off
+  // the folder for the copies of files it no longer has.
+  const lying = new Set([
+    ...(
       await Promise.all(
         files.map(async ({ key }) =>
           (await textAt(join(cwd, asideOf(key)))) === undefined ? [] : [key],
         ),
       )
     ).flat(),
-  );
+    ...(await copiesIn(cwd)),
+  ]);
   const { settled: dealtWith, neverHere } = await settledIn(
     cwd,
     files,
