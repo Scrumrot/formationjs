@@ -74,8 +74,8 @@ const word = (text: string): string =>
   /^[A-Za-z0-9_./@:+-]+$/.test(text) ? text : `'${text.replace(/'/g, "'\\''")}'`;
 
 /**
- * What to type next: `formation add` for each schema, with the key and the
- * plural it needs, and a schema that points at others after them, as `add`
+ * What to type next: `formation add` for each schema, with the name, the key
+ * and the plural it needs, and one that points at others after them, as `add`
  * needs the resource a field points at to be in the project already. Schemas
  * that point at each other cannot be added one at a time in any order, and
  * are said as what they are.
@@ -100,6 +100,7 @@ const nextSteps = (
   const add = (schema: SchemaHeld): string =>
     [
       `formation add ${word(path(schema))}`,
+      ...(schema.name === undefined ? [] : [`--name ${word(schema.name)}`]),
       ...(schema.key === "id" ? [] : [`--key ${word(schema.key)}`]),
       ...(schema.plural === undefined ? [] : [`--plural ${word(schema.plural)}`]),
     ].join(" ");

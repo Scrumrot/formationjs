@@ -459,7 +459,8 @@ npx @formationjs/cli schemas schema.sql --out schemas --table customers,orders
 
 It reads the file and nothing else: formation is never given a way into the database, and the
 dump holds no rows. Under the files it prints the `formation add` line for each schema, with
-the `--key` and `--plural` it needs, a table that points at others after them.
+the `--key`, the `--plural` and (from 0.8.1) the `--name` it needs, a table that points at
+others after them.
 
 - **What a schema holds is what the dump states:** each column's type, NOT NULL (a nullable
   column is `["string", "null"]`), a default that is a value, the checks a schema can say

@@ -191,6 +191,7 @@ export type DiagnosticCode =
   | "dump/server-filled"
   | "dump/type-changed"
   | "dump/key-named"
+  | "dump/resource-named"
   | "dump/plural-named"
   | "dump/name-kept"
   | "dump/name-changed"

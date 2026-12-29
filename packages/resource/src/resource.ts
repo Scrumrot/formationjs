@@ -94,6 +94,8 @@ export type ManagedField = Readonly<{
 export type ReferenceTarget = Readonly<{
   /** PascalCase singular: `Customer`. */
   name: string;
+  /** What its schema calls itself, where that is not its name (`FormIR.titled`): `CustomerSchema`. */
+  titled?: string;
   /** PascalCase plural: `Customers`. */
   plural: string;
   /** The plural as a URL segment: `customers`. */
@@ -319,7 +321,12 @@ export const pluralize = (word: string): string => {
       : `${word}s`;
 };
 
-const pluralName = (name: string): string => {
+/**
+ * `PurchaseOrder` → `PurchaseOrders`: what a resource's folder, path and table
+ * are named by where nobody gives it a plural. Its last word's plural, which
+ * is not always that of the whole read as one word.
+ */
+export const pluralName = (name: string): string => {
   const words = splitWords(name);
   const last = words[words.length - 1] ?? name;
 
@@ -1077,9 +1084,10 @@ const unreferable = (message: string, path: readonly string[]): Diagnostic => ({
 /** What of a resource another one's field has to know to point at it. */
 export const referenceTarget = (
   resource: Pick<Resource, "name" | "plural" | "slug" | "key" | "operations" | "label"> &
-    Pick<ReferenceTarget, "labelContains" | "labelSort">,
+    Pick<ReferenceTarget, "titled" | "labelContains" | "labelSort">,
 ): ReferenceTarget => ({
   name: resource.name,
+  ...(resource.titled === undefined ? {} : { titled: resource.titled }),
   plural: resource.plural,
   slug: resource.slug,
   key: resource.key,
@@ -1221,11 +1229,13 @@ const referenceOf = (
   const name = nameOf(field);
   const asked = pascalCase(stated.resource);
   const known = [self, ...(others ?? []).filter((other) => other.name !== self.name)];
-  // By the title it has, too, where that ends in Schema: the resource's own
-  // name leaves that off, and one that is named so all the same comes first.
+  // By what its schema calls itself, too, where its name leaves a Schema off
+  // that, after any that is named so. Never by its name with a Schema put on
+  // it: an Event Schema that is not in the project is not the Event that is,
+  // and the key would be made to the wrong table with nothing said.
   const to =
     known.find((candidate) => candidate.name === asked) ??
-    known.find((candidate) => `${candidate.name}Schema` === asked);
+    known.find((candidate) => candidate.titled === asked);
   const refuse = (message: string) => ({ diagnostics: [unreferable(message, field.path)] });
 
   if (to === undefined) {
@@ -1620,6 +1630,7 @@ export const targetFromForm = (
     : [
         referenceTarget({
           name: form.name,
+          ...(form.titled === undefined ? {} : { titled: form.titled }),
           plural,
           slug: slugOf(plural),
           key: lookup.key,
@@ -1780,6 +1791,7 @@ export const resourceFromForm = (
   const label = known.label;
   const self = referenceTarget({
     name: form.name,
+    ...(form.titled === undefined ? {} : { titled: form.titled }),
     plural,
     slug: slugOf(plural),
     key,

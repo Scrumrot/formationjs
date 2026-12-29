@@ -213,17 +213,29 @@ describe("a resource called a form", () => {
       expect(app).toContain("createConsentFormRoutes(");
     }));
 
-  it("is still refused where nothing has the name a field points at", () =>
+  // A name leaves off the Schema its title ends in, and is found by the whole.
+  it("is found by a title that ends in Schema, too", () =>
     synced(
       SERVICE,
-      [{ title: "Consent" }, { title: "Signature", pointsAt: "Consent Form" }],
-      (result) => {
-        expect(errors(result).map(({ code }) => code)).toEqual(["resource/reference-unusable"]);
-        expect(result.files).toEqual([]);
-
-        return Promise.resolve();
+      [{ title: "Event Schema" }, { title: "Property", pointsAt: "Event Schema" }],
+      async (result, read) => {
+        expect(errors(result)).toEqual([]);
+        expect(await read("src/app.ts")).toContain("createEventRoutes(");
       },
     ));
+
+  // By no other resource's, which would keep the key to the wrong records.
+  it.each([
+    ["Consent Form", "Consent"],
+    ["Event Schema", "Event"],
+  ])("is still refused where a field points at %s and there is only %s", (pointsAt, title) =>
+    synced(SERVICE, [{ title }, { title: "Signature", pointsAt }], (result) => {
+      expect(errors(result).map(({ code }) => code)).toEqual(["resource/reference-unusable"]);
+      expect(result.files).toEqual([]);
+
+      return Promise.resolve();
+    }),
+  );
 });
 
 // A sync before 0.8.1 called a Consent Form a Consent, whether that was the
@@ -267,6 +279,18 @@ describe("a resource whose name ends in Form, in a project synced before that wa
       expect(await readdir(join(root, "src/resources"))).toEqual(["consents", "orders"]);
     }),
   );
+
+  // The plural of a name is its last word's, so this one was kept in `plan_ys`.
+  it("knows the table by the rule that named it", () =>
+    inDirectory(async (root) => {
+      await syncedIn(root, KEPT, [{ title: "Plan Y Form", name: "PlanY" }]);
+
+      const result = await syncedIn(root, KEPT, [{ title: "Plan Y Form" }]);
+
+      expect(errors(result).map(({ code }) => code)).toEqual(["project/config-invalid"]);
+      expect(result.diagnostics[0]?.message).toContain('would drop "plan_ys" with every row');
+      expect(result.files).toEqual([]);
+    }));
 
   it("is as it was under the shorter name, and has a new table where its entry gives the plural", () =>
     inDirectory(async (root) => {

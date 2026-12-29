@@ -3074,6 +3074,32 @@ describe("choosing the schema", () => {
       ).toEqual(["ConsentForm", "ConsentForm", "Order"]);
       expect(named("Anything", { exportedAs: "orderSchema", name: "Purchase" })).toBe("Purchase");
     });
+
+    // What another schema may point at it by, beside its name.
+    it("says what the schema calls itself, where the name leaves a Schema off that", () => {
+      const titled = (title: string, options: JsonSchemaIngestOptions = { record: true }) => {
+        const outcome = fromJsonSchema(
+          { ...object({ a: { type: "string" } }), title },
+          { ...options },
+        );
+
+        return outcome.kind === "ok" ? [outcome.value.name, outcome.value.titled] : [];
+      };
+
+      expect(titled("Order Schema")).toEqual(["Order", "OrderSchema"]);
+      expect(titled("Anything", { record: true, exportedAs: "orderSchema" })).toEqual([
+        "Order",
+        "OrderSchema",
+      ]);
+      expect(titled("Order")).toEqual(["Order", undefined]);
+      expect(titled("Schema")).toEqual(["Schema", undefined]);
+      // The name somebody gives is the only one it has, and nothing points at a form.
+      expect(titled("Order Schema", { record: true, name: "Purchase" })).toEqual([
+        "Purchase",
+        undefined,
+      ]);
+      expect(titled("Order Schema", {})).toEqual(["Order", undefined]);
+    });
   });
 
   it("fails on a root that is not an object, since a form needs fields", () => {

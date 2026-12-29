@@ -233,26 +233,43 @@ const inScratch = async <T>(
 };
 
 describe("the name of a Zod schema", () => {
-  const source = [
-    'import { z } from "zod";',
-    "",
-    "export const consentForm = z.object({ name: z.string() });",
-    "",
-  ].join("\n");
+  const exported = (name: string): string =>
+    [
+      'import { z } from "zod";',
+      "",
+      `export const ${name} = z.object({ name: z.string() });`,
+      "",
+    ].join("\n");
+  const named = async (
+    file: string,
+    options: Parameters<typeof fromZodModule>[1],
+  ): Promise<string> => {
+    const read = await fromZodModule(file, options);
+
+    return read.kind === "ok" ? read.value.form.name : "";
+  };
 
   it("keeps the Form its export ends in where it is a resource's, and a given one whole", () =>
-    inScratch("named", source, async (file) => {
-      const named = async (options: Parameters<typeof fromZodModule>[1]) => {
-        const read = await fromZodModule(file, options);
-
-        return read.kind === "ok" ? read.value.form.name : "";
-      };
-
-      expect(await named({ record: true })).toBe("ConsentForm");
-      expect(await named({ record: true, name: "OrderSchema" })).toBe("OrderSchema");
+    inScratch("named", exported("consentForm"), async (file) => {
+      expect(await named(file, { record: true })).toBe("ConsentForm");
+      expect(await named(file, { record: true, name: "OrderSchema" })).toBe("OrderSchema");
       // A form's component adds its own.
-      expect(await named({})).toBe("Consent");
-      expect(await named({ name: "ConsentForm" })).toBe("Consent");
+      expect(await named(file, {})).toBe("Consent");
+      expect(await named(file, { name: "ConsentForm" })).toBe("Consent");
+    }));
+
+  // What an export is called is the schema's name and not one somebody gave:
+  // nearly every Zod schema is exported as `orderSchema`, and is an Order.
+  // Another schema may point at the resource by the whole of it.
+  it("leaves off the Schema its export ends in, for a resource as for a form", () =>
+    inScratch("suffixed", exported("orderSchema"), async (file) => {
+      const read = await fromZodModule(file, { record: true });
+
+      expect(read.kind === "ok" ? [read.value.form.name, read.value.form.titled] : []).toEqual([
+        "Order",
+        "OrderSchema",
+      ]);
+      expect(await named(file, {})).toBe("Order");
     }));
 });
 

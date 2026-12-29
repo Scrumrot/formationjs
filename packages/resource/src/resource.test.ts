@@ -1627,19 +1627,36 @@ describe("one record that points at another", () => {
   // A resource's name leaves off the Schema its title ends in, and a field
   // that points at it by that title points at it.
   it("finds a resource by a title that ends in Schema, unless one is named so", () => {
-    const order = referenceTarget(resource([field("note", text)], {}, "Order"));
-    const schema = referenceTarget(resource([field("note", text)], {}, "OrderSchema"));
+    const titled = targetFromForm({
+      ...form([field("note", text)], "Order"),
+      titled: "OrderSchema",
+    });
+    const named = targetFromForm(form([field("total", whole)], "OrderSchema"));
+    const line = [field("orderId", uuid, { references: { resource: "Order Schema" } })];
     const found = (others: readonly ReferenceTarget[]) =>
-      resource(
-        [field("orderId", uuid, { references: { resource: "Order Schema" } })],
-        {
-          others,
-        },
-        "Line",
-      ).references[0]?.to.name;
+      resource(line, { others }, "Line").references[0]?.to.name;
 
-    expect(found([order])).toBe("Order");
-    expect(found([order, schema])).toBe("OrderSchema");
+    expect(found(titled)).toBe("Order");
+    expect(found([...titled, ...named])).toBe("OrderSchema");
+
+    // And one of its own kind, read with no other.
+    const own = resourceFromForm({ ...form(line, "Order"), titled: "OrderSchema" });
+
+    expect(own.kind === "ok" ? own.value.references[0]?.to.name : "").toBe("Order");
+  });
+
+  // The Order would be the wrong table to make the key to, and nothing would
+  // say that it was: an Order Schema is another thing, which is not here yet.
+  it("does not take an Order for an Order Schema that is not in the project", () => {
+    const [refusal, ...more] = derive(
+      [field("orderId", uuid, { references: { resource: "Order Schema" } })],
+      { others: targetFromForm(form([field("note", text)], "Order")) },
+      "Line",
+    ).diagnostics;
+
+    expect(more).toEqual([]);
+    expect(refusal?.code).toBe("resource/reference-unusable");
+    expect(refusal?.message).toContain("no resource of that name. It has Line, Order.");
   });
 
   it("lets a record point at one of its own kind, with no other resource known", () => {

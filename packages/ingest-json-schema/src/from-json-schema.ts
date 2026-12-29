@@ -3006,6 +3006,13 @@ const formName = (raw: string | undefined): string => nameWithout(/(Schema|Form)
 const recordName = (raw: string | undefined, given: boolean): string =>
   nameWithout(given ? undefined : /Schema$/, raw);
 
+/** What a schema calls itself, where that is not the name it was read as: see `FormIR.titled`. */
+const titledAs = (raw: string | undefined, name: string): string | undefined => {
+  const whole = nameWithout(undefined, raw);
+
+  return whole === name ? undefined : whole;
+};
+
 /**
  * A required string with no minimum length accepts `""`. That is what the
  * schema says, so the form honors it — but it is rarely what the author meant,
@@ -3159,9 +3166,12 @@ export const fromJsonSchema = (
   ];
   const title = stringOf(own(normalized.record, "title"));
   const stated = options.name ?? options.exportedAs ?? selection.name ?? title;
+  const name =
+    options.record === true ? recordName(stated, options.name !== undefined) : formName(stated);
   const read = {
-    name:
-      options.record === true ? recordName(stated, options.name !== undefined) : formName(stated),
+    name,
+    // Nothing points at a form, so only a resource's is kept.
+    ...optional("titled", options.record === true ? titledAs(stated, name) : undefined),
     ...optional("description", stringOf(own(normalized.record, "description"))),
     fields,
     ...optional("examples", examplesOf(normalized.record)),

@@ -287,6 +287,13 @@ export type FieldNode = Readonly<{
 export type FormIR = Readonly<{
   /** PascalCase base for generated identifiers, derived from the schema name. */
   name: string;
+  /**
+   * What the schema calls itself, PascalCase too, where a resource's name leaves
+   * the end of that off: `OrderSchema`, for an `Order`. Another schema may point
+   * at it by either. Absent where the two are one, and where somebody gave it a
+   * name, which is then the only one it has.
+   */
+  titled?: string;
   description?: string;
   fields: readonly FieldNode[];
   /** Whole values the schema gives as examples of itself. See `FieldNode.examples`. */
