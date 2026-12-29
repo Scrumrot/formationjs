@@ -177,6 +177,8 @@ type PageNames = Readonly<{
   theirs: string;
   /** `PURCHASE_ORDER_MOVES` */
   moves: string;
+  /** What a page calls a client it makes of this resource beside its own: `purchaseOrderClient`. */
+  client: string;
 }>;
 
 /** A page with what is declared for it named: what the rest of this file writes from. */
@@ -232,6 +234,10 @@ const NAMED: Readonly<
     wanted: (name) => rulesName(name).replace(/_OPEN_TO$/, "_MOVES"),
     next: (name) => `${name}_`,
   },
+  client: {
+    wanted: (name) => `${name.charAt(0).toLowerCase()}${name.slice(1)}Client`,
+    next: (name) => name.replace(/Client$/, "AppClient"),
+  },
 };
 
 /** One kind of name for every page in turn, each round what is in scope and those before it. */
@@ -260,6 +266,10 @@ const namedRound = (
  *
  * The pages are named before the pages for one record, so where an `Order`
  * and an `OrderRecord` both want `OrderRecordPage` it is the page that has it.
+ *
+ * A client is declared inside a page and not beside it, and gives way too. In
+ * there it hides an import of its name: the client of a `CreateOrder` was
+ * called `createOrderClient`, which is what an `Order`'s is made with.
  */
 const withNames = (
   pages: readonly AppPageInput[],
@@ -276,6 +286,7 @@ const withNames = (
   const rules = namedRound("rules", pages, scope);
   const theirs = namedRound("theirs", pages, scope);
   const moves = namedRound("moves", pages, scope);
+  const client = namedRound("client", pages, scope);
 
   return pages.map((one, index) => ({
     ...one,
@@ -285,6 +296,7 @@ const withNames = (
       rules: rules[index] ?? "",
       theirs: theirs[index] ?? "",
       moves: moves[index] ?? "",
+      client: client[index] ?? "",
     },
   }));
 };
@@ -314,10 +326,6 @@ const madeClient = (page: NamedPage, name: string, through?: string): readonly s
     "  );",
   ];
 };
-
-/** `PurchaseOrder` → `purchaseOrderClient`. */
-const clientName = (page: NamedPage): string =>
-  `${page.name.charAt(0).toLowerCase()}${page.name.slice(1)}Client`;
 
 /**
  * The pages a page's records point at, each once, with the fields that point
@@ -382,14 +390,14 @@ const clientOf = (
   ...(pointsAtItself(page, pages, data)
     ? [
         "  // Its records point at each other: the same client, reading through the cache.",
-        `  const ${clientName(page)} = useMemo(() => ${page.client.through?.name ?? ""}(cache, client), [cache, client]);`,
+        `  const ${page.names.client} = useMemo(() => ${page.client.through?.name ?? ""}(cache, client), [cache, client]);`,
       ]
     : []),
   ...othersOf(page, pages).flatMap((other) => [
     `  // The ${other.title.toLowerCase()} its records point at, asked by a client of their own.`,
     ...madeClient(
       other,
-      clientName(other),
+      other.names.client,
       data === undefined ? undefined : other.client.through?.name,
     ),
   ]),
@@ -405,7 +413,7 @@ const relatedProp = (
   const related = relatedOf(page, pages);
   // Its own client, where its records point at themselves: the one it was
   // made, or with a cache the one that reads through it.
-  const own = pointsAtItself(page, pages, data) ? clientName(page) : "client";
+  const own = pointsAtItself(page, pages, data) ? page.names.client : "client";
 
   return related.length === 0
     ? []
@@ -415,7 +423,7 @@ const relatedProp = (
         "      related={{",
         ...related.flatMap(({ field, to }) => [
           `        ${/^[A-Za-z_$][\w$]*$/.test(field) ? field : quoted(field)}: {`,
-          `          client: ${to.name === page.name ? own : clientName(to)},`,
+          `          client: ${to.name === page.name ? own : to.names.client},`,
           ...(to.record === undefined
             ? []
             : [

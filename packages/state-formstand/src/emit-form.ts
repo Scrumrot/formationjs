@@ -1,5 +1,5 @@
 import type { FormBindings, StateAdapterInput } from "@formationjs/core";
-import { collectBindings } from "@formationjs/core";
+import { collectBindings, unusedName } from "@formationjs/core";
 import type { Checked, Usage } from "@formationjs/state-kit";
 import {
   checkedSchema,
@@ -149,6 +149,9 @@ const hooksSection = (input: StateAdapterInput, names: FormNames, usage: Usage):
     `${names.instance}.reset(${names.initialValues} as unknown as Parameters<typeof ${names.instance}.reset>[0])`,
   );
   const gives = givenOf(input).length > 0;
+  // What is wrong with the form as a whole, by the hook's own name for it. A
+  // form called Of has that name, and the hook has to ask the form.
+  const ofForm = unusedName("ofForm", [names.instance], () => "ofTheForm");
 
   return `
 ${section("Hooks")}
@@ -358,7 +361,7 @@ export const ${names.form} = (${given.parameter}): FormHandle => {${given.effect
   const edited = useIsDirty(${names.instance});
   ${
     gives
-      ? `const ofForm = useFormError(${names.instance})?.[0];
+      ? `const ${ofForm} = useFormError(${names.instance})?.[0];
   // A given field has no control to stand beside, so what is wrong with one
   // is said here.
   const ofFields = useFormSelector(untyped, (state) =>
@@ -366,7 +369,7 @@ export const ${names.form} = (${given.parameter}): FormHandle => {${given.effect
       Array.isArray(error) && typeof error[0] === "string" ? error[0] : undefined,
     ),
   );
-  const error = ofForm ?? ofFields;`
+  const error = ${ofForm} ?? ofFields;`
       : `const error = useFormError(${names.instance})?.[0];`
   }
 

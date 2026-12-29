@@ -1346,6 +1346,8 @@ const planFrom = (previous: Snapshot, input: MigrationInput): MigrationOutput =>
     Math.max(highest(previous.migrations), highest(input.existing)) + 1,
     changes,
   );
+  const tablesOf = (kind: TableChange["kind"]): readonly string[] =>
+    changes.filter((change) => change.kind === kind).map((change) => change.table);
 
   return {
     migration: { path: name, content: render(name, changes) },
@@ -1354,6 +1356,7 @@ const planFrom = (previous: Snapshot, input: MigrationInput): MigrationOutput =>
       migrations: [...previous.migrations, name],
       tables,
     }),
+    tables: { made: tablesOf("create"), dropped: tablesOf("drop") },
     diagnostics: diagnosticsOf(name, changes),
   };
 };

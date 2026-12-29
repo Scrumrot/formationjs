@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { AppPageInput } from "./app-pages.js";
 import { emitAppPages } from "./app-pages.js";
-import { saidTwice } from "./said-twice.test-kit.js";
+import { hiddenWithin, saidTwice } from "./said-twice.test-kit.js";
 
 /**
  * The module that lists an app's pages, as text. That an app drawn from it
@@ -199,6 +199,60 @@ describe("two resources whose names make one name between them", () => {
       "const ListingPage",
       "const ListingRecordPage",
     ]);
+  });
+});
+
+// A page whose records point at another resource makes a client of that one,
+// and calls it after the resource: `<name>Client`. A Create Order's came out as
+// `createOrderClient`, which is what the module imports to make an Order's
+// with. A page that needed both called a client to make one: it did not
+// compile.
+describe("a page handed the client of a resource called Create Order, beside an Order", () => {
+  const asked = (name: string): string => `${name.charAt(0).toLowerCase()}${name.slice(1)}`;
+  const names = ["Order", "CreateOrder", "Line"];
+  const pages = names.map((name) => {
+    const { client, ...rest } = called(name, {
+      // A Line points at both, and each of the two at the other and at itself.
+      related: ["Order", "CreateOrder"].map((to) => ({ field: `${asked(to)}Id`, to })),
+    });
+
+    return {
+      ...rest,
+      client: {
+        ...client,
+        through: { from: `../resources/${rest.slug}/queries`, name: `${asked(name)}Reads` },
+      },
+    };
+  });
+  const data = { from: "./data", provider: "DataProvider", cache: "cacheFor" } as const;
+
+  it.each([
+    ["with no cache", emitAppPages({ authentication: "oidc", pages })],
+    ["with one", emitAppPages({ authentication: "oidc", pages, data })],
+  ])("hides nothing the module imports, %s", (_, source) => {
+    // The check is one that can find something.
+    expect(
+      hiddenWithin(
+        'import { a } from "a";\nconst b = () => {\n  const a = 1;\n  return a;\n};\n',
+        "b.ts",
+      ),
+    ).toEqual(["a"]);
+    expect(syntaxErrors(source)).toEqual([]);
+    expect(source).toContain('import { createOrderClient } from "../resources/orders/client";');
+    expect(hiddenWithin(source, "pages.tsx")).toEqual([]);
+  });
+
+  it("makes each resource's client by its own maker, and hands it to the field that points there", () => {
+    const line = flat(emitAppPages({ pages })).split("const LinePage = ")[1] ?? "";
+
+    expect(line).toContain(
+      "const orderClient = useMemo( () => createOrderClient({ url: `${api.url}/orders`, fetch: api.fetch }),",
+    );
+    expect(line).toContain(
+      "const createOrderAppClient = useMemo( () => createCreateOrderClient({ url: `${api.url}/createorders`, fetch: api.fetch }),",
+    );
+    expect(line).toContain("orderId: { client: orderClient,");
+    expect(line).toContain("createOrderId: { client: createOrderAppClient,");
   });
 });
 

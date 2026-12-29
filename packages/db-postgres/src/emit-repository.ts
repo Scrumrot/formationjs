@@ -1766,12 +1766,12 @@ const methods = (
                   : undefined,
               )
             : []),
-          `revise: async <Refusal>(${typedWho(asks.revise)}id: ${server.names.keyType}, change: ${server.names.changeType}<Refusal>) => ${
+          `revise: async <${server.names.refusalType}>(${typedWho(asks.revise)}id: ${server.names.keyType}, change: ${server.names.changeType}<${server.names.refusalType}>) => ${
             dangles(resource)
-              ? `pointing<${server.names.revisionType}<Refusal>>(async () => {`
+              ? `pointing<${server.names.revisionType}<${server.names.refusalType}>>(async () => {`
               : "{"
           }`,
-          `const attempt = async (left: number): Promise<${server.names.revisionType}<Refusal>> => {`,
+          `const attempt = async (left: number): Promise<${server.names.revisionType}<${server.names.refusalType}>> => {`,
           ...(hides
             ? [
                 "// Found only as its caller's: one they are not given is one there is not,",
@@ -1850,7 +1850,7 @@ const methods = (
             : []),
           // And a revise has nothing to write over, so nothing can come between:
           // `change` is still asked, because what it refuses is still refused.
-          `revise: async <Refusal>(${typedWho(asks.revise)}id: ${server.names.keyType}, change: ${server.names.changeType}<Refusal>) => {`,
+          `revise: async <${server.names.refusalType}>(${typedWho(asks.revise)}id: ${server.names.keyType}, change: ${server.names.changeType}<${server.names.refusalType}>) => {`,
           `const [row] = await rows(READ, [id${whose}]);`,
           "",
           `if (row === undefined) return { kind: "missing" };`,
@@ -1864,8 +1864,10 @@ const methods = (
           "},",
         ],
     delete: [
-      `remove: async <Refusal>(${typedWho(asks.remove)}id: ${server.names.keyType}, parting${kept?.delete === undefined ? "?" : ""}: ${server.names.partingType}<Refusal>) => ${
-        pinned(resource) ? `releasing<${server.names.removalType}<Refusal>>(async () => {` : "{"
+      `remove: async <${server.names.refusalType}>(${typedWho(asks.remove)}id: ${server.names.keyType}, parting${kept?.delete === undefined ? "?" : ""}: ${server.names.partingType}<${server.names.refusalType}>) => ${
+        pinned(resource)
+          ? `releasing<${server.names.removalType}<${server.names.refusalType}>>(async () => {`
+          : "{"
       }`,
       ...(kept?.delete === undefined
         ? [
@@ -1879,7 +1881,7 @@ const methods = (
             "// Always asked: whose a record is to delete is asked in `parting`, of the",
             "// row as it is held, and `removed` takes the leave it gives.",
           ]),
-      `const attempt = async (left: number): Promise<${server.names.removalType}<Refusal>> => {`,
+      `const attempt = async (left: number): Promise<${server.names.removalType}<${server.names.refusalType}>> => {`,
       `const [held] = await rows(HELD, [id${whose}]);`,
       "",
       `if (held === undefined) return { kind: "missing" };`,

@@ -1556,21 +1556,21 @@ const reviseTypes = (resource: Resource, names: ServerNames): readonly string[] 
         " * asked more than once, so it must decide from what it is shown and nothing",
         " * it remembers.",
         " */",
-        `export type ${names.changeType}<Refusal> = (`,
+        `export type ${names.changeType}<${names.refusalType}> = (`,
         `  current: ${names.recordType},`,
         ") => Promise<",
         `  | Readonly<{ kind: "write"; input: ${names.inputType} }>`,
-        `  | Readonly<{ kind: "refuse"; refusal: Refusal }>`,
+        `  | Readonly<{ kind: "refuse"; refusal: ${names.refusalType} }>`,
         ">;",
         "",
         "/**",
         " * What a revise came to. `contended` is a record that was written to, by",
         " * someone else, every time this one was about to be: nothing was written.",
         " */",
-        `export type ${names.revisionType}<Refusal> =`,
+        `export type ${names.revisionType}<${names.refusalType}> =`,
         ...closed([
           `  | Readonly<{ kind: "revised"; record: ${names.recordType} }>`,
-          `  | Readonly<{ kind: "refused"; refusal: Refusal }>`,
+          `  | Readonly<{ kind: "refused"; refusal: ${names.refusalType} }>`,
           `  | Readonly<{ kind: "missing" }>`,
           `  | Readonly<{ kind: "contended" }>`,
           ...danglingVariant(resource, names),
@@ -1629,24 +1629,24 @@ const removeTypes = (
         " * is held to whether it goes, or to why it stays. It can be asked more than",
         " * once, so it must decide from what it is shown and nothing it remembers.",
         " */",
-        `export type ${names.partingType}<Refusal> = (`,
+        `export type ${names.partingType}<${names.refusalType}> = (`,
         `  current: ${names.recordType},`,
         ") => Promise<",
         ruled
-          ? `  Readonly<{ kind: "remove"; leave: ${names.leaveType} }> | Readonly<{ kind: "refuse"; refusal: Refusal }>`
-          : `  Readonly<{ kind: "remove" }> | Readonly<{ kind: "refuse"; refusal: Refusal }>`,
+          ? `  Readonly<{ kind: "remove"; leave: ${names.leaveType} }> | Readonly<{ kind: "refuse"; refusal: ${names.refusalType} }>`
+          : `  Readonly<{ kind: "remove" }> | Readonly<{ kind: "refuse"; refusal: ${names.refusalType} }>`,
         ">;",
         "",
         "/**",
         " * What a remove came to. `contended` is a record that was written to, by",
         " * someone else, every time this one was about to go: it is still there.",
         " */",
-        `export type ${names.removalType}<Refusal> =`,
+        `export type ${names.removalType}<${names.refusalType}> =`,
         ...closed([
           ruled
             ? `  | Readonly<{ kind: "removed"; leave: ${names.leaveType} }>`
             : `  | Readonly<{ kind: "removed" }>`,
-          `  | Readonly<{ kind: "refused"; refusal: Refusal }>`,
+          `  | Readonly<{ kind: "refused"; refusal: ${names.refusalType} }>`,
           `  | Readonly<{ kind: "missing" }>`,
           `  | Readonly<{ kind: "contended" }>`,
           ...(pinned(resource)
@@ -1671,8 +1671,8 @@ const removeMethod = (
   names: ServerNames,
   kept: Kept | undefined,
 ): readonly string[] => [
-  `remove: async <Refusal>(${asksWho(kept).remove ? "subject: string, " : ""}id: ${names.keyType}, parting${kept?.delete === undefined ? "?" : ""}: ${names.partingType}<Refusal>) => {`,
-  `const attempt = async (left: number): Promise<${names.removalType}<Refusal>> => {`,
+  `remove: async <${names.refusalType}>(${asksWho(kept).remove ? "subject: string, " : ""}id: ${names.keyType}, parting${kept?.delete === undefined ? "?" : ""}: ${names.partingType}<${names.refusalType}>) => {`,
+  `const attempt = async (left: number): Promise<${names.removalType}<${names.refusalType}>> => {`,
   "const current = records.get(id);",
   "",
   ...(kept?.read === undefined
@@ -1723,8 +1723,8 @@ const reviseMethod = (
   names: ServerNames,
   kept: Kept | undefined,
 ): readonly string[] => [
-  `revise: async <Refusal>(${asksWho(kept).revise ? "subject: string, " : ""}id: ${names.keyType}, change: ${names.changeType}<Refusal>) => {`,
-  `const attempt = async (left: number): Promise<${names.revisionType}<Refusal>> => {`,
+  `revise: async <${names.refusalType}>(${asksWho(kept).revise ? "subject: string, " : ""}id: ${names.keyType}, change: ${names.changeType}<${names.refusalType}>) => {`,
+  `const attempt = async (left: number): Promise<${names.revisionType}<${names.refusalType}>> => {`,
   "const current = records.get(id);",
   "",
   ...(kept?.read === undefined
@@ -1780,10 +1780,10 @@ const typeMembers = (
             `update: (id: ${names.keyType}, input: ${names.inputType}) => Promise<${names.updateResultType}>;`,
           ]
         : []),
-      `revise: <Refusal>(${who(asks.revise)}id: ${names.keyType}, change: ${names.changeType}<Refusal>) => Promise<${names.revisionType}<Refusal>>;`,
+      `revise: <${names.refusalType}>(${who(asks.revise)}id: ${names.keyType}, change: ${names.changeType}<${names.refusalType}>) => Promise<${names.revisionType}<${names.refusalType}>>;`,
     ].join("\n"),
     // Required where a rule says whose a record is to delete: see `removeTypes`.
-    delete: `remove: <Refusal = never>(${who(asks.remove)}id: ${names.keyType}, parting${kept?.delete === undefined ? "?" : ""}: ${names.partingType}<Refusal>) => Promise<${names.removalType}<Refusal>>;`,
+    delete: `remove: <${names.refusalType} = never>(${who(asks.remove)}id: ${names.keyType}, parting${kept?.delete === undefined ? "?" : ""}: ${names.partingType}<${names.refusalType}>) => Promise<${names.removalType}<${names.refusalType}>>;`,
   };
 };
 

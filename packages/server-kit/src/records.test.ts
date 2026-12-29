@@ -11,6 +11,7 @@ import { referenceTarget, resolveRecords, resourceFromForm } from "@formationjs/
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
+import { hiddenWithin } from "../../framework-react/src/said-twice.test-kit.js";
 import { emitServerKit } from "./emit-server-kit.js";
 import { asksWho, keptOf, replaces } from "./records.js";
 
@@ -539,5 +540,32 @@ describe("a repository whose records are somebody's to delete", () => {
     expect(
       Object.fromEntries(Object.entries(admitted).map(([what, body]) => [what, faultsOf(body)])),
     ).toEqual(Object.fromEntries(Object.keys(admitted).map((what) => [what, []])));
+  });
+});
+
+// What a revise and a remove are refused with is a type parameter, and within
+// its reach no other type has its name. It was `Refusal` whatever the resource
+// was called, so the repository of a resource of that name had no name to say
+// its record by there. Neither it nor the handlers over it compiled.
+describe("the repository of a resource called Refusal", () => {
+  const refusal = made("Refusal", noteFields);
+
+  it.each<readonly [string, RecordRules]>([
+    ["with a rule for each write", { read: "all", update: "author", delete: "editors" }],
+    ["with none", { read: "all", write: "all" }],
+  ])("can say its record wherever a write may be refused, %s", (_, rules) => {
+    const repository = filesOf(refusal, rules).get("repository.ts") ?? "";
+
+    expect(repository).toContain("export type RefusalChange<Refused> = (\n  current: Refusal,\n");
+    expect(repository).toContain("export type RefusalParting<Refused> = (\n  current: Refusal,\n");
+    expect(hiddenWithin(repository, "repository.ts")).toEqual([]);
+  });
+
+  it("hides nothing for any other resource, and calls the parameter what it did", () => {
+    const repository = filesOf(note, { read: "all", write: "all" }).get("repository.ts") ?? "";
+
+    expect(repository).toContain("export type NoteChange<Refusal> = (\n  current: Note,\n");
+    expect(repository).not.toContain("Refused");
+    expect(hiddenWithin(repository, "repository.ts")).toEqual([]);
   });
 });
