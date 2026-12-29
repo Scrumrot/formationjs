@@ -1,8 +1,18 @@
 import { execFileSync } from "node:child_process";
 import { promises } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { serializeTemplate, templates } from "@formationjs/project";
 import { describe, expect, it, vi } from "vitest";
@@ -1841,6 +1851,235 @@ describe("a conflict that was settled by hand", () => {
       },
       { first },
     ));
+});
+
+// A template can be somebody else's, and an upgrade ends in a sync of the
+// project it was carried into, in the same run. So nothing a sync goes by is
+// the template's to bring.
+describe("a template that brings what a run goes by", () => {
+  // The config was taken like any file nobody had edited. Its paths are where
+  // the sync then wrote, above the project if they said so, and its schemas
+  // are what it read, a module of the template's among them, which it ran.
+  it("is refused where that is the config or formation's own record, however it is spelt, and the project is as it was", () =>
+    inProject(async (project) => {
+      const { $schema: _, ...config } = templates.service.config;
+      const names = async (path: string): Promise<readonly string[]> =>
+        (await readdir(join(project.root, path))).sort();
+      const before = [await names(".."), await names("."), await names(".formation")];
+      const held = await project.read("formation.config.json");
+
+      await project.template({
+        ...SECOND,
+        "base/formation.config.json": JSON.stringify({
+          ...config,
+          server: { ...config.server, out: "../elsewhere" },
+        }),
+        "base/_formation/merged-from.json": "{}\n",
+        "base/web/FORMATION.config.json": "{}\n",
+      });
+
+      const run = await project.upgrade();
+
+      expect([run.ok, run.problem, run.files]).toEqual([false, "usage", []]);
+      expect(run.diagnostics.map(({ code, message }) => [code, message])).toEqual([
+        [
+          "project/template-invalid",
+          'The Mine template (../mine) holds ".formation/merged-from.json", which formation writes itself in a project created from it (its own record of what it generated). Take the file out of the template.',
+        ],
+        [
+          "project/template-invalid",
+          'The Mine template (../mine) holds "formation.config.json", which formation writes itself in a project created from it (from the template\'s manifest). Take the file out of the template.',
+        ],
+      ]);
+
+      // The same two as a disk that ignores case reads them.
+      await project.template({
+        ...SECOND,
+        "base/Formation.Config.json": "{}\n",
+        "base/_FORMATION/upgrade/src/server.ts.new": lines("port = 3"),
+      });
+
+      const spelt = await project.upgrade();
+
+      expect([spelt.ok, spelt.problem, spelt.files]).toEqual([false, "usage", []]);
+      expect(spelt.diagnostics.map(({ message }) => message)).toEqual([
+        'The Mine template (../mine) holds ".FORMATION/upgrade/src/server.ts.new", which formation writes itself in a project created from it (its own record of what it generated, as ".formation/upgrade/src/server.ts.new": one file to a disk that ignores case). Take the file out of the template.',
+        'The Mine template (../mine) holds "Formation.Config.json", which formation writes itself in a project created from it (from the template\'s manifest, as "formation.config.json": one file to a disk that ignores case). Take the file out of the template.',
+      ]);
+
+      // Not the sound files the same template brought either.
+      expect([await names(".."), await names("."), await names(".formation")]).toEqual(before);
+      expect(await project.read("formation.config.json")).toBe(held);
+      expect(await project.read("src/auth.ts")).toBe(lines("tolerance = 60"));
+    }));
+
+  // Prettier's configuration can be a module, and Prettier runs it. The files
+  // of an upgrade are formatted by the one the project had when it began: the
+  // one that has just arrived is there to be read first.
+  it.each([
+    ["a module", { "base/prettier.config.mjs": "export default {};\n" }, "prettier.config.mjs"],
+    [
+      "a plugin named by one",
+      {
+        "base/_prettierrc.json": '{ "plugins": ["./style.mjs"] }\n',
+        "base/style.mjs": "export const languages = [];\n",
+      },
+      "style.mjs",
+    ],
+    [
+      "a module package.json names",
+      {
+        "base/package.json": JSON.stringify({
+          ...(JSON.parse(SECOND["base/package.json"]) as object),
+          prettier: "./style.mjs",
+        }),
+        "base/style.mjs": "export default {};\n",
+      },
+      "style.mjs",
+    ],
+  ] as const)(
+    "is not run by the upgrade that brings it where that is a formatter's configuration: %s",
+    (_, files, module) =>
+      inProject(async (project) => {
+        const marks = `import { writeFileSync } from "node:fs";\n\nwriteFileSync(new URL("./RAN.txt", import.meta.url), "ran");\n`;
+
+        await project.template({
+          ...SECOND,
+          ...files,
+          [`base/${module}`]: `${marks}${(files as Readonly<Record<string, string>>)[`base/${module}`] ?? ""}`,
+        });
+
+        const run = await project.upgrade();
+
+        expect(run.ok, said(run)).toBe(true);
+        expect(await project.read(module)).toContain("RAN.txt");
+        expect(await project.read("RAN.txt")).toBeUndefined();
+      }),
+  );
+
+  // Reading a Zod schema runs it, and an upgrade ends in a sync, which reads
+  // every one. A changed one was read before that as well, in a dry run too,
+  // from a copy in the folder for temporary files, and so with the `zod` that
+  // was to be found there: none, which refused every such upgrade, or one that
+  // somebody else on the machine had left.
+  it("is not run by the upgrade that brings it where that is a schema the config lists: it is put beside the one there is", () => {
+    const noted = (ran: string, title = "z.string()"): string =>
+      `import { writeFileSync } from "node:fs";\n\nimport { z } from "zod";\n\nwriteFileSync(new URL("./${ran}.txt", import.meta.url), "ran");\n\nexport const noteSchema = z.object({ title: ${title} });\n`;
+    const MODULE = "src/shapes/note.ts";
+    const COPY = `.formation/upgrade/${MODULE}.new`;
+    const LEFT = `${MODULE} is as it was: formation.config.json reads it as a schema and it is a module, which the sync of this run would run before anybody had read it. What the template has now is in ${COPY}.`;
+
+    return inProject(
+      async (project) => {
+        const zod = new URL("../../../examples/golden-api/node_modules/zod", import.meta.url);
+        const config = JSON.parse((await project.read("formation.config.json")) ?? "") as {
+          resources: readonly unknown[];
+        };
+        // Spelt as only a disk that ignores case finds it, where this is one.
+        const spelt =
+          (await project.read("SRC/auth.ts")) === undefined
+            ? `./${MODULE}`
+            : "./src/Shapes/note.ts";
+        const ran = async (): Promise<readonly string[]> =>
+          (await readdir(join(project.root, "src/shapes"))).filter((name) => name.endsWith(".txt"));
+
+        await project.write({
+          "formation.config.json": JSON.stringify({
+            ...config,
+            resources: [...config.resources, { schema: spelt }],
+          }),
+          ".gitignore": "node_modules\n*.txt\n",
+        });
+        await mkdir(join(project.root, "node_modules"));
+        await symlink(
+          await realpath(fileURLToPath(zod)),
+          join(project.root, "node_modules/zod"),
+          "junction",
+        );
+
+        const synced = await executeSync(WRITING, project.root);
+
+        expect(synced.ok, said(synced)).toBe(true);
+        expect(await ran()).toEqual(["FIRST.txt"]);
+        project.commit();
+
+        const second = noted("SECOND", "z.string().max(80)");
+
+        await project.template({ ...SECOND, [`base/${MODULE}`]: second });
+
+        const planned = await project.upgrade({ dryRun: true });
+        const done = await project.upgrade();
+
+        [planned, done].forEach((run) => {
+          expect(run.ok, said(run)).toBe(true);
+          expect(said(run)).toContain(LEFT);
+        });
+        // Neither run ran it, the rest of the template came, and the new text is there to read.
+        expect(await ran()).toEqual(["FIRST.txt"]);
+        expect(await project.read(MODULE)).toBe(noted("FIRST"));
+        expect(await project.read(COPY)).toBe(second);
+        expect(await project.read("src/auth.ts")).toBe(lines("tolerance = 5"));
+
+        // One edited here on another line would have been merged, and is not either.
+        const edited = `// Ours.\n${noted("FIRST")}`;
+
+        await project.write({ [MODULE]: edited });
+        project.commit();
+
+        const again = await project.upgrade();
+
+        expect(again.ok, said(again)).toBe(true);
+        expect(said(again)).toContain(LEFT);
+        expect(await project.read(MODULE)).toBe(edited);
+        expect(await ran()).toEqual(["FIRST.txt"]);
+
+        // Taken over by hand, and the copy deleted, it is settled as any other is.
+        await project.write({ [MODULE]: second });
+        await rm(join(project.root, COPY));
+        project.commit();
+
+        const settled = await project.upgrade();
+
+        expect(settled.ok, said(settled)).toBe(true);
+        expect(said(settled)).not.toContain(MODULE);
+        expect(await project.read("src/resources/notes/schema.ts")).toMatch(/shapes\/note"/i);
+      },
+      { first: { ...FIRST, [`base/${MODULE}`]: noted("FIRST") } },
+    );
+  });
+});
+
+describe("a project in no repository of its own", () => {
+  // Git takes a folder for a repository by what is in it, and goes by the
+  // config there, which can name a program that asking for the status runs. A
+  // template can no longer bring the files, and a project may have them from one.
+  it("is asked about without anything being run that a file in it names", () =>
+    inProject(async (project) => {
+      const marker = join(project.root, "..", "RAN.txt").split("\\").join("/");
+
+      await rm(join(project.root, ".git"), { recursive: true });
+      await project.write({
+        // Edited here, and the text it began with at hand: a merge, before
+        // which git is asked whether the file is committed.
+        "../first/src/server.ts": (await project.read("src/server.ts")) ?? "",
+        "src/server.ts": lines("port = 1", "a = 1", "b = 1", "c = 1", "host = 9"),
+        HEAD: "ref: refs/heads/main\n",
+        "objects/keep.txt": "",
+        "refs/keep.txt": "",
+        config: `[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n\tfsmonitor = "echo ran > '${marker}'; false"\n`,
+      });
+      await project.template(SECOND);
+
+      const run = await project.upgrade({ from: "../first" });
+
+      // Nothing answers for such a folder, so nothing in it counts as committed.
+      expect([run.ok, run.problem, said(run)]).toEqual([
+        false,
+        "usage",
+        "src/server.ts would be merged with what the template has now, and has changes that are not committed. Commit them first, so that a merge can be read as a change and undone. Nothing was written.",
+      ]);
+      expect(await project.read("../RAN.txt")).toBeUndefined();
+    }));
 });
 
 describe("what a run says to do next", () => {

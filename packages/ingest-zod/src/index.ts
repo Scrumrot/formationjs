@@ -411,7 +411,11 @@ export const fromZodModule = async (
 ): Promise<Outcome<ZodIngestResult>> => {
   // No module cache: in a long-lived process (a watch mode, the wizard) the
   // second run must see the edited schema, not the first run's copy.
-  const jiti = createJiti(import.meta.url, { moduleCache: false });
+  //
+  // And none on disk. The loader's is in the folder for temporary files, which
+  // on a machine with several users is one they all write in, and it runs a
+  // compiled copy it finds there by the module's name and text, whoever's it is.
+  const jiti = createJiti(import.meta.url, { moduleCache: false, fsCache: false });
 
   // Loading user code is a process boundary, and it can fail in ways only the
   // user can fix (a syntax error, a missing import). The failure is still

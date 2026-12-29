@@ -1,7 +1,6 @@
 import { spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, parse, resolve } from "node:path";
 
 import { attempt, codeOf } from "./cause.js";
 
@@ -30,6 +29,18 @@ export type RustFormatted =
   | Readonly<{ kind: "absent" }>
   /** `rustfmt` ran and refused: `ownFault` when it refuses the same text with nothing of the project's applied. */
   | Readonly<{ kind: "refused"; message: string; ownFault: boolean }>;
+
+/**
+ * The top of the system's disk: where a text is formatted that is in no
+ * project. A formatter looks for its settings in every folder from the file's
+ * up, and they can name a program to run: Prettier's a module, and a
+ * `rust-toolchain.toml` the `rustfmt` itself. So there must be nothing
+ * above such a text that anybody may write in. The folder for temporary files
+ * will not do: on a machine with several users it is one they all write in.
+ * Nor will the top of whichever disk this runs from. On Windows that may be a
+ * second one, where they all write too, and `SystemRoot` names the first.
+ */
+export const TOP = parse(resolve(process.env["SystemRoot"] ?? "/")).root;
 
 /** The edition a crate is written in when its manifest does not say, and when there is no manifest. */
 const DEFAULT_EDITION = "2021";
@@ -154,7 +165,7 @@ export const formatRust = async (
 
       // Whose fault? The same text, with the same edition and nothing else of
       // the project's: no `rustfmt.toml`, and whatever toolchain is the default.
-      const plain = await run(content, edition, tmpdir());
+      const plain = await run(content, edition, TOP);
 
       return {
         kind: "refused",

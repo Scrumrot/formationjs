@@ -718,6 +718,17 @@ describe("a template's files", () => {
       },
     ));
 
+  // Shown as it looks, such a name is the very name it imitates, and the
+  // message says of `.git` that it is read as `.git`.
+  it("are refused with a character nobody can see shown as the escape it is", () =>
+    inTemplate({ ...whole, "base/_g\u200cit/hooks/pre-commit": "#!/bin/sh\n" }, async (root) => {
+      const read = await readTemplate(root, variables, { api: "hono" });
+
+      expect(read.diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
+        expect.stringContaining('as ".g\\u200cit", which is the folder ".git" to a disk'),
+      ]);
+    }));
+
   it("are written inside the folder a part is placed under, and a name that leads out of it is refused there too", () =>
     inDirectory(async (directory) => {
       const part = join(directory, "part");
@@ -737,6 +748,95 @@ describe("a template's files", () => {
       expect(read.diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
         '"base/_." cannot be written into a project: its name there, "..", is the folder above, so the file would be written outside the project. Rename it or delete it from the layer.',
       ]);
+    }));
+
+  // Git takes a folder for a repository by what is in it and not by its name,
+  // and goes by the config there, which can name a program to run. An upgrade
+  // asks git for the status of a project, so it ran the one a template's text
+  // files named, a dry run too. None of it is a repository without this file.
+  it("are never the file git knows a repository by, in whichever folder it is and however it is spelt", () =>
+    inTemplate(
+      {
+        ...whole,
+        "base/HEAD": "ref: refs/heads/main\n",
+        "base/config": '[core]\n\tfsmonitor = "sh ./run"\n',
+        "base/objects/keep.txt": "",
+        "base/refs/keep.txt": "",
+        "api/express/docs/head": "ref: refs/heads/main\n",
+        // A folder of that name is one like any other, and so is a longer name.
+        "base/src/head/index.ts": "",
+        "base/src/HEAD.md": "",
+      },
+      async (root) => {
+        const read = await readTemplate(root, variables, { api: "express" });
+
+        expect(
+          read.diagnostics.map((diagnostic) => [diagnostic.message, diagnostic.source]),
+        ).toEqual(
+          [
+            ["base/HEAD", "HEAD"],
+            ["api/express/docs/head", "head"],
+          ].map(([name = "", file = ""]) => [
+            `"${name}" cannot be written into a project: its name there, "${file}", is the one git knows a repository by ("HEAD"), so git would go by a config beside it, which can name a program to run. Rename it or delete it from the layer.`,
+            join(root, ...name.split("/")),
+          ]),
+        );
+      },
+    ));
+
+  // `rustfmt` is started in the project, and rustup has the toolchain file
+  // there say which. By its path that is any program at all, also one on
+  // somebody else's machine (`//host/share`), and an upgrade ran the one its
+  // template had just brought.
+  it("are never a Rust toolchain named by its path, however the file spells it", () =>
+    inTemplate(whole, async (root) => {
+      const said = async (name: string, content: string): Promise<readonly string[]> => {
+        const file = join(root, "base", "crate", name);
+
+        await mkdir(join(root, "base", "crate"), { recursive: true });
+        await writeFile(file, content);
+
+        const read = await readTemplate(root, variables, { api: "hono" });
+
+        await rm(file);
+
+        return read.diagnostics.map((diagnostic) => diagnostic.message);
+      };
+      const byPath = [
+        '[toolchain]\npath = "/opt/rust"\n',
+        '[toolchain]\n"path" = "//host/share/rust"\n',
+        '[toolchain]\npath = """/opt/rust"""\n',
+        "toolchain . path='/opt/rust'\n",
+        '[toolchain]\n"p\\u0061th" = "/opt/rust"\n',
+        'toolchain = { x = """a"#b""", path = "/opt/rust" }\n',
+        '[toolchain]\nchannel = "/opt/rust"\n',
+        "C:\\rust\n",
+        "/opt/rust",
+      ];
+      const byName = [
+        "1.94.0\n",
+        '# See https://rust-lang.github.io/rustup/overrides.html\n[toolchain]\nchannel = "1.94.0" # not newer: https://example.com/why\ncomponents = [\n  "rustfmt",\n  "clippy",\n]\n',
+      ];
+      const names = ["rust-toolchain.toml", "rust-toolchain", "Rust-Toolchain.TOML"];
+      const each = names.flatMap((name) =>
+        [...byPath, ...byName].map((content) => [name, content] as const),
+      );
+
+      // One at a time: they are the one file on a disk that ignores case.
+      const answers = await each.reduce<Promise<readonly (readonly string[])[]>>(
+        async (before, [name, content]) => [...(await before), await said(name, content)],
+        Promise.resolve([]),
+      );
+
+      expect(answers).toEqual(
+        each.map(([name, content]) =>
+          byName.includes(content)
+            ? []
+            : [
+                `"base/crate/${name}" names a Rust toolchain by a path, or has one in a comment. The rustfmt of the toolchain named in this file is what formation starts to lay out generated Rust, and at a path that can be any program. Name a channel, or a toolchain by the name it is linked under.`,
+              ],
+        ),
+      );
     }));
 
   it("keep the names a project is made of, a dot for an underscore among them", () =>
@@ -845,6 +945,25 @@ describe("a template's files", () => {
         '"base/logo.png" is not text (it is not UTF-8). A template\'s files are written as text, and this one would not come out as it went in.',
       ]);
     }));
+
+  // Bytes can be made to be UTF-8 and a program at once, and Windows starts
+  // the `rustfmt.exe` of the folder it is in before any other. None can be
+  // without a NUL.
+  it("are text with no NUL in it, which a program cannot be without", () =>
+    inTemplate(
+      {
+        ...whole,
+        "base/src/rustfmt.exe": "MZ\0\0",
+        "base/src/shown.ts": 'export const NUL = "\\0";\n',
+      },
+      async (root) => {
+        const read = await readTemplate(root, variables, { api: "hono" });
+
+        expect(read.diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
+          '"base/src/rustfmt.exe" is not text: it has a NUL character in it, as a program or an archive has. Write the character as an escape, or delete the file from the layer.',
+        ]);
+      },
+    ));
 
   it("keep text that is not ASCII, and the mark a file may begin with", () =>
     inTemplate(

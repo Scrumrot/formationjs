@@ -6,7 +6,14 @@ import { basename, dirname, join, posix, relative, resolve, sep } from "node:pat
 import type { Diagnostic, GeneratedFile, Outcome } from "@formationjs/core";
 import { failed, ok } from "@formationjs/core";
 import type { ProjectConfig, TemplateChoices, TemplateSource } from "@formationjs/project";
-import { chooseOptions, configFor, readTemplate, templateIds } from "@formationjs/project";
+import {
+  chooseOptions,
+  compared,
+  configFor,
+  isModule,
+  readTemplate,
+  templateIds,
+} from "@formationjs/project";
 import { uiSelection } from "@formationjs/registry";
 
 import { attempt, codeOf, messageOf } from "./cause.js";
@@ -20,6 +27,7 @@ import { speakingOf, withoutExample } from "./own-schemas.js";
 import type { ProjectRunOptions } from "./project.js";
 import {
   calledAs,
+  claimedTwice,
   isTemplatePath,
   missingConfig,
   readConfig,
@@ -117,12 +125,18 @@ const asideOf = (key: string): string => `${COPIES}/${key}${COPY}`;
 
 type Ran = Readonly<{ code: number; out: string }>;
 
-/** Git, run in the project. Not there, or not run, it answers -1. */
+/**
+ * Git, run in the project. Not there, or not run, it answers -1.
+ *
+ * A folder that is a repository only by what is in it, with no `.git`, is told
+ * to count as none. Its `config` is a file of the project like any other, a
+ * template's perhaps, and can name a program that asking for the status runs.
+ */
 const git = (cwd: string, args: readonly string[]): Promise<Ran> =>
   new Promise((done) => {
     execFile(
       "git",
-      [...args],
+      ["-c", "safe.bareRepository=explicit", ...args],
       { cwd, maxBuffer: 64 * 1024 * 1024, windowsHide: true },
       (cause, out) => {
         const code = cause === null ? 0 : typeof cause.code === "number" ? cause.code : -1;
@@ -565,6 +579,30 @@ const asMerge = (step: Settled, settled: Readonly<Record<string, string>>): Sett
         kept: [],
       }
     : step;
+
+/**
+ * A schema of the config's that is read by running it, where the template has
+ * changed it: it stays as it is, with the template's beside it.
+ *
+ * The run ends in a sync, which reads every schema. A template can be somebody
+ * else's, and what it has just brought is there to be read before it is run.
+ * One used to be run before that too, to ask whether it goes with the config
+ * (`askedWith`), from a folder everybody on the machine may write in and so
+ * with the `zod` that was to be found there.
+ */
+const leftUnrun = (step: Settled, modules: ReadonlySet<string>): Settled => {
+  const brings = step.kind === "take" || (step.kind === "merged" && gave(step));
+
+  return brings && step.existing !== undefined && modules.has(compared(step.key))
+    ? {
+        kind: "unmerged",
+        key: step.key,
+        next: step.next,
+        existing: step.existing,
+        why: "formation.config.json reads it as a schema and it is a module, which the sync of this run would run before anybody had read it",
+      }
+    : step;
+};
 
 /** A problem that stops the run before anything is written. */
 const refused = (message: string): Outcome<never> =>
@@ -1235,6 +1273,14 @@ const schemasIn = (config: ProjectConfig, cwd: string): ReadonlyMap<string, stri
     ]),
   );
 
+/** The ones of them that are modules, each as a disk that ignores case compares its name. */
+const modulesIn = (config: ProjectConfig, cwd: string): ReadonlySet<string> =>
+  new Set(
+    [...schemasIn({ ...config, resources: config.resources.filter(isModule) }, cwd).keys()].map(
+      compared,
+    ),
+  );
+
 /**
  * What a sync would do with the schemas as this run is about to leave them,
  * asked before it leaves them so.
@@ -1244,7 +1290,8 @@ const schemasIn = (config: ProjectConfig, cwd: string): ReadonlyMap<string, stri
  * config does not have, or lost the field the config names as its key) failed
  * there, with the template's files already written, after a dry run that had
  * said all was well. So the new texts are read from a folder of their own
- * first, and what comes back names the project's file and not that one.
+ * first, and what comes back names the project's file and not that one. They
+ * are documents, every one: a module is not changed (`leftUnrun`).
  */
 const askedWith = async (
   schemas: Readonly<Record<string, Readonly<{ spelt: string; content: string }>>>,
@@ -1341,6 +1388,15 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
       isTemplatePath(source.value.name) ? "usage" : "bug",
       read.diagnostics,
     );
+  }
+
+  // Before anything is planned, since what is planned goes by these files.
+  // Nobody had edited the project's config, so a template's was taken like
+  // any other file, and the sync at the end of the same run went by it.
+  const claimed = claimedTwice(source.value, read.value, []);
+
+  if (claimed.length > 0) {
+    return failedRun(identity, isTemplatePath(source.value.name) ? "usage" : "bug", claimed);
   }
 
   // As the create wrote them: with the package of each key it wrote the
@@ -1442,6 +1498,7 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
   const goingBy = withSettled(manifest, dealtWith);
   const kept = { ...keptBefore, ...dealtWith };
   const schemas = schemasIn(config.value, cwd);
+  const modules = modulesIn(config.value, cwd);
   const settled = await Promise.all(
     files.flatMap((file) => {
       const step = stepFor(file, goingBy, new Set(schemas.keys()));
@@ -1452,7 +1509,7 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
             settle(step, cwd, {
               kept,
               ...(options.from === undefined ? {} : { from: resolve(cwd, options.from) }),
-            }).then((done) => asMerge(done, dealtWith)),
+            }).then((done) => leftUnrun(asMerge(done, dealtWith), modules)),
           ];
     }),
   );

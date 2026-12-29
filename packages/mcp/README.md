@@ -26,11 +26,14 @@ is `written`, `unchanged`, `planned` or `removed`, and a failure is a result wit
   path that leaves through a junction or a symbolic link is outside, however it is spelt.
   That is asked of every file a run would write and not only of the folders it was given,
   so a link beneath one of them is found too: such a run writes nothing and says which
-  file it was (`run/outside`). One thing is read from above the directory: Prettier looks
-  for its configuration beside a file and in every folder above it, and one that is a
-  module is run, by a dry run too. A configuration that is added or changed while the server
-  runs is used by the next run (from 0.8.1), except a module that was already loaded: for
-  that, start the server again.
+  file it was (`run/outside`).
+- **What is found above it.** A formatter looks for its settings beside a file and in every
+  folder above, so also above the server's directory: Prettier for its configuration, and
+  for Rust `rustfmt` for a `rustfmt.toml` and `rustup` for a `rust-toolchain.toml`. Two of
+  these are run, by a dry run too: a Prettier configuration that is a module, and the
+  `rustfmt` that a toolchain file names. A Prettier configuration that is added or changed
+  while the server runs is used by the next run (from 0.8.1), except a module that was
+  already loaded: for that, start the server again.
 - **A project below that directory.** `add_resource` and `sync_project` take an optional
   `directory`: the project's, relative to the server's. Left out, it is the server's own.
   The result of `create_project` has a `directory` field with the value to pass, and the

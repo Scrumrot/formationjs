@@ -241,16 +241,17 @@ const FROM_A_BROWSER: readonly string[] = ["origin", "sec-fetch-site"];
  */
 const namesIn = (path: string): readonly string[] => {
   const [before = ""] = path.split(/[?#]/);
-  const decoded = ((): string => {
-    try {
-      return decodeURIComponent(before);
-    } catch {
-      // Not an encoding of anything, so there is nothing else it could be read as.
-      return before;
-    }
-  })();
 
-  return decoded
+  return before
+    .replace(/(?:%[0-9A-Fa-f]{2})+/g, (escapes) => {
+      // A run at a time, as a framework reads them. One that stands for no
+      // text is left as it is, and the ones beside it are still read.
+      try {
+        return decodeURIComponent(escapes);
+      } catch {
+        return escapes;
+      }
+    })
     .replace(/[A-Z]/g, (letter) => letter.toLowerCase())
     .split(/[/\\]/)
     .reduce<readonly string[]>(
@@ -278,7 +279,8 @@ const namesIn = (path: string): readonly string[] => {
  * tools: a project gets them by a line in its config, long after this file
  * was written, and a rule that waited to be told would be one more thing to
  * forget. Without them a page that asks is told 403 where the service would
- * have said 404, and no page of the app asks.
+ * have said 404. No page of the app asks, unless a resource of the project's
+ * own is served at `/mcp`: that one needs another `plural` in the config.
  */
 export const toolsFromAPage = (url: string, raw: readonly string[]): boolean => {
   const passed = forService(url);

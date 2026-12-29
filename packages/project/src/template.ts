@@ -9,7 +9,7 @@ import { blockNames, finished, hasBlocks, strangers, withBlocks } from "./blocks
 import type { ProjectConfig } from "./config.js";
 import { withStarterAccess } from "./config.js";
 import type { Kept, Landing } from "./landing.js";
-import { landing, published } from "./landing.js";
+import { compared, landing, landingOfFile, published } from "./landing.js";
 
 /**
  * Project templates: the part of a new project that is decided once rather
@@ -864,7 +864,7 @@ const filesUnder = async (directory: string, prefix = ""): Promise<readonly Foun
   const entries = await readdir(directory, { withFileTypes: true });
   const nested = await Promise.all(
     entries.map((entry) => {
-      const lands = landing(published(entry.name));
+      const lands = (entry.isDirectory() ? landing : landingOfFile)(published(entry.name));
 
       // One finding for the folder, and its thousands of files are not read.
       // A link by the name, or the `.git` file of a worktree, is no better.
@@ -1109,6 +1109,29 @@ const textOf = (bytes: Uint8Array): string | undefined => {
 
 type Layer = Readonly<{ files: readonly GeneratedFile[]; problems: readonly Diagnostic[] }>;
 
+/** The files rustup reads for which toolchain a folder is worked on with. */
+const TOOLCHAIN = ["rust-toolchain.toml", "rust-toolchain"];
+
+/**
+ * Whether such a file has a path in it: the value of `path`, a `channel` that
+ * is one, or the whole of the older file with one line. A key can be written
+ * with escapes, so a backslash is taken for one: no channel, component or
+ * target has any. The text is asked as it is, comments too, since what only
+ * looks like a comment (in a string of several lines) could hide the key.
+ */
+const BY_PATH = /path["']?\s*=|\\|=\s*["'][^"'\n]*\/|^[^\n#"'[]*\//m;
+
+/**
+ * Whether a file has rustup start a program of the template's choosing.
+ *
+ * Formation starts `rustfmt` in the project, where the toolchain file there
+ * says which one. By a name that is a toolchain its owner installed. By a path
+ * it is any program, on this machine or on another, and an upgrade
+ * formats right after it has written the template's files.
+ */
+const namesToolchain = (path: string, content: string): boolean =>
+  TOOLCHAIN.includes(compared(path.split("/").at(-1) ?? "")) && BY_PATH.test(content);
+
 /**
  * One layer's files, rendered. A layer with no directory is a layer that adds
  * nothing: a choice that is the base as it stands has no file to put in one,
@@ -1118,7 +1141,7 @@ type Layer = Readonly<{ files: readonly GeneratedFile[]; problems: readonly Diag
  * by the link's name, and so is one that is not beneath the template's
  * directory (`placeOf`).
  *
- * Five things a layer may not hold, and each is reported with the file's
+ * Six things a layer may not hold, and each is reported with the file's
  * name rather than passed over.
  *
  * - What an install or git left in it (`LEFT_THERE`), and a name that a disk
@@ -1132,6 +1155,7 @@ type Layer = Readonly<{ files: readonly GeneratedFile[]; problems: readonly Diag
  *   and from there into a repository.
  * - A file that is not text. Every file is rendered and written as text, and
  *   an image read that way is written back as something else.
+ * - A Rust toolchain named by its path (`namesToolchain`).
  * - A `package.json` that is not JSON. It is the one file that is merged, and
  *   the merge parses it: one with a comma too many used to end the run on a
  *   `SyntaxError` that named no file, reported as a bug in formation. Where
@@ -1226,6 +1250,19 @@ const readLayer = async (
         };
       }
 
+      // Bytes can be made to be UTF-8 and a program at once, and Windows looks
+      // for a program in the folder it is started in before anywhere else.
+      // Formation starts `rustfmt` and git in the project. No program is
+      // without a NUL, and no text needs one.
+      if (text.includes("\0")) {
+        return {
+          problem: invalidTemplate(
+            `"${name}" is not text: it has a NUL character in it, as a program or an archive has. Write the character as an escape, or delete the file from the layer.`,
+            source,
+          ),
+        };
+      }
+
       // The mark some editors begin a file with is kept in every file but the
       // one that is read as a document: `JSON.parse` refuses it, so a
       // package.json saved that way was "not JSON" to this and sound to
@@ -1239,6 +1276,15 @@ const readLayer = async (
           typeof piece === "string" ? render(found.path, piece, variables) : piece.own,
         )
         .join("");
+
+      if (namesToolchain(path, content)) {
+        return {
+          problem: invalidTemplate(
+            `"${name}" names a Rust toolchain by a path, or has one in a comment. The rustfmt of the toolchain named in this file is what formation starts to lay out generated Rust, and at a path that can be any program. Name a channel, or a toolchain by the name it is linked under.`,
+            source,
+          ),
+        };
+      }
 
       return manifest && !parses(content)
         ? {

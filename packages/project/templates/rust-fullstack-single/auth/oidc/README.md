@@ -300,6 +300,8 @@ to sign in by the same process, from `OIDC_ISSUER` and `OIDC_CLIENT_ID`
   file of your own put in `web/public/assets/` is kept for a year too, so put one that
   changes anywhere else. A path that is no file is answered with the page,
   because `/tasks` is a page only the app knows. A file that is missing is answered 404.
+  Under `/assets/` only a browser visiting an address (its `Accept` names `text/html`) is
+  given the page, so a resource called Asset has its records there too.
   The app can only be read: anything but `GET` and `HEAD` outside `/api` is answered 405.
   A folder with no `index.html` in it is not served: the program says which folder and
   does not start.

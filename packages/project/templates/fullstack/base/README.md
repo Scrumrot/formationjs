@@ -1158,7 +1158,8 @@ One path is stricter. `/api/mcp` is where the service's tools for an agent are, 
 `"mcp": "tools"` is in `formation.config.json`, and no page is a client of them, this
 app's own among them. The tools refuse a request that carries either header, and behind
 the front neither arrives. So the front refuses it, with the same `403`
-(`toolsFromAPage` in `src/front.ts`).
+(`toolsFromAPage` in `src/front.ts`). It does so whether or not the project has the
+tools, so a resource whose address would be `/mcp` needs another `plural`.
 
 While developing, the browser asks Vite's server, which passes `/api` on as the browser
 sent it, `Host` included (`vite.config.ts` says why `changeOrigin` is left unset). So a

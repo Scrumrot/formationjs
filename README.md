@@ -231,10 +231,10 @@ every note a `sync` that changed nothing only counts. `--json` always has all of
 Three details keep that rule from misfiring. Generated files are formatted with your
 project's own Prettier configuration, `.editorconfig` included, so your formatter leaves
 them as they were written. It is found as Prettier finds it, beside the file or in a folder
-above, and one that is a module (`prettier.config.mjs`) is run. A JSON file counts as edited only when the value it holds has
-changed, not when something re-flowed it. And runs in one directory take turns: a run holds
-`.formation/lock` while it works, and a second one waits up to ten seconds for it before
-it fails and says which run is in the way.
+above, and one that is a module (`prettier.config.mjs`) is run. A JSON file counts as edited
+only when the value it holds has changed, not when something re-flowed it. And runs in one
+directory take turns: a run holds `.formation/lock` while it works, and a second one waits
+up to ten seconds for it before it fails and says which run is in the way.
 
 ## A whole project
 
@@ -2099,12 +2099,19 @@ project deleted stays deleted, and a file it would merge has to be committed fir
 that what it did can be read (`git diff`) and undone. Merging needs the text formation
 first wrote. It is looked for in the project's own git history, and where it was never
 committed the run says how to make it again with the version that wrote it
-(`--from`). Nothing is fetched and nothing is run but git. A project created before 0.4 has
+(`--from`). A project created before 0.4 has
 no record of its template: say it once, `--template fullstack`. One created from a template
 of your own is told where that is each time, `--template ../templates/api`, since only the
 template's label is on record (from 0.8.0). Also from 0.8.0, another template than the one on
 record is refused unless `--change-template` says it is meant, and a schema that
 `formation.config.json` lists is kept where the template no longer has it.
+
+Nothing is fetched, and the programs an upgrade runs are git and, where there is Rust,
+`rustfmt`. Its sync also runs the modules it reads: a Zod schema with what it imports, and a
+Prettier configuration that is one. Neither is run as the same upgrade changed it. A schema
+stays as it was, with the template's version in `.formation/upgrade/` (from 0.8.1), and a
+Prettier configuration is gone by from the next run on. Only a file that a schema imports is
+run as the upgrade left it.
 
 The run says of each file what became of it (merged with the template's changes, already
 as the template has it, left as it was) and names every line of `package.json` it changed,
@@ -3906,11 +3913,12 @@ Three things make the generators usable without a person in the loop:
   of `create_project` names the value to pass. Nothing leaves the directory the server was
   started in: a schema, an output directory, a project's directory, and every path a
   project's `formation.config.json` names are refused when they lead outside it, as
-  written or through a link. One thing is read from above it: Prettier looks for its
-  configuration beside a file and in every folder above, and a configuration that is a
-  module is run, by a dry run too. An argument a tool does not have is refused before the tool
-  does anything, with the ones it has and the one likely meant (from 0.8.0), so a misspelt
-  `write` is never a run that writes. Runs in one server take turns.
+  written or through a link. A formatter's settings are found above it too, as the
+  formatter looks for them, and two of them are run, by a dry run too: a Prettier
+  configuration that is a module, and the `rustfmt` a `rust-toolchain.toml` names. An
+  argument a tool does not have is refused before the tool does anything, with the ones it
+  has and the one likely meant (from 0.8.0), so a misspelt `write` is never a run that
+  writes. Runs in one server take turns.
 
 ```json
 {

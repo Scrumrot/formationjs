@@ -12,7 +12,8 @@
  * no business writing (`kept`): git's own record, where a file in `hooks` is
  * one git runs, or an install's packages. Or it is not the name of one place
  * inside the project (`outside`): the folder above, or a name some system
- * reads as another name than the one that is spelt.
+ * reads as another name than the one that is spelt. Counted among the second is
+ * one name that a folder may have and a file may not (`landingOfFile`).
  */
 
 /**
@@ -39,7 +40,7 @@ export type Landing =
   | Readonly<{ kind: "inside" }>
   /** In a folder that is kept from templates. `segment` is the name as it is spelt. */
   | Readonly<{ kind: "kept"; name: Kept; segment: string }>
-  /** Not one place inside the project. `why` ends a sentence that begins with the name. */
+  /** Not a name that a file or a folder of a template may have. `why` ends a sentence that begins with the name. */
   | Readonly<{ kind: "outside"; segment: string; why: string }>;
 
 /**
@@ -51,13 +52,13 @@ export type Landing =
 const LEFT_OUT = /[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g;
 
 /**
- * A name as a disk that ignores case compares it. Capitals first and then
- * small letters, so that a letter with a second small form (the long s,
- * whose capital is `S`) comes out as the plain one. A disk that keeps case
- * is asked the same: a project is moved between the two kinds.
+ * A name as a disk that ignores case compares it, or a whole path. Capitals
+ * first and then small letters, so that a letter with a second small form (the
+ * long s, whose capital is `S`) comes out as the plain one. A disk that keeps
+ * case is asked the same: a project is moved between the two kinds.
  */
-const compared = (segment: string): string =>
-  segment.replace(LEFT_OUT, "").toUpperCase().toLowerCase();
+export const compared = (path: string): string =>
+  path.replace(LEFT_OUT, "").toUpperCase().toLowerCase();
 
 /**
  * Names Windows keeps for devices, which a file cannot have there with any
@@ -143,3 +144,26 @@ export const landing = (path: string): Landing =>
     .split("/")
     .map(segmentLanding)
     .find((lands) => lands.kind !== "inside") ?? { kind: "inside" };
+
+/**
+ * The same of a path a file is written at, which has one name more that is not
+ * the project's to have.
+ *
+ * Git takes a folder for a repository by what is in it and not by its name: a
+ * file `HEAD`, with the folders `objects` and `refs` beside it or named by it.
+ * It then goes by the `config` there, which can name a program that a
+ * `git status` runs. An upgrade asks for the status, so a template of four
+ * text files had its program run by it. With no `HEAD` none of it is a
+ * repository. A folder of that name is a folder.
+ */
+export const landingOfFile = (path: string): Landing => {
+  const lands = landing(path);
+  const name = path.split("/").at(-1) ?? "";
+
+  return lands.kind === "inside" && compared(name) === "head"
+    ? outside(
+        name,
+        'is the one git knows a repository by ("HEAD"), so git would go by a config beside it, which can name a program to run',
+      )
+    : lands;
+};

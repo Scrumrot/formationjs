@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { formatFiles } from "./format.js";
 import { formatRust } from "./rustfmt.js";
@@ -141,6 +141,45 @@ describe("formatting generated Rust", () => {
     expect(
       result.kind === "misconfigured" ? result.diagnostics.map((entry) => entry.code) : [],
     ).toEqual(["run/formatter-config"]);
+  });
+
+  // Whose fault a refusal is, is asked by formatting the same text away from
+  // the project. That was done in the folder for temporary files, which every
+  // user of a machine may write in: a `rustfmt.toml` one of them left there
+  // answered for formation, and a `rust-toolchain.toml` names the program run.
+  it("asks whose fault it is where nobody has left a setting, which the folder for temporary files is not", async (context) => {
+    if (!(await equipped())) return context.skip();
+
+    const broken = { "rustfmt.toml": "tab_spaces = \n" };
+    const [root, shared] = await Promise.all([project(broken), project(broken)]);
+
+    ["TMPDIR", "TEMP", "TMP"].forEach((name) => vi.stubEnv(name, shared));
+
+    try {
+      expect(tmpdir()).toBe(shared);
+      expect(await formatRust(UNFORMATTED, join(root, "src", "a.rs"))).toMatchObject({
+        kind: "refused",
+        ownFault: false,
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  // On Windows a second disk is one everybody may write at the top of, and
+  // Node may be on it. The system's own is not.
+  it("takes the top of the system's disk for that place, whichever disk Node is on", async () => {
+    vi.stubEnv("SystemRoot", "Q:\\WINDOWS");
+    vi.resetModules();
+
+    try {
+      const { TOP } = await import("./rustfmt.js");
+
+      expect(TOP).toBe(process.platform === "win32" ? "Q:\\" : "/");
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
   });
 
   it("calls output that does not parse a bug of its own", async (context) => {

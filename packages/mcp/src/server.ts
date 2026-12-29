@@ -11,6 +11,7 @@ import {
   executeGenerate,
   executeResource,
   executeSync,
+  forgetFormatterConfig,
   isTemplatePath,
   jsonText,
   likePartsSaid,
@@ -186,6 +187,9 @@ const turns = new Map<string, Promise<unknown>>();
  * later one wait, and fail once it had waited ten seconds. Queued here, it is
  * simply run next, however long the one before it takes.
  *
+ * With nothing kept from the run before of how files are laid out, so that a
+ * configuration somebody added since is the one it goes by.
+ *
  * Never a throw, because the SDK turns one into a bare error string, where
  * every other result is a run an agent can read the problem off.
  */
@@ -199,7 +203,7 @@ const serially =
     const task = (): Promise<RunResult> =>
       // Called inside `then`, so that a throw before the first `await` is
       // caught like a rejection.
-      Promise.resolve()
+      forgetFormatterConfig()
         .then(() => execute(...args))
         .catch((cause: unknown) => crashedRun({ command }, cause));
     // After the run before it, however that one ended.
@@ -310,7 +314,8 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
   /**
    * The one way a tool is registered here, so that none can be without the
    * check: a call with an argument the tool does not have, one of the wrong
-   * kind or a required one missing is refused before the tool is asked. `command` is the run the refusal is answered as.
+   * kind or a required one missing is refused before the tool is asked.
+   * `command` is the run the refusal is answered as.
    */
   const offer = <Shape extends z.ZodRawShape>(
     name: string,

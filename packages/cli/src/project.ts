@@ -44,6 +44,7 @@ import {
   STARTER_ACCESS,
   builtIn,
   chooseOptions,
+  compared,
   configFor,
   layerFileOf,
   loadTemplate,
@@ -4242,28 +4243,65 @@ export const unparsedIn = (
     }),
   );
 
+/** A file formation writes itself, and what it writes it from. */
+type Claim = Readonly<{ path: string; from: string }>;
+
 /**
  * The template's files that formation writes itself in every project: the
  * config, its own records, and whatever the template's schemas generate. A
  * template that ships one of those has two authors for one file, and whichever
  * was written second would win without a word.
+ *
+ * However it is spelt: `src/App.ts` is the app module on a disk that ignores
+ * case. A create stopped there halfway through writing the project, and a
+ * check had called the template sound.
+ *
+ * An upgrade asks it of the first two, with nothing generated. It ends in a
+ * sync, which goes by both: the config says where formation writes and what it
+ * reads, and the record what is its own to replace. A template that brought a
+ * config of its own had the sync write above the project, and run a module the
+ * template held. What the project's schemas generate is not asked there. They
+ * are not the template's, so its author cannot know, and the sync writes it.
  */
-const claimedTwice = (
+export const claimedTwice = (
   source: TemplateSource,
   skeleton: readonly GeneratedFile[],
   generated: readonly GeneratedFile[],
 ): readonly Diagnostic[] => {
-  const written = new Set([CONFIG_FILE, ...generated.map((file) => file.path)]);
-  const state = `${posixPath(dirname(LOCK_FILE))}/`;
+  const written = new Map(
+    [
+      ...generated.map(
+        // A config may say "./src/app.ts", and no file of a template is spelt so.
+        ({ path }): Claim => ({
+          path: posix.normalize(posixPath(path)),
+          from: "from the template's schemas",
+        }),
+      ),
+      { path: CONFIG_FILE, from: "from the template's manifest" },
+    ].map((claim) => [compared(claim.path), claim]),
+  );
+  const claimOn = (path: string): Claim | undefined => {
+    const [top = "", ...rest] = path.split("/");
 
-  return skeleton
-    .filter((file) => written.has(file.path) || file.path.startsWith(state))
-    .map((file) => ({
-      severity: "error" as const,
-      code: "project/template-invalid" as const,
-      message: `The ${calledAs(source)} holds "${file.path}", which formation writes itself in a project created from it${file.path === CONFIG_FILE ? " (from the template's manifest)" : file.path.startsWith(state) ? " (its own record of what it generated)" : " (from the template's schemas)"}. Take the file out of the template.`,
-      source: source.root,
-    }));
+    return compared(top) === RECORDS
+      ? { path: [RECORDS, ...rest].join("/"), from: "its own record of what it generated" }
+      : written.get(compared(path));
+  };
+
+  return skeleton.flatMap(({ path }) => {
+    const claim = claimOn(path);
+
+    return claim === undefined
+      ? []
+      : [
+          {
+            severity: "error" as const,
+            code: "project/template-invalid" as const,
+            message: `The ${calledAs(source)} holds "${path}", which formation writes itself in a project created from it (${claim.from}${claim.path === path ? "" : `, as "${claim.path}": one file to a disk that ignores case`}). Take the file out of the template.`,
+            source: source.root,
+          },
+        ];
+  });
 };
 
 /**

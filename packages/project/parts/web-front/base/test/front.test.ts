@@ -409,6 +409,10 @@ describe("whether a request is one to the tools from a browser", () => {
       "/api/mcp%2Fmessages",
       "/api/\\mcp",
       "/api/mcp#x",
+      // An escape that stands for nothing beside one that does: a framework
+      // reads what it can, so this does too.
+      "/api/%zz/../%6dcp",
+      "/api/%6dcp/%zz",
     ];
 
     expect(spelt.map((url) => [url, toolsFromAPage(url, fetched)])).toEqual(

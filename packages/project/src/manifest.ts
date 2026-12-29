@@ -1,7 +1,7 @@
 import type { Diagnostic, Outcome } from "@formationjs/core";
 import { failed, ok, withoutByteOrderMark } from "@formationjs/core";
 
-import type { ProjectConfig } from "./config.js";
+import type { ProjectConfig, ResourceEntry } from "./config.js";
 import { parseConfig } from "./config.js";
 import type { Landing } from "./landing.js";
 import { landing } from "./landing.js";
@@ -114,6 +114,15 @@ const DOCUMENT_EXTENSIONS = [".json", ".yaml", ".yml"];
 const isDocument = (path: string): boolean =>
   DOCUMENT_EXTENSIONS.some((extension) => path.toLowerCase().endsWith(extension));
 
+/**
+ * Whether a schema is read by running it: a Zod schema is a module. That is
+ * the user's own code in a project of theirs, and a stranger's where a
+ * template brings it, which is asked when a project is created and again when
+ * an upgrade changes one.
+ */
+export const isModule = ({ library, schema }: Pick<ResourceEntry, "library" | "schema">): boolean =>
+  library === "zod" || !isDocument(schema);
+
 const configProblems = (config: ProjectConfig, source: string): readonly Diagnostic[] => {
   const paths: readonly Readonly<{ key: readonly string[]; path: string | undefined }>[] = [
     { key: ["server", "out"], path: config.server.out },
@@ -142,10 +151,8 @@ const configProblems = (config: ProjectConfig, source: string): readonly Diagnos
         ? []
         : [invalidTemplate(problem, source, ["config", ...entry.key])];
     }),
-    // A Zod schema is a module, and reading one runs it. That is the user's
-    // own code in a project of theirs, and a stranger's in a template.
     ...config.resources.flatMap((entry, index) =>
-      entry.library === "zod" || !isDocument(entry.schema)
+      isModule(entry)
         ? [
             invalidTemplate(
               `"${entry.schema}" is not a document. A template's starter schemas are JSON Schema or OpenAPI documents (${DOCUMENT_EXTENSIONS.join(", ")}): creating a project runs nothing from its template, and a Zod schema is a module that has to be run to be read.`,

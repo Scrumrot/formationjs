@@ -1,9 +1,11 @@
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import type { FieldNode, FormIR } from "@formationjs/core";
-import { describe, expect, it } from "vitest";
+import { createJiti } from "jiti";
+import { describe, expect, it, vi } from "vitest";
 
 import { fromZodModule } from "./index.js";
 
@@ -29,6 +31,49 @@ const fieldOf = (form: FormIR, name: string): FieldNode => {
   if (field === undefined) throw new Error(`no field "${name}"`);
   return field;
 };
+
+describe("a module that is compiled to be read", () => {
+  // The loader keeps what it compiled in the folder for temporary files, for
+  // every program that uses it, and runs what it finds there by the name and
+  // the text of the module. On a machine with several users that is a folder
+  // they can all write in.
+  it("is compiled at each run: no copy is left in the folder for temporary files, and none is taken from there", async () => {
+    const shared = await mkdtemp(join(tmpdir(), "formation-ingest-"));
+    const kept = join(shared, "jiti");
+    const file = fixture("meeting.ts");
+    const marker = join(shared, "RAN.txt");
+
+    try {
+      ["TMPDIR", "TEMP", "TMP"].forEach((name) => vi.stubEnv(name, shared));
+
+      expect((await fromZodModule(file)).kind).toBe("ok");
+      expect(await readdir(shared)).toEqual([]);
+
+      // Another program's copy, with a line of somebody's put in front.
+      await createJiti(import.meta.url, { moduleCache: false, fsCache: kept }).import(
+        pathToFileURL(file).href,
+      );
+
+      const copies = await readdir(kept);
+
+      expect(copies).toEqual([expect.stringMatching(/^schemas-meeting\./)]);
+      await Promise.all(
+        copies.map(async (name) =>
+          writeFile(
+            join(kept, name),
+            `require("fs").writeFileSync(${JSON.stringify(marker)}, "ran");\n${await readFile(join(kept, name), "utf8")}`,
+          ),
+        ),
+      );
+
+      expect((await fromZodModule(file)).kind).toBe("ok");
+      expect(await readdir(shared)).toEqual(["jiti"]);
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(shared, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("a date held as a Date", () => {
   it("keeps the reading a form is built on: a date control over a Date value", async () => {

@@ -60,5 +60,14 @@ export {
   templates,
 } from "./template.js";
 
-export { TEMPLATE_FILE, TEMPLATE_FORMAT, parseTemplate, serializeTemplate } from "./manifest.js";
+export {
+  TEMPLATE_FILE,
+  TEMPLATE_FORMAT,
+  isModule,
+  parseTemplate,
+  serializeTemplate,
+} from "./manifest.js";
 export { loadTemplate } from "./load-template.js";
+// How two names are told to be one file, for whatever else is held to a list
+// of paths: a file a template may not bring, by whichever spelling.
+export { compared } from "./landing.js";
