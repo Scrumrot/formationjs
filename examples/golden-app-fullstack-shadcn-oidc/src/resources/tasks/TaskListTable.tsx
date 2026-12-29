@@ -29,7 +29,7 @@ export type TaskListTableProps = Readonly<{
   onRemove?: ((record: TaskWire) => void) | undefined;
 }>;
 
-/** Tasks, one to a row. It draws what it is handed and calls back when a button is pressed: loading the rows, paging them, putting them in order and deciding who may edit are the page's. */
+/** Tasks, one to a row. It draws what it is handed and calls back when a button is pressed: loading the rows, paging them, putting them in order and deciding who may edit are the page's. Not shown: id, the key the service makes. Name it in the resource's "layout" (under "list") to have a column for it. */
 export const TaskListTable = ({
   rows,
   emptyLabel = "No tasks to show.",
@@ -49,24 +49,6 @@ export const TaskListTable = ({
     <Table aria-label="Tasks">
       <TableHeader>
         <TableRow>
-          {onSort !== undefined ? (
-            <TableHead aria-sort={sortedBy === "id" ? sortedDirection : "none"}>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="-ml-3"
-                onClick={() => onSort("id")}
-              >
-                Id
-                <span aria-hidden="true">
-                  {sortedBy === "id" ? (sortedDescending ? "↓" : "↑") : "↕"}
-                </span>
-              </Button>
-            </TableHead>
-          ) : (
-            <TableHead>Id</TableHead>
-          )}
           {onSort !== undefined ? (
             <TableHead aria-sort={sortedBy === "title" ? sortedDirection : "none"}>
               <Button
@@ -201,14 +183,13 @@ export const TaskListTable = ({
       <TableBody>
         {rows.length === 0 ? (
           <TableRow>
-            <TableCell colSpan={9} className="py-6 text-muted-foreground">
+            <TableCell colSpan={8} className="py-6 text-muted-foreground">
               {emptyLabel}
             </TableCell>
           </TableRow>
         ) : null}
         {rows.map((row) => (
           <TableRow key={row.id} className="group/row">
-            <TableCell className="whitespace-normal">{row.id}</TableCell>
             <TableCell className="whitespace-normal">{row.title}</TableCell>
             <TableCell className="min-w-48 whitespace-normal">{row.notes ?? ""}</TableCell>
             <TableCell className="whitespace-normal">

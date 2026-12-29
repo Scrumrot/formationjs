@@ -32,7 +32,7 @@ export type HandoverListTableProps = Readonly<{
   held?: boolean;
 }>;
 
-/** Handovers, one to a row. It draws what it is handed and calls back when a button is pressed: loading the rows, paging them, putting them in order and deciding who may edit are the page's. */
+/** Handovers, one to a row. It draws what it is handed and calls back when a button is pressed: loading the rows, paging them, putting them in order and deciding who may edit are the page's. Not shown: id, the key the service makes. Name it in the resource's "layout" (under "list") to have a column for it. */
 export const HandoverListTable = ({
   rows,
   emptyLabel = "No handovers to show.",
@@ -53,23 +53,6 @@ export const HandoverListTable = ({
       <Table size="small" aria-label="Handovers">
         <TableHead>
           <TableRow>
-            {onSort !== undefined ? (
-              <TableCell
-                sx={{ whiteSpace: "nowrap" }}
-                sortDirection={sortedBy === "id" && (sortedDescending ? "desc" : "asc")}
-                aria-sort={sortedBy === "id" ? sortedDirection : "none"}
-              >
-                <TableSortLabel
-                  active={sortedBy === "id"}
-                  direction={sortedBy === "id" && sortedDescending ? "desc" : "asc"}
-                  onClick={() => onSort("id")}
-                >
-                  Id
-                </TableSortLabel>
-              </TableCell>
-            ) : (
-              <TableCell sx={{ whiteSpace: "nowrap" }}>Id</TableCell>
-            )}
             {onSort !== undefined ? (
               <TableCell
                 sx={{ whiteSpace: "nowrap" }}
@@ -156,12 +139,11 @@ export const HandoverListTable = ({
         <TableBody>
           {rows.length === 0 ? (
             <TableRow>
-              <TableCell colSpan={6}>{emptyLabel}</TableCell>
+              <TableCell colSpan={5}>{emptyLabel}</TableCell>
             </TableRow>
           ) : null}
           {rows.map((row) => (
             <TableRow key={row.id}>
-              <TableCell>{row.id}</TableCell>
               <TableCell>{row.body}</TableCell>
               <TableCell>
                 {row.kind === undefined

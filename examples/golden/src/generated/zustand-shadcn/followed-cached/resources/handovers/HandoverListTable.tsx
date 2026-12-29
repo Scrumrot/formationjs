@@ -31,7 +31,7 @@ export type HandoverListTableProps = Readonly<{
   held?: boolean;
 }>;
 
-/** Handovers, one to a row. It draws what it is handed and calls back when a button is pressed: loading the rows, paging them, putting them in order and deciding who may edit are the page's. */
+/** Handovers, one to a row. It draws what it is handed and calls back when a button is pressed: loading the rows, paging them, putting them in order and deciding who may edit are the page's. Not shown: id, the key the service makes. Name it in the resource's "layout" (under "list") to have a column for it. */
 export const HandoverListTable = ({
   rows,
   emptyLabel = "No handovers to show.",
@@ -51,24 +51,6 @@ export const HandoverListTable = ({
     <Table aria-label="Handovers">
       <TableHeader>
         <TableRow>
-          {onSort !== undefined ? (
-            <TableHead aria-sort={sortedBy === "id" ? sortedDirection : "none"}>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="-ml-3"
-                onClick={() => onSort("id")}
-              >
-                Id
-                <span aria-hidden="true">
-                  {sortedBy === "id" ? (sortedDescending ? "↓" : "↑") : "↕"}
-                </span>
-              </Button>
-            </TableHead>
-          ) : (
-            <TableHead>Id</TableHead>
-          )}
           {onSort !== undefined ? (
             <TableHead aria-sort={sortedBy === "body" ? sortedDirection : "none"}>
               <Button
@@ -149,14 +131,13 @@ export const HandoverListTable = ({
       <TableBody>
         {rows.length === 0 ? (
           <TableRow>
-            <TableCell colSpan={6} className="py-6 text-muted-foreground">
+            <TableCell colSpan={5} className="py-6 text-muted-foreground">
               {emptyLabel}
             </TableCell>
           </TableRow>
         ) : null}
         {rows.map((row) => (
           <TableRow key={row.id} className="group/row">
-            <TableCell className="whitespace-normal">{row.id}</TableCell>
             <TableCell className="whitespace-normal">{row.body}</TableCell>
             <TableCell className="whitespace-normal">
               {row.kind === undefined

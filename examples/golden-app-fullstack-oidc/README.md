@@ -37,6 +37,9 @@ curl -X PATCH localhost:3000/tasks/<id> -H 'content-type: application/json' -d '
 curl localhost:3000/openapi.json     # the API, described: OpenAPI 3.1
 ```
 
+Where the project asks who is calling (`"auth"` in `formation.config.json`), these are
+answered 401 as they stand. [Who is calling](#who-is-calling) says what each has to carry.
+
 `PUT` replaces a record. `PATCH` replaces the fields its body names and keeps the rest,
 and a field sent as null is blanked. Two of them sent to one record at the same moment
 are applied one after the other, so neither undoes the other.
@@ -422,6 +425,60 @@ resource's `queries.ts` to share what the other pages read.
 
 The project's tests hold with it there. They ask about the generated pages, and what
 yours means is for a test of your own.
+
+**In place of a generated page.** The page for one record, at `/tasks/42`, is the `record`
+of its resource's entry in that list. To draw one resource's records your own way, write
+the page as `RecordPage.tsx`, beside `FirstPage.tsx`:
+
+```tsx
+import { useMemo } from "react";
+
+import { createTaskClient } from "../resources/tasks/client";
+import { useTaskDetailsPage } from "../resources/tasks/useTaskDetailsPage";
+import type { RecordPageProps } from "./pages";
+
+export const RecordPage = ({ api, navigation, id }: RecordPageProps) => {
+  const client = useMemo(
+    () => createTaskClient({ url: `${api.url}/tasks`, fetch: api.fetch }),
+    [api],
+  );
+  // What the generated page asks with: the record, or what is said in place of it.
+  const { record, loading, problem } = useTaskDetailsPage({ client, id });
+  const back = navigation?.linkTo("/tasks");
+
+  return (
+    <>
+      {back === undefined ? null : (
+        <a href={back.href} onClick={back.onClick}>
+          Tasks
+        </a>
+      )}
+      {loading ? <p role="status">Loading...</p> : null}
+      {problem === undefined ? null : <p role="alert">{problem}</p>}
+      {record === undefined ? null : <h1>{record.title}</h1>}
+    </>
+  );
+};
+```
+
+Import it as `FirstPage` is imported, keep the entry, and give it your page:
+
+```tsx
+/** The generated pages, with one task drawn by a page of this project's own. */
+const pages: readonly AppPage[] = generated.map((page) =>
+  page.path === "/tasks" && page.record !== undefined
+    ? { ...page, record: { ...page.record, Page: RecordPage } }
+    : page,
+);
+```
+
+`RecordPage` is handed what `FirstPage` is, and `id`: the record's key, as the address
+holds it. Who is shown it stays what the config says. The project's tests ask of it what
+they ask of the page it replaces: a link back to the list, called by the list's name,
+nothing said to be loading once the record is there, and an alert that begins "There is no"
+at an address no record is at. The hook answers the last two, in the generated page's own
+words. Under a cache it reads through the cache: wrap what the page draws in
+`DataProvider`, as a page of your own that fetches is wrapped.
 
 ## Signing in
 

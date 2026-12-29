@@ -50,13 +50,13 @@ export const PurchaseForm = ({
         {choices.supplierId !== undefined ? (
           <TextPickControl
             path="supplierId"
-            label="Supplier Id"
+            label="Supplier"
             from={choices.supplierId}
             noun="supplier"
             required
           />
         ) : (
-          <TextControl path="supplierId" label="Supplier Id" required />
+          <TextControl path="supplierId" label="Supplier" required />
         )}
         <NumberControl path="quantity" label="Quantity" required inputMode="numeric" />
         <ChoiceControl

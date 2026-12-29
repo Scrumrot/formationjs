@@ -742,6 +742,32 @@ describe("templates", () => {
     expect(paths).not.toContain("_gitignore");
   });
 
+  // Git on Windows checks a text file out with CRLF unless the repository says
+  // otherwise. The first commit of a created project there warned once for
+  // each of its 170 files, and a fresh clone's generated files, which formation
+  // writes with line feeds, were all written again at the next sync.
+  it("says, in every project, that its text files keep a line feed on every machine", async () => {
+    const each = await Promise.all(
+      templateIds.map(
+        async (id) =>
+          [
+            id,
+            (await readTemplate(id, { name: "x", cli: "*", api: "Hono" })).find(
+              (file) => file.path === ".gitattributes",
+            )?.content ?? "",
+          ] as const,
+      ),
+    );
+
+    expect(each.length).toBeGreaterThan(0);
+    each.forEach(([id, content]) => {
+      expect([
+        id,
+        content.split("\n").filter((line) => !line.startsWith("#") && line !== ""),
+      ]).toEqual([id, ["* text=auto eol=lf"]]);
+    });
+  });
+
   it("writes every name that begins with an underscore under a dot, folders included", async () => {
     const files = await readTemplate(
       "service",

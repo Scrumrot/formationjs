@@ -399,6 +399,16 @@ export const starterOf = (
 /** `purchase orders` for `PurchaseOrders`. */
 const spoken = (name: string): string => name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase();
 
+/**
+ * A list's page as it is titled: `Purchase orders`. The same words as `spoken` in
+ * `resource.ts` gives the page, which is what a project's tests look for a link by.
+ */
+const titled = (name: string): string => {
+  const words = spoken(name);
+
+  return `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
+};
+
 /** A text between single quotes of a shell: one inside it closes, is written, and opens again. */
 const quotedForShell = (text: string): string => `'${text.replaceAll("'", `'\\''`)}'`;
 
@@ -536,11 +546,16 @@ const documentRules = (starter: Starter): readonly Rule[] => {
     [/alter_tasks\b/, `alter_${slug.replaceAll("-", "_")}`],
     [/\bcreateTaskClient\b/, `create${name}Client`],
     [/\bTaskWire\b/, `${name}Wire`],
+    [/\buseTaskDetailsPage\b/, `use${name}DetailsPage`],
     [/\bsetTasks\b/, "setRecords"],
     [/\[tasks,/, "[records,"],
     [/\btasks\.map\(\(task\)/, "records.map((record)"],
     [/\btask\.id\b/, `record${memberOf(key)}`],
     [/\btask\.title\b/, `record${memberOf(shown)}`],
+    // The page for one record calls it `record` as it is written, and its link
+    // back is called what the list's page is: the plural, a capital first.
+    [/\brecord\.title\b/, `record${memberOf(shown)}`],
+    [/\bTasks\b/, titled(plural)],
     [/\/tasks\b/, `/${slug}`],
     [/"tasks"/, JSON.stringify(slug)],
     // And what is left is prose. "A task of its own" is not of a task.

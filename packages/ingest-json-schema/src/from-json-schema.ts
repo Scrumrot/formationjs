@@ -2783,6 +2783,25 @@ const shapeOf = (schema: unknown, context: Context): Shaped & Readonly<{ nullabl
 };
 
 /**
+ * What a field that holds another record's key is called, where its schema
+ * gives it no title: its name without the `Id` it ends in. `roomId` is
+ * "Room", since the picker drawn for it shows the room by what it is known by
+ * and the key is nowhere on the page. "Room Id" over a list of rooms' names
+ * was the one place the key showed, and every schema written here that had
+ * such a field had been given a title to take it away.
+ *
+ * Only where there is a word before it. A field named `id` alone has nothing
+ * else to be called.
+ */
+const labelOfPointer = (name: string): string => {
+  const words = (labelFromName(name) || name).split(" ");
+
+  return words.length > 1 && words[words.length - 1] === "Id"
+    ? words.slice(0, -1).join(" ")
+    : words.join(" ");
+};
+
+/**
  * The record a field says its value is the key of.
  *
  * Read from the field's own schema once references and `allOf` are resolved
@@ -2955,7 +2974,9 @@ const fieldOf = (
   return {
     field: {
       path: context.path,
-      label: stringOf(own(record, "title")) ?? (labelFromName(name) || name),
+      label:
+        stringOf(own(record, "title")) ??
+        (pointed.reference === undefined ? labelFromName(name) || name : labelOfPointer(name)),
       optional: isOptional,
       nullable: normalized.kind === "schema" && normalized.nullable,
       ...optional("description", stringOf(own(record, "description"))),
@@ -3024,6 +3045,10 @@ const titledAs = (raw: string | undefined, name: string): string | undefined => 
  * one in a record's own, since a key is the last part of its address, and a
  * write that names a record there is none of is refused at the field. So the
  * advice was empty for it, and headed every run of a project with such a field.
+ *
+ * Nor of a field no client sends (`readOnly`, and one the service writes the
+ * caller into): no form leaves it blank, since no form holds it. It was said
+ * of a message's author on every run of a chat app, to nobody's use.
  */
 const blankAllowed = (
   fields: readonly FieldNode[],
@@ -3034,6 +3059,8 @@ const blankAllowed = (
       (field) =>
         field.shape.kind === "string" &&
         field.references === undefined &&
+        field.readOnly !== true &&
+        field.caller === undefined &&
         !field.optional &&
         !field.nullable &&
         field.shape.format === undefined &&

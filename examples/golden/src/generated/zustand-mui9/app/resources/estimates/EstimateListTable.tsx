@@ -66,7 +66,7 @@ export type EstimateListTableProps = Readonly<{
   onRemove?: ((record: EstimateWire) => void) | undefined;
 }>;
 
-/** Estimates, one to a row. It draws what it is handed and calls back when a button is pressed: loading the rows, paging them, putting them in order and deciding who may edit are the page's. */
+/** Estimates, one to a row. It draws what it is handed and calls back when a button is pressed: loading the rows, paging them, putting them in order and deciding who may edit are the page's. Not shown: id, the key the service makes. Name it in the resource's "layout" (under "list") to have a column for it. */
 export const EstimateListTable = ({
   rows,
   emptyLabel = "No estimates to show.",
@@ -86,23 +86,6 @@ export const EstimateListTable = ({
       <Table size="small" aria-label="Estimates">
         <TableHead>
           <TableRow>
-            {onSort !== undefined ? (
-              <TableCell
-                sx={{ whiteSpace: "nowrap" }}
-                sortDirection={sortedBy === "id" && (sortedDescending ? "desc" : "asc")}
-                aria-sort={sortedBy === "id" ? sortedDirection : "none"}
-              >
-                <TableSortLabel
-                  active={sortedBy === "id"}
-                  direction={sortedBy === "id" && sortedDescending ? "desc" : "asc"}
-                  onClick={() => onSort("id")}
-                >
-                  Id
-                </TableSortLabel>
-              </TableCell>
-            ) : (
-              <TableCell sx={{ whiteSpace: "nowrap" }}>Id</TableCell>
-            )}
             {onSort !== undefined ? (
               <TableCell
                 sx={{ whiteSpace: "nowrap" }}
@@ -175,12 +158,11 @@ export const EstimateListTable = ({
         <TableBody>
           {rows.length === 0 ? (
             <TableRow>
-              <TableCell colSpan={5}>{emptyLabel}</TableCell>
+              <TableCell colSpan={4}>{emptyLabel}</TableCell>
             </TableRow>
           ) : null}
           {rows.map((row) => (
             <TableRow key={row.id}>
-              <TableCell>{row.id}</TableCell>
               <TableCell>
                 {related.topicId !== undefined ? (
                   <EstimateListTableRelated shown={related.topicId(row.topicId)} />

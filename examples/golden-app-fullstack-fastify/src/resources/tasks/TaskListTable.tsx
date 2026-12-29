@@ -30,7 +30,7 @@ export type TaskListTableProps = Readonly<{
   onRemove?: ((record: TaskWire) => void) | undefined;
 }>;
 
-/** Tasks, one to a row. It draws what it is handed and calls back when a button is pressed: loading the rows, paging them, putting them in order and deciding who may edit are the page's. */
+/** Tasks, one to a row. It draws what it is handed and calls back when a button is pressed: loading the rows, paging them, putting them in order and deciding who may edit are the page's. Not shown: id, the key the service makes. Name it in the resource's "layout" (under "list") to have a column for it. */
 export const TaskListTable = ({
   rows,
   emptyLabel = "No tasks to show.",
@@ -51,23 +51,6 @@ export const TaskListTable = ({
       <Table size="small" aria-label="Tasks">
         <TableHead>
           <TableRow>
-            {onSort !== undefined ? (
-              <TableCell
-                sx={{ whiteSpace: "nowrap" }}
-                sortDirection={sortedBy === "id" && (sortedDescending ? "desc" : "asc")}
-                aria-sort={sortedBy === "id" ? sortedDirection : "none"}
-              >
-                <TableSortLabel
-                  active={sortedBy === "id"}
-                  direction={sortedBy === "id" && sortedDescending ? "desc" : "asc"}
-                  onClick={() => onSort("id")}
-                >
-                  Id
-                </TableSortLabel>
-              </TableCell>
-            ) : (
-              <TableCell sx={{ whiteSpace: "nowrap" }}>Id</TableCell>
-            )}
             {onSort !== undefined ? (
               <TableCell
                 sx={{ whiteSpace: "nowrap" }}
@@ -205,14 +188,13 @@ export const TaskListTable = ({
         <TableBody>
           {rows.length === 0 ? (
             <TableRow>
-              <TableCell colSpan={9}>{emptyLabel}</TableCell>
+              <TableCell colSpan={8}>{emptyLabel}</TableCell>
             </TableRow>
           ) : null}
           {rows.map((row) => (
             <TableRow key={row.id}>
-              <TableCell>{row.id}</TableCell>
               <TableCell>{row.title}</TableCell>
-              <TableCell>{row.notes ?? ""}</TableCell>
+              <TableCell sx={{ minWidth: 192 }}>{row.notes ?? ""}</TableCell>
               <TableCell>{row.done === undefined ? "" : row.done ? "Yes" : "No"}</TableCell>
               <TableCell>
                 {row.priority === undefined

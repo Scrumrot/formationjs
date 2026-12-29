@@ -81,7 +81,7 @@ export const ReplyListPage = ({
       >
         {page.narrowing.noticeId.from !== undefined ? (
           <ReplyListPick
-            label="Notice Id"
+            label="Notice"
             held={page.narrowing.noticeId}
             from={page.narrowing.noticeId.from}
             noun="notice"

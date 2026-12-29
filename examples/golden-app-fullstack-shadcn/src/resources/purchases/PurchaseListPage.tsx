@@ -104,7 +104,7 @@ export const PurchaseListPage = ({
         </Field>
         {page.narrowing.supplierId.from !== undefined ? (
           <PurchaseListPick
-            label="Supplier Id"
+            label="Supplier"
             held={page.narrowing.supplierId}
             from={page.narrowing.supplierId.from}
             noun="supplier"

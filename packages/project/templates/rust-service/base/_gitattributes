@@ -1,0 +1,6 @@
+# Every text file is kept with a line feed at the end of each line, on every
+# machine. Without this, Git on Windows checks them out with CRLF: the first
+# commit there warns once for each file, and formation, which writes line
+# feeds, takes a fresh clone's generated files for changed and writes them
+# again at the next sync.
+* text=auto eol=lf

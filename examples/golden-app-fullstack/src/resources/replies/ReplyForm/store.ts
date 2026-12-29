@@ -80,7 +80,7 @@ const withGiven = (values: unknown): unknown =>
 
 /** What each given field is called, for an error that has no control to stand beside. */
 const GIVEN_LABELS: Readonly<Record<string, string>> = {
-  noticeId: "Notice Id",
+  noticeId: "Notice",
 };
 
 /**

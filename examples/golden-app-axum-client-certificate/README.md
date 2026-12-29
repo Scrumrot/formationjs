@@ -20,6 +20,9 @@ curl -X PATCH localhost:3000/tasks/<id> -H 'content-type: application/json' -d '
 curl localhost:3000/openapi.json     # the API, described: OpenAPI 3.1
 ```
 
+Where the project asks who is calling (`"auth"` in `formation.config.json`), these are
+answered 401 as they stand. [Who is calling](#who-is-calling) says what each has to carry.
+
 `PUT` replaces a record. `PATCH` replaces the fields its body names and keeps the rest,
 and a field sent as null is blanked. Two of them sent to one record at the same moment
 are applied one after the other, so neither undoes the other.

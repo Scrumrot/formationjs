@@ -117,7 +117,7 @@
     "src/resources/messages/repository.postgres.ts": "cc66917910b44c3eaf70dae71b38c6cedd4c9743e3bbb1fdfc170fcc6509901a",
     "src/resources/messages/client.ts": "14303d886d86d80d31cb8c8b80e68905037cb6cd7145cf7e2ab62c602ff5633f",
     "src/resources/messages/index.ts": "77ccf2eb9758ac63ef03801c8442933fba4329d17eedfdd7b18a68f15d19fb17",
-    "src/resources/messages/MessageListTable.tsx": "5637299d1072de5d65439998e17e3692748c63bae0df4ad9572a6873e90aad3c",
+    "src/resources/messages/MessageListTable.tsx": "d1afcfbaaca644eab63b283d084d1550190eb74fbdf1948602401e526844e437",
     "src/resources/messages/MessageListPage.tsx": "2210aba6fa1ec0c2fd5bc05b3ef0794c2a14f8d0d0b8ba06a9b770951137d9c4",
     "src/resources/messages/useMessageListPage.ts": "745e239e5209c5675854f920dc84e3cbd20a7d669a96ea131d5954ce3b02e5af",
     "src/resources/messages/MessageDetails.tsx": "09fc60bb2181301ba3c3ef9461f4ea403dfeab1b3a3b2070dab0d6ae6f03594d",

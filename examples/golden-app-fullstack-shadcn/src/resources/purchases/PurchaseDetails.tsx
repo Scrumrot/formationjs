@@ -55,7 +55,7 @@ export const PurchaseDetails = ({ record, related = {} }: PurchaseDetailsProps) 
       <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
         <dt className="text-muted-foreground">Item</dt>
         <dd className="whitespace-pre-wrap break-words">{record.item}</dd>
-        <dt className="text-muted-foreground">Supplier Id</dt>
+        <dt className="text-muted-foreground">Supplier</dt>
         <dd className="whitespace-pre-wrap break-words">
           {related.supplierId !== undefined ? (
             <PurchaseDetailsRelated shown={related.supplierId(record.supplierId)} />

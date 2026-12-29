@@ -123,10 +123,19 @@ describe("a table of records", () => {
       '<TableCell className="min-w-48 whitespace-normal">{row.notes}</TableCell>',
     );
     expect(content).toContain('<TableCell className="text-right">{row.minutes}</TableCell>');
-    // The other kit's cell wraps as it is, and is told nothing new.
-    expect(written([field("notes", { kind: "string", format: "multiline" })]).content).toContain(
-      "<TableCell>{row.notes}</TableCell>",
-    );
+  });
+
+  it("keeps a paragraph from being squeezed under MUI too, whose cell wraps as it is and so is told nothing else", () => {
+    const { content } = written([
+      field("room", text),
+      field("notes", { kind: "string", format: "multiline" }),
+      field("minutes", { kind: "number", integer: true }),
+    ]);
+
+    // As wide as the other kit holds it: seen on a phone at 97 pixels, a message two words a line.
+    expect(content).toContain("<TableCell sx={{ minWidth: 192 }}>{row.notes}</TableCell>");
+    expect(content).toContain("<TableCell>{row.room}</TableCell>");
+    expect(content).toContain('<TableCell align="right">{row.minutes}</TableCell>');
   });
 
   it("holds a row's buttons, and their heading, at the end of what can be seen, on a surface nothing shows through", () => {
@@ -309,6 +318,75 @@ describe("a table of records", () => {
     expect(content).toContain(
       "Not shown, having no single line of text to show: codes (a list), extra (a map with no fixed properties).",
     );
+  });
+
+  describe("a key the service makes", () => {
+    const made = field("id", { kind: "string", format: "uuid" }, { readOnly: true });
+    const headings = (content: string): readonly string[] =>
+      [
+        ...content.matchAll(/<TableCell sx=\{\{ whiteSpace: "nowrap" \}\}>([^<]+)<\/TableCell>/g),
+      ].map((found) => found[1] ?? "");
+
+    it("has no column: nobody reads a UUID, and it was the widest column of every list", () => {
+      const { content } = written([made, field("reason", text)]);
+
+      expect(headings(content)).toEqual(["Reason"]);
+      expect(content).not.toContain("<TableCell>{row.id}</TableCell>");
+      // The row is still keyed by it, and its buttons still say which record they are for.
+      expect(content).toContain("<TableRow key={row.id}>");
+      expect(content).toContain("aria-label={`View ${row.id}`}");
+    });
+
+    it("is said in the table's own comment, with how to have the column", () => {
+      const { content } = written([made, field("reason", text)]);
+
+      expect(content).toContain(
+        'Not shown: id, the key the service makes. Name it in the resource\'s "layout" (under "list") to have a column for it.',
+      );
+    });
+
+    it("has its column where a layout names it", () => {
+      const outcome = listTableFrom(
+        { ...input([made, field("reason", text)]), columns: ["id", "reason"] },
+        mui,
+      );
+      const content = outcome.kind === "failed" ? "" : outcome.value.file.content;
+
+      expect(headings(content)).toEqual(["Id", "Reason"]);
+    });
+
+    it("keeps its column where it is all a row has to show", () => {
+      expect(headings(written([made]).content)).toEqual(["Id"]);
+      expect(
+        headings(written([made, field("codes", { kind: "array", of: text })]).content),
+      ).toEqual(["Id"]);
+    });
+
+    it.each([
+      ["a client writes", field("id", { kind: "string", format: "uuid" })],
+      [
+        "is a number a person reads",
+        field("id", { kind: "number", integer: true }, { readOnly: true }),
+      ],
+      ["is a word and no UUID", field("id", text, { readOnly: true })],
+    ])("is not one that %s, which keeps its column", (_, key) => {
+      const { content } = written([key, field("reason", text)]);
+
+      // By the heading's text and the cell, since a number's are set to the end
+      // of theirs and are written another way.
+      expect(content).toContain(">Id</TableCell>");
+      expect(content).toContain("{row.id}</TableCell>");
+      expect(content).not.toContain("Not shown: id");
+    });
+
+    it("is the record's key and no other field: a UUID beside it keeps its column", () => {
+      const other = field("batch", { kind: "string", format: "uuid" }, { readOnly: true });
+
+      expect(headings(written([made, other, field("reason", text)]).content)).toEqual([
+        "Batch",
+        "Reason",
+      ]);
+    });
   });
 
   it("reaches a property JavaScript cannot write after a dot", () => {
