@@ -16,7 +16,7 @@ import type { DeliveredFile, TemplateOutcome } from "./deliver.js";
 import { deliver, forget } from "./deliver.js";
 import { formatFiles } from "./format.js";
 import { exclusively } from "./lock.js";
-import { speakingOf } from "./own-schemas.js";
+import { speakingOf, withoutExample } from "./own-schemas.js";
 import type { ProjectRunOptions } from "./project.js";
 import {
   calledAs,
@@ -1110,6 +1110,10 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
   const range = manifest.template?.cli ?? cliRangeIn(await textAt(join(cwd, PACKAGE)));
   const cli =
     options.cli ?? range ?? `^${manifest.template?.version ?? options.version ?? "0.0.0"}`;
+  // A project that began with its own schemas has none of the template's, and its
+  // files speak of its own resource. Read without this, an upgrade brought in the
+  // schema of a task nobody asked for, and turned the README's examples back.
+  const starter = manifest.template?.starter;
   const read = await readTemplate(
     source.value.root,
     {
@@ -1119,6 +1123,7 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
     },
     choices.value,
     source.value.below,
+    starter === undefined ? undefined : speakingOf(starter),
   );
 
   // Whose fault it is follows from whose template it is, as for a file that
@@ -1148,14 +1153,10 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
     read.value,
     configWith(configFor(source.value.template, choices.value), keys ?? {}),
   ).files;
-  // A project that began with its own schemas has none of the template's, and its
-  // files speak of its own resource. Read without this, an upgrade brought in the
-  // schema of a task nobody asked for, and turned the README's examples back.
-  const starter = manifest.template?.starter;
   const template =
     starter === undefined
       ? packaged
-      : speakingOf(packaged, source.value.template.config.resources, starter);
+      : withoutExample(packaged, source.value.template.config.resources);
 
   // What is generated comes first, as a question: a project whose generated
   // files cannot be written again would be left with a template's new entry

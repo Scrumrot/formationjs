@@ -40,6 +40,23 @@ const record: NonNullable<AppPageInput["record"]> = {
   key: "id",
 };
 
+describe("the path the comments give as an example", () => {
+  const examples = (source: string): readonly string[] =>
+    [...source.matchAll(/^ *(?:\/\*\*|\*).*?`\/([a-z-]+)(?:\/42)?`/gm)]
+      .map((found) => found[1] ?? "")
+      // What the API is under, which is no page.
+      .filter((path) => path !== "api");
+
+  // It was `/tasks`, of an app whose pages may be of anything.
+  it("is of the app's first page, and of no resource it has not", () => {
+    expect(examples(emitAppPages({ pages: [page({ slug: "chat-threads" })] }))).toEqual([
+      "chat-threads",
+      "chat-threads",
+    ]);
+    expect(examples(emitAppPages({ pages: [] }))).toEqual(["orders", "orders"]);
+  });
+});
+
 describe("a page for one record beside a resource of that name", () => {
   it("is two components and not one declared twice", () => {
     const named = (name: string, slug: string, extra: Partial<AppPageInput> = {}): AppPageInput =>

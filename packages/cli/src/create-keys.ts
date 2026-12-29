@@ -2,7 +2,7 @@ import { posix } from "node:path";
 
 import type { Diagnostic, GeneratedFile, Outcome } from "@formationjs/core";
 import { failed, ok } from "@formationjs/core";
-import type { ProjectConfig, Template } from "@formationjs/project";
+import type { ProjectConfig, Template, TemplateOption } from "@formationjs/project";
 import { templateIds, templates } from "@formationjs/project";
 import { authIds, resolveData, resolveServer, resolveTests } from "@formationjs/registry";
 import { GRAPH_DEPENDENCY } from "@formationjs/server-kit";
@@ -201,6 +201,37 @@ export const uiRefusals = (
       }. Leave --ui out, or create from a template that leaves it open: ${having.join(", ")}.`,
     ),
   ];
+};
+
+/**
+ * What a template's config holds for an option. No `default`: a new option has to say
+ * where the config keeps it.
+ */
+const heldFor = ({ server, web }: ProjectConfig, option: TemplateOption): string | undefined => {
+  switch (option) {
+    case "api":
+      return server.api;
+    case "auth":
+      return server.auth;
+    case "ui":
+      return web?.ui;
+    // Files of the template's, which no key of the config says.
+    case "tests":
+      return undefined;
+  }
+};
+
+/**
+ * What is said of an option a template leaves shut: what the project has all the same,
+ * where the template's config says it, what to do, and which templates leave it open.
+ */
+export const shutOption = (name: string, template: Template, option: TemplateOption): string => {
+  const held = heldFor(template.config, option);
+  const having = templateIds.filter(
+    (id) => templates[id].status === "available" && templates[id].options[option] !== undefined,
+  );
+
+  return `The ${name} does not leave --${option} open${held === undefined ? "" : `: it is written for ${held} alone`}. Leave --${option} out, or create from a template that leaves it open: ${having.map((id) => `${id} (${(templates[id].options[option] ?? []).join(", ")})`).join("; ")}.`;
 };
 
 /**

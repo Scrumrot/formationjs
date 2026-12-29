@@ -989,6 +989,29 @@ const render = (path: string, text: string, variables: TemplateVariables): strin
     written(path, variables[key]),
   );
 
+/**
+ * What a file of a template says, in pieces: the template's own text, which
+ * the variables are written into, and the words of whoever creates from it
+ * (`own`), which are written as they are.
+ *
+ * Two kinds, because both are written into one text and neither may read the
+ * other. `formation create --resources` puts a project's own resource where a
+ * template's files speak of their example, and did it to the finished text:
+ * so a project called `tasks-api` had its name read as the example's word and
+ * came out called `tickets-api`. Asked of a file as the template has it, the
+ * words that stand for the example are found before any name is in it; and
+ * handed back as pieces, what is put in their place is not read for a
+ * variable afterwards, so a field called `{{name}}` stays what it is called.
+ */
+export type Said = string | Readonly<{ own: string }>;
+
+/**
+ * Asked of each file of a template as it is read: `path` is where the file
+ * goes in the project, and `text` is the file as the template has it, with
+ * its variables still written `{{name}}`. Joined, the pieces are the file.
+ */
+export type Saying = (path: string, text: string) => readonly Said[];
+
 // ---- Merging package.json ------------------------------------------------------
 
 type Json = null | boolean | number | string | readonly Json[] | JsonObject;
@@ -1125,6 +1148,9 @@ type Layer = Readonly<{ files: readonly GeneratedFile[]; problems: readonly Diag
  * `manifestsIn`), and a file is held to being one by where it lands: a
  * part's `package.json` is the folder's manifest once the part is under the
  * folder, and so is the `web/package.json` of a layer that is under nothing.
+ *
+ * `saying`, where there is one, is asked of each file before its variables
+ * are written in (see `Said`).
  */
 const readLayer = async (
   root: string,
@@ -1132,6 +1158,7 @@ const readLayer = async (
   variables: TemplateVariables,
   manifests: readonly string[],
   under?: string,
+  saying?: Saying,
 ): Promise<Layer> => {
   const directory = join(root, layer);
   const place = await placeOf(root, layer);
@@ -1206,7 +1233,12 @@ const readLayer = async (
       const path =
         under === undefined ? published(found.path) : `${under}/${published(found.path)}`;
       const manifest = manifests.includes(path);
-      const content = render(found.path, manifest ? withoutByteOrderMark(text) : text, variables);
+      const held = manifest ? withoutByteOrderMark(text) : text;
+      const content = (saying === undefined ? [held] : saying(path, held))
+        .map((piece) =>
+          typeof piece === "string" ? render(found.path, piece, variables) : piece.own,
+        )
+        .join("");
 
       return manifest && !parses(content)
         ? {
@@ -1352,12 +1384,17 @@ export const layerFileOf = async (
  * Laid over nothing, which is every template that is one directory of
  * somebody's, it does exactly what it did before a template could be laid
  * over anything: one merged `package.json`, at the root.
+ *
+ * `saying` is for a project that begins with resources of its own: what each
+ * file says of the template's example, said of those (see `Said`). Left out,
+ * every file is the template's text and its variables, as it always was.
  */
 export const readTemplate = async (
   root: string,
   variables: TemplateVariables,
   choices: TemplateChoices = {},
   below: readonly TemplateBase[] = [],
+  saying?: Saying,
 ): Promise<Outcome<readonly GeneratedFile[]>> => {
   // The one layer that has to be there: without it there is no project to lay
   // anything over, and an empty one would be created without a word.
@@ -1418,7 +1455,7 @@ export const readTemplate = async (
   );
   const layers = await Promise.all(
     sources.map(({ base, layer }) =>
-      readLayer(base.root, layer, variables, manifestsIn(folders), base.under),
+      readLayer(base.root, layer, variables, manifestsIn(folders), base.under, saying),
     ),
   );
   // Each said once. A link that an option's folder is stands in the way of

@@ -105,6 +105,9 @@ export type DiagnosticCode =
   | "project/name-invalid"
   | "project/cli-range-invalid"
   | "project/resources-unusable"
+  // Beside a project that was created: a schema that says no name a resource
+  // can have whole, and what its resource is called instead.
+  | "project/resource-named"
   | "project/template-invalid"
   | "project/access-started"
   // What `add --like` took from another entry of the config, and beside a

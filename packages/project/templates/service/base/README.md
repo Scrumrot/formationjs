@@ -204,10 +204,15 @@ edit them to pass it. For a `documents` resource whose `owner` is such a field, 
 ```ts
 const managed = { documents: () => ({ owner: "someone" }) };
 
-createApp(postgresRepositories(database.client, managed), INFO);
+createApp(postgresRepositories(database.client, managed), INFO, identify, undefined, {
+  leaving: leaving.signal,
+});
 ```
 
-and in the tests, `memoryRepositories(managed)`.
+That is the call the file already has, with `managed` added and nothing else changed. Keep
+the rest: without `identify` the app is not told who is calling, and without `leaving` a
+stop waits for whoever is following a list. In the tests it is
+`memoryRepositories(managed)`.
 
 ## When a schema changes
 
@@ -516,9 +521,9 @@ Where the file is depends on where the server runs:
   `kubectl rollout restart deployment/{{slug}} --namespace {{slug}}` starts the servers
   again.
 
-What has been tried is in this project's own tests (`test/auth.test.ts`), which make an
-authority and a provider it signed for: the keys are not fetched untold, are with the
-file, and are not with another authority's in it. What has not been tried is a real
+What has been tried is in the tests of a project created with `--auth oidc`
+(`test/auth.test.ts`), which make an authority and a provider it signed for: the keys are
+not fetched untold, are with the file, and are not with another authority's in it. What has not been tried is a real
 organisation's certificates, and a pod reading the file on a cluster. What these
 manifests build has been read as text, and no server has been started from them with
 such a provider beside it.

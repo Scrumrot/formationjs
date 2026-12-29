@@ -639,6 +639,8 @@ export const emitAppPages = (input: AppPagesInput): string => {
     .sort();
 
   const { data } = input;
+  // A path the comments can name: one this app has, and not another project's.
+  const example = input.pages[0]?.slug ?? "orders";
 
   return [
     ...(input.pages.length === 0 ? [] : ['import { useMemo } from "react";']),
@@ -714,7 +716,7 @@ export const emitAppPages = (input: AppPagesInput): string => {
     "  }>;",
     "",
     "export type AppPage = Readonly<{",
-    "  /** Where it is in the app: `/tasks`. */",
+    `  /** Where it is in the app: \`/${example}\`. */`,
     "  path: string;",
     "  /** What the navigation calls it. */",
     "  title: string;",
@@ -727,7 +729,7 @@ export const emitAppPages = (input: AppPagesInput): string => {
     "  Page: (props: PageProps) => ReactElement;",
     "  /**",
     "   * The page for one of its records, at `path` and then the record's key:",
-    "   * `/tasks/42`. Shown to whoever may read one, which is a rule of its own.",
+    `   * \`/${example}/42\`. Shown to whoever may read one, which is a rule of its own.`,
     "   * Absent where the resource has no such page.",
     "   */",
     "  record?: Readonly<{",

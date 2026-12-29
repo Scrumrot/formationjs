@@ -407,9 +407,10 @@ is caught for you: the check holds a `Cargo.toml` to what the generated files `u
 the event is a macro called by its path (`tracing::error!`), which is no `use`.
 
 `formation create --resources` (from 0.8.0) begins a project with schemas in place of the
-example, and is for the templates that ship with the CLI: their files name the example only
-in their READMEs and comments, where `create` puts the project's own in its place. A template
-of yours is refused with it, since what your files say of your resources is not known.
+example, and is for the templates that ship with the CLI. Their files name the example in
+their READMEs and comments, where `create` puts the project's own in its place, and in the
+code of a few tests, where `/tasks` is a path asked of a stand-in and stays. A template of
+yours is refused with it, since what your files say of your resources is not known.
 
 Two keys bring a package that no template has to list (from 0.8.0). `"data":
 "tanstack-query"` under `web` has the pages import `@tanstack/react-query`, and

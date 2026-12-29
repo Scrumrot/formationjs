@@ -285,7 +285,7 @@ export const buildProgram = (): Command => {
     )
     .option(
       "--resources <files>",
-      "comma-separated JSON Schema or OpenAPI documents the project begins with (thread.json,message.json), each a resource, in place of the template's example task. Each is copied into schemas/ and listed in formation.config.json in the order given, and the first migration makes their tables. A schema whose field points at another (x-formation-references) may come before or after it, and both have to be given. For formation's own templates. Left out, the project begins with the task",
+      "comma-separated JSON Schema or OpenAPI documents the project begins with (thread.json,message.json), each a resource, in place of the template's example task. A resource is named by its schema's title, or by the file where it has none. Each is copied into schemas/ and listed in formation.config.json in the order given, and the first migration makes their tables. A schema whose field points at another (x-formation-references) may come before or after it, and both have to be given. For formation's own templates. Left out, the project begins with the task",
       list,
     )
     .option(

@@ -28,6 +28,8 @@ export type {
   ConfiguredOption,
   LayerFile,
   PartId,
+  Said,
+  Saying,
   Status,
   Template,
   TemplateBase,

@@ -267,19 +267,24 @@ name cannot be made into such a name gives a project called `app`. `--force` wri
 directory that already has files, replacing files of the same name, and the run lists the
 ones it replaced that formation had not written.
 
-`--resources` begins the project with schemas you have, in place of `task` (from 0.8.0). It
-takes JSON Schema or OpenAPI documents (`.json`, `.yaml`, `.yml`) with commas between them,
-one resource in each. Each is copied into the project's `schemas/` and listed in
+`--resources` begins the project with schemas you have, in place of `task` (from 0.8.0).
+It takes JSON Schema or OpenAPI documents (`.json`, `.yaml`, `.yml`) with commas between
+them, one resource in each. Each is copied into the project's `schemas/` and listed in
 `formation.config.json` in the order you gave, and the first migration makes their tables.
-Nothing in the project is about a task then: its README's examples speak of the first of
-your resources that points at no other. A schema that points at another
-(`x-formation-references`) may come before or after it, and both have to be given. Every
-template formation ships takes it, the Rust ones included. A template of your own is
-refused: its files may be written for the resources it begins with. So is a Zod module,
-which may import files that would not be copied with it: create the project with a
-document, put the module in it, and run `formation add`. A document that holds several
-schemas is refused too, since `create` has no `--select`. `formation upgrade` knows such a
-project and brings no task into it.
+The project has no task then, and its README's examples speak of the first of your
+resources that points at no other. The word is left in a few of the template's own tests,
+which ask a stand-in at `/tasks` and no resource. A resource is named by its schema's
+`title`, or by its file where the schema has none (from 0.8.1): `purchase-order.json`
+gives a `PurchaseOrder`, the run says so, and the name is written into the config. Where
+neither gives a name the run is refused. `create` has no flag for one resource's name,
+plural or key (its `--name` is the package's), so change the schema, or `add` it
+afterwards. A schema that points at another (`x-formation-references`) may come before or
+after it, and both have to be given. Every template formation ships takes it, the Rust
+ones included. A template of your own is refused: its files may be written for the
+resources it begins with. So is a Zod module, which may import files that would not be
+copied with it: create the project with a document, put the module in it, and run
+`formation add`. A document that holds several schemas is refused too, since `create` has
+no `--select`. `formation upgrade` knows such a project and brings no task into it.
 
 Three things a project can have from its first run are asked for by name (from 0.8.0):
 

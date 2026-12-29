@@ -141,6 +141,7 @@ import {
   configAsked,
   keysOf,
   testsRefusals,
+  shutOption,
   uiRefusals,
   withPackages,
 } from "./create-keys.js";
@@ -189,7 +190,7 @@ import { toSelection } from "./stack-command.js";
 import { themeFile, themeNotes, themeProblems } from "./theme.js";
 import { cliNamedAmong } from "./upgrade-plan.js";
 import type { OwnSchema, Starter } from "./own-schemas.js";
-import { ownSchemas, speakingOf, starterOf } from "./own-schemas.js";
+import { ownSchemas, speakingOf, starterOf, withoutExample } from "./own-schemas.js";
 import type { Published } from "./published.js";
 import { publishedFrom } from "./published.js";
 import type { PruneScope } from "./write.js";
@@ -4017,6 +4018,57 @@ const severalIn = (diagnostics: readonly Diagnostic[]): readonly Diagnostic[] =>
     : [];
 
 /**
+ * What a refusal's advice asks to be set on one resource: by a flag of `add`, or by a key
+ * of its entry. With the word before the key, since a schema's own field may be called
+ * `name`, and a refusal about that field asks for nothing of the kind.
+ */
+const SET_ON_ONE = /--(?:name|plural|key)\b|\b(?:another|different) "(?:name|plural|key)"/;
+
+/**
+ * What is added where a refusal says to give one resource another name, plural or key.
+ * The generators say it to whoever runs `add`, which has a flag for each, or keeps a
+ * config, which has a key for each. `create` has neither: its `--name` is the package's,
+ * and the config it would have written is not there. So whoever did as they were told
+ * was told the same again.
+ *
+ * Asked of the advice and not of the diagnostic's code, as `severalIn` is: the codes
+ * are of what is wrong, and one of them is on refusals of both kinds.
+ */
+const saidToCreate = (
+  diagnostics: readonly Diagnostic[],
+  own: readonly OwnSchema[],
+): readonly Diagnostic[] => {
+  const asking = diagnostics.filter(
+    ({ severity, message }) => severity === "error" && SET_ON_ONE.test(message),
+  );
+  // The files it is about, where the refusal says which entry it is at.
+  const about = own.filter(({ from }, at) =>
+    asking.some(
+      ({ path, source }) =>
+        source === from || (path?.[0] === "resources" && path[1] === String(at)),
+    ),
+  );
+  // With one schema it can be no other. With several and none of them named, the reader
+  // is told what to run and not on which.
+  const [named] = about.length === 1 ? about : own.length === 1 ? own : [];
+  const file = named === undefined ? "<schema>" : `schemas/${legible(basename(named.path))}`;
+
+  return asking.length === 0
+    ? []
+    : [
+        {
+          severity: "error",
+          code: "project/resources-unusable",
+          message: `create sets no name, plural or key for one resource: its --name is the package's, and no formation.config.json was written. ${
+            about.length === 0
+              ? ""
+              : `This is about ${about.map(({ path }) => `"${legible(basename(path))}"`).join(" and ")}. `
+          }A resource is named by its schema's "title", its plural is made from that name, and its key is the property "id": change the schema. Or create the project without that schema, then put it in the project and add it with the flag for what has to differ: formation add ${file} --name <Name>, --plural <Plural> or --key <field>.`,
+        },
+      ];
+};
+
+/**
  * The resource a template's files are to speak of in a project that begins with its
  * own schemas. Read as the generators read them, beside each other.
  */
@@ -4058,14 +4110,6 @@ export const draftProject = async (
   ours: boolean,
   own?: readonly OwnSchema[],
 ): Promise<Outcome<Draft>> => {
-  const read = await readTemplate(source.root, variables, choices, source.below);
-
-  if (read.kind === "failed") return read;
-
-  // With the packages the config's keys need listed, before anything reads
-  // the manifest: what is created, what is checked and what a later upgrade
-  // expects are then one text.
-  const packaged = withPackages(read.value, config);
   const reading =
     own === undefined
       ? config
@@ -4076,11 +4120,34 @@ export const draftProject = async (
             schema: own.find(({ path }) => path === entry.schema)?.from ?? entry.schema,
           })),
         };
+  // Known before the template is read, since its files are asked what they say of
+  // their example as they are read, and not once the project's name is in them
+  // (`speakingOf`). Nothing where the schemas read as no resource: generating
+  // from them says why, below.
+  const starter = own === undefined ? undefined : await starterFor(reading, root, own);
+  const read = await readTemplate(
+    source.root,
+    variables,
+    choices,
+    source.below,
+    starter === undefined ? undefined : speakingOf(starter),
+  );
+
+  if (read.kind === "failed") return read;
+
+  // With the packages the config's keys need listed, before anything reads
+  // the manifest: what is created, what is checked and what a later upgrade
+  // expects are then one text.
+  const packaged = withPackages(read.value, config);
   const project = await generateProject(reading, root, templateDirectory(source.root));
 
   // The schemas are whoever ran this's, and so is what is wrong with one.
   if (project.kind === "failed" && own !== undefined) {
-    return failed([...project.diagnostics, ...severalIn(project.diagnostics)]);
+    return failed([
+      ...project.diagnostics,
+      ...severalIn(project.diagnostics),
+      ...saidToCreate(project.diagnostics, own),
+    ]);
   }
 
   if (project.kind === "failed") {
@@ -4100,11 +4167,10 @@ export const draftProject = async (
     );
   }
 
-  const starter = own === undefined ? undefined : await starterFor(reading, root, own);
   const skeleton =
     own === undefined
       ? packaged.files
-      : speakingOf(packaged.files, source.template.config.resources, starter);
+      : withoutExample(packaged.files, source.template.config.resources);
   const twice = claimedTwice(source, skeleton, project.value.files);
 
   return twice.length > 0
@@ -4125,6 +4191,20 @@ export const draftProject = async (
         ],
       });
 };
+
+/**
+ * A directory as a step to paste names it. Bare where every shell reads it as it is, and
+ * between double quotes where one would not: a space ends a word in all of them, and a
+ * backslash outside quotes is taken out by a POSIX shell. Double quotes are the ones that
+ * `cmd` reads too. What is still read inside them (`$`, a backtick, `!`, a double quote)
+ * goes between single quotes, which a POSIX shell and PowerShell read.
+ */
+const quotedForShells = (directory: string): string =>
+  /^[\p{L}\p{N}._/][\p{L}\p{N}._/:-]*$/u.test(directory)
+    ? directory
+    : /[$`!"]/.test(directory)
+      ? `'${directory.replaceAll("'", `'\\''`)}'`
+      : `"${directory}"`;
 
 /**
  * `formation create <directory>`: a new project, from a template.
@@ -4167,7 +4247,12 @@ export const executeCreate = async (
   if (untested.length > 0) return failedRun({ command: "create" }, "usage", untested);
 
   const chosen = chooseOptions(template, {
-    ...(options.api === undefined ? {} : { api: options.api }),
+    // One that names the API a template is written for, where it leaves none open, is
+    // let through as what leaving it out means, as a kit is below.
+    ...(options.api === undefined ||
+    (template.options.api === undefined && template.config.server.api === options.api)
+      ? {}
+      : { api: options.api }),
     ...(options.auth === undefined ? {} : { auth: options.auth }),
     // One that names the kit a template is drawn with, where it leaves none
     // open, has been let through as what leaving it out means.
@@ -4187,7 +4272,7 @@ export const executeCreate = async (
         code: "stack/unknown-option",
         message:
           chosen.offered.length === 0
-            ? `The ${calledAs(source)} does not leave --${chosen.option} open.`
+            ? shutOption(calledAs(source), template, chosen.option)
             : `The ${calledAs(source)} does not offer --${chosen.option} "${chosen.value}". It offers: ${chosen.offered.join(", ")}.`,
       },
     ]);
@@ -4238,6 +4323,9 @@ export const executeCreate = async (
   }
 
   const own = given?.value;
+  // What a resource was called where its schema does not say. Beside a refusal too,
+  // which may be about that very name.
+  const called = given?.diagnostics ?? [];
   const root = resolve(cwd, directory);
 
   return exclusively({ root, command: "create", dryRun: options.dryRun }, async () => {
@@ -4276,7 +4364,11 @@ export const executeCreate = async (
         ? asked.value
         : withStarterAccess({
             ...asked.value,
-            resources: own.map(({ path }) => ({ schema: path })),
+            resources: own.map(({ path, name: from }) => ({
+              schema: path,
+              // Of a document that says no name of its own (`namingOf`).
+              ...(from === undefined ? {} : { name: from }),
+            })),
           });
     const rust = languageOf(config) === "rust";
     // A name taken from the directory is used only where it can be the
@@ -4309,7 +4401,7 @@ export const executeCreate = async (
       return failedRun(
         { command: "create", name },
         own !== undefined ? generationProblem(drafted.diagnostics) : ours ? "bug" : "usage",
-        drafted.diagnostics,
+        [...called, ...drafted.diagnostics],
       );
     }
 
@@ -4390,6 +4482,7 @@ export const executeCreate = async (
       },
       delivery,
       [
+        ...called,
         ...project.diagnostics,
         ...replacedWarning(
           directory,
@@ -4409,7 +4502,7 @@ export const executeCreate = async (
       // have the script ours have, or be a package at all.
       next: rust
         ? [
-            `cd ${directory}`,
+            `cd ${quotedForShells(directory)}`,
             "cargo test",
             // A crate with an app in a package beside it is run from there,
             // where the one script starts both: the tests first all the
@@ -4424,7 +4517,7 @@ export const executeCreate = async (
                 ]),
           ]
         : [
-            `cd ${directory}`,
+            `cd ${quotedForShells(directory)}`,
             ...(scripts === undefined ? [] : ["npm install"]),
             // Before the app is run: it imports them.
             ...copyInSteps(project.value, skeleton),
