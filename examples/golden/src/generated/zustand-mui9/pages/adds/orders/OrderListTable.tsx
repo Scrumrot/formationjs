@@ -253,7 +253,7 @@ export const OrderListTable = ({
               </TableCell>
               <TableCell>{row.express ? "Yes" : "No"}</TableCell>
               <TableCell align="right">{row.discount ?? ""}</TableCell>
-              <TableCell>{row.notes ?? ""}</TableCell>
+              <TableCell sx={{ minWidth: 192 }}>{row.notes ?? ""}</TableCell>
               <TableCell>{row.reference ?? ""}</TableCell>
               {onView !== undefined || onEdit !== undefined || onRemove !== undefined ? (
                 <TableCell

@@ -51,6 +51,9 @@ curl -X PATCH localhost:3000/tasks/<id> -H 'content-type: application/json' -d '
 curl localhost:3000/openapi.json     # the API, described: OpenAPI 3.1
 ```
 
+Where the project asks who is calling (`"auth"` in `formation.config.json`), these are
+answered 401 as they stand. [Who is calling](#who-is-calling) says what each has to carry.
+
 Sent like that, each of those but the last is answered `401`. The project is created with
 every operation open to whoever is signed in and to nobody else, and a request says who
 sent it with a token, in `Authorization: Bearer …`.
@@ -474,6 +477,26 @@ resource's `queries.ts` to share what the other pages read.
 
 The project's tests hold with it there. They ask about the generated pages, and what
 yours means is for a test of your own.
+
+**In place of a generated page.** The page for one record, at `/tasks/42`, is the `record`
+of its resource's entry in that list. To draw one resource's records your own way, keep the
+entry and give it your page:
+
+```tsx
+/** The generated pages, with one task drawn by a page of this project's own. */
+const pages: readonly AppPage[] = generated.map((page) =>
+  page.path === "/tasks" && page.record !== undefined
+    ? { ...page, record: { ...page.record, Page: RecordPage } }
+    : page,
+);
+```
+
+`RecordPage` is handed what `FirstPage` is, and `id`: the record's key, as the address holds
+it (`RecordPageProps` in `pages.tsx`). Who is shown it stays what the config says. The
+project's tests ask of it what they ask of the page it replaces: a link back to the list,
+called by the list's name, nothing said to be loading once the record is there, and an alert
+that begins "There is no" at an address no record is at. The hook the generated page asks
+with (`useTaskDetailsPage`, beside it) answers all three.
 
 ## Signing in
 

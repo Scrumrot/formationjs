@@ -115,14 +115,14 @@ export const PurchaseListTable = ({
                 className="-ml-3"
                 onClick={() => onSort("supplierId")}
               >
-                Supplier Id
+                Supplier
                 <span aria-hidden="true">
                   {sortedBy === "supplierId" ? (sortedDescending ? "↓" : "↑") : "↕"}
                 </span>
               </Button>
             </TableHead>
           ) : (
-            <TableHead>Supplier Id</TableHead>
+            <TableHead>Supplier</TableHead>
           )}
           {onSort !== undefined ? (
             <TableHead

@@ -34,7 +34,7 @@ export type TopicListTableProps = Readonly<{
   mayRemove?: ((record: TopicWire) => boolean) | undefined;
 }>;
 
-/** Topics, one to a row. It draws what it is handed and calls back when a button is pressed: loading the rows, paging them, putting them in order and deciding who may edit are the page's. Not shown, having no single line of text to show: members (a list). */
+/** Topics, one to a row. It draws what it is handed and calls back when a button is pressed: loading the rows, paging them, putting them in order and deciding who may edit are the page's. Not shown, having no single line of text to show: members (a list). Not shown: id, the key the service makes. Name it in the resource's "layout" (under "list") to have a column for it. */
 export const TopicListTable = ({
   rows,
   emptyLabel = "No topics to show.",
@@ -55,23 +55,6 @@ export const TopicListTable = ({
       <Table size="small" aria-label="Topics">
         <TableHead>
           <TableRow>
-            {onSort !== undefined ? (
-              <TableCell
-                sx={{ whiteSpace: "nowrap" }}
-                sortDirection={sortedBy === "id" && (sortedDescending ? "desc" : "asc")}
-                aria-sort={sortedBy === "id" ? sortedDirection : "none"}
-              >
-                <TableSortLabel
-                  active={sortedBy === "id"}
-                  direction={sortedBy === "id" && sortedDescending ? "desc" : "asc"}
-                  onClick={() => onSort("id")}
-                >
-                  Id
-                </TableSortLabel>
-              </TableCell>
-            ) : (
-              <TableCell sx={{ whiteSpace: "nowrap" }}>Id</TableCell>
-            )}
             {onSort !== undefined ? (
               <TableCell
                 sx={{ whiteSpace: "nowrap" }}
@@ -124,12 +107,11 @@ export const TopicListTable = ({
         <TableBody>
           {rows.length === 0 ? (
             <TableRow>
-              <TableCell colSpan={4}>{emptyLabel}</TableCell>
+              <TableCell colSpan={3}>{emptyLabel}</TableCell>
             </TableRow>
           ) : null}
           {rows.map((row) => (
             <TableRow key={row.id}>
-              <TableCell>{row.id}</TableCell>
               <TableCell>{row.owner}</TableCell>
               <TableCell>{row.title}</TableCell>
               {onView !== undefined || onEdit !== undefined || onRemove !== undefined ? (

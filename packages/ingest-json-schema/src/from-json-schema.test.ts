@@ -2953,6 +2953,53 @@ describe("advisories", () => {
     ]);
   });
 
+  it("says nothing of a field no client sends: the service writes it, so no form leaves it blank", () => {
+    const blanks = (properties: object): readonly string[] =>
+      ingest(object(properties as Parameters<typeof object>[0], Object.keys(properties)))
+        .diagnostics.filter((entry) => entry.code === "schema/blank-allowed")
+        .map((entry) => entry.message);
+    const author = { type: "string", readOnly: true, "x-formation-caller": "creator" };
+    const stamped = { type: "string", readOnly: true };
+
+    expect(blanks({ author })).toEqual([]);
+    expect(blanks({ stamped })).toEqual([]);
+    expect(blanks({ author, stamped, note: { type: "string" } })).toEqual([
+      expect.stringMatching(/1 required text field accepts an empty string.*: note\./),
+    ]);
+  });
+
+  it.each([
+    ["roomId", "Room"],
+    ["room_id", "Room"],
+    ["purchaseOrderId", "Purchase Order"],
+    ["room", "Room"],
+    // The word is the whole name: there is nothing else to call it.
+    ["id", "Id"],
+    // Not the word, only its letters.
+    ["paid", "Paid"],
+  ])(
+    "calls a field that holds another record's key by the record, not by its key: %s",
+    (name, label) => {
+      const form = ingest(
+        object({ [name]: { type: "string", "x-formation-references": "Room" } }, [name]),
+      );
+
+      expect(fieldAt(form, name).label).toBe(label);
+    },
+  );
+
+  it("keeps the Id in a name that points at no record, and a title that was written", () => {
+    const form = ingest(
+      object({
+        badgeId: { type: "string" },
+        roomId: { type: "string", title: "Room Id", "x-formation-references": "Room" },
+      }),
+    );
+
+    expect(fieldAt(form, "badgeId").label).toBe("Badge Id");
+    expect(fieldAt(form, "roomId").label).toBe("Room Id");
+  });
+
   it("masks a field named like a password even when the schema sets no format", () => {
     const form = ingest(object({ confirmPassword: { type: "string" }, note: { type: "string" } }));
 

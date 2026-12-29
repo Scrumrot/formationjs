@@ -98,11 +98,11 @@ export const ReplyListTable = ({
                   direction={sortedBy === "noticeId" && sortedDescending ? "desc" : "asc"}
                   onClick={() => onSort("noticeId")}
                 >
-                  Notice Id
+                  Notice
                 </TableSortLabel>
               </TableCell>
             ) : (
-              <TableCell sx={{ whiteSpace: "nowrap" }}>Notice Id</TableCell>
+              <TableCell sx={{ whiteSpace: "nowrap" }}>Notice</TableCell>
             )}
             {onSort !== undefined ? (
               <TableCell
@@ -168,7 +168,7 @@ export const ReplyListTable = ({
                   <>{row.noticeId}</>
                 )}
               </TableCell>
-              <TableCell>{row.body}</TableCell>
+              <TableCell sx={{ minWidth: 192 }}>{row.body}</TableCell>
               <TableCell>
                 {Number.isNaN(Date.parse(row.createdAt))
                   ? row.createdAt

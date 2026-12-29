@@ -142,7 +142,7 @@ export const NoticeListTable = ({
           {rows.map((row) => (
             <TableRow key={row.id}>
               <TableCell>{row.title}</TableCell>
-              <TableCell>{row.body ?? ""}</TableCell>
+              <TableCell sx={{ minWidth: 192 }}>{row.body ?? ""}</TableCell>
               <TableCell>
                 {Number.isNaN(Date.parse(row.createdAt))
                   ? row.createdAt

@@ -130,7 +130,7 @@ export const MessageListTable = ({
                   : momentFormat.format(Date.parse(row.createdAt))}
               </TableCell>
               <TableCell>{row.author}</TableCell>
-              <TableCell>{row.text}</TableCell>
+              <TableCell sx={{ minWidth: 192 }}>{row.text}</TableCell>
               {onView !== undefined || onEdit !== undefined || onRemove !== undefined ? (
                 <TableCell
                   align="right"

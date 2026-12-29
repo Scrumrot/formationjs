@@ -30,7 +30,7 @@ export type VisitNoteListTableProps = Readonly<{
   onRemove?: ((record: VisitNoteWire) => void) | undefined;
 }>;
 
-/** Visit notes, one to a row. It draws what it is handed and calls back when a button is pressed: loading the rows, paging them, putting them in order and deciding who may edit are the page's. Not shown, having no single line of text to show: tags (a list), place (a group that may be absent), steps (a list). */
+/** Visit notes, one to a row. It draws what it is handed and calls back when a button is pressed: loading the rows, paging them, putting them in order and deciding who may edit are the page's. Not shown, having no single line of text to show: tags (a list), place (a group that may be absent), steps (a list). Not shown: id, the key the service makes. Name it in the resource's "layout" (under "list") to have a column for it. */
 export const VisitNoteListTable = ({
   rows,
   emptyLabel = "No visit notes to show.",
@@ -50,23 +50,6 @@ export const VisitNoteListTable = ({
       <Table size="small" aria-label="Visit notes">
         <TableHead>
           <TableRow>
-            {onSort !== undefined ? (
-              <TableCell
-                sx={{ whiteSpace: "nowrap" }}
-                sortDirection={sortedBy === "id" && (sortedDescending ? "desc" : "asc")}
-                aria-sort={sortedBy === "id" ? sortedDirection : "none"}
-              >
-                <TableSortLabel
-                  active={sortedBy === "id"}
-                  direction={sortedBy === "id" && sortedDescending ? "desc" : "asc"}
-                  onClick={() => onSort("id")}
-                >
-                  Id
-                </TableSortLabel>
-              </TableCell>
-            ) : (
-              <TableCell sx={{ whiteSpace: "nowrap" }}>Id</TableCell>
-            )}
             {onSort !== undefined ? (
               <TableCell
                 sx={{ whiteSpace: "nowrap" }}
@@ -156,12 +139,11 @@ export const VisitNoteListTable = ({
         <TableBody>
           {rows.length === 0 ? (
             <TableRow>
-              <TableCell colSpan={6}>{emptyLabel}</TableCell>
+              <TableCell colSpan={5}>{emptyLabel}</TableCell>
             </TableRow>
           ) : null}
           {rows.map((row) => (
             <TableRow key={row.id}>
-              <TableCell>{row.id}</TableCell>
               <TableCell>{row.summary ?? ""}</TableCell>
               <TableCell align="right">{row.count ?? ""}</TableCell>
               <TableCell>{row.paid === undefined ? "" : row.paid ? "Yes" : "No"}</TableCell>

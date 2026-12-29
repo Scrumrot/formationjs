@@ -743,6 +743,14 @@ const actionCells = (
 const ON_ONE_LINE = exprProp("sx", object({ whiteSpace: lit("nowrap") }));
 
 /**
+ * A paragraph's cell, kept from being the column that gives way. MUI's cell
+ * wraps as it is, so a table too wide for a phone took the room from the one
+ * column that could be folded: a message came out two words a line, twelve
+ * lines to a row. As wide as the other kit holds it (`min-w-48`).
+ */
+const PROSE = exprProp("sx", object({ minWidth: lit(192) }));
+
+/**
  * The column of a row's buttons: held at the end of what can be seen while
  * the other columns scroll under it. Seen on a phone: it was
  * the column past the edge, "View" was cut to "VIE", and nothing said there
@@ -902,9 +910,15 @@ const table: UiAdapter["table"] = ({ label, columns, rows, row, key, actions, wi
                   [],
                   [
                     ...columns.map((column) =>
-                      element("TableCell", column.numeric ? [staticProp("align", "right")] : [], [
-                        column.content ?? exprNode(column.cell),
-                      ]),
+                      element(
+                        "TableCell",
+                        column.numeric
+                          ? [staticProp("align", "right")]
+                          : column.prose === true
+                            ? [PROSE]
+                            : [],
+                        [column.content ?? exprNode(column.cell)],
+                      ),
                     ),
                     ...actionCells(actions, (present) =>
                       when(

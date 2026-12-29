@@ -62,7 +62,7 @@ export const ReplyDetails = ({ record, related = {} }: ReplyDetailsProps) => {
           "& dd": { m: 0, whiteSpace: "pre-wrap", overflowWrap: "anywhere" },
         }}
       >
-        <dt>Notice Id</dt>
+        <dt>Notice</dt>
         <dd>
           {related.noticeId !== undefined ? (
             <ReplyDetailsRelated shown={related.noticeId(record.noticeId)} />

@@ -232,13 +232,52 @@ export const columnFields = (fields: readonly FieldNode[], wire: boolean): reado
     .filter((field) => place([field], wire, [], "").some((entry) => entry.kind === "column"))
     .map(lastSegment);
 
-/** `fields` as a choice of columns has them: those named, in the order named. */
+/**
+ * Whether a field is a key nobody reads: a UUID no client sends, which is one
+ * the service makes. A number is read ("order 42"), and so is a key somebody
+ * wrote.
+ */
+const madeKey = (field: FieldNode, key: string): boolean =>
+  lastSegment(field) === key &&
+  field.readOnly === true &&
+  field.shape.kind === "string" &&
+  field.shape.format === "uuid";
+
+/**
+ * The key a table of these fields leaves out where nobody chose its columns:
+ * one the service makes, in a record that has something else to show.
+ *
+ * It was the first column of every list and the widest, 36 characters that
+ * squeezed what the record says into what was left, and on a phone it was the
+ * whole screen. A row is still keyed by it and its buttons are still named by
+ * it, so nothing that finds a row by its key has lost it. A layout that names
+ * it has its column.
+ */
+const keptBack = (
+  fields: readonly FieldNode[],
+  columns: readonly string[] | undefined,
+  key: string,
+  wire: boolean,
+): FieldNode | undefined => {
+  if (columns !== undefined) return undefined;
+
+  const made = fields.find((field) => madeKey(field, key));
+  const others = fields.filter((field) => field !== made);
+
+  return made !== undefined && columnFields(others, wire).length > 0 ? made : undefined;
+};
+
+/**
+ * `fields` as a choice of columns has them: those named, in the order named.
+ * Where none is named, all of them but the one kept back.
+ */
 const chosen = (
   fields: readonly FieldNode[],
   columns: readonly string[] | undefined,
+  back: FieldNode | undefined,
 ): readonly FieldNode[] =>
   columns === undefined
-    ? fields
+    ? fields.filter((field) => field !== back)
     : columns.flatMap((name) => fields.filter((field) => lastSegment(field) === name));
 
 /** The two props a table with a heading that sorts is handed, and the `const`s read out of them. */
@@ -322,6 +361,7 @@ const docOf = (
   label: string,
   omitted: readonly Readonly<{ field: FieldNode; reason: string }>[],
   sorts: boolean,
+  back: FieldNode | undefined,
 ): string =>
   [
     `${label}, one to a row. It draws what it is handed and calls back when a button is pressed: loading the rows, paging them${sorts ? ", putting them in order" : ""} and deciding who may edit are the page's.`,
@@ -331,6 +371,12 @@ const docOf = (
           `Not shown, having no single line of text to show: ${omitted
             .map((entry) => `${entry.field.path.join(".")} (${entry.reason})`)
             .join(", ")}.`,
+        ]),
+    // For whoever reads the file and wonders where the key went.
+    ...(back === undefined
+      ? []
+      : [
+          `Not shown: ${back.path.join(".")}, the key the service makes. Name it in the resource's "layout" (under "list") to have a column for it.`,
         ]),
   ].join(" ");
 
@@ -367,7 +413,8 @@ export const assembleListTable = (input: ListTableInput, ui: UiAdapter): Assembl
   const pointed = `${componentName}Related`;
   // Only the fields that are columns: a field a layout left out is not
   // drawn, so it is not asked about either.
-  const fields = chosen(input.fields, input.columns);
+  const back = keptBack(input.fields, input.columns, input.key, input.record.wire);
+  const fields = chosen(input.fields, input.columns, back);
   const pointing = relatedFields(fields, input.related);
   const placed = place(fields, input.record.wire, pointing, pointed);
   const columns = placed.flatMap((entry) => (entry.kind === "column" ? [entry] : []));
@@ -397,7 +444,7 @@ export const assembleListTable = (input: ListTableInput, ui: UiAdapter): Assembl
 
   const root: ComponentIR = {
     name: componentName,
-    doc: docOf(input.label, omitted, sort !== undefined),
+    doc: docOf(input.label, omitted, sort !== undefined, back),
     props: [
       {
         name: "rows",

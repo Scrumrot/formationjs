@@ -29,7 +29,7 @@ export type AnswerListTableProps = Readonly<{
   onRemove?: ((record: AnswerWire) => void) | undefined;
 }>;
 
-/** Answers, one to a row. It draws what it is handed and calls back when a button is pressed: loading the rows, paging them, putting them in order and deciding who may edit are the page's. Not shown, having no single line of text to show: source (a group that may be absent), settings (a group that may be absent), tags (a list). */
+/** Answers, one to a row. It draws what it is handed and calls back when a button is pressed: loading the rows, paging them, putting them in order and deciding who may edit are the page's. Not shown, having no single line of text to show: source (a group that may be absent), settings (a group that may be absent), tags (a list). Not shown: id, the key the service makes. Name it in the resource's "layout" (under "list") to have a column for it. */
 export const AnswerListTable = ({
   rows,
   emptyLabel = "No answers to show.",
@@ -47,24 +47,6 @@ export const AnswerListTable = ({
     <Table aria-label="Answers">
       <TableHeader>
         <TableRow>
-          {onSort !== undefined ? (
-            <TableHead aria-sort={sortedBy === "id" ? sortedDirection : "none"}>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="-ml-3"
-                onClick={() => onSort("id")}
-              >
-                Id
-                <span aria-hidden="true">
-                  {sortedBy === "id" ? (sortedDescending ? "↓" : "↑") : "↕"}
-                </span>
-              </Button>
-            </TableHead>
-          ) : (
-            <TableHead>Id</TableHead>
-          )}
           {onSort !== undefined ? (
             <TableHead aria-sort={sortedBy === "threadId" ? sortedDirection : "none"}>
               <Button
@@ -169,14 +151,13 @@ export const AnswerListTable = ({
       <TableBody>
         {rows.length === 0 ? (
           <TableRow>
-            <TableCell colSpan={7} className="py-6 text-muted-foreground">
+            <TableCell colSpan={6} className="py-6 text-muted-foreground">
               {emptyLabel}
             </TableCell>
           </TableRow>
         ) : null}
         {rows.map((row) => (
           <TableRow key={row.id} className="group/row">
-            <TableCell className="whitespace-normal">{row.id}</TableCell>
             <TableCell className="whitespace-normal">{row.threadId}</TableCell>
             <TableCell className="text-right">{row.questionId}</TableCell>
             <TableCell className="whitespace-normal">

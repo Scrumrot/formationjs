@@ -536,6 +536,7 @@ const documentRules = (starter: Starter): readonly Rule[] => {
     [/alter_tasks\b/, `alter_${slug.replaceAll("-", "_")}`],
     [/\bcreateTaskClient\b/, `create${name}Client`],
     [/\bTaskWire\b/, `${name}Wire`],
+    [/\buseTaskDetailsPage\b/, `use${name}DetailsPage`],
     [/\bsetTasks\b/, "setRecords"],
     [/\[tasks,/, "[records,"],
     [/\btasks\.map\(\(task\)/, "records.map((record)"],

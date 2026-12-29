@@ -30,7 +30,7 @@ export type AnswerListTableProps = Readonly<{
   onRemove?: ((record: AnswerWire) => void) | undefined;
 }>;
 
-/** Answers, one to a row. It draws what it is handed and calls back when a button is pressed: loading the rows, paging them, putting them in order and deciding who may edit are the page's. Not shown, having no single line of text to show: source (a group that may be absent), settings (a group that may be absent), tags (a list). */
+/** Answers, one to a row. It draws what it is handed and calls back when a button is pressed: loading the rows, paging them, putting them in order and deciding who may edit are the page's. Not shown, having no single line of text to show: source (a group that may be absent), settings (a group that may be absent), tags (a list). Not shown: id, the key the service makes. Name it in the resource's "layout" (under "list") to have a column for it. */
 export const AnswerListTable = ({
   rows,
   emptyLabel = "No answers to show.",
@@ -49,23 +49,6 @@ export const AnswerListTable = ({
       <Table size="small" aria-label="Answers">
         <TableHead>
           <TableRow>
-            {onSort !== undefined ? (
-              <TableCell
-                sx={{ whiteSpace: "nowrap" }}
-                sortDirection={sortedBy === "id" && (sortedDescending ? "desc" : "asc")}
-                aria-sort={sortedBy === "id" ? sortedDirection : "none"}
-              >
-                <TableSortLabel
-                  active={sortedBy === "id"}
-                  direction={sortedBy === "id" && sortedDescending ? "desc" : "asc"}
-                  onClick={() => onSort("id")}
-                >
-                  Id
-                </TableSortLabel>
-              </TableCell>
-            ) : (
-              <TableCell sx={{ whiteSpace: "nowrap" }}>Id</TableCell>
-            )}
             {onSort !== undefined ? (
               <TableCell
                 sx={{ whiteSpace: "nowrap" }}
@@ -175,16 +158,15 @@ export const AnswerListTable = ({
         <TableBody>
           {rows.length === 0 ? (
             <TableRow>
-              <TableCell colSpan={7}>{emptyLabel}</TableCell>
+              <TableCell colSpan={6}>{emptyLabel}</TableCell>
             </TableRow>
           ) : null}
           {rows.map((row) => (
             <TableRow key={row.id}>
-              <TableCell>{row.id}</TableCell>
               <TableCell>{row.threadId}</TableCell>
               <TableCell align="right">{row.questionId}</TableCell>
               <TableCell>{row.internal === undefined ? "" : row.internal ? "Yes" : "No"}</TableCell>
-              <TableCell>{row.body}</TableCell>
+              <TableCell sx={{ minWidth: 192 }}>{row.body}</TableCell>
               <TableCell align="right">{row.confidence ?? ""}</TableCell>
               {onView !== undefined || onEdit !== undefined || onRemove !== undefined ? (
                 <TableCell
