@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -232,6 +232,9 @@ describe("a resource an earlier release named without its Form", () => {
   /** One resource as a config has it at some time: its schema's title, and what its entry says. */
   type Stated = Readonly<{ title: string; name?: string; plural?: string }>;
 
+  /** What somebody does to a project between two runs, in place of a config. */
+  type Done = (root: string) => Promise<void>;
+
   /**
    * A project synced once for each config given, in turn: the first is how
    * the project was left, and each later one is its config as somebody then
@@ -240,7 +243,7 @@ describe("a resource an earlier release named without its Form", () => {
    */
   const syncedInTurn = (
     config: typeof STORED,
-    turns: readonly (readonly Stated[])[],
+    turns: readonly (readonly Stated[] | Done)[],
     body: (
       results: readonly RunResult[],
       there: (path: string) => Promise<boolean>,
@@ -250,7 +253,13 @@ describe("a resource an earlier release named without its Form", () => {
     inDirectory(async (root) => {
       await mkdir(join(root, "schemas"));
       await Promise.all(
-        [...new Set(turns.flat().map(({ title }) => title))].map((title) =>
+        [
+          ...new Set(
+            turns
+              .flatMap((turn) => (typeof turn === "function" ? [] : turn))
+              .map(({ title }) => title),
+          ),
+        ].map((title) =>
           writeFile(
             join(root, "schemas", `${fileOf(title)}.json`),
             JSON.stringify(schemaOf({ title })),
@@ -261,6 +270,12 @@ describe("a resource an earlier release named without its Form", () => {
 
       const results = await turns.reduce<Promise<readonly RunResult[]>>(async (earlier, stated) => {
         const done = await earlier;
+
+        if (typeof stated === "function") {
+          await stated(root);
+
+          return done;
+        }
 
         await writeFile(
           join(root, "formation.config.json"),
@@ -356,6 +371,49 @@ describe("a resource an earlier release named without its Form", () => {
       expect(migrationsOf(second)).toEqual([]);
       expect(await there("src/resources/consent-forms/model.ts")).toBe(true);
     }));
+
+  // A record that is deleted, or kept out of the repository by a project that
+  // was then cloned. Such a run removes no folder, and still drops the table.
+  it("is not renamed where formation's record of the project is gone, and the folder is still there", () =>
+    syncedInTurn(
+      STORED,
+      [LEFT, (root) => rm(join(root, ".formation"), { recursive: true }), READ_NOW],
+      async ([first, second], there) => {
+        expect(stopped(first)).toEqual([]);
+        expect(stopped(second).map(({ code, path }) => [code, path])).toEqual([
+          ["project/config-invalid", ["resources", "0", "name"]],
+        ]);
+        expect(stopped(second)[0]?.message).toContain("src/resources/consents");
+        expect(second?.files).toEqual([]);
+        expect(await there("src/resources/consent-forms/model.ts")).toBe(false);
+        expect(await there("migrations/0002_update.sql")).toBe(false);
+      },
+    ));
+
+  // Where there is a list, it is what is gone by: a folder of that name that
+  // is not on it is somebody's own, and formation never wrote it.
+  it("is not asked for a folder of the shorter name that is somebody's own, where the record lists what was generated", () =>
+    syncedInTurn(
+      STORED,
+      [
+        [{ title: "Errand" }],
+        async (root) => {
+          await mkdir(join(root, "src", "resources", "consents"));
+          await writeFile(
+            join(root, "src", "resources", "consents", "notes.md"),
+            "Mine.\n",
+            "utf8",
+          );
+        },
+        [{ title: "Errand" }, { title: "Consent Form" }],
+      ],
+      async ([first, second], there) => {
+        expect(stopped(first)).toEqual([]);
+        expect(stopped(second)).toEqual([]);
+        expect(await there("src/resources/consent-forms/model.ts")).toBe(true);
+        expect(await there("src/resources/consents/notes.md")).toBe(true);
+      },
+    ));
 
   // The folder of the shorter name is on record there, and is another
   // resource's: a project with a Consent may be given a Consent Form.

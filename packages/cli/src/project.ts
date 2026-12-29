@@ -2126,6 +2126,11 @@ const A_FORM = /Form$/;
  *
  * A folder this run writes for another resource is that resource's, and no
  * sign of anything: a project with a Consent may be given a Consent Form.
+ *
+ * Where there is no such list (the record deleted, or kept out of a
+ * repository and the project cloned), the folders themselves are asked for.
+ * Such a run removes nothing, since it knows of nothing it wrote, and its
+ * migration drops the table all the same.
  */
 const renamedUnasked = async (
   config: ProjectConfig,
@@ -2149,25 +2154,31 @@ const renamedUnasked = async (
   if (candidates.length === 0) return [];
 
   const record = await readText(join(root, RECORDS, "manifest.json"));
-  const generated = record.kind === "text" ? (parseManifest(record.text).fromConfig ?? []) : [];
+  const listed = record.kind === "text" ? parseManifest(record.text).fromConfig : undefined;
   const out = keyAt(root, config.server.out);
   const written = entries.map(({ resource }) => resource.folder);
-  const onRecord = (folder: string): boolean =>
-    generated.some((path) => path.startsWith(`${out}/${folder}/`));
+  const there = (folder: string): Promise<boolean> =>
+    listed === undefined
+      ? readdir(resolve(root, config.server.out, folder)).then(
+          () => true,
+          () => false,
+        )
+      : Promise.resolve(listed.some((path) => path.startsWith(`${out}/${folder}/`)));
   const found = await Promise.all(
     candidates.map(async ({ index, entry, resource, formerly }) => {
-      if (onRecord(resource.folder)) return [];
+      if (await there(resource.folder)) return [];
 
       // Read again under the old name, for the plural that name gave: where
       // an irregular word ends it, no rule on the new folder's text finds it.
       const [was] = (await known([{ ...entry, name: formerly }])).targets;
       // As a TypeScript resource's folder is spelt, and as a Rust module is.
-      const folder =
+      const spelt =
         was === undefined
-          ? undefined
-          : [was.slug, was.slug.replaceAll("-", "_")].find(
-              (spelt) => onRecord(spelt) && !written.includes(spelt),
-            );
+          ? []
+          : [was.slug, was.slug.replaceAll("-", "_")].filter((one) => !written.includes(one));
+      const [folder] = (
+        await Promise.all(spelt.map(async (one) => ((await there(one)) ? [one] : [])))
+      ).flat();
 
       return folder === undefined
         ? []
