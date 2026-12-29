@@ -314,6 +314,26 @@ What was different from the eighth:
 6. Two of the root tests timed out on the machine the release was prepared on, with other
    suites running beside them, and passed alone.
 
+## The tenth release
+
+Published on 29 December 2026 (UTC): all 26 packages, 16 of them by a minor.
+`@formationjs/cli` is 0.8.0, and `create-formation` is 0.1.9. It is a project begun from
+schemas of your own, a list page that follows its list and says what changed, a state with
+the moves it allows, GraphQL and tools for an agent beside the routes, and templates of
+your own brought up to date.
+
+What was different from the ninth:
+
+1. The versions' pull request merged at 19:32 UTC on the 28th, and the publish was eight and
+   a half hours later, when the owner was back. Nothing else merged in between.
+2. The hours between were spent on a read-only hunt over what the release adds. It found
+   57 faults, none of which held the release. They are for the next one.
+3. The registry had the first of the 26 at 04:05 UTC and the last at 04:08. For a minute
+   the CLI was there and `@formationjs/project`, which it depends on, was not.
+4. The 26 tags were made at the commit published from, after the registry had all 26.
+5. The docs site moved with the first pull request after the publish. Its pages had been
+   drafted while the publish was waited for, and kept off `main` until then.
+
 ## What a release is
 
 - Versions and changelogs are managed with [Changesets](https://github.com/changesets/changesets).

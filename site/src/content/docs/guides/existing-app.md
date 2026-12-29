@@ -267,7 +267,7 @@ you created from its SQL.
 
 ## How far it has been proved
 
-formation is new: version 0.7, and its record so far is its own tests. It is fair to weigh
+formation is new: version 0.8, and its record so far is its own tests. It is fair to weigh
 that. It is open source, under the MIT licence.
 
 - **What is checked on every change.** The forms and resources generated into the

@@ -31,22 +31,24 @@ formation is new.
 says what has been tested and what has not.
 
 The project starts with one [resource](/formationjs/reference/glossary/#resource), `tasks`,
-from `schemas/task.json`. A resource is one kind of record with everything that serves it:
-its routes, its validation, its table, a typed client and, where there is a React app, its
-form and its pages. Each resource comes from one schema.
+from `schemas/task.json`, unless you
+[give it schemas of your own](#begin-with-your-own-schemas). A resource is one kind of
+record with everything that serves it: its routes, its validation, its table, a typed
+client and, where there is a React app, its form and its pages. Each resource comes from
+one schema.
 
 ## The templates
 
 A [template](/formationjs/reference/glossary/#template) says which kind of project is
 written.
 
-| `--template`            | What it makes                                                                          | `--api` | `--auth` |
-| ----------------------- | -------------------------------------------------------------------------------------- | ------- | -------- |
-| `service`               | an HTTP API on Hono, Express or Fastify, and Postgres. The default                     | yes     | yes      |
-| `fullstack`             | that service, and a React app in front of it (Vite and MUI), a page for every resource | yes     | yes      |
-| `rust-service`          | the same API as a Rust crate, on axum and Postgres                                     | no      | yes      |
-| `rust-fullstack`        | the Rust service, and the same React app in a package of its own, `web/`               | no      | yes      |
-| `rust-fullstack-single` | the Rust service and the React app as one container: the service serves the built app  | no      | yes      |
+| `--template`            | What it makes                                                                                        | `--api` | `--auth` | `--ui`, `--tests` |
+| ----------------------- | ---------------------------------------------------------------------------------------------------- | ------- | -------- | ----------------- |
+| `service`               | an HTTP API on Hono, Express or Fastify, and Postgres. The default                                   | yes     | yes      | no                |
+| `fullstack`             | that service, and a React app in front of it (Vite, and MUI or shadcn/ui), a page for every resource | yes     | yes      | yes               |
+| `rust-service`          | the same API as a Rust crate, on axum and Postgres                                                   | no      | yes      | no                |
+| `rust-fullstack`        | the Rust service, and the same React app in a package of its own, `web/`                             | no      | yes      | yes               |
+| `rust-fullstack-single` | the Rust service and the React app as one container: the service serves the built app                | no      | yes      | yes               |
 
 For an app with screens, take `fullstack`. For an API alone, take `service`. The three
 Rust templates make the same API as a Rust crate, for a team that writes Rust.
@@ -63,13 +65,34 @@ config.
   provider, such as your company's sign-in service. With `client-certificate`, a proxy in
   front of the service checks each caller's certificate.
   [Signing in](/formationjs/guides/signing-in/) is about the last two.
+- **`--ui`** (from 0.8.0) is what draws the app: `mui` (the default) or `shadcn`, which is
+  shadcn/ui on Tailwind. The pages do the same things either way. With `shadcn` the kit's
+  components are in `src/components/ui` and its colours in `src/web/styles.css`, and both
+  are yours. Choose it now: the key `"ui"` in the config is no switch for the whole app
+  afterwards. Changing it writes the generated components again for the other kit, and
+  leaves the frame, the stylesheet and the packages as they were.
+- **`--tests playwright`** (from 0.8.0) adds a run of the whole app in a browser:
+  [Running it](#running-it) says how.
+- **`--data`**, **`--graphql`** and **`--mcp`** (from 0.8.0) each set one key of the config
+  from the first run, with its files written and its package listed:
+  [one cache for the pages](#one-cache-for-the-pages),
+  [GraphQL beside the routes](/formationjs/guides/resources/#graphql-beside-the-routes) and
+  [tools for an agent](/formationjs/guides/resources/#tools-for-an-agent-beside-the-routes).
+- **`--resources`** (from 0.8.0) begins the project
+  [with schemas of your own](#begin-with-your-own-schemas).
 - **`--name`** is the package name, by npm's rules for a new package. Left out, it is made
   from the directory's name.
 - **`--force`** writes into a directory that already has files, replacing files of the same
   name, and lists the ones it replaced that formation had not written.
 - **`--dry-run`** says what it would write and writes nothing.
 - **`--diff`** (from 0.5.0) is a dry run that also shows the lines each file would lose
-  and gain. `add`, `sync`, `adopt`, `upgrade`, `generate` and `resource` take it too.
+  and gain. `add`, `sync`, `adopt`, `upgrade`, `generate` and `resource` take it. `create`
+  does not.
+- **`--verbose`** (from 0.8.0) lists every file. Without it a run counts the files that
+  are as they were, and prints its warnings and errors last. The same commands take it, and
+  so does `create`.
+
+What cannot go together is refused before anything is written, with what to give instead.
 
 The command at the top works in every shell, which is why this page uses it. Two others
 do the same:
@@ -80,6 +103,53 @@ do the same:
   runs `create-formation`, and its flags go after a `--`. In PowerShell some versions of
   npm lose that `--` (11.4 does, 10.9 does not), and npm then keeps the flags for itself.
   Written in quotes (`'--'`) it gets through.
+
+### Begin with your own schemas
+
+`--resources` (from 0.8.0) takes the place of the example task. Every built-in template
+takes it. Say you have two schemas, and the second points at the first:
+
+```json title="thread.json"
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Thread",
+  "type": "object",
+  "required": ["id", "subject"],
+  "properties": {
+    "id": { "type": "string", "format": "uuid", "readOnly": true },
+    "subject": { "type": "string", "minLength": 1, "maxLength": 200 }
+  }
+}
+```
+
+```json title="message.json"
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Message",
+  "type": "object",
+  "required": ["id", "threadId", "body"],
+  "properties": {
+    "id": { "type": "string", "format": "uuid", "readOnly": true },
+    "threadId": { "type": "string", "format": "uuid", "x-formation-references": "Thread" },
+    "body": { "type": "string", "minLength": 1, "maxLength": 2000 }
+  }
+}
+```
+
+```bash
+npx create-formation@latest my-chat --template fullstack --resources thread.json,message.json
+```
+
+- **Each file is one resource,** as JSON Schema or OpenAPI (`.json`, `.yaml` or `.yml`),
+  with commas between the files. Each is copied into `schemas/` and listed in
+  `formation.config.json` in the order you gave, and the first migration makes their
+  tables.
+- **A schema that points at another** (`x-formation-references`) may come before or after
+  it. Give both.
+- **What it does not take** is refused as `project/resources-unusable`, with nothing
+  written: a file that is not there, a Zod module, two resources of one name, a document
+  that holds several schemas, and a template of your own. For a Zod module or a document
+  of several, create the project first and use `formation add`.
 
 ## What is in a project
 
@@ -144,11 +214,31 @@ npm test
   validators the routes run.
 - **`npm test` writes to every resource**, including ones you add later, using each
   resource's generated example.
+- **An open page waits while the API restarts** (from 0.8.0). The development server holds
+  what the page asks for, up to half a minute, and passes it on once the API is there.
+  Where the API stays away for three seconds it says so once in the terminal.
+
+A project created with `--tests playwright` can also run its app in a browser, with
+`npm run test:e2e`. Run `npx playwright install chromium` once before it, which downloads
+the browser.
+
+The run starts the service, with its records in memory, and the built app, on ports of
+their own. For every resource with a page it opens the list, makes a record through the form,
+reads it, changes it and removes it, makes the moves its
+[state](/formationjs/guides/schemas/#a-field-that-is-a-records-state) allows, and types one
+value the schema refuses. It does so in light, in dark and at a phone's width. On each page
+it stops at, nothing may run off the screen sideways, text has to stand out by at least
+4.5 to 1, and every control has to have a name. It does not measure text over a picture,
+and `test/browser/look.ts` lists what else it cannot. In a project that asks who is
+calling it signs in at the development provider, or stands in for the proxy.
+[Templates](/formationjs/reference/templates/#a-browsers-run-of-the-app) has that by
+template.
 
 A Rust project runs with cargo: `cargo run` serves the API with its records in memory, and
 `cargo test` tests it. In `rust-fullstack` and `rust-fullstack-single` the app is in
 `web/`: there, `npm install` and `npm run dev` start both halves, and `npm test` needs a
-`cargo build` first. Rust needs version 1.94 or newer.
+`cargo build` first. So does `npm run test:e2e`, which is in `web/` too. Rust needs version
+1.94 or newer.
 
 A Rust project has no `sync` and no `migrate` script, and formation is not installed in
 it. So the commands on the rest of this page are written differently there, and are run in
@@ -214,16 +304,21 @@ The first line adds the resource to `formation.config.json`, generates
 one that creates the resource's table. `npm run migrate` applies it.
 
 **Leave `npm run migrate` out while `npm run dev` is running on the embedded database.**
-In a TypeScript project created by 0.7.0, `npm run dev` applies a new migration itself and
-starts the API again. It names the file first:
+In a TypeScript project created from 0.7.0 on, `npm run dev` applies a new migration itself
+and starts the API again. It names the file first:
 
 ```text
 Applying 0002_create_customers.sql from migrations/ to the embedded database.
 ```
 
 Do not run `npm run migrate` beside it: a database in a folder is one process's at a
-time. With `DATABASE_URL` set, and under `npm start`, nothing is applied for you, and
-`npm run migrate` is still the step.
+time. There is one exception. A migration that deletes data is not applied by itself (from
+0.8.0): `npm run dev` says that it waits, and `npm run migrate` in another terminal is then
+how it goes on ([Changing a resource](#changing-a-resource)).
+
+With `DATABASE_URL` set, nothing is applied for you, and `npm run migrate` is still the
+step. `npm run dev` waits for it and is then back by itself (from 0.8.0). `npm start` ends,
+and says to run it.
 
 ### A resource like one you have
 
@@ -234,8 +329,8 @@ settled. `--like` copies them from a resource the config already has:
 npx formation add schemas/order.json --like task
 ```
 
-- **What it copies:** `label`, `operations`, `access`, `records`, `follow` and `layout`.
-  The run prints what it copied.
+- **What it copies:** `label`, `operations`, `access`, `records`, `moves` (from 0.8.0),
+  `follow` and `layout`. The run prints what it copied.
 - **What it never copies:** which schema the entry is, what the resource is called or
   known by (`name`, `key`, `plural`), and a `wake`.
 - **How to name the one to copy:** by its resource's name (`task` and `Task` are the same
@@ -252,8 +347,8 @@ error Order is not like Task in every part --like copies. "layout.form" names "t
 
 Run the same command with that flag:
 `npx formation add schemas/order.json --like task --without layout.form,layout.list,layout.details`.
-`--without` takes `label`, `operations`, `access`, `records`, `follow`, `layout`, or one
-part of a layout.
+`--without` takes `label`, `operations`, `access`, `records`, `moves`, `follow`, `layout`,
+or one part of a layout.
 
 ### Every schema in a document
 
@@ -276,10 +371,12 @@ they are. It does not remember `--except`, so give it again.
 ### Changing a resource
 
 A change to a schema can write a migration that deletes data. Taking a field out drops its
-column, and a renamed field is written as a drop and an add. While `npm run dev` is
-running on the embedded database, that migration is applied as soon as it is written. So
-before such a change, stop `npm run dev`, and read the migration before you start it
-again. [Resources](/formationjs/guides/resources/) says how to read one.
+column, and a renamed field is written as a drop and an add. Such a file says
+`DESTROYS DATA` at its top, and `npm run dev` does not apply it (from 0.8.0). It says which
+file it is and what would go, and waits, with the API stopped. Read the file. If the data
+is to go, run `npm run migrate` in another terminal. If you renamed a field, make the file
+the rename and save it.
+[Resources](/formationjs/guides/resources/#the-table-and-migrations) says how.
 
 To change a resource, change its schema and run:
 
@@ -300,19 +397,18 @@ on the embedded database.
 - **Taking a resource out of the config deletes its table.** The next sync deletes the
   resource's generated files. An edited one is left, with a warning. It also writes a
   migration that drops the table and every record in it. Nothing is dropped until the
-  migration is applied, so read it first, and stop `npm run dev` before the sync if it is
-  running on the embedded database.
+  migration is applied, which here waits for you, so read it first.
 - **`add` for a schema already in the config writes its entry again, and can drop a
   table.** A `--plural` given the first time and left out the second is gone, and the
   resource moves folder and table: the migration drops the old table and its records.
   `name`, `key`, `plural` and `operations` are what this run's flags say, also where you
   had written them in the config by hand. So a resource you had limited to list, read and
-  create gets update and delete back. A `label` is dropped. `access`, `records`, `follow`,
-  `wake` and `layout` stay. To change an entry, do not run `add` again: edit the config
-  and run `npm run sync`.
+  create gets update and delete back. A `label` is dropped. `access`, `records`, `moves`,
+  `follow`, `wake` and `layout` stay. To change an entry, do not run `add` again: edit the
+  config and run `npm run sync`.
 - **The server never migrates a database that has tables.** Starting it sets up an empty
-  database. With migrations pending it stops and says to run `npm run migrate`. The one
-  exception is `npm run dev` on the embedded database, above.
+  database. With migrations pending it says to run `npm run migrate`, and ends, or waits
+  under `npm run dev`. The one exception is `npm run dev` on the embedded database, above.
 
 Commit `.formation/manifest.json` and `migrations/snapshot.json` with the rest. The first
 is formation's record of the files it wrote. The second is its record of the tables the
@@ -334,8 +430,13 @@ that statement, with `managed` added:
 ```ts
 const managed = { documents: () => ({ owner: "someone" }) };
 
-createApp(postgresRepositories(database.client, managed), INFO, identify),
+createApp(postgresRepositories(database.client, managed), INFO, identify, undefined, {
+  leaving: leaving.signal,
+}),
 ```
+
+In a project created before 0.8.0 the call ends at `identify`. Change what is inside
+`postgresRepositories` and leave the rest as it is.
 
 In the tests it is `memoryRepositories(managed)`.
 
@@ -397,8 +498,8 @@ Refusing to overwrite a file changed since formation wrote it:
                {record.dueOn === undefined
                  ? "Not set"
     This file draws a screen. Order, sections and columns are "layout" on the resource in
-    formation.config.json. Colours are "theme" under "web" with Material UI, and the app's
-    own stylesheet with shadcn. A part of your own goes in a component beside it.
+    formation.config.json. Colours are "theme" under "web", and with shadcn the app's own
+    stylesheet as well. A part of your own goes in a component beside it.
 Nothing was written. --force replaces the file and discards these lines.
 ```
 
@@ -436,14 +537,15 @@ First find where the change belongs.
 | ---------------------------------------------------------------------------- | -------------------------------------------------------------- |
 | what a field accepts, its label, its default, whether a client may send it   | the schema                                                     |
 | which operations a resource has, and who may call them                       | `operations` and `access` on the resource, in the config       |
+| which word a record's state may go to next                                   | the schema, and `moves` on the resource for who may            |
 | a form's sections and columns, a table's columns, what a record's page shows | `layout` on the resource, in the config                        |
-| colours, dark mode, corners, density, the font                               | `theme` under `web`, in the config (MUI only)                  |
+| colours, dark mode, corners, density, the font                               | `theme` under `web`, in the config                             |
 | what the server does when a record is read or written                        | a file of your own beside the generated ones                   |
 | a screen the generated pages do not draw                                     | a component of your own, drawn from `src/web/App.tsx`          |
 | middleware, a route of your own, the frame around the pages                  | `src/server.ts` and `src/web/App.tsx`, which are yours already |
 | something every project you start should have                                | a template of your own                                         |
 
-The first four rows are data, in the schema or the config. For those, nobody edits a
+The first five rows are data, in the schema or the config. For those, nobody edits a
 generated file, so nothing stands in the way of the next run. Then there are three ways to
 keep a change.
 
@@ -521,11 +623,13 @@ const repositories = postgresRepositories(database.client);
 const tasks = announced(repositories.tasks, (title) => console.log(`New task: ${title}`));
 ```
 
-Inside that statement, where it says
-`createApp(postgresRepositories(database.client), INFO, identify),`, write:
+Inside that statement, `createApp` is handed `postgresRepositories(database.client)`. Hand
+it the wrapped one there, and leave what comes after:
 
 ```ts
-createApp({ ...repositories, tasks }, INFO, identify),
+createApp({ ...repositories, tasks }, INFO, identify, undefined, {
+  leaving: leaving.signal,
+}),
 ```
 
 This logs a task created one at a time. Tasks taken in from a CSV file
@@ -594,6 +698,9 @@ page shows four fields, and leaves out a field that holds nothing.
 
   So a field added to the schema later shows up in the form with nothing done.
 
+- **A field `list` or `details` does not name is not shown there,** and the run says which
+  those are too (from 0.8.0), under the same code. The key, the server's own dates and a
+  field the form is given are not mentioned.
 - **Columns become one on a narrow screen.**
 - **With no `details`, a record's page is read in the form's sections.**
 - **A switch that is off and a zero are answers.** `"hide"` still shows them.
@@ -609,10 +716,8 @@ draws it. [Forms](/formationjs/guides/forms/) is about that.
 
 ### `theme`: colours, dark mode, corners, density and font
 
-[`theme`](/formationjs/reference/glossary/#theme) is a key under `web`. It works with
-Material UI only: `ui` has to be `mui`, `mui@7` or `mui@9`, and `web` has to name an
-`app`. With `shadcn` the key is refused, because that kit's colours and corners are the
-CSS variables of a stylesheet the app owns, which formation does not write.
+[`theme`](/formationjs/reference/glossary/#theme) is a key under `web`, which has to name
+an `app`. It works with Material UI and, from 0.8.0, with shadcn/ui.
 
 ```json
 "web": {
@@ -642,14 +747,28 @@ green, its corners are rounder and its controls are smaller.
 | `density`              | `comfortable` or `compact`. Compact is smaller controls and less room between them                                       |
 | `font`                 | a font family as CSS writes one. No font is fetched, so name one the reader's machine has, and end with a generic family |
 
-- **Each token may be left out.** One left out is Material UI's own.
+- **Each token may be left out.** One left out is the UI library's own.
 - **`sync` writes `src/web/theme.ts` from the tokens,** and writes it again on every run.
-  The app's entry, `src/web/main.tsx`, hands it to Material UI's `ThemeProvider`.
+
+With Material UI:
+
+- **The app's entry,** `src/web/main.tsx`, hands the theme to `ThemeProvider`.
 - **On a dark page a colour may be written lighter.** Where text in the colour you gave
   could not be read on a dark page, the nearest lighter colour that can be read is used
   (4.5 to 1). On a light page it is the colour you gave.
 - **For what the tokens do not reach,** make a theme of your own over the generated one,
   `createTheme(theme, { ... })`, in a file of yours, and hand `main.tsx` yours.
+
+With shadcn/ui:
+
+- **The app's entry** calls `applyTheme` from that module, which sets the kit's `dark`
+  class and its CSS variables on the page.
+- **A button is filled with `primary`** where that stands out from the page by 3 to 1, and
+  otherwise with the nearest colour that does. A link is written in the nearest one that
+  can be read (4.5 to 1). That holds on a light page and on a dark one.
+- **`secondary` changes nothing,** since the kit has no second brand colour. The run says
+  so (`project/theme-unused`).
+- **Every other colour is in `src/web/styles.css`,** which is yours.
 
 A project created from `fullstack`, `rust-fullstack` or `rust-fullstack-single` starts
 with `"theme": { "mode": "light" }`.
@@ -713,6 +832,112 @@ it there, and in `Shown` wrap the page that is drawn:
   needs no cast.
 - **It imports every form and every page.** A screen that imports it loads them all.
   `pages.tsx` does not import it.
+- **A form whose resource has a state with moves** is `given` that state, since
+  [the record's page makes the moves](/formationjs/guides/resources-in-the-browser/#a-page-for-one-record).
+  So its `Create` has to be handed one.
+
+### A page of its own in the navigation
+
+A page that is no resource's list is a file beside the generated ones and a line in
+`src/web/App.tsx`. It is handed what a generated page is: how to reach the API, who is
+looking, and how to go elsewhere. A page that lists the tasks that matter most, in
+`src/web/FirstPage.tsx`:
+
+```tsx
+import { useEffect, useState } from "react";
+
+import { createTaskClient } from "../resources/tasks/client";
+import type { TaskWire } from "../resources/tasks/client";
+import type { PageProps } from "./pages";
+
+export const FirstPage = ({ api }: PageProps) => {
+  const [tasks, setTasks] = useState<readonly TaskWire[]>([]);
+  const [problem, setProblem] = useState<string | undefined>(undefined);
+
+  useEffect(() => {
+    const left = new AbortController();
+
+    void createTaskClient({ url: `${api.url}/tasks`, fetch: api.fetch })
+      .list({ filter: { priority: "high" }, limit: 100 })
+      .then((reply) => {
+        // An answer that comes after the page has gone is nobody's.
+        if (left.signal.aborted) return;
+
+        setTasks(reply.kind === "ok" ? reply.page.items : []);
+        setProblem(reply.kind === "ok" ? undefined : "The tasks could not be loaded.");
+      });
+
+    return () => left.abort();
+  }, [api]);
+
+  return (
+    <>
+      <h1>First</h1>
+      {problem === undefined ? null : <p role="alert">{problem}</p>}
+      <ul>
+        {tasks.map((task) => (
+          <li key={task.id}>{task.title}</li>
+        ))}
+      </ul>
+    </>
+  );
+};
+```
+
+In `src/web/App.tsx`, write this in place of the line that imports `pages`:
+
+```tsx
+import { FirstPage } from "./FirstPage";
+import { authentication, pages as generated } from "./pages";
+```
+
+and this under the imports:
+
+```tsx
+/** The app's own page first, and then one for each resource. */
+const pages: readonly AppPage[] = [
+  { path: "/first", title: "First", shownTo: () => true, Page: FirstPage },
+  ...generated,
+];
+```
+
+The navigation, the addresses and the page the app opens on are read from that list. In a
+project created from 0.8.0 on, the project's own tests pass with the page there.
+
+## One cache for the pages
+
+Each generated page asks the API for what it shows and keeps the answer to itself. So two
+pages that show one record ask twice, and one does not learn of the other's change.
+`"data": "tanstack-query"` under `web` (from 0.8.0) puts one cache between the pages and
+the API, made with [TanStack Query](https://tanstack.com/query).
+
+A new project gets it with `--data tanstack-query`. In a project you have, add the key
+beside `"list": "page"` and `app`, which it needs, then install the package and sync:
+
+```bash
+npm install @tanstack/react-query@^5.108.9
+npm run sync
+```
+
+`sync` never writes a `package.json`. Until the package is listed there, every run says so
+(`project/data-uninstalled`).
+
+- **What is written:** `queries.ts` in each resource's folder, and `src/web/data.tsx`,
+  whose `DataProvider` every generated page is drawn under.
+- **The API is asked every time a page is shown.** What the cache holds is drawn while the
+  answer is on its way. Until it arrives, View, Edit and Remove on a list's rows are
+  disabled.
+- **A write makes every answer the pages hold stale,** so each page on the screen asks
+  again, and the rest ask when they are next shown.
+- **A cache is one caller's.** It is emptied when somebody signs out, and what it holds is
+  dropped when the API answers `401`. It is in memory only, so a reload starts with nothing.
+- **What it does not know:** a change somebody else made, and one written round it. On a
+  screen of your own, write through `use<Name>Writes(client)` from the resource's
+  `queries.ts`, and draw the screen under `DataProvider`. The `Create` of
+  `resource-map.tsx` writes round the cache.
+
+The README has the rest of what it holds and does not, under
+[One cache for the pages](https://github.com/Scrumrot/formationjs/blob/main/README.md#one-cache-for-the-pages).
 
 ## Taking a newer template
 
@@ -732,24 +957,55 @@ npx @formationjs/cli@latest upgrade
 - **A file nobody edited is replaced.**
 - **A file edited on both sides is merged:** `package.json` by name, any other by line.
 - **Where one line changed on both sides, yours is kept.** The template's version is put
-  beside it in `.formation/upgrade/`, and the run names the file.
+  beside it in `.formation/upgrade/`, and the run names the file. Take from it what you
+  want and delete that copy. That settles it (from 0.8.0): the next run says so once, and
+  the file is not mentioned again until the template changes it once more.
 - **What you deleted stays deleted.**
+- **A schema your config lists is never removed** (from 0.8.0), also where the template no
+  longer has it.
 - **The run says what became of each file:** merged with the template's changes, already
   as the template has it, or left as it was. It names every line of `package.json` it
   changed, with what it was and what it is.
 - **Your version range for the CLI stays.** The range `package.json` has for
   `@formationjs/cli` is the project's, and the run does not change it. It says so when
   that range leaves out the version you are upgrading with. To move the range, say it:
-  `npx @formationjs/cli@latest upgrade --cli "^0.7.0"`.
+  `npx @formationjs/cli@latest upgrade --cli "^0.8.0"`.
+- **What was chosen at create is kept.** The kit, the browser's run and the keys `--data`,
+  `--graphql` and `--mcp` wrote are on record in `.formation/manifest.json`, and the run
+  goes by that record.
 
 Nothing is fetched, and nothing is run but git. Afterwards run `npm install` and the
 tests.
 
-Commit `.formation/merged-from.json` once an upgrade has merged a file. It holds what
-each merged file was merged from, and the next upgrade merges from it.
+Commit `.formation/merged-from.json` once an upgrade has written it. It holds what each
+merged file was merged from and the text of each copy you were shown, and the next upgrade
+works from it.
 
 A project created before 0.4 has no record of its template. Say it once:
-`upgrade --template fullstack`.
+`upgrade --template fullstack`. One created from a template of your own is told where that
+is [each time](#bring-projects-up-to-a-changed-template).
+
+### Moving an older project to 0.8.0
+
+**After an `upgrade`,** from the template's files:
+
+- `npm run dev` waits before a migration that deletes data, and waits for
+  `npm run migrate` where there is a `DATABASE_URL`. Until then a project keeps what it was
+  created with: one created by 0.7.0 applies such a migration as soon as it is written.
+- An open page waits for the API while it restarts.
+- `src/server.ts` passes the signal that closes a
+  [followed](/formationjs/guides/resources/#a-list-that-is-followed) list's connections in
+  order. In a project that follows a list, `sync` gives the three lines until they are there.
+
+**After a `sync`,** from the generated files:
+
+- A followed list's page says what is new, and the list gets a hook, `use<Name>Follow`.
+- What is generated for shadcn/ui is written again: 0.8.0 changed how it looks.
+- A repository of your own for a followed resource with an `updatedAt` has one more method
+  to give, `changed`. It does not compile until it has it.
+
+**Where the web and the API are deployed apart, deploy the API first.** A page from 0.8.0
+that follows a list asks to be told of changes, and an older API refuses that with a `422`.
 
 ### Moving an older project to 0.7.0
 
@@ -766,6 +1022,8 @@ it as it is, and it stops compiling at the one place that makes a viewer. Where 
 ```
 
 In a Rust project the file is `web/src/web/session.ts`.
+
+Then read [Moving an older project to 0.8.0](#moving-an-older-project-to-080), above.
 
 **`npm run dev` applies migrations itself only after an upgrade.** That is in
 `package.json` and `src/server.ts`, which are the template's files. A project created
@@ -848,12 +1106,17 @@ templates/api/
   base/                       what every project gets
   api/express/                what choosing --api express adds or replaces
   auth/oidc/                  what choosing --auth oidc adds or replaces
+  ui/shadcn/                  what choosing --ui shadcn adds or replaces (from 0.8.0)
+  ui/shadcn+oidc/             what only those two choices together need (from 0.8.0)
+  tests/playwright/           what choosing --tests playwright adds (from 0.8.0)
 ```
 
 A project is `base` with the chosen folders laid over it. A file in a layer replaces the
 base's file at the same path, except `package.json`, which is merged key by key. `{{name}}`,
-`{{slug}}`, `{{crate}}`, `{{api}}` and `{{cli}}` are filled in. A path segment that starts
-with `_` is written with a dot (`_gitignore` becomes `.gitignore`).
+`{{slug}}`, `{{crate}}`, `{{api}}`, `{{ui}}` (from 0.8.0) and `{{cli}}` are filled in. A
+path segment that starts with `_` is written with a dot (`_gitignore` becomes
+`.gitignore`). Every file is formatted as the project is created, so one that does not
+parse stops the create.
 
 The manifest:
 
@@ -879,9 +1142,25 @@ The manifest:
 ```
 
 `config` is the `formation.config.json` a project starts with. `options` is what the
-template leaves open: `api` and `auth`, each with its default first. Nothing in a template
-is run when a project is created, so starter schemas have to be documents, not Zod modules.
-Links, files that are not text and paths that leave the project are refused by name.
+template leaves open: `api`, `auth`, `ui` and `tests` (the last two from 0.8.0), each with
+its default first. You cannot add an option of your own, or a choice of your own to `api`,
+`auth` or `ui`. Nothing in a template is run when a project is created, so starter schemas
+have to be documents, not Zod modules. Links, files that are not text and paths that leave
+the project are refused by name.
+
+A template brings its own `package.json`, `tsconfig.json` and server, and the generated
+code asks three things of them:
+
+- **Packages of types.** `@types/node` for every TypeScript API, `@types/express` with
+  Express, and `@types/react` with a `web` section. The check below cannot tell that one is
+  missing: the project's own type check does.
+- **Compiler settings.** `"strict": true`, `"target": "ES2022"` or later, and `node` among
+  `types` where that is set. With a `web` section, also `"jsx": "react-jsx"`, and `DOM` in
+  `lib` where that is set. Not `noPropertyAccessFromIndexSignature`. With
+  `"module": "NodeNext"`, put `"imports": "js"` under `server` in the manifest's `config`.
+- **The rule about a write from another site.** Copy the file that holds it,
+  `src/cross-site.ts` in the `service` template, and do not write it again. A server that
+  cannot use the file has to keep the same rule, and TEMPLATES.md writes it out exactly.
 
 Check a template before anybody creates from it:
 
@@ -892,19 +1171,42 @@ formation check-template ./templates/api
 It takes a built-in template's id too. For `service` it says:
 
 ```text
-  sound  --api hono --auth none  70 files
-  sound  --api hono --auth oidc  71 files
+  sound  --api hono --auth none  72 files
+  sound  --api hono --auth oidc  73 files
   ...
-  sound  --api fastify --auth client-certificate  71 files
+  sound  --api fastify --auth client-certificate  73 files
 Checked service (Service template, every one of the 9 ways its options combine)
 
 Reading a project is not building it. Create one and run its own tests:
   formation create ./try --template service
 ```
 
-It puts every combination of the template's options together, generates from each, and
-reads each project for a file imported and not there, a package imported and not listed,
-and a variable formation does not have. It writes nothing and runs nothing, so then create
-a project from the template and run its tests.
+It puts every combination of the template's options together, generates from each, formats
+the files as `create` does, and reads each project for a file imported and not there, a
+package imported and not listed, a name taken from a generated file that does not export
+it, and a variable formation does not have. From 0.8.0 it also finds a file that does not
+parse, a folder beside `base` that is no option (`auths/`), a `node_modules` or `.git`
+inside a layer, and a template with no `package.json`. It writes nothing and runs nothing,
+so then create a project from the template and run its tests.
+
+### Bring projects up to a changed template
+
+A change to your template reaches a project when somebody runs `upgrade` in it, with its
+work committed:
+
+```bash
+npx @formationjs/cli@latest upgrade --template ../api-template --dry-run
+npx @formationjs/cli@latest upgrade --template ../api-template
+```
+
+- **Give `--template` each time.** The project's record holds the template's `label` and
+  not its path, since that differs from one machine to the next (from 0.8.0).
+- **A template with another label is refused.** `--change-template` says that the other one
+  is meant (from 0.8.0). Files only the old template had are then removed where nobody
+  edited them, so read a dry run first. If you change your template's label, every project
+  needs the flag once.
+- **`formation.config.json` is not changed.** A change to `config` in your manifest reaches
+  new projects only.
+
 [TEMPLATES.md](https://github.com/Scrumrot/formationjs/blob/main/packages/project/TEMPLATES.md)
 is the full guide, and ships in `@formationjs/project` beside the templates.

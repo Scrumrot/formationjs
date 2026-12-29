@@ -40,7 +40,8 @@ Generated Customer (Hono + Postgres + fetch client + Zustand + MUI 9 form + MUI 
   wrote  src/server/customers/CustomerForm/index.ts
 ```
 
-The run also lists the server's files, as `same` where an earlier run wrote them.
+The server's files that an earlier run wrote are counted under the list, as `same`.
+`--verbose` lists them (from 0.8.0).
 
 Give the command every flag the first run had, and add the new ones. A flag left out takes
 its part out of what the folder exports. Without `--db postgres`, for one, `index.ts` is
@@ -161,8 +162,13 @@ What the page does:
   asks for the list as they stand, and Clear empties them.
 - **A box of text finds what contains it.** `milk` typed into Title finds the titles with
   milk in them, and not only a title that is exactly `milk`.
-- **A uuid has no control.** The routes filter by one, and a key is nothing a person
-  types.
+- **A field that points at another record is picked by that record's name** (from 0.8.0, in
+  a project), with the same [combobox as the form's](#a-record-that-points-at-another).
+  Pick a thread over the messages, and Apply shows that thread's. Where it cannot be
+  picked, a key that is a uuid has no control, since it is nothing a person types, and one
+  that is text or a number has a box for exactly that key. That is so where the other list
+  is refused, and past 200 records where the label is not text. A uuid that points at
+  nothing has no control either.
 - **It narrows to a range.** There is a "from" and a "to" for each field the routes take a
   range of. A number is typed. A day is picked from the browser's own date input, and so
   is a point in time, as the day of whoever is looking.
@@ -189,6 +195,8 @@ What the page does:
 - **Every reply the client can give has a sentence**: gone since the list was loaded, too
   large, unreachable. In a project that signs people in there is one for not signed in
   and one for not permitted as well.
+- **Where the list is followed, it says what is new** (from 0.8.0):
+  [A list that is followed](#a-list-that-is-followed).
 
 `may` says which buttons are drawn: `create`, `edit` and `remove`, each allowed unless it
 says `false`. It is what the page is told about the person looking. It is not access
@@ -219,6 +227,30 @@ It is handed the key as the address holds it, asks the client's `read` for the r
 draws it with `<Name>Details`. A key no record has is answered with a sentence and a
 button to ask again. It imports no router: `back` is a link's `href` and `onClick`, from
 whatever routes your app. A project's web app has this page at `/customers/<key>`.
+
+### Moving a record's state
+
+From 0.8.0, where the record has a
+[state with moves](/formationjs/guides/schemas/#a-field-that-is-a-records-state), this page
+makes them. Under the record is a group named "Move to", with a button for each word the
+schema lets come next: Approved and Rejected for an expense that is submitted. At a word
+nothing follows, there is no group.
+
+- **A press sends one `PATCH` of that one field,** with the version the page read. Every
+  button is disabled until the answer comes.
+- **What came of it is said under the record,** and to a screen reader: "The expense is now
+  Submitted.", or for a `403`, "You are not permitted to make this move." Where somebody
+  else changed the record first, nothing is written and the page reads it again.
+- **The page draws the buttons, and not the form.** The form has no control for the state.
+  It takes it in its `given` prop, as
+  [a form that is given a value](/formationjs/guides/forms/#a-form-that-is-given-a-value)
+  does. So a save is never a move, and a screen of your own that draws the form has to pass
+  `given`.
+- **`may`** is `{ edit, move: (to) => boolean }` on this page, and says which buttons are
+  drawn. A project fills it in from its rules. The routes decide.
+
+A button asks for no confirmation and takes no note. A row of the list has none, and
+several records are not moved at once.
 
 ## A record that points at another
 
@@ -258,54 +290,60 @@ keys and takes a typed key. Nothing is said about it to the person looking.
 ## A list that is followed
 
 This needs a project, and 0.7.0. A [followed](/formationjs/reference/glossary/#follow) list
-is sent live: the records it has, and then each new one as it is made.
+is sent live: each new record as it is made and, from 0.8.0, each one that changes.
 [Resources](/formationjs/guides/resources/#a-list-that-is-followed) says how to turn it
 on and what it costs.
 
-The generated list page does not follow. It shows the list as it was loaded. A screen that
-shows records as they arrive is one you write, with the client's `follow`. One call is one
-connection, so the screen calls again when a connection is over. Here `tasks` is the Task
-client, and `keep`, `caughtUp` and `pause` are yours:
+**The generated list page says what is new** (from 0.8.0). A line over the table reads
+"2 new", or "2 new, 1 changed" where the records carry an `updatedAt`. Refresh, beside it,
+asks for the list again, with the same filters, order and place. Nothing is put among the
+rows by itself, so no row moves under somebody's pointer. What was made on the page itself
+is not counted. If the page cannot follow, it says so after the second failure.
 
-```ts
-type Place = Readonly<{ after?: string }>;
+**A screen of your own** that shows records as they arrive is written with the hook
+`use<Name>Follow` (from 0.8.0), which is in the resource's folder. A conversation is this
+much, where `client` is the Message client:
 
-const following = async (place: Place, stop: AbortSignal): Promise<void> => {
-  const reply = await tasks.follow(
-    place,
-    // Kept by key: after a reconnect a record can be sent again.
-    (event) => (event.kind === "record" ? keep(event.record) : caughtUp()),
-    stop,
-  );
+```tsx
+import { useMessageFollow } from "./resources/messages/useMessageFollow";
 
-  switch (reply.kind) {
-    case "ended": // Closed in order, after a quarter of an hour at the most.
-      return following(reply, stop);
-    case "cut": // The connection failed, or brought nothing for 20 seconds.
-      await pause(2_000);
-      return following(reply, stop);
-    case "busy": // No room for another stream yet.
-      await pause(reply.retryAfter * 1_000);
-      return following(place, stop);
-    case "unreachable":
-      await pause(5_000);
-      return following(place, stop);
-    default: // Stopped by the signal, refused, or not answered by these routes.
-      return;
-  }
-};
+const [messages, setMessages] = useState<readonly MessageWire[]>([]);
+const following = useMessageFollow({
+  client, // made once: a new client begins anew
+  from: "start", // all there are and then each new one; left out, only the new ones
+  filter: { threadId },
+  onRecord: (message) => setMessages((before) => [...before, message]),
+  // Where a message has an `updatedAt`. It may be one this list does not hold yet.
+  onChanged: (message) =>
+    setMessages((before) =>
+      before.some(({ id }) => id === message.id)
+        ? before.map((held) => (held.id === message.id ? message : held))
+        : [...before, message],
+    ),
+});
 ```
 
-- **Keep records by key.** On one connection a record is sent once. After a reconnect it
-  can be sent again.
-- **`ended` and `cut` carry `after`**, the place to go on from. That is why the reply
-  itself is handed to the next call.
-- **New records only.** A record that was changed or deleted is not sent. Read the list
-  again for those.
-- **Six streams.** A process gives one caller six streams of a list, and a browser gives a
-  site six connections where nothing in front speaks HTTP/2. So follow a list once in a
-  screen, and abort the signal when the screen closes.
-- **It reads with `fetch`**, so the same call works in Node.
+- **Each record comes once,** oldest first, also after a connection was lost and made
+  again.
+- **It asks for changes only where it is given `onChanged`.** That costs the service a
+  second statement each time it looks.
+- **What was deleted is not told.** Read the list again for that.
+- **Another `client`, `filter`, `from` or `viewer` begins anew,** and what you kept is
+  yours to empty. Give the component a `key` of the thread and the viewer.
+- **It holds one connection** while the component is drawn and the tab can be seen. In a
+  hidden tab it lets go, and goes on from its place when the tab is looked at. A process
+  gives one signed-in caller six streams of a list, and a browser gives a site six
+  connections where nothing in front speaks HTTP/2, so follow a list once in a screen.
+- **It returns how it stands,** as `kind`: `starting`, `following`, `hidden`, `off` (with
+  `enabled: false`), `waiting` or `ended`. `waiting` tries again by itself: as long after
+  as a full service says, and otherwise after 1, 2, 4 and up to 30 seconds. `ended` is a
+  refusal the routes would repeat, or a callback of yours that threw. It has `because`, and
+  `again()` to try once more.
+
+Outside React, call the client's `follow` yourself. It reads with `fetch`, so it works in
+Node too. One call is one connection. A reply of `ended` or `cut` carries `after`, the place
+to go on from: hand it to the next call. A reply of `busy` says how many seconds to wait
+(`retryAfter`). Keep the records by key, since after a reconnect one can come again.
 
 ## Changing what is drawn
 
@@ -313,7 +351,7 @@ Do not edit these files: the next run writes them again, and stops where one was
 
 - **In a project**, where the fields go is
   [`layout`](/formationjs/reference/glossary/#layout) on the resource in
-  `formation.config.json`, and a colour under Material UI is
+  `formation.config.json`, and the app's main colour, corners and font are
   [`theme`](/formationjs/reference/glossary/#theme) there
   ([Projects](/formationjs/guides/projects/#how-a-screen-looks)).
 - **Anywhere**, a component of your own beside the generated one can draw what you want
@@ -352,4 +390,5 @@ npx formation resource schemas/order.json --api axum --db postgres --out service
 - A sort by two fields at once, which the routes do not take either.
 - A search for a record whose label is not text. Past 200 records, where the label is a
   number or a choice or there is none, the key is typed.
-- A list page that follows its list.
+- New records put among the rows by themselves. The page says how many there are, and
+  shows them when it is told to.

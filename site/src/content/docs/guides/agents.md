@@ -73,6 +73,14 @@ new resource is given the access rules and the layout of one the project already
 result says what was copied, the access and record rules in full. They decide who sees the
 new records, so have the agent show them to you.
 
+`create_project` also takes `resources` (from 0.8.0), a list of schemas for the project to
+begin with, and `ui`, `tests`, `data`, `graphql` and `mcp`. Each is the flag of that name on
+[`formation create`](/formationjs/guides/projects/#the-templates).
+
+An argument a tool does not have is refused before anything runs (from 0.8.0), as problem
+`usage` with the code `stack/unknown-option`. The message lists the ones the tool has and
+says which was likely meant. There is no `dryRun`: it is `write: false`.
+
 - **It writes files and reports each one's path and size, not its text.** Handing the
   generated code back to the model would spend the tokens the generator saved. Pass
   `contents: true` when the agent does need to read a file. `changes: true` costs far
@@ -88,7 +96,15 @@ new records, so have the agent show them to you.
   value to pass.
 - **Runs take turns**: calls made at once are queued.
 
-A failure is always a result with a `problem` (below), never a bare error.
+A run that fails is a result with a `problem` (below). One kind of call never becomes a
+run: where an argument is missing or of the wrong type, the answer is a line of text that
+says which, with no `problem`.
+
+:::note[An endpoint of the app's own]
+A project you create can answer an agent as well, about the records it holds
+(`--mcp tools`, from 0.8.0). That is another server:
+[Tools for an agent beside the routes](/formationjs/guides/resources/#tools-for-an-agent-beside-the-routes).
+:::
 
 ## The skill file
 
@@ -123,8 +139,9 @@ is one formation knows by name and has not built, and asking for it is refused.
 
 Ten commands take `--json`: `generate`, `resource`, `create`, `add`, `sync`, `adopt`,
 `schemas`, `upgrade`, `check-template` and `suggest`. Each then prints one JSON document on
-standard output and nothing else there, on success and on failure. The other two do not
-take it: `describe` prints JSON always, and `wizard` asks its questions of a person.
+standard output and nothing else there, on success and on failure. `describe` prints JSON
+always, and takes the flag as well (from 0.8.0). `wizard` does not take it: it asks its
+questions of a person.
 
 A run that worked:
 
@@ -182,7 +199,8 @@ built:
   `{ severity, code, message, path?, source? }`. Read every one.
 - `reproduce` is the command line that repeats the run, on `generate` and `resource`.
 - `next` is what to type next: after `create`, how to enter and run the project, and
-  after a shadcn/ui form, the command that adds its components.
+  after a shadcn/ui form, the command that adds its components. A dry run of `create` has
+  none (from 0.8.0), since there is no project to enter.
 
 Every failed run exits 1. What kind of failure it was is `problem`, never the exit code:
 
@@ -197,7 +215,8 @@ Every failed run exits 1. What kind of failure it was is `problem`, never the ex
 With `--json`, a command line the tool cannot read is answered with the same kind of
 document, with `problem` set to `usage`. A mistyped flag is one. `--help` is another: help
 is text for a person, so the document says nothing was run and carries the help text in
-its message. An agent should ask `formation describe` instead.
+its message, under the code `run/answered-in-text` (from 0.8.0). An agent should ask
+`formation describe` instead.
 
 Whatever a schema module prints while it loads goes to standard error, so standard output
 is safe to parse.
@@ -215,7 +234,7 @@ document then has `problem` set to `blocked`, and two more fields:
 "standing": [
   {
     "path": "src/resources/tasks/TaskListTable.tsx",
-    "diff": "@@ -160,3 +160,4 @@\n     </TableContainer>\n   );\n };\n+// mine",
+    "diff": "@@ -338,3 +338,4 @@\n     </TableContainer>\n   );\n };\n+// mine",
     "belongs": "drawn",
     "moved": false
   }
@@ -228,11 +247,11 @@ document then has `problem` set to `blocked`, and two more fields:
   of the lines may be formation's and not an edit.
 - `belongs` says where a change like that goes, since it cannot stay in the file:
 
-| `belongs`    | What the file is                                  | Where the change goes                                                                         |
-| ------------ | ------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `drawn`      | it only draws a screen: a form, a table, a page   | `layout` on the resource, `theme` under `web` for a colour with MUI, or a component beside it |
-| `derived`    | every other generated file, such as `handlers.ts` | the schema or `formation.config.json`, or code of your own in a file beside it                |
-| `unrecorded` | a file formation has no record of writing         | formation cannot say: the file was already at a path the run was about to write               |
+| `belongs`    | What the file is                                  | Where the change goes                                                                |
+| ------------ | ------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `drawn`      | it only draws a screen: a form, a table, a page   | `layout` on the resource, `theme` under `web` for a colour, or a component beside it |
+| `derived`    | every other generated file, such as `handlers.ts` | the schema or `formation.config.json`, or code of your own in a file beside it       |
+| `unrecorded` | a file formation has no record of writing         | formation cannot say: the file was already at a path the run was about to write      |
 
 An agent should show its user the `+` lines before it passes `--force`, and move the
 change to where `belongs` says.

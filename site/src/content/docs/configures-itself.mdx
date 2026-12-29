@@ -107,9 +107,13 @@ gains a framework or a key, the schema gains it, and the next build of this page
 
 ## What to notice
 
-- **Every key has a control.** Which framework answers HTTP, what draws the pages, which
-  schemas are resources: each key the config file may hold is a field in this form. The
-  run that wrote the form reported no field it could not draw.
+- **Every key but one has a control.** Which framework answers HTTP, what draws the pages,
+  which schemas are resources: each is a field in this form. The one with none is
+  [`moves`](/formationjs/reference/configuration/#moves), which says who may move a record
+  to which state. Its keys are the words of a schema's own field, so the config's schema
+  names none, and a form cannot draw a key it is not told. The run that wrote the form
+  warned about it, with the code `schema/unsupported-node`. Write `moves` in the file by
+  hand.
 - **A list in the schema is a list in the form.** `resources` is an array of objects in the
   schema, so the form adds and removes entries, each with its own operations.
 - **One field can take a word or a list.**

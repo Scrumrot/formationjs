@@ -183,28 +183,28 @@ The same rules, keyword by keyword. The last column is about the route that answ
 list of records, `GET /probes` here. A filter narrows that list by a value of the field, a
 range narrows it to values from one to another, and a sort puts it in the field's order.
 
-| In the schema                                  | In the form                      | In the table                                | In the routes                                  |
-| ---------------------------------------------- | -------------------------------- | ------------------------------------------- | ---------------------------------------------- |
-| `"type": "string"`                             | a text input                     | `text`                                      | a filter and a sort                            |
-| `"format": "email"`                            | an email input                   | `text`                                      | checked as an email address                    |
-| `"format": "uuid"`                             | a text input                     | `uuid`                                      | a filter (from 0.7.0) and a sort               |
-| `"format": "password"`                         | a password input                 | `text`                                      | not a filter, not a sort; no column in a list  |
-| `"format": "multiline"`                        | a text box of several lines      | `text`                                      | as any text                                    |
-| `"format": "date"`                             | a date picker                    | `date`                                      | a range (`due.from`, `due.to`), and a sort     |
-| `"format": "date-time"`                        | a date and time input            | `timestamptz`                               | a range, and a sort                            |
-| `"type": "integer"`                            | a number input                   | `bigint`, unless bounds make it fit in less | a filter, a range and a sort                   |
-| `"type": "number"`                             | a number input                   | `double precision`                          | a range and a sort, not a filter               |
-| `"type": "boolean"`                            | a switch                         | `boolean`                                   | a filter and a sort                            |
-| `"enum"`                                       | a list to choose from            | a `check ... in (...)` constraint           | a filter and a sort                            |
-| `minLength`, `maxLength`, `minimum`, `maximum` | a message beside the field       | a `check` constraint                        | a `422` with that message                      |
-| `pattern`                                      | a message beside the field       | nothing: a comment says so                  | a `422`                                        |
-| `required`                                     | the field is marked required     | `not null`                                  | a `422` when it is missing                     |
-| an object                                      | a section of the form            | one `jsonb` column                          | validated by the API                           |
-| an array                                       | a list of rows to add and remove | an array column, or `jsonb` for objects     | validated by the API                           |
-| `title`                                        | the field's label                |                                             |                                                |
-| `description`                                  | helper text under the control    |                                             |                                                |
-| `"readOnly": true`                             | no control in a resource's form  |                                             | not accepted from a client                     |
-| `default`                                      | the value the form starts at     |                                             | filled in when a field is left out (see below) |
+| In the schema                                  | In the form                                                                                                    | In the table                                | In the routes                                  |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------- | ---------------------------------------------- |
+| `"type": "string"`                             | a text input                                                                                                   | `text`                                      | a filter and a sort                            |
+| `"format": "email"`                            | an email input                                                                                                 | `text`                                      | checked as an email address                    |
+| `"format": "uuid"`                             | a text input, or a list to pick a record from where it [points at one](#a-field-that-points-at-another-record) | `uuid`                                      | a filter (from 0.7.0) and a sort               |
+| `"format": "password"`                         | a password input                                                                                               | `text`                                      | not a filter, not a sort; no column in a list  |
+| `"format": "multiline"`                        | a text box of several lines                                                                                    | `text`                                      | as any text                                    |
+| `"format": "date"`                             | a date picker                                                                                                  | `date`                                      | a range (`due.from`, `due.to`), and a sort     |
+| `"format": "date-time"`                        | a date and time input                                                                                          | `timestamptz`                               | a range, and a sort                            |
+| `"type": "integer"`                            | a number input                                                                                                 | `bigint`, unless bounds make it fit in less | a filter, a range and a sort                   |
+| `"type": "number"`                             | a number input                                                                                                 | `double precision`                          | a range and a sort, not a filter               |
+| `"type": "boolean"`                            | a switch                                                                                                       | `boolean`                                   | a filter and a sort                            |
+| `"enum"`                                       | a list to choose from                                                                                          | a `check ... in (...)` constraint           | a filter and a sort                            |
+| `minLength`, `maxLength`, `minimum`, `maximum` | a message beside the field                                                                                     | a `check` constraint                        | a `422` with that message                      |
+| `pattern`                                      | a message beside the field                                                                                     | nothing: a comment says so                  | a `422`                                        |
+| `required`                                     | the field is marked required                                                                                   | `not null`                                  | a `422` when it is missing                     |
+| an object                                      | a section of the form                                                                                          | one `jsonb` column                          | validated by the API                           |
+| an array                                       | a list of rows to add and remove                                                                               | an array column, or `jsonb` for objects     | validated by the API                           |
+| `title`                                        | the field's label                                                                                              |                                             |                                                |
+| `description`                                  | helper text under the control                                                                                  |                                             |                                                |
+| `"readOnly": true`                             | no control in a resource's form                                                                                |                                             | not accepted from a client                     |
+| `default`                                      | the value the form starts at                                                                                   |                                             | filled in when a field is left out (see below) |
 
 A list of records is narrowed and sorted only by top-level fields.
 
@@ -341,6 +341,7 @@ This section is for a resource. A form by itself has no key and no server.
 | a default when a field is left out           | `default` on a field that is not required                                                                             |
 | example records for tests                    | `examples` on a property or on the schema                                                                             |
 | a field that holds another record's key      | `"x-formation-references": "Customer"` on the property, in a project (below)                                          |
+| a state, and which word may follow which     | `"x-formation-moves"` on a choice with a `default` (below)                                                            |
 
 In Zod, `.readonly()` is `"readOnly": true`, and `.default("open").readonly()` is a value
 the server sets.
@@ -388,7 +389,8 @@ another of its own kind (a member's mentor), and two resources may point at each
 In a project's form, the field is a combobox that picks the record, from 0.6.0. With up to
 200 records it narrows them in the browser as somebody types. With more than 200 it asks
 the server as somebody types, if the other record's label is text. If that label is a
-number or a choice, or there is none, the person types the key instead.
+number or a choice, or there is none, the person types the key instead. The list page
+narrows its list by the same combobox, from 0.8.0.
 
 What follows from it, the foreign key and what the routes then answer, is in
 [Resources](/formationjs/guides/resources/#one-record-that-points-at-another).
@@ -446,13 +448,59 @@ and change. This lets every signed-in caller read every message, and only its au
 
 [Signing in](/formationjs/guides/signing-in/) has the rules.
 
+## A field that is a record's state
+
+An expense is a draft, then submitted, then approved or rejected. From 0.8.0 the schema can
+say which word may follow which, and the server holds every write to it. Mark a choice that
+has a default:
+
+```json
+"status": {
+  "type": "string",
+  "enum": ["draft", "submitted", "approved", "rejected"],
+  "default": "draft",
+  "x-formation-moves": {
+    "draft": ["submitted"],
+    "submitted": ["approved", "rejected"],
+    "rejected": ["draft"]
+  }
+}
+```
+
+In Zod it is the same key in `.meta()`, on an enum with a `.default()`.
+
+- **Each key is a word of the field,** and its list is the words that may follow it. A word
+  with no entry has no move out of it: `approved` here. Staying on a word is always allowed
+  and is never listed.
+- **The default is the word a record starts as.** A create that names another word is
+  refused.
+- **In the app,** the page for one record has a button for each word that may come next
+  ([Resources in the browser](/formationjs/guides/resources-in-the-browser/#moving-a-records-state)).
+
+What the routes answer is in
+[Resources](/formationjs/guides/resources/#a-records-state). Who may make a move is said in
+the project's config
+([Signing in](/formationjs/guides/signing-in/#who-may-make-a-move)).
+
+The field is held to these, and refused with `resource/moves-unusable` otherwise:
+
+- it is at the top of the schema, and is text with a closed set of words;
+- its default is one of those words, and it may not be null;
+- it is not read-only, and is not filled with who is calling;
+- every key and every listed word is one of the field's, and no word lists itself or lists
+  one twice;
+- it is the only such field of the resource.
+
+The moves hold that one field and nothing else of the record. `approved` does not close a
+record: whoever may update it may still change its other fields.
+
 ## formation's own keywords
 
-`x-formation-` is formation's own namespace, and it has two keywords:
-`x-formation-references` and `x-formation-caller`. A key in that namespace that formation
-does not have stops the run. If formation passed over a misspelt keyword, you would
-believe a rule was kept when it was not. Any other `x-` key in your schema is yours and is
-left alone.
+`x-formation-` is formation's own namespace, and it has three keywords:
+`x-formation-references`, `x-formation-caller` and `x-formation-moves` (from 0.8.0). A key
+in that namespace that formation does not have stops the run. If formation passed over a
+misspelt keyword, you would believe a rule was kept when it was not. Any other `x-` key in
+your schema is yours and is left alone.
 
 ## What is refused, and why
 
@@ -464,11 +512,11 @@ Any run, a form included:
   loaded, or `--select` or `--export` found nothing. A file saved as UTF-16 is refused here,
   with the way to save it as UTF-8.
 - **`schema/keyword-unknown`**: a key starting `x-formation-` that formation does not
-  have. The message lists the two it has.
-- **`schema/keyword-unusable`**: one of the two keywords, used where it cannot be. It is
+  have. The message lists the ones it has.
+- **`schema/keyword-unusable`**: one of the three keywords, used where it cannot be. It is
   on something that is not a field, or it holds a value it does not take.
-  `x-formation-references` takes a resource's name, and `x-formation-caller` takes
-  `"creator"`.
+  `x-formation-references` takes a resource's name, `x-formation-caller` takes
+  `"creator"`, and `x-formation-moves` takes an object whose values are lists of words.
 - **`schema/hidden-character`**: a name holds a character that cannot be seen or cannot be
   told from a space (a zero-width space, a direction mark, a no-break space). Names become
   code, and such a character makes a name that is not the one a reviewer reads. Retype the
@@ -491,6 +539,8 @@ Only when a table and routes are written:
   be filled. The four things it is held to are listed
   [above](#a-field-that-says-who-created-the-record). A schema read alone, by
   `formation resource`, is refused here too: nothing there asks who is calling.
+- **`resource/moves-unusable`**: a field with `"x-formation-moves"` cannot be a state. What
+  it is held to is listed [above](#a-field-that-is-a-records-state).
 - **`resource/name-reserved`**: the resource's name is one the generated code already uses
   (`Record`, `Response`, `Promise`, `Date`, `Row` and others). Pass another `--name`.
 - **`resource/plural-unusable`**: the plural has no letter from a to z and no digit, and
@@ -504,7 +554,8 @@ or `info`, with its code at the end. Each one is worth reading.
 Any run, a form included:
 
 - **`schema/blank-allowed`**: a required text accepts an empty string, because the schema
-  sets no `minLength`.
+  sets no `minLength`. It is not said of a field with `x-formation-references` (from
+  0.8.0), since no record has an empty key.
 - **`schema/dialect-approximated`**: formation does not read this rule, so no generated
   code checks it. A value that breaks the rule is accepted. Among the keywords that are
   not read: `uniqueItems`, `not`, `if`/`then`/`else`, `minProperties` and
@@ -542,5 +593,8 @@ Search the generated code for `TODO(formation)` to find what is left for you.
   as `records` in its config
   ([above](#a-field-that-says-who-created-the-record)). A project whose API is `axum` is
   refused if it states `records` or marks a field `x-formation-caller`.
+- **A state in Rust.** A resource whose schema has `x-formation-moves` is refused beside
+  `"api": "axum"` (`emit/capability-unsupported`).
+- **Two states in one resource,** or a rule that closes a whole record at some word.
 - **A rule about records that names more than one field.** A rule names one field. There
   is no role that is given every record, and no "either of two fields".

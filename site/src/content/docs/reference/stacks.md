@@ -1,6 +1,6 @@
 ---
 title: Stacks
-description: What formation 0.7.0 can generate for, and what its registry lists as planned and refuses by name.
+description: What formation 0.8.0 can generate for, and what its registry lists as planned and refuses by name.
 ---
 
 A [stack](/formationjs/reference/glossary/#stack) is the libraries one run generates for,
@@ -14,7 +14,7 @@ library it knows, each marked `available` or `planned`.
   are both said plainly. The registry gives a planned library no date and no order.
 
 `npx formation describe` prints the registry with the rest of the CLI, as JSON. This page
-is what it prints for version 0.7.0.
+is what it prints for version 0.8.0.
 
 ## Schemas in
 
@@ -58,6 +58,9 @@ extension does not say.
 
 Any available `--state` goes with any available `--ui`: the two are separate choices.
 
+`formation create` takes `--ui` too (from 0.8.0), for a template with an app, and there it
+is `mui` or `shadcn`.
+
 ## Framework and syntax
 
 | `--framework`                                        | Status    |
@@ -72,12 +75,16 @@ Any available `--state` goes with any available `--ui`: the two are separate cho
 
 ## Test runners
 
-| `--tests`                      | Status  |
-| ------------------------------ | ------- |
-| `vitest`, `jest`, `playwright` | planned |
+| `--tests`        | What it is for                                                       | Status    |
+| ---------------- | -------------------------------------------------------------------- | --------- |
+| `none`           | `formation create`: no browser is started. The default               | available |
+| `playwright`     | `formation create` (from 0.8.0): a run of the whole app in a browser | available |
+| `vitest`, `jest` | `formation generate`: tests for one form                             | planned   |
 
-No test runner is built in 0.7.0, so `formation generate --tests` is refused whatever it is
-given. A created project has tests of its own, written by its template.
+So `formation generate --tests` is refused whatever it is given. A created project has
+tests of its own, written by its template, with or without `playwright`.
+[Templates](/formationjs/reference/templates/#a-browsers-run-of-the-app) says what the run
+does.
 
 ## The server side
 
@@ -112,10 +119,34 @@ such as a task, and everything that serves it.
 
 Left out, a resource has all five.
 
+Two flags of `formation create` add an address beside the routes (from 0.8.0). In a
+project that exists, each is a
+[key of the config](/formationjs/reference/configuration/#graphql-and-mcp).
+
+| `--graphql` | What it adds                                                     | Status    |
+| ----------- | ---------------------------------------------------------------- | --------- |
+| `none`      | nothing. The default                                             | available |
+| `graph`     | reads at `POST /graphql`, beside `hono`, `express` and `fastify` | available |
+| `subgraph`  | the same, as a part that a gateway joins to others               | planned   |
+
+| `--mcp` | What it adds                                                               | Status    |
+| ------- | -------------------------------------------------------------------------- | --------- |
+| `none`  | nothing. The default                                                       | available |
+| `tools` | tools for an AI agent at `POST /mcp`: list, read and create, beside `hono` | available |
+
 | `--list` | What it writes                                                  |
 | -------- | --------------------------------------------------------------- |
 | `table`  | a table of the records the client's list returns                |
 | `page`   | the table, the page it is managed on, and a page for one record |
+
+`formation create` also takes what those pages read and write through (from 0.8.0). In a
+project that exists it is a [key of the config](/formationjs/reference/configuration/#data).
+
+| `--data`         | What the pages of an app read through                         | Status    |
+| ---------------- | ------------------------------------------------------------- | --------- |
+| `none`           | the client: each page keeps what it was answered. The default | available |
+| `tanstack-query` | one cache for whoever is looking, with TanStack Query         | available |
+| `redux-toolkit`  | the same, with Redux Toolkit                                  | planned   |
 
 ## Copying from another resource
 
@@ -134,6 +165,7 @@ schema does not say. It is `formation add`'s flag, and the guide to it is
 | `operations`          | which of the five operations it has                                                          |
 | `access`              | who may ask for each operation                                                               |
 | `records`             | which of its records a caller is given                                                       |
+| `moves`               | who may move a record to which word of its state (from 0.8.0)                                |
 | `follow`              | whether a caller can stay connected to its list and be sent new records (server-sent events) |
 | `layout`              | all of the layout                                                                            |
 | `layout.form`         | the form's sections                                                                          |
@@ -144,8 +176,6 @@ schema does not say. It is `formation add`'s flag, and the guide to it is
 
 Each part is a key of a resource's entry, and
 [Configuration](/formationjs/reference/configuration/#resources) says what each one does.
-The help text of `--without` leaves `layout.detailsBlank` out of its list. The tool takes
-it.
 
 Seven keys of an entry are never copied, because they say which resource it is: `schema`,
 `library`, `select`, `export`, `name`, `plural` and `key`. A `wake` is never copied either.
@@ -159,7 +189,10 @@ Seven keys of an entry are never copied, because they say which resource it is: 
 
 ## Projects
 
-A Rust template is always on axum, so it does not take `--api`.
+A Rust template is always on axum, so it does not take `--api`. The three templates with
+an app also take `--ui`, `--tests` and `--data`: `fullstack`, `rust-fullstack` and
+`rust-fullstack-single`. All five take `--resources`, which begins the project with schemas
+of your own (from 0.8.0).
 
 | `--template`            | `--api` it takes             | `--auth` it takes                    |
 | ----------------------- | ---------------------------- | ------------------------------------ |

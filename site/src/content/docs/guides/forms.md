@@ -197,7 +197,7 @@ is 500 to 660 lines under each of the four, comments included.
 
 Every app also needs `react` and `zod` 4.
 
-With `shadcn`, formation copies no components in. It imports them from the alias in your
+With `shadcn`, this command copies no components in. It imports them from the alias in your
 `components.json` (`@/components/ui` unless it says otherwise), and after the run it lists
 the components the form uses and the command for any you lack:
 
@@ -500,6 +500,13 @@ schema:
   of the layout's `form`. A given field has to be a top-level field that a client writes:
   one the server fills is refused.
 
+From 0.8.0 a project gives a form one field by itself: a
+[state with moves](/formationjs/guides/schemas/#a-field-that-is-a-records-state), where the
+page for one record makes the moves. The list's page passes the value for you, and keeps
+its New button. A screen of your own that draws such a form has to pass it in `given`. A
+form made by `formation generate` alone still has a control for the state, and offers every
+word.
+
 **When the given value changes**, the form keeps what somebody typed and sends it with the
 new value. A screen that draws one form for one thread after another usually wants the
 other behaviour, and asks for it with `startsAgain`. What was typed is then gone each time
@@ -529,7 +536,7 @@ Run the same command again. formation records a hash of each file it wrote in
 ```text
 Refusing to overwrite a file changed since formation wrote it:
   src/components/forms/SignupForm/controls.tsx
-Nothing was written. Re-run with --force to replace it.
+Nothing was written. Run it again with --diff to see the lines that would be lost. --force replaces the file and discards them. Code of your own goes in a file beside a generated one.
 ```
 
 `--force` throws your edits to those files away. Before you use it, see what they are. Run
@@ -564,12 +571,15 @@ seconds for the first, then fails and says which run is in the way.
 
 Each of these is planned. Asking for one is refused by name, and nothing is written.
 
-- **Tests for the form.** `--tests` takes a list of test runners (`vitest`, `jest`,
-  `playwright`), and in version 0.7.0 none of them is built:
+- **Tests for the form.** `--tests` takes a list of test runners (`vitest`, `jest`), and in
+  version 0.8.0 neither is built:
 
   ```text
   error test runner "vitest" is on the roadmap but not implemented yet. [stack/incompatible]
   ```
+
+  Playwright runs a whole app, so it is asked for where a project is created
+  ([Projects](/formationjs/guides/projects/#running-it)).
 
 - **Other frameworks.** `--framework` takes `react` only. Vue, Svelte, Solid, Preact,
   Angular and Lit are planned.
