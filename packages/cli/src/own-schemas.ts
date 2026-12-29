@@ -1,7 +1,16 @@
 import { basename, extname, resolve } from "node:path";
 
 import type { Diagnostic, GeneratedFile, Outcome } from "@formationjs/core";
-import { columnFields, failed, isIdentifier, legible, ok, pascalCase } from "@formationjs/core";
+import {
+  columnFields,
+  failed,
+  isIdentifier,
+  labelFromName,
+  legible,
+  ok,
+  pascalCase,
+  singularize,
+} from "@formationjs/core";
 import { selectSchema, titleOf } from "@formationjs/ingest-json-schema";
 import type { ResourceEntry, Said, Saying } from "@formationjs/project";
 import type { Resource } from "@formationjs/resource";
@@ -67,11 +76,13 @@ const DOCUMENTS = [".json", ".yaml", ".yml"];
  * says what the schema holds: `purchase-order.json` is a `PurchaseOrder`.
  *
  * `lacking` is why the document does not say, and `remedy` what would have it say.
+ * `singular` is set where the file is called by all it holds and the name is one of
+ * them (`oneOfThem`), so that the run can say the name is not the file's as it stands.
  */
 type Naming =
   | Readonly<{ kind: "stated" }>
   | Readonly<{ kind: "cut"; stated: string; name: string }>
-  | Readonly<{ kind: "file"; name: string; lacking: string; remedy: string }>
+  | Readonly<{ kind: "file"; name: string; singular: boolean; lacking: string; remedy: string }>
   | Readonly<{ kind: "none"; lacking: string; remedy: string }>;
 
 const STATED: Naming = { kind: "stated" };
@@ -90,6 +101,19 @@ const asRead = (name: string): string => name.replace(/Schema$/, "") || name;
  * here. Nothing is left of `schema.json`, which says nothing of what a record is.
  */
 const fromFile = (name: string): string => name.replace(/Schema$/, "");
+
+/**
+ * A file is often called by all it holds, and a resource is one of them: `users.json`
+ * is a `User`. Taken as it stood, the name was made plural a second time for the
+ * table, the folder and the path, and the project answered at `/userses`. A name that
+ * is one thing already is given back as it is, so that its capitals are the file's.
+ */
+const oneOfThem = (name: string): string => {
+  const words = labelFromName(name);
+  const one = singularize(words);
+
+  return one === words ? name : pascalCase(one);
+};
 
 /**
  * What to do about a schema called by what no name is made of. Not "give it a title": where
@@ -129,10 +153,13 @@ const namingOf = (file: string, text: string): Naming => {
           lacking: `calls its schema "${legible(stated)}", which holds none of the letters and digits a name is made of (A to Z, 0 to 9)`,
           remedy: CALLED_IN_LETTERS,
         };
-  const name = fromFile(pascalCase(basename(file, extname(file))));
+  const called = fromFile(pascalCase(basename(file, extname(file))));
+  const name = oneOfThem(called);
 
   // A file called `schema.json` or `2024.json` says nothing of what a record is.
-  return /^[A-Za-z]/.test(name) ? { kind: "file", name, ...why } : { kind: "none", ...why };
+  return /^[A-Za-z]/.test(name)
+    ? { kind: "file", name, singular: name !== called, ...why }
+    : { kind: "none", ...why };
 };
 
 /**
@@ -194,7 +221,7 @@ export const ownSchemas = async (
             case "file":
               return ok({ ...schema, name: naming.name }, [
                 noted(
-                  `"${legible(file)}" ${naming.lacking}, so its resource is named after the file: ${naming.name}, which is the "name" its entry in formation.config.json gets. For another name, ${naming.remedy} and create the project again.`,
+                  `"${legible(file)}" ${naming.lacking}, so its resource is named after the file${naming.singular ? ", in the singular" : ""}: ${naming.name}, which is the "name" its entry in formation.config.json gets. For another name, ${naming.remedy} and create the project again.`,
                   from,
                 ),
               ]);

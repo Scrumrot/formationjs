@@ -379,6 +379,37 @@ describe("carrying a template's changes into a project", () => {
       expect(said(run)).toContain("npx @formationjs/cli@<that version> create ../as-created");
     }));
 
+  // Windows alone looks for a program in the folder it is started in, which for git is
+  // the project. The variable that stops it is taken away for the case, since a shell
+  // that sets it would hide the fault.
+  it.runIf(process.platform === "win32")(
+    "asks the git on the search path, and not a git.exe that lies in the project",
+    () =>
+      inProject(async (project) => {
+        await edited(project);
+        await project.template(SECOND);
+        // A program that is no git: asked whether this is a repository, it says no.
+        await promises.copyFile(
+          join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "whoami.exe"),
+          join(project.root, "git.exe"),
+        );
+        vi.stubEnv("NoDefaultCurrentDirectoryInExePath", undefined);
+
+        try {
+          const run = await project.upgrade();
+
+          expect(run.ok, said(run)).toBe(true);
+          // Merged from the text the history holds, which only the real git reads.
+          expect(await project.read("src/server.ts")).toBe(
+            lines("port = 2", "a = 1", "b = 1", "c = 1", "host = 9"),
+          );
+          expect(said(run)).not.toContain("is not at hand to merge from");
+        } finally {
+          vi.unstubAllEnvs();
+        }
+      }),
+  );
+
   // Found on a real project: edited before it was first committed, so that its
   // history never held what formation wrote.
   it("merges from a project made again, where the history never held the first text", () =>

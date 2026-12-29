@@ -704,6 +704,50 @@ describe("a whole project", () => {
     }
   });
 
+  // An agent has no flag to name one resource by, and was not told what names it.
+  it("names a resource after its file where its schema has no title, and says how one is named", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "formation-mcp-named-"));
+
+    try {
+      await writeFile(
+        join(cwd, "users.json"),
+        JSON.stringify({
+          type: "object",
+          required: ["email"],
+          properties: { email: { type: "string", minLength: 1 } },
+        }),
+        "utf8",
+      );
+
+      const client = await connect(cwd);
+      const { tools } = await client.listTools();
+      const shown = (tools.find((tool) => tool.name === "create_project")?.inputSchema.properties ??
+        {}) as Readonly<Record<string, Readonly<{ description?: string }>>>;
+      const created = await call(client, "create_project", {
+        directory: "people",
+        resources: ["users.json"],
+      });
+      const named = (created.value.diagnostics ?? []).filter(
+        (diagnostic) => diagnostic.code === "project/resource-named",
+      );
+
+      expect(created.failed).toBe(false);
+      expect(named).toHaveLength(1);
+      expect(named[0]?.message).toContain("in the singular: User,");
+      expect(
+        JSON.parse(await readFile(join(cwd, "people", "formation.config.json"), "utf8")).resources,
+      ).toEqual([{ schema: "schemas/users.json", name: "User" }]);
+      expect(created.value.files?.map((file) => file.path)).toContain(
+        "migrations/0001_create_users.sql",
+      );
+      // What the tool says of itself names the code, so that the note is looked for.
+      expect(shown["resources"]?.description).toContain("project/resource-named");
+      expect(shown["resources"]?.description).toContain("users.json gives User");
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   it("creates a project drawn with the kit it is told, and says why not", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "formation-mcp-ui-"));
 

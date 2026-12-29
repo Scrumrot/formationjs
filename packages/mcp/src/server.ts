@@ -623,7 +623,7 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
           .array(z.string())
           .optional()
           .describe(
-            "The schemas the project begins with, in place of the template's example task: paths to JSON Schema or OpenAPI documents (.json, .yaml), relative to where this server runs, one resource each. Each is copied into the project's schemas/ and listed in its config in this order, and its first migration makes their tables. Give this whenever the user already knows what the project is about, rather than creating one with a task and adding to it. A schema whose field points at another (x-formation-references) needs that one here too, in any order. Refused for a template of somebody's own. Default: the task.",
+            "The schemas the project begins with, in place of the template's example task: paths to JSON Schema or OpenAPI documents (.json, .yaml), relative to where this server runs, one resource each. Each is copied into the project's schemas/ and listed in its config in this order, and its first migration makes their tables. A resource is named by its schema's title, or by its file where the schema has none (purchase-order.json gives PurchaseOrder, users.json gives User), and the result then says the name under the code project/resource-named: read it to the user, and to choose another give the schema a title before anything is built on it. Give this whenever the user already knows what the project is about, rather than creating one with a task and adding to it. A schema whose field points at another (x-formation-references) needs that one here too, in any order. Refused for a template of somebody's own. Default: the task.",
           ),
         ...run,
       },

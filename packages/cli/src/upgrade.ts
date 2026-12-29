@@ -24,6 +24,7 @@ import { deliver, forget } from "./deliver.js";
 import { formatFiles } from "./format.js";
 import { exclusively } from "./lock.js";
 import { speakingOf, withoutExample } from "./own-schemas.js";
+import { onPath } from "./on-path.js";
 import type { ProjectRunOptions } from "./project.js";
 import {
   calledAs,
@@ -131,11 +132,20 @@ type Ran = Readonly<{ code: number; out: string }>;
  * A folder that is a repository only by what is in it, with no `.git`, is told
  * to count as none. Its `config` is a file of the project like any other, a
  * template's perhaps, and can name a program that asking for the status runs.
+ *
+ * Started by its whole path (`on-path.ts`): by name, a `git.exe` lying in the
+ * project was the one Windows started.
  */
-const git = (cwd: string, args: readonly string[]): Promise<Ran> =>
+const git = async (cwd: string, args: readonly string[]): Promise<Ran> => {
+  const found = await onPath("git");
+
+  return found.kind === "absent" ? { code: -1, out: "" } : gitAt(found.path, cwd, args);
+};
+
+const gitAt = (path: string, cwd: string, args: readonly string[]): Promise<Ran> =>
   new Promise((done) => {
     execFile(
-      "git",
+      path,
       ["-c", "safe.bareRepository=explicit", ...args],
       { cwd, maxBuffer: 64 * 1024 * 1024, windowsHide: true },
       (cause, out) => {

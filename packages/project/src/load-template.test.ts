@@ -661,6 +661,50 @@ describe("a template's files", () => {
       },
     ));
 
+  // Layers are laid by the path as it is spelt, so `src/App.ts` in one did not replace
+  // `src/app.ts` in another: a project was given both. On Windows and on a Mac they
+  // are one file, and which text it held depended on the order they were written in.
+  it("are each a file of its own on every disk: two that differ only by capitals are refused, both named", () =>
+    inTemplate(
+      {
+        ...whole,
+        "base/src/app.ts": "export const app = 1;\n",
+        "base/_env.example": "A=1\n",
+        "base/lib/one.ts": "export const one = 1;\n",
+        // In a layer of its own each time: a disk that ignores case cannot hold both
+        // spellings in one folder, and this has to be the same template on every disk.
+        "api/express/src/App.ts": "export const app = 2;\n",
+        "api/express/_ENV.example": "A=2\n",
+        // One folder to such a disk, and two files in it: nothing is written over.
+        "api/express/Lib/other.ts": "export const other = 1;\n",
+      },
+      async (root) => {
+        const read = await readTemplate(root, variables, { api: "express" });
+
+        expect(read.kind).toBe("failed");
+        expect(
+          read.diagnostics.map((diagnostic) => [
+            diagnostic.code,
+            diagnostic.message,
+            diagnostic.source,
+          ]),
+        ).toEqual([
+          [
+            "project/template-invalid",
+            'The template writes ".ENV.example" and ".env.example", which are one file on a disk that does not tell capitals from small letters, as on Windows and on a Mac: one would be written over the other there. Spell them the same, so that the one replaces the other, or give one another name.',
+            root,
+          ],
+          [
+            "project/template-invalid",
+            'The template writes "src/App.ts" and "src/app.ts", which are one file on a disk that does not tell capitals from small letters, as on Windows and on a Mac: one would be written over the other there. Spell them the same, so that the one replaces the other, or give one another name.',
+            root,
+          ],
+        ]);
+        // Without the layer that brings the second spelling there is one of each.
+        expect((await readTemplate(root, variables, { api: "hono" })).kind).toBe("ok");
+      },
+    ));
+
   // A leading underscore is written as a dot, so `_.` is `..`: a template's
   // file was written above the project, and `check-template` called the
   // template sound. And `.git` was looked for by that spelling alone, so
