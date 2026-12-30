@@ -216,6 +216,28 @@ paged.forEach(({ page: { path, title, record }, example, stated }) => {
     test("opens its list", async ({ page }) => {
       await opened(page, path);
       await looksRight(page, `${path}, empty`);
+
+      // Where its list has more controls than a row holds, the last of them
+      // are folded away behind a button, and are looked at drawn as well.
+      const more = page
+        .getByRole("main")
+        .getByRole("search")
+        .getByRole("button", { name: "More filters", exact: true });
+
+      if ((await more.count()) === 0) return;
+
+      await more.click();
+      await expect(more).toHaveCount(0);
+
+      const folded = page.getByRole("main").getByRole("group", { name: "More filters" });
+
+      await expect(folded.locator("input").first()).toBeVisible();
+      await expect(
+        page.getByRole("main").getByRole("button", { name: "Fewer filters", exact: true }),
+      ).toHaveAttribute("aria-expanded", "true");
+      // Off the button that was pressed: see the same below.
+      await page.mouse.move(0, 0);
+      await looksRight(page, `${path}, every control over its list drawn`);
     });
 
     if (example === undefined) {
@@ -498,6 +520,12 @@ paged.forEach(({ page: { path, title, record }, example, stated }) => {
           await inTurn(stored, async ({ body }) => {
             await expect(rowOf(body[key])).toBeVisible();
           });
+
+          // The pick may be among the controls that are folded away, where the
+          // list has more than a row of them: those are drawn first.
+          const more = controls.getByRole("button", { name: /^More filters/ });
+
+          if ((await more.count()) > 0) await more.click();
 
           const box = await pickedOver(controls, field, one);
 

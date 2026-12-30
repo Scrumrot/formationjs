@@ -97,7 +97,7 @@ export const ProposalListPage = ({
           label="Title"
           value={page.narrowing.title.value}
           onChange={(event) => page.narrowing.title.setValue(event.target.value)}
-          sx={{ minWidth: "12rem" }}
+          sx={{ width: "12rem" }}
         />
         <TextField
           size="small"
@@ -105,7 +105,7 @@ export const ProposalListPage = ({
           select
           value={page.narrowing.status.value}
           onChange={(event) => page.narrowing.status.setValue(event.target.value)}
-          sx={{ minWidth: "12rem" }}
+          sx={{ width: "12rem" }}
         >
           <MenuItem value="">
             <em>Any</em>
@@ -115,17 +115,19 @@ export const ProposalListPage = ({
           <MenuItem value="accepted">Accepted</MenuItem>
           <MenuItem value="withdrawn">Withdrawn</MenuItem>
         </TextField>
-        <Button type="submit" variant="outlined" sx={{ height: 40 }}>
-          Apply
-        </Button>
-        <Button
-          type="button"
-          disabled={page.showAll === undefined}
-          onClick={page.showAll}
-          sx={{ height: 40 }}
-        >
-          Clear
-        </Button>
+        <Stack direction="row" spacing={1}>
+          <Button type="submit" variant="outlined" sx={{ height: 40 }}>
+            Apply
+          </Button>
+          <Button
+            type="button"
+            disabled={page.showAll === undefined}
+            onClick={page.showAll}
+            sx={{ height: 40 }}
+          >
+            Clear
+          </Button>
+        </Stack>
       </Stack>
       {page.problem !== undefined ? (
         <Alert

@@ -1659,6 +1659,9 @@ const rangeGroup = (page: string, range: ListRangeSite, place: number): ElementN
  */
 const FILTER_BUTTONS = "flex gap-2 sm:mt-[calc(1.203125rem+var(--spacing,0.25rem)*3)]";
 
+/** A row of controls: wrapped where they do not fit, and from the top. */
+const FILTER_ROW = "flex flex-wrap items-start gap-3";
+
 /**
  * The controls over the list, as a form of their own: Enter in any of them
  * asks, and so does the button. Named as a search, which is the landmark a
@@ -1667,45 +1670,94 @@ const FILTER_BUTTONS = "flex gap-2 sm:mt-[calc(1.203125rem+var(--spacing,0.25rem
  * under one field does not move them. On a phone they have a line of their
  * own, and nothing beside them to be level with.
  */
-const filterBar = (page: string, filters: ListFilters): ElementNode =>
-  element(
-    "form",
-    [
-      staticProp("role", "search"),
-      staticProp("aria-label", "Narrow the list"),
-      staticProp("className", "flex flex-wrap items-start gap-3"),
-      eventProp("submit", filters.apply),
-    ],
-    [
-      ...filters.fields.map((field) =>
-        field.shown === undefined
-          ? filterField(page, field)
-          : when(field.shown, filterField(page, field)),
-      ),
-      ...filters.ranges.map((range, place) => rangeGroup(page, range, place)),
-      element(
-        "div",
-        [staticProp("className", FILTER_BUTTONS)],
-        [
+const filterBar = (page: string, filters: ListFilters): ElementNode => {
+  // Controls as they stand in a row: the fields, then the ranges. A range's
+  // id is made of its place among all the ranges (`rangeId`), so those
+  // folded away count on from the row's.
+  const controls = (
+    fields: ListFilters["fields"],
+    ranges: ListFilters["ranges"],
+    before: number,
+  ): readonly ElementNode[] => [
+    ...fields.map((field) =>
+      field.shown === undefined
+        ? filterField(page, field)
+        : when(field.shown, filterField(page, field)),
+    ),
+    ...ranges.map((range, place) => rangeGroup(page, range, before + place)),
+  ];
+  const form = (laid: string): readonly PropBinding[] => [
+    staticProp("role", "search"),
+    staticProp("aria-label", "Narrow the list"),
+    staticProp("className", laid),
+    eventProp("submit", filters.apply),
+  ];
+  const row = [
+    ...controls(filters.fields, filters.ranges, 0),
+    element(
+      "div",
+      [staticProp("className", FILTER_BUTTONS)],
+      [
+        element(
+          "Button",
+          [staticProp("type", "submit"), staticProp("variant", "outline")],
+          [text("Apply")],
+        ),
+        element(
+          "Button",
+          [
+            staticProp("type", "button"),
+            staticProp("variant", "ghost"),
+            exprProp("disabled", binary("===", filters.clear, undefinedExpr)),
+            eventProp("click", filters.clear),
+          ],
+          [text("Clear")],
+        ),
+        // Draws the controls that are folded away, and folds them away
+        // again. It says which it will do, and whether what it opens is open.
+        // Last, so that nothing is moved by its words changing, and so that
+        // what it opens, which follows the row, is where the keyboard goes
+        // from it.
+        ...(filters.more === undefined
+          ? []
+          : [
+              element(
+                "Button",
+                [
+                  staticProp("type", "button"),
+                  staticProp("variant", "ghost"),
+                  exprProp("aria-expanded", filters.more.open),
+                  eventProp("click", filters.more.toggle),
+                ],
+                [exprNode(filters.more.label)],
+              ),
+            ]),
+      ],
+    ),
+  ];
+
+  // Where some are folded away the form is the row and, under it while they
+  // are drawn, a second row of those: in the same form, so that Enter in one
+  // of them asks as well. That row is a group with a name, for whoever comes
+  // to one of its controls and is told what they are among.
+  return filters.more === undefined
+    ? element("form", form(FILTER_ROW), row)
+    : element("form", form("flex flex-col gap-3"), [
+        element("div", [staticProp("className", FILTER_ROW)], row),
+        when(
+          filters.more.open,
           element(
-            "Button",
-            [staticProp("type", "submit"), staticProp("variant", "outline")],
-            [text("Apply")],
-          ),
-          element(
-            "Button",
+            "div",
             [
-              staticProp("type", "button"),
-              staticProp("variant", "ghost"),
-              exprProp("disabled", binary("===", filters.clear, undefinedExpr)),
-              eventProp("click", filters.clear),
+              staticProp("role", "group"),
+              staticProp("aria-label", "More filters"),
+              staticProp("className", FILTER_ROW),
             ],
-            [text("Clear")],
+            controls(filters.more.fields, filters.more.ranges, filters.ranges.length),
           ),
-        ],
-      ),
-    ],
-  );
+        ),
+      ]);
+};
 
 /**
  * Opened with the focus on the dialog and in none of its fields. Radix puts it

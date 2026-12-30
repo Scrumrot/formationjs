@@ -1457,13 +1457,18 @@ const listPageOf = (
               from: `./${calls.filter.module}`,
               fields: filterFields(resource).flatMap(({ name, kind }) => {
                 const field = resource.fields.find((candidate) => fieldName(candidate) === name);
-                const control = field === undefined ? undefined : listFilterControl(field);
                 // A box somebody types text into asks for the records whose
                 // text contains it, where the routes can be asked that
                 // (`containsFields`): nobody types a whole title to find one.
                 const contains = containsFields(resource).find(
                   (searched) => searched.name === name,
                 )?.parameter;
+                // Asked after that, because it is what gives a long text its
+                // box: a paragraph is looked in, and never asked for whole.
+                const control =
+                  field === undefined
+                    ? undefined
+                    : listFilterControl(field, contains !== undefined);
                 // One that points at a record is picked by what that one is called,
                 // and the key is what is asked for, whole: "contains" is for a text
                 // somebody knows part of.

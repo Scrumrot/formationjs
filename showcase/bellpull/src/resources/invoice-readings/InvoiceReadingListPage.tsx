@@ -67,208 +67,233 @@ export const InvoiceReadingListPage = ({
         component="form"
         role="search"
         aria-label="Narrow the list"
-        direction="row"
         spacing={2}
-        useFlexGap
-        sx={{ alignItems: "flex-start", flexWrap: "wrap" }}
         onSubmit={page.narrow}
       >
-        {page.narrowing.threadId.from !== undefined ? (
-          <InvoiceReadingListPick
-            label="Thread"
-            held={page.narrowing.threadId}
-            from={page.narrowing.threadId.from}
-            noun="thread"
+        <Stack
+          direction="row"
+          spacing={2}
+          useFlexGap
+          sx={{ alignItems: "flex-start", flexWrap: "wrap" }}
+        >
+          {page.narrowing.threadId.from !== undefined ? (
+            <InvoiceReadingListPick
+              label="Thread"
+              held={page.narrowing.threadId}
+              from={page.narrowing.threadId.from}
+              noun="thread"
+            />
+          ) : null}
+          {page.narrowing.questionId.from !== undefined ? (
+            <InvoiceReadingListPick
+              label="Question"
+              held={page.narrowing.questionId}
+              from={page.narrowing.questionId.from}
+              noun="question"
+            />
+          ) : null}
+          <TextField
+            size="small"
+            label="Supplier"
+            value={page.narrowing.supplier.value}
+            onChange={(event) => page.narrowing.supplier.setValue(event.target.value)}
+            sx={{ width: "12rem" }}
           />
+          <TextField
+            size="small"
+            label="Invoice Number"
+            value={page.narrowing.invoiceNumber.value}
+            onChange={(event) => page.narrowing.invoiceNumber.setValue(event.target.value)}
+            sx={{ width: "12rem" }}
+          />
+          <Stack direction="row" spacing={1}>
+            <Button type="submit" variant="outlined" sx={{ height: 40 }}>
+              Apply
+            </Button>
+            <Button
+              type="button"
+              disabled={page.showAll === undefined}
+              onClick={page.showAll}
+              sx={{ height: 40 }}
+            >
+              Clear
+            </Button>
+            <Button
+              type="button"
+              aria-expanded={page.more.open}
+              onClick={page.more.toggle}
+              sx={{ height: 40 }}
+            >
+              {page.more.label}
+            </Button>
+          </Stack>
+        </Stack>
+        {page.more.open ? (
+          <Stack
+            role="group"
+            aria-label="More filters"
+            direction="row"
+            spacing={2}
+            useFlexGap
+            sx={{ alignItems: "flex-start", flexWrap: "wrap" }}
+          >
+            <TextField
+              size="small"
+              label="Currency"
+              select
+              value={page.narrowing.currency.value}
+              onChange={(event) => page.narrowing.currency.setValue(event.target.value)}
+              sx={{ width: "12rem" }}
+            >
+              <MenuItem value="">
+                <em>Any</em>
+              </MenuItem>
+              <MenuItem value="EUR">EUR</MenuItem>
+              <MenuItem value="GBP">GBP</MenuItem>
+              <MenuItem value="USD">USD</MenuItem>
+            </TextField>
+            <Stack
+              role="group"
+              aria-label="Issued"
+              direction="row"
+              spacing={1}
+              useFlexGap
+              sx={{ alignItems: "flex-start", flexWrap: "wrap", rowGap: 2 }}
+            >
+              <TextField
+                size="small"
+                label="Issued from"
+                type="date"
+                slotProps={{
+                  inputLabel: { shrink: true },
+                  htmlInput: { min: "0001-01-01", max: "9999-12-31" },
+                }}
+                value={page.narrowing["issuedOn.from"].value}
+                onChange={(event) => page.narrowing["issuedOn.from"].setValue(event.target.value)}
+                error={page.narrowing["issuedOn.from"].error !== undefined}
+                helperText={page.narrowing["issuedOn.from"].error}
+                sx={{ width: "11rem" }}
+              />
+              <TextField
+                size="small"
+                label="Issued to"
+                type="date"
+                slotProps={{
+                  inputLabel: { shrink: true },
+                  htmlInput: { min: "0001-01-01", max: "9999-12-31" },
+                }}
+                value={page.narrowing["issuedOn.to"].value}
+                onChange={(event) => page.narrowing["issuedOn.to"].setValue(event.target.value)}
+                error={page.narrowing["issuedOn.to"].error !== undefined}
+                helperText={page.narrowing["issuedOn.to"].error}
+                sx={{ width: "11rem" }}
+              />
+            </Stack>
+            <Stack
+              role="group"
+              aria-label="Due"
+              direction="row"
+              spacing={1}
+              useFlexGap
+              sx={{ alignItems: "flex-start", flexWrap: "wrap", rowGap: 2 }}
+            >
+              <TextField
+                size="small"
+                label="Due from"
+                type="date"
+                slotProps={{
+                  inputLabel: { shrink: true },
+                  htmlInput: { min: "0001-01-01", max: "9999-12-31" },
+                }}
+                value={page.narrowing["dueOn.from"].value}
+                onChange={(event) => page.narrowing["dueOn.from"].setValue(event.target.value)}
+                error={page.narrowing["dueOn.from"].error !== undefined}
+                helperText={page.narrowing["dueOn.from"].error}
+                sx={{ width: "11rem" }}
+              />
+              <TextField
+                size="small"
+                label="Due to"
+                type="date"
+                slotProps={{
+                  inputLabel: { shrink: true },
+                  htmlInput: { min: "0001-01-01", max: "9999-12-31" },
+                }}
+                value={page.narrowing["dueOn.to"].value}
+                onChange={(event) => page.narrowing["dueOn.to"].setValue(event.target.value)}
+                error={page.narrowing["dueOn.to"].error !== undefined}
+                helperText={page.narrowing["dueOn.to"].error}
+                sx={{ width: "11rem" }}
+              />
+            </Stack>
+            <Stack
+              role="group"
+              aria-label="Tax"
+              direction="row"
+              spacing={1}
+              useFlexGap
+              sx={{ alignItems: "flex-start", flexWrap: "wrap", rowGap: 2 }}
+            >
+              <TextField
+                size="small"
+                label="Tax from"
+                slotProps={{ inputLabel: { shrink: true }, htmlInput: { inputMode: "decimal" } }}
+                value={page.narrowing["tax.from"].value}
+                onChange={(event) => page.narrowing["tax.from"].setValue(event.target.value)}
+                error={page.narrowing["tax.from"].error !== undefined}
+                helperText={page.narrowing["tax.from"].error}
+                sx={{ width: "11rem" }}
+              />
+              <TextField
+                size="small"
+                label="Tax to"
+                slotProps={{ inputLabel: { shrink: true }, htmlInput: { inputMode: "decimal" } }}
+                value={page.narrowing["tax.to"].value}
+                onChange={(event) => page.narrowing["tax.to"].setValue(event.target.value)}
+                error={page.narrowing["tax.to"].error !== undefined}
+                helperText={page.narrowing["tax.to"].error}
+                sx={{ width: "11rem" }}
+              />
+            </Stack>
+            <Stack
+              role="group"
+              aria-label="Answered at"
+              direction="row"
+              spacing={1}
+              useFlexGap
+              sx={{ alignItems: "flex-start", flexWrap: "wrap", rowGap: 2 }}
+            >
+              <TextField
+                size="small"
+                label="Answered at from"
+                type="date"
+                slotProps={{
+                  inputLabel: { shrink: true },
+                  htmlInput: { min: "0001-01-01", max: "9999-12-31" },
+                }}
+                value={page.narrowing["createdAt.from"].value}
+                onChange={(event) => page.narrowing["createdAt.from"].setValue(event.target.value)}
+                error={page.narrowing["createdAt.from"].error !== undefined}
+                helperText={page.narrowing["createdAt.from"].error}
+                sx={{ width: "11rem" }}
+              />
+              <TextField
+                size="small"
+                label="Answered at to"
+                type="date"
+                slotProps={{
+                  inputLabel: { shrink: true },
+                  htmlInput: { min: "0001-01-01", max: "9999-12-31" },
+                }}
+                value={page.narrowing["createdAt.to"].value}
+                onChange={(event) => page.narrowing["createdAt.to"].setValue(event.target.value)}
+                error={page.narrowing["createdAt.to"].error !== undefined}
+                helperText={page.narrowing["createdAt.to"].error}
+                sx={{ width: "11rem" }}
+              />
+            </Stack>
+          </Stack>
         ) : null}
-        {page.narrowing.questionId.from !== undefined ? (
-          <InvoiceReadingListPick
-            label="Question"
-            held={page.narrowing.questionId}
-            from={page.narrowing.questionId.from}
-            noun="question"
-          />
-        ) : null}
-        <TextField
-          size="small"
-          label="Supplier"
-          value={page.narrowing.supplier.value}
-          onChange={(event) => page.narrowing.supplier.setValue(event.target.value)}
-          sx={{ minWidth: "12rem" }}
-        />
-        <TextField
-          size="small"
-          label="Invoice Number"
-          value={page.narrowing.invoiceNumber.value}
-          onChange={(event) => page.narrowing.invoiceNumber.setValue(event.target.value)}
-          sx={{ minWidth: "12rem" }}
-        />
-        <TextField
-          size="small"
-          label="Currency"
-          select
-          value={page.narrowing.currency.value}
-          onChange={(event) => page.narrowing.currency.setValue(event.target.value)}
-          sx={{ minWidth: "12rem" }}
-        >
-          <MenuItem value="">
-            <em>Any</em>
-          </MenuItem>
-          <MenuItem value="EUR">EUR</MenuItem>
-          <MenuItem value="GBP">GBP</MenuItem>
-          <MenuItem value="USD">USD</MenuItem>
-        </TextField>
-        <Stack
-          role="group"
-          aria-label="Issued"
-          direction="row"
-          spacing={1}
-          useFlexGap
-          sx={{ alignItems: "flex-start", flexWrap: "wrap", rowGap: 2 }}
-        >
-          <TextField
-            size="small"
-            label="Issued from"
-            type="date"
-            slotProps={{
-              inputLabel: { shrink: true },
-              htmlInput: { min: "0001-01-01", max: "9999-12-31" },
-            }}
-            value={page.narrowing["issuedOn.from"].value}
-            onChange={(event) => page.narrowing["issuedOn.from"].setValue(event.target.value)}
-            error={page.narrowing["issuedOn.from"].error !== undefined}
-            helperText={page.narrowing["issuedOn.from"].error}
-            sx={{ width: "11rem" }}
-          />
-          <TextField
-            size="small"
-            label="Issued to"
-            type="date"
-            slotProps={{
-              inputLabel: { shrink: true },
-              htmlInput: { min: "0001-01-01", max: "9999-12-31" },
-            }}
-            value={page.narrowing["issuedOn.to"].value}
-            onChange={(event) => page.narrowing["issuedOn.to"].setValue(event.target.value)}
-            error={page.narrowing["issuedOn.to"].error !== undefined}
-            helperText={page.narrowing["issuedOn.to"].error}
-            sx={{ width: "11rem" }}
-          />
-        </Stack>
-        <Stack
-          role="group"
-          aria-label="Due"
-          direction="row"
-          spacing={1}
-          useFlexGap
-          sx={{ alignItems: "flex-start", flexWrap: "wrap", rowGap: 2 }}
-        >
-          <TextField
-            size="small"
-            label="Due from"
-            type="date"
-            slotProps={{
-              inputLabel: { shrink: true },
-              htmlInput: { min: "0001-01-01", max: "9999-12-31" },
-            }}
-            value={page.narrowing["dueOn.from"].value}
-            onChange={(event) => page.narrowing["dueOn.from"].setValue(event.target.value)}
-            error={page.narrowing["dueOn.from"].error !== undefined}
-            helperText={page.narrowing["dueOn.from"].error}
-            sx={{ width: "11rem" }}
-          />
-          <TextField
-            size="small"
-            label="Due to"
-            type="date"
-            slotProps={{
-              inputLabel: { shrink: true },
-              htmlInput: { min: "0001-01-01", max: "9999-12-31" },
-            }}
-            value={page.narrowing["dueOn.to"].value}
-            onChange={(event) => page.narrowing["dueOn.to"].setValue(event.target.value)}
-            error={page.narrowing["dueOn.to"].error !== undefined}
-            helperText={page.narrowing["dueOn.to"].error}
-            sx={{ width: "11rem" }}
-          />
-        </Stack>
-        <Stack
-          role="group"
-          aria-label="Tax"
-          direction="row"
-          spacing={1}
-          useFlexGap
-          sx={{ alignItems: "flex-start", flexWrap: "wrap", rowGap: 2 }}
-        >
-          <TextField
-            size="small"
-            label="Tax from"
-            slotProps={{ inputLabel: { shrink: true }, htmlInput: { inputMode: "decimal" } }}
-            value={page.narrowing["tax.from"].value}
-            onChange={(event) => page.narrowing["tax.from"].setValue(event.target.value)}
-            error={page.narrowing["tax.from"].error !== undefined}
-            helperText={page.narrowing["tax.from"].error}
-            sx={{ width: "11rem" }}
-          />
-          <TextField
-            size="small"
-            label="Tax to"
-            slotProps={{ inputLabel: { shrink: true }, htmlInput: { inputMode: "decimal" } }}
-            value={page.narrowing["tax.to"].value}
-            onChange={(event) => page.narrowing["tax.to"].setValue(event.target.value)}
-            error={page.narrowing["tax.to"].error !== undefined}
-            helperText={page.narrowing["tax.to"].error}
-            sx={{ width: "11rem" }}
-          />
-        </Stack>
-        <Stack
-          role="group"
-          aria-label="Answered at"
-          direction="row"
-          spacing={1}
-          useFlexGap
-          sx={{ alignItems: "flex-start", flexWrap: "wrap", rowGap: 2 }}
-        >
-          <TextField
-            size="small"
-            label="Answered at from"
-            type="date"
-            slotProps={{
-              inputLabel: { shrink: true },
-              htmlInput: { min: "0001-01-01", max: "9999-12-31" },
-            }}
-            value={page.narrowing["createdAt.from"].value}
-            onChange={(event) => page.narrowing["createdAt.from"].setValue(event.target.value)}
-            error={page.narrowing["createdAt.from"].error !== undefined}
-            helperText={page.narrowing["createdAt.from"].error}
-            sx={{ width: "11rem" }}
-          />
-          <TextField
-            size="small"
-            label="Answered at to"
-            type="date"
-            slotProps={{
-              inputLabel: { shrink: true },
-              htmlInput: { min: "0001-01-01", max: "9999-12-31" },
-            }}
-            value={page.narrowing["createdAt.to"].value}
-            onChange={(event) => page.narrowing["createdAt.to"].setValue(event.target.value)}
-            error={page.narrowing["createdAt.to"].error !== undefined}
-            helperText={page.narrowing["createdAt.to"].error}
-            sx={{ width: "11rem" }}
-          />
-        </Stack>
-        <Button type="submit" variant="outlined" sx={{ height: 40 }}>
-          Apply
-        </Button>
-        <Button
-          type="button"
-          disabled={page.showAll === undefined}
-          onClick={page.showAll}
-          sx={{ height: 40 }}
-        >
-          Clear
-        </Button>
       </Stack>
       {page.problem !== undefined ? (
         <Alert

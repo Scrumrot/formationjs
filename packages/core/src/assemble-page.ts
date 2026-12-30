@@ -1,5 +1,6 @@
 import type {
   ListFilterControl,
+  ListFilterSite,
   ListPageBinding,
   ListPageRangeBinding,
   ListRangeControl,
@@ -74,15 +75,25 @@ export type ListPageFilter = Readonly<{
  * stored value to the letter (`isProse`, which is also what gives a form's
  * field several lines), and a secret is not something to look a record up by.
  *
+ * A paragraph has a box all the same where `contains` says its routes can be
+ * asked for the records whose text contains what was typed: a word of a
+ * message is what somebody remembers of it, and without the box a list of
+ * messages could not be searched by the one thing they are.
+ *
  * The `default` arm is the shapes no route narrows by (a date, a list, a
  * group and the rest): nothing here gives one a control it could not use.
  */
-export const listFilterControl = (field: FieldNode): ListFilterControl | undefined => {
+export const listFilterControl = (
+  field: FieldNode,
+  contains = false,
+): ListFilterControl | undefined => {
   const { shape } = field;
 
   switch (shape.kind) {
     case "string":
-      return isProse(shape) || shape.format === "password" ? undefined : { kind: "text" };
+      return shape.format === "password" || (isProse(shape) && !contains)
+        ? undefined
+        : { kind: "text" };
     case "number":
       return { kind: "number" };
     case "boolean":
@@ -105,6 +116,43 @@ export const listFilterControl = (field: FieldNode): ListFilterControl | undefin
     default:
       return undefined;
   }
+};
+
+/**
+ * How much of the controls over a list stays on their row, counted in boxes:
+ * a field is one and a range is its two ends. Four of them, with the buttons
+ * beside, are about as wide as a page is on a desk. More than that wrapped
+ * onto a second and third row, and the list a person came for began halfway
+ * down the window, under ranges of the two stamps every record has.
+ */
+export const LIST_FILTERS_ROW = 4;
+
+/**
+ * Which of a list's controls are folded away behind a button, by the names
+ * the state keeps them under: a field's own, and both ends of a range. In the
+ * order they are drawn, fields and then ranges, the first that would take the
+ * row past `LIST_FILTERS_ROW` is folded and so is every one after it: a later
+ * one that happened to fit would be drawn out of its order.
+ *
+ * Asked once, by whatever writes the page's state, which then says what it
+ * folded (`ListPageBinding.folded`) to whoever draws the page. Empty where
+ * everything fits, which is most lists.
+ */
+export const foldedListFilters = (
+  fields: readonly string[],
+  ranges: readonly Readonly<{ from: string; to: string }>[],
+): readonly string[] => {
+  const controls = [
+    ...fields.map((name) => ({ names: [name], takes: 1 })),
+    ...ranges.map(({ from, to }) => ({ names: [from, to], takes: 2 })),
+  ];
+
+  return controls.flatMap(({ names }, at) =>
+    controls.slice(0, at + 1).reduce((taken, control) => taken + control.takes, 0) >
+    LIST_FILTERS_ROW
+      ? names
+      : [],
+  );
 };
 
 /** One field the list can be narrowed to a range of: its name, and what a person calls it. */
@@ -326,6 +374,48 @@ export const assembleListPage = (input: ListPageInput, ui: UiAdapter): Assembled
       ? first.name
       : undefined;
 
+  // What the state folded away, which is what it keeps `more` for: a field by
+  // its own name, and a range by its first end's (both ends are folded, or
+  // neither).
+  const isFolded = (name: string): boolean => input.state.folded?.includes(name) === true;
+  const folds =
+    filters.some(({ name }) => isFolded(name)) || ranges.some(({ from }) => isFolded(from));
+  const fieldSite = (filter: ListPageFilter): ListFilterSite => {
+    const held = member(handle("narrowing"), filter.name);
+
+    return {
+      name: filter.name,
+      label: filter.label,
+      control: filter.control,
+      value: member(held, "value"),
+      change: member(held, "setValue"),
+      // Only a number can be held wrongly, and only its handle has anything
+      // to say about it.
+      ...(filter.control.kind === "number" ? { error: member(held, "error") } : {}),
+      ...(filter.pick === undefined
+        ? {}
+        : {
+            pick: {
+              drawn: element(pickName, [
+                staticProp("label", filter.label),
+                exprProp("held", held),
+                exprProp("from", member(held, "from")),
+                staticProp("noun", filter.pick.noun),
+              ]),
+              from: member(held, "from"),
+              typed: filter.pick.typed,
+            },
+          }),
+      ...(holds(filter.name) && only === undefined ? { shown: notHeldBy(filter.name) } : {}),
+    };
+  };
+  const rangeSite = (range: (typeof ranges)[number]): ListRangeSite => ({
+    label: range.label,
+    control: listRangeControl(range.kind),
+    from: end(range.from, `${range.label} ${END_LABELS.from}`),
+    to: end(range.to, `${range.label} ${END_LABELS.to}`),
+  });
+
   const related = input.state.related;
   // What the state says of the records the rows point at, handed on as it is.
   const relatedTo: readonly PropBinding[] =
@@ -511,46 +601,22 @@ export const assembleListPage = (input: ListPageInput, ui: UiAdapter): Assembled
         ? {}
         : {
             filters: {
-              fields: filters.map((filter) => {
-                const held = member(handle("narrowing"), filter.name);
-
-                return {
-                  name: filter.name,
-                  label: filter.label,
-                  control: filter.control,
-                  value: member(held, "value"),
-                  change: member(held, "setValue"),
-                  // Only a number can be held wrongly, and only its handle
-                  // has anything to say about it.
-                  ...(filter.control.kind === "number" ? { error: member(held, "error") } : {}),
-                  ...(filter.pick === undefined
-                    ? {}
-                    : {
-                        pick: {
-                          drawn: element(pickName, [
-                            staticProp("label", filter.label),
-                            exprProp("held", held),
-                            exprProp("from", member(held, "from")),
-                            staticProp("noun", filter.pick.noun),
-                          ]),
-                          from: member(held, "from"),
-                          typed: filter.pick.typed,
-                        },
-                      }),
-                  ...(holds(filter.name) && only === undefined
-                    ? { shown: notHeldBy(filter.name) }
-                    : {}),
-                };
-              }),
+              fields: filters.filter(({ name }) => !isFolded(name)).map(fieldSite),
               ...(only === undefined ? {} : { shown: notHeldBy(only) }),
-              ranges: ranges.map((range): ListRangeSite => ({
-                label: range.label,
-                control: listRangeControl(range.kind),
-                from: end(range.from, `${range.label} ${END_LABELS.from}`),
-                to: end(range.to, `${range.label} ${END_LABELS.to}`),
-              })),
+              ranges: ranges.filter(({ from }) => !isFolded(from)).map(rangeSite),
               apply: handle("narrow"),
               clear: handle("showAll"),
+              ...(!folds
+                ? {}
+                : {
+                    more: {
+                      fields: filters.filter(({ name }) => isFolded(name)).map(fieldSite),
+                      ranges: ranges.filter(({ from }) => isFolded(from)).map(rangeSite),
+                      open: member(handle("more"), "open"),
+                      toggle: member(handle("more"), "toggle"),
+                      label: member(handle("more"), "label"),
+                    },
+                  }),
             },
           }),
       table,

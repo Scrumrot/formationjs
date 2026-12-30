@@ -342,12 +342,28 @@ describe("a resource's page, narrowed to the records that hold a value", () => {
     );
   });
 
-  it("has no control for prose, which nobody types to the letter", async () => {
-    render(<OrderListPage client={serving()} />);
-    await waitFor(() => expect(screen.getByText("No orders to show.")).toBeTruthy());
+  it("has a box for prose, which asks for what the text contains and never for the whole of it", async () => {
+    const user = userEvent.setup();
+    const { client, lists } = watched();
 
-    // The routes do narrow by an order's notes. A page is not where that is asked.
-    expect(screen.queryByRole("textbox", { name: "Notes" })).toBeNull();
+    await stored(client, {
+      ...orderFor("Ada Lovelace"),
+      notes: "Leave it with the porter.\nA gift.",
+    });
+    await stored(client, { ...orderFor("Grace Hopper"), notes: "Ring twice." });
+    render(<OrderListPage client={client} />);
+    await waitFor(() => expect(namesShown()).toHaveLength(2));
+
+    // A word of it is what somebody remembers of a note, whatever its case.
+    await user.type(screen.getByRole("textbox", { name: "Notes" }), "GIFT");
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(namesShown()).toEqual(["Ada Lovelace"]));
+
+    const asked = lists().at(-1)?.searchParams ?? new URLSearchParams();
+
+    expect(asked.get("notes.contains")).toBe("GIFT");
+    // The routes do narrow by the whole of an order's notes. A page never asks that.
+    expect(asked.has("notes")).toBe(false);
   });
 
   it("narrows by true or false, as the routes spell them", async () => {
@@ -419,8 +435,18 @@ describe("a resource's page, narrowed to a range of a field", () => {
   const lastAsked = (lists: readonly URL[]): URLSearchParams =>
     lists.at(-1)?.searchParams ?? new URLSearchParams();
 
-  /** One end's control, by the name it has on its own: the field and which end. */
-  const end = (name: string): HTMLInputElement => screen.getByLabelText<HTMLInputElement>(name);
+  /**
+   * One end's control, by the name it has on its own: the field and which end.
+   * An order has more controls than a row holds, and its ranges are the ones
+   * folded away, so they are drawn first where they are not.
+   */
+  const end = (name: string): HTMLInputElement => {
+    const more = screen.queryByRole("button", { name: /^More filters/ });
+
+    if (more !== null) fireEvent.click(more);
+
+    return screen.getByLabelText<HTMLInputElement>(name);
+  };
 
   /** jsdom has no date picker to pick from; a change event is what a real one fires. */
   const pick = (name: string, day: string): boolean =>
@@ -472,15 +498,18 @@ describe("a resource's page, narrowed to a range of a field", () => {
 
     const search = screen.getByRole("search", { name: "Narrow the list" });
 
-    // A point in time, a day and a number, in the schema's order. The groups
-    // that have a name: one kit draws every field as a group of its own, of a
-    // label and a box, which has none and is not what is counted here.
+    fireEvent.click(within(search).getByRole("button", { name: "More filters" }));
+
+    // What was folded away, and in it a point in time, a day and a number, in
+    // the schema's order. The groups that have a name: one kit draws every
+    // field as a group of its own, of a label and a box, which has none and is
+    // not what is counted here.
     expect(
       within(search)
         .getAllByRole("group")
         .map((group) => group.getAttribute("aria-label"))
         .filter((name) => name !== null),
-    ).toEqual(["Placed At", "Deliver By", "Discount"]);
+    ).toEqual(["More filters", "Placed At", "Deliver By", "Discount"]);
     ["Placed At", "Deliver By", "Discount"].forEach((field) => {
       const group = within(search).getByRole("group", { name: field });
 
@@ -943,6 +972,109 @@ describe("a resource's page, narrowed to a range of a field", () => {
     expect(lastAsked(lists()).get("deliverBy.to")).toBe("2026-03-01");
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByText("No orders to show.")).toBeNull();
+  });
+});
+
+describe("a resource's page, with more controls over its list than a row holds", () => {
+  const folder = (): HTMLElement => screen.getByRole("button", { name: /^(More|Fewer) filters/ });
+  const discountFrom = (): HTMLElement | null => screen.queryByLabelText("Discount from");
+
+  const discounted = async (client: OrderClient): Promise<void> => {
+    await stored(client, { ...orderFor("Ada Lovelace", "PO 1"), discount: 2.5 });
+    await stored(client, { ...orderFor("Grace Hopper", "PO 2"), discount: 10 });
+  };
+
+  it("folds the last of them away behind a button, which says whether they are drawn", async () => {
+    const user = userEvent.setup();
+
+    render(<OrderListPage client={serving()} />);
+    await waitFor(() => expect(screen.getByText("No orders to show.")).toBeTruthy());
+
+    const search = screen.getByRole("search", { name: "Narrow the list" });
+
+    // The row: four boxes, which is what it holds, and the three buttons.
+    expect(within(search).getByLabelText("Currency")).toBeTruthy();
+    expect(within(search).getByLabelText("Reference")).toBeTruthy();
+    expect(within(search).queryByRole("group", { name: "More filters" })).toBeNull();
+    expect(discountFrom()).toBeNull();
+    expect(folder().textContent).toBe("More filters");
+    expect(folder().getAttribute("aria-expanded")).toBe("false");
+    // A button that is not the form's to submit: pressing it asks for nothing.
+    expect(folder().getAttribute("type")).toBe("button");
+
+    await user.click(folder());
+
+    const folded = within(search).getByRole("group", { name: "More filters" });
+
+    expect(folder().textContent).toBe("Fewer filters");
+    expect(folder().getAttribute("aria-expanded")).toBe("true");
+    expect(within(folded).getByLabelText("Discount from")).toBeTruthy();
+    expect(within(folded).getByLabelText("Placed At to")).toBeTruthy();
+    // After the button in the document, so the keyboard goes from it into them.
+    expect(
+      folder().compareDocumentPosition(folded) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    await user.click(folder());
+    expect(discountFrom()).toBeNull();
+    expect(folder().getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("goes on narrowing by what is folded away, and says on the button how many of them do", async () => {
+    const user = userEvent.setup();
+    const { client, lists } = watched();
+
+    await discounted(client);
+    render(<OrderListPage client={client} />);
+    await waitFor(() => expect(namesShown()).toHaveLength(2));
+
+    await user.click(folder());
+    await user.type(screen.getByLabelText("Discount from"), "10");
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(namesShown()).toEqual(["Grace Hopper"]));
+
+    await user.click(folder());
+
+    // Out of sight, and still what the list is narrowed by: the button owns up to it.
+    expect(discountFrom()).toBeNull();
+    expect(folder().textContent).toBe("More filters (1)");
+    expect(namesShown()).toEqual(["Grace Hopper"]);
+    expect(lists().at(-1)?.searchParams.get("discount.from")).toBe("10");
+
+    // And what it held is there when it is drawn again.
+    await user.click(folder());
+    expect(screen.getByLabelText<HTMLInputElement>("Discount from").value).toBe("10");
+    await user.click(folder());
+
+    await user.click(screen.getByRole("button", { name: "Clear" }));
+    await waitFor(() => expect(namesShown()).toHaveLength(2));
+    expect(folder().textContent).toBe("More filters");
+    expect(lists().at(-1)?.searchParams.has("discount.from")).toBe(false);
+  });
+
+  it("draws what is folded away when Apply is refused for something in it", async () => {
+    const user = userEvent.setup();
+    const { client, lists } = watched();
+
+    await discounted(client);
+    render(<OrderListPage client={client} />);
+    await waitFor(() => expect(namesShown()).toHaveLength(2));
+
+    await user.click(folder());
+    await user.type(screen.getByLabelText("Discount from"), "a lot");
+    await user.click(folder());
+    expect(discountFrom()).toBeNull();
+
+    const before = lists().length;
+
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+
+    // Nothing was asked, and the box that is why is back in view, saying so.
+    await waitFor(() => expect(discountFrom()).not.toBeNull());
+    expect(discountFrom()?.getAttribute("aria-invalid")).toBe("true");
+    expect(folder().getAttribute("aria-expanded")).toBe("true");
+    expect(lists()).toHaveLength(before);
+    expect(namesShown()).toHaveLength(2);
   });
 });
 

@@ -22,6 +22,13 @@ Plain, exact and warm. Short sentences, no hype, no em dashes. Say what a thing 
 what it does not do. Prefer the concrete noun ("the routes", "the table") to the category
 ("the backend layer").
 
+Write technical English. Name a thing by the term an engineer would search for (optimistic
+concurrency, `ETag`, foreign key, unique constraint, server-sent events, row-level
+security, filter, pagination), then say in plain words what it does here. A heading uses the
+standard term. Do not describe a thing in place of naming it: "a save that does not undo
+somebody else's" is optimistic concurrency, and the sentence says so before it says the
+rest. Plain words explain a term. They do not replace it.
+
 ## Colours
 
 Name colours by mineral, and do not add hues outside this table.

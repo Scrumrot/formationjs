@@ -1612,7 +1612,10 @@ describe("a resource's page", () => {
     expect(page).toContain('label="Stock to"');
     expect(page).toContain('label="Released On from" type="date"');
     expect(page).toContain('label="Updated At to" type="date"');
-    expect(page.split('role="group"')).toHaveLength(1 + 5);
+    // Five ranges, and the group they are folded away into: with four
+    // fields before them they are more than a row holds.
+    expect(page.split('role="group"')).toHaveLength(1 + 5 + 1);
+    expect(page).toContain('role="group" aria-label="More filters"');
   });
 
   it("holds what is typed to the patterns the handlers are written with, and refuses it in the sentences they answer in", async () => {
@@ -1716,6 +1719,33 @@ describe("a resource's page", () => {
     expect(state).not.toContain("threadId: (held)");
     expect(state).toContain('body: (held) => ({ "body.contains": held }),');
     expect(state).not.toContain(JSON.stringify(FILTER_MESSAGES.uuid));
+  });
+
+  it("has a box for a long text, which asks for the records whose text contains what was typed", async () => {
+    const note = await generateFrom(
+      {
+        $schema: "https://json-schema.org/draft/2020-12/schema",
+        title: "Note",
+        type: "object",
+        required: ["body"],
+        properties: {
+          body: { type: "string", maxLength: 4000 },
+          passphrase: { type: "string", format: "password" },
+        },
+      },
+      { server: served, form: formed, listPage: drawn },
+    );
+    const state = contentOf(note, "useNoteListPage.ts");
+    const markup = contentOf(note, "NoteListPage.tsx");
+
+    // Nobody types a paragraph to the letter, and the page never asks for that:
+    // the one question its box has for a long text is what the text contains.
+    expect(narrowedIn(state)).toEqual(["body"]);
+    expect(state).toContain('body: (held) => ({ "body.contains": held }),');
+    expect(markup).toContain('label="Body"');
+    expect(markup).toContain("page.narrowing.body.setValue(event.target.value)");
+    // A secret is looked up by nothing, long or short.
+    expect(markup).not.toContain("page.narrowing.passphrase");
   });
 
   it("has no control for a range of the key, which the routes do read", async () => {

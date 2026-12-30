@@ -86,120 +86,145 @@ export const VisitNoteListPage = ({
         component="form"
         role="search"
         aria-label="Narrow the list"
-        direction="row"
         spacing={2}
-        useFlexGap
-        sx={{ alignItems: "flex-start", flexWrap: "wrap" }}
         onSubmit={page.narrow}
       >
-        <TextField
-          size="small"
-          label="Summary"
-          value={page.narrowing.summary.value}
-          onChange={(event) => page.narrowing.summary.setValue(event.target.value)}
-          sx={{ minWidth: "12rem" }}
-        />
-        <TextField
-          size="small"
-          label="Count"
-          slotProps={{ htmlInput: { inputMode: "numeric" } }}
-          value={page.narrowing.count.value}
-          onChange={(event) => page.narrowing.count.setValue(event.target.value)}
-          error={page.narrowing.count.error !== undefined}
-          helperText={page.narrowing.count.error}
-          sx={{ minWidth: "12rem" }}
-        />
-        <TextField
-          size="small"
-          label="Paid"
-          select
-          value={page.narrowing.paid.value}
-          onChange={(event) => page.narrowing.paid.setValue(event.target.value)}
-          sx={{ minWidth: "12rem" }}
-        >
-          <MenuItem value="">
-            <em>Any</em>
-          </MenuItem>
-          <MenuItem value="true">Yes</MenuItem>
-          <MenuItem value="false">No</MenuItem>
-        </TextField>
         <Stack
-          role="group"
-          aria-label="Count"
           direction="row"
-          spacing={1}
+          spacing={2}
           useFlexGap
-          sx={{ alignItems: "flex-start", flexWrap: "wrap", rowGap: 2 }}
+          sx={{ alignItems: "flex-start", flexWrap: "wrap" }}
         >
           <TextField
             size="small"
-            label="Count from"
-            slotProps={{ inputLabel: { shrink: true }, htmlInput: { inputMode: "numeric" } }}
-            value={page.narrowing["count.from"].value}
-            onChange={(event) => page.narrowing["count.from"].setValue(event.target.value)}
-            error={page.narrowing["count.from"].error !== undefined}
-            helperText={page.narrowing["count.from"].error}
-            sx={{ width: "11rem" }}
+            label="Summary"
+            value={page.narrowing.summary.value}
+            onChange={(event) => page.narrowing.summary.setValue(event.target.value)}
+            sx={{ width: "12rem" }}
           />
           <TextField
             size="small"
-            label="Count to"
-            slotProps={{ inputLabel: { shrink: true }, htmlInput: { inputMode: "numeric" } }}
-            value={page.narrowing["count.to"].value}
-            onChange={(event) => page.narrowing["count.to"].setValue(event.target.value)}
-            error={page.narrowing["count.to"].error !== undefined}
-            helperText={page.narrowing["count.to"].error}
-            sx={{ width: "11rem" }}
+            label="Count"
+            slotProps={{ htmlInput: { inputMode: "numeric" } }}
+            value={page.narrowing.count.value}
+            onChange={(event) => page.narrowing.count.setValue(event.target.value)}
+            error={page.narrowing.count.error !== undefined}
+            helperText={page.narrowing.count.error}
+            sx={{ width: "12rem" }}
           />
+          <TextField
+            size="small"
+            label="Paid"
+            select
+            value={page.narrowing.paid.value}
+            onChange={(event) => page.narrowing.paid.setValue(event.target.value)}
+            sx={{ width: "12rem" }}
+          >
+            <MenuItem value="">
+              <em>Any</em>
+            </MenuItem>
+            <MenuItem value="true">Yes</MenuItem>
+            <MenuItem value="false">No</MenuItem>
+          </TextField>
+          <Stack direction="row" spacing={1}>
+            <Button type="submit" variant="outlined" sx={{ height: 40 }}>
+              Apply
+            </Button>
+            <Button
+              type="button"
+              disabled={page.showAll === undefined}
+              onClick={page.showAll}
+              sx={{ height: 40 }}
+            >
+              Clear
+            </Button>
+            <Button
+              type="button"
+              aria-expanded={page.more.open}
+              onClick={page.more.toggle}
+              sx={{ height: 40 }}
+            >
+              {page.more.label}
+            </Button>
+          </Stack>
         </Stack>
-        <Stack
-          role="group"
-          aria-label="Seen At"
-          direction="row"
-          spacing={1}
-          useFlexGap
-          sx={{ alignItems: "flex-start", flexWrap: "wrap", rowGap: 2 }}
-        >
-          <TextField
-            size="small"
-            label="Seen At from"
-            type="date"
-            slotProps={{
-              inputLabel: { shrink: true },
-              htmlInput: { min: "0001-01-01", max: "9999-12-31" },
-            }}
-            value={page.narrowing["seenAt.from"].value}
-            onChange={(event) => page.narrowing["seenAt.from"].setValue(event.target.value)}
-            error={page.narrowing["seenAt.from"].error !== undefined}
-            helperText={page.narrowing["seenAt.from"].error}
-            sx={{ width: "11rem" }}
-          />
-          <TextField
-            size="small"
-            label="Seen At to"
-            type="date"
-            slotProps={{
-              inputLabel: { shrink: true },
-              htmlInput: { min: "0001-01-01", max: "9999-12-31" },
-            }}
-            value={page.narrowing["seenAt.to"].value}
-            onChange={(event) => page.narrowing["seenAt.to"].setValue(event.target.value)}
-            error={page.narrowing["seenAt.to"].error !== undefined}
-            helperText={page.narrowing["seenAt.to"].error}
-            sx={{ width: "11rem" }}
-          />
-        </Stack>
-        <Button type="submit" variant="outlined" sx={{ height: 40 }}>
-          Apply
-        </Button>
-        <Button
-          type="button"
-          disabled={page.showAll === undefined}
-          onClick={page.showAll}
-          sx={{ height: 40 }}
-        >
-          Clear
-        </Button>
+        {page.more.open ? (
+          <Stack
+            role="group"
+            aria-label="More filters"
+            direction="row"
+            spacing={2}
+            useFlexGap
+            sx={{ alignItems: "flex-start", flexWrap: "wrap" }}
+          >
+            <Stack
+              role="group"
+              aria-label="Count"
+              direction="row"
+              spacing={1}
+              useFlexGap
+              sx={{ alignItems: "flex-start", flexWrap: "wrap", rowGap: 2 }}
+            >
+              <TextField
+                size="small"
+                label="Count from"
+                slotProps={{ inputLabel: { shrink: true }, htmlInput: { inputMode: "numeric" } }}
+                value={page.narrowing["count.from"].value}
+                onChange={(event) => page.narrowing["count.from"].setValue(event.target.value)}
+                error={page.narrowing["count.from"].error !== undefined}
+                helperText={page.narrowing["count.from"].error}
+                sx={{ width: "11rem" }}
+              />
+              <TextField
+                size="small"
+                label="Count to"
+                slotProps={{ inputLabel: { shrink: true }, htmlInput: { inputMode: "numeric" } }}
+                value={page.narrowing["count.to"].value}
+                onChange={(event) => page.narrowing["count.to"].setValue(event.target.value)}
+                error={page.narrowing["count.to"].error !== undefined}
+                helperText={page.narrowing["count.to"].error}
+                sx={{ width: "11rem" }}
+              />
+            </Stack>
+            <Stack
+              role="group"
+              aria-label="Seen At"
+              direction="row"
+              spacing={1}
+              useFlexGap
+              sx={{ alignItems: "flex-start", flexWrap: "wrap", rowGap: 2 }}
+            >
+              <TextField
+                size="small"
+                label="Seen At from"
+                type="date"
+                slotProps={{
+                  inputLabel: { shrink: true },
+                  htmlInput: { min: "0001-01-01", max: "9999-12-31" },
+                }}
+                value={page.narrowing["seenAt.from"].value}
+                onChange={(event) => page.narrowing["seenAt.from"].setValue(event.target.value)}
+                error={page.narrowing["seenAt.from"].error !== undefined}
+                helperText={page.narrowing["seenAt.from"].error}
+                sx={{ width: "11rem" }}
+              />
+              <TextField
+                size="small"
+                label="Seen At to"
+                type="date"
+                slotProps={{
+                  inputLabel: { shrink: true },
+                  htmlInput: { min: "0001-01-01", max: "9999-12-31" },
+                }}
+                value={page.narrowing["seenAt.to"].value}
+                onChange={(event) => page.narrowing["seenAt.to"].setValue(event.target.value)}
+                error={page.narrowing["seenAt.to"].error !== undefined}
+                helperText={page.narrowing["seenAt.to"].error}
+                sx={{ width: "11rem" }}
+              />
+            </Stack>
+          </Stack>
+        ) : null}
       </Stack>
       {page.problem !== undefined ? (
         <Alert

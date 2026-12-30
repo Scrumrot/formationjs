@@ -5,7 +5,7 @@ import type {
   ListPageRangeBinding,
   ListRangeKind,
 } from "@formationjs/core";
-import { LIST_RANGE_DAYS, ZOD_DATE } from "@formationjs/core";
+import { LIST_RANGE_DAYS, ZOD_DATE, foldedListFilters } from "@formationjs/core";
 
 import { RELATED_TYPES, keyOf, labelOf, owned, relatedOptionsType } from "./related.js";
 import { inOrder, quoted, sayingFor, sayingForWrite } from "./sayings.js";
@@ -1151,6 +1151,21 @@ export const emitListPageState = (input: ListPageStateInput): ListPageState => {
     })),
   ];
   const checked = controls.some((control) => control.rule !== undefined);
+  // Which controls are folded away behind a button, by the names they are
+  // kept under. The rule is the page's (`foldedListFilters`) and is asked
+  // here, since the state is what holds whether they are drawn; the binding
+  // then says what was folded to whoever draws them.
+  const foldedAway = foldedListFilters(
+    narrowedBy.map((field) => field.name),
+    rangedBy,
+  );
+  const folds = foldedAway.length > 0;
+  // What a refusal leaves: the view as it was, but for controls that are
+  // folded away while one of them is what is wrong. They are drawn then,
+  // since a control says what is wrong with it only where it can be seen.
+  const refusedAs = folds
+    ? "FOLDED.some((name) => wrongIn(narrowed, name) !== undefined) && !held.more\n          ? { ...held, more: true }\n          : held"
+    : "held";
   const ruled = (rule: Rule): boolean => controls.some((control) => control.rule === rule);
   const views = input.details === true;
   const { sort, uncounted } = input;
@@ -2020,7 +2035,17 @@ type Narrowed = (typeof NARROWED)[number];
 type Narrowing = Readonly<Record<Narrowed, string>>;
 
 const UNNARROWED: Narrowing = { ${controls.map((control) => `${keyed(control.name)}: ""`).join(", ")} };
-${dayReading}
+${when(
+  folds,
+  `
+/**
+ * The controls that are folded away behind a button, the last of them: more
+ * than a row of them pushed the list down the page. They narrow the list
+ * like any other, drawn or not.
+ */
+const FOLDED: readonly Narrowed[] = [${foldedAway.map(quoted).join(", ")}];
+`,
+)}${dayReading}
 ${readDoc}
 const READ: Readonly<Record<Narrowed, (held: string) => ${filter?.type ?? ""}>> = {
 ${controls.map((control) => `  ${keyed(control.name)}: (held) => ${control.reading},`).join("\n")}
@@ -2146,7 +2171,7 @@ ${when(
    * asked for, and \`asked\` is what says what it was last asked for.
    */
   narrowing: Narrowing;
-`,
+${when(folds, "  /** Whether the controls that are folded away are drawn. */\n  more: boolean;\n")}`,
 )}${when(
     views,
     `  /**
@@ -2223,7 +2248,7 @@ const NEW_GIVEN: ${given?.type ?? ""} = { ${owned(start?.field ?? "")}: ${quoted
   total: 0,
 ${when(counts, "  written: 0,\n")}  answered: undefined,
   problem: undefined,
-${when(data !== undefined, "  failed: undefined,\n  meanwhile: undefined,\n")}${when(narrows, "  narrowing: UNNARROWED,\n")}${when(views, "  viewing: { open: false, record: undefined },\n")}${when(edits, `  editing: { open: false, record: undefined, opening: 0${given === undefined ? "" : `, given: ${givenAfresh}`}${when(kept, AFRESH)} },\n`)}${when(can.remove, "  removing: undefined,\n")}${when(can.import, "  importing: false,\n  imported: undefined,\n")}};
+${when(data !== undefined, "  failed: undefined,\n  meanwhile: undefined,\n")}${when(narrows, "  narrowing: UNNARROWED,\n")}${when(folds, "  more: false,\n")}${when(views, "  viewing: { open: false, record: undefined },\n")}${when(edits, `  editing: { open: false, record: undefined, opening: 0${given === undefined ? "" : `, given: ${givenAfresh}`}${when(kept, AFRESH)} },\n`)}${when(can.remove, "  removing: undefined,\n")}${when(can.import, "  importing: false,\n  imported: undefined,\n")}};
 
 /** Where the last page starts. */
 const lastOffset = (total: number, pageSize: number): number =>
@@ -2406,7 +2431,7 @@ ${when(
     setView((held) => {
       const narrowed = trimmed(held.narrowing);
 
-      return ${when(checked, "NARROWED.some((name) => wrongIn(narrowed, name) !== undefined)\n        ? held\n        : ")}{
+      return ${when(checked, `NARROWED.some((name) => wrongIn(narrowed, name) !== undefined)\n        ? ${refusedAs}\n        : `)}{
             ...held,
             narrowing: narrowed,
             asked: { ${when(sorts, "...shown(held), ")}offset: 0, narrowed },
@@ -2710,6 +2735,15 @@ ${when(
     `
   const { record: viewed } = view.viewing;
 `,
+  )}${when(
+    folds,
+    `
+  // How many of the controls that are folded away hold something, or narrow
+  // the list as it was last asked for.
+  const inUse = FOLDED.filter(
+    (name) => view.narrowing[name] !== "" || asked.narrowed[name] !== "",
+  ).length;
+`,
   )}
   return {
     rows: ${inView}.rows,${when(
@@ -2785,7 +2819,25 @@ ${controls
       : undefined,
     /** Whether the list was asked for narrowed. One that then comes back empty is empty for that reason. */
     narrowed: NARROWED.some((name) => asked.narrowed[name] !== ""),
+${when(
+  folds,
+  `    /**
+     * The controls that are folded away: whether they are drawn, what the
+     * button beside the others calls, and what it says. Folded, it says how
+     * many of them hold something or narrow the list as it stands, so that a
+     * list is never narrowed by what nothing on the page admits to.
+     */
+    more: {
+      open: view.more,
+      toggle: (): void => setView((held) => ({ ...held, more: !held.more })),
+      label: view.more
+        ? "Fewer filters"
+        : inUse === 0
+          ? "More filters"
+          : \`More filters (\${inUse})\`,
+    },
 `,
+)}`,
 )}${when(
     sorts,
     `    /**
@@ -2922,6 +2974,7 @@ ${when(
       can,
       filters: narrowedBy.map((field) => field.name),
       ranges: filter === undefined ? [] : rangedBy,
+      ...(folds ? { folded: foldedAway } : {}),
       sorts,
       details: views,
       ...(data === undefined ? {} : { held: true as const }),

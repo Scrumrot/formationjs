@@ -112,7 +112,7 @@ export const RemarkListPage = ({
           label="Body"
           value={page.narrowing.body.value}
           onChange={(event) => page.narrowing.body.setValue(event.target.value)}
-          sx={{ minWidth: "12rem" }}
+          sx={{ width: "12rem" }}
         />
         <Stack
           role="group"
@@ -151,17 +151,19 @@ export const RemarkListPage = ({
             sx={{ width: "11rem" }}
           />
         </Stack>
-        <Button type="submit" variant="outlined" sx={{ height: 40 }}>
-          Apply
-        </Button>
-        <Button
-          type="button"
-          disabled={page.showAll === undefined}
-          onClick={page.showAll}
-          sx={{ height: 40 }}
-        >
-          Clear
-        </Button>
+        <Stack direction="row" spacing={1}>
+          <Button type="submit" variant="outlined" sx={{ height: 40 }}>
+            Apply
+          </Button>
+          <Button
+            type="button"
+            disabled={page.showAll === undefined}
+            onClick={page.showAll}
+            sx={{ height: 40 }}
+          >
+            Clear
+          </Button>
+        </Stack>
       </Stack>
       {page.problem !== undefined ? (
         <Alert

@@ -403,7 +403,7 @@ const SAID: Readonly<Record<Refused, string>> = {
  * exactly a value, and then the two ends of each range of a field, the least
  * a record may hold and then the most.
  */
-const NARROWED = ["threadId", "createdAt.from", "createdAt.to"] as const;
+const NARROWED = ["threadId", "text", "createdAt.from", "createdAt.to"] as const;
 
 type Narrowed = (typeof NARROWED)[number];
 
@@ -413,7 +413,7 @@ type Narrowed = (typeof NARROWED)[number];
  */
 type Narrowing = Readonly<Record<Narrowed, string>>;
 
-const UNNARROWED: Narrowing = { threadId: "", "createdAt.from": "", "createdAt.to": "" };
+const UNNARROWED: Narrowing = { threadId: "", text: "", "createdAt.from": "", "createdAt.to": "" };
 
 /**
  * A day a calendar has, as `YYYY-MM-DD`: the 30th of February is not one. It
@@ -515,6 +515,7 @@ const instantOf = (day: string, end: "from" | "to"): string | undefined => {
  */
 const READ: Readonly<Record<Narrowed, (held: string) => MessageFilter>> = {
   threadId: (held) => ({ threadId: held }),
+  text: (held) => ({ "text.contains": held }),
   "createdAt.from": (held) => {
     const at = instantOf(held, "from");
 
@@ -916,6 +917,10 @@ export const useMessageListPage = ({ client, pageSize, related = {} }: MessageLi
         error: wrongIn(view.narrowing, "threadId"),
         // What it is picked from, and `undefined` where there is nothing to pick from.
         from: pointed.threadId.offers,
+      },
+      text: {
+        value: view.narrowing.text,
+        setValue: (value: string): void => hold("text", value),
       },
       "createdAt.from": {
         value: view.narrowing["createdAt.from"],

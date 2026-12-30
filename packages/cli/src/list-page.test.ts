@@ -372,7 +372,9 @@ describe("a page whose list can be narrowed to a range", () => {
     expect(ranged.markup).toContain(
       '<Stack role="group" aria-label="Stay" direction="row" spacing={1} useFlexGap sx={{ alignItems: "flex-start", flexWrap: "wrap", rowGap: 2 }}>',
     );
-    expect(ranged.markup.split('role="group"')).toHaveLength(1 + ranges.length);
+    // And one more group: three fields and four ranges are more than a row
+    // holds, and the ranges are folded away into a group of their own.
+    expect(ranged.markup.split('role="group"')).toHaveLength(1 + ranges.length + 1);
     expect(
       ranges.map(({ label }) => ranged.markup.includes(`role="group" aria-label="${label}"`)),
     ).toEqual([true, true, true, true]);
@@ -447,15 +449,47 @@ describe("a page whose list can be narrowed to a range", () => {
         'useFlexGap sx={{ alignItems: "flex-start", flexWrap: "wrap", rowGap: 2 }}',
       ),
     ).toHaveLength(1 + ranges.length);
-    // The row they are in, with the fields and the buttons: as it was.
+    // The row they are in wraps as the fields' row over it does. Here the
+    // ranges are folded away, so there are two rows in the form: the fields
+    // with the buttons, and under it the ranges in a group with a name.
     expect(ranged.markup).toContain(
-      '<Stack component="form" role="search" aria-label="Narrow the list" direction="row" spacing={2} useFlexGap sx={{ alignItems: "flex-start", flexWrap: "wrap" }} onSubmit={page.narrow}>',
+      '<Stack component="form" role="search" aria-label="Narrow the list" spacing={2} onSubmit={page.narrow}>',
     );
-    // And under shadcn, by the class that says so, on both.
+    expect(ranged.markup).toContain(
+      '<Stack direction="row" spacing={2} useFlexGap sx={{ alignItems: "flex-start", flexWrap: "wrap" }}>',
+    );
+    expect(ranged.markup).toContain(
+      '<Stack role="group" aria-label="More filters" direction="row" spacing={2} useFlexGap sx={{ alignItems: "flex-start", flexWrap: "wrap" }}>',
+    );
+    // And under shadcn, by the class that says so, on all of them.
     expect(
       drawn.markup.split('className="flex w-full flex-wrap items-start gap-2 sm:w-auto"'),
     ).toHaveLength(1 + ranges.length);
     expect(drawn.markup).toContain(
+      '<form role="search" aria-label="Narrow the list" className="flex flex-col gap-3" onSubmit={page.narrow}>',
+    );
+    expect(drawn.markup).toContain('<div className="flex flex-wrap items-start gap-3">');
+    expect(drawn.markup).toContain(
+      '<div role="group" aria-label="More filters" className="flex flex-wrap items-start gap-3">',
+    );
+    // With no more than a row of them the form is the row itself, as it was.
+    expect(
+      written({
+        ...source(),
+        filter: { ...filter, fields: filter.fields.slice(0, 2), ranges: ranges.slice(0, 1) },
+      }).markup,
+    ).toContain(
+      '<Stack component="form" role="search" aria-label="Narrow the list" direction="row" spacing={2} useFlexGap sx={{ alignItems: "flex-start", flexWrap: "wrap" }} onSubmit={page.narrow}>',
+    );
+    expect(
+      written(
+        {
+          ...source(),
+          filter: { ...filter, fields: filter.fields.slice(0, 2), ranges: ranges.slice(0, 1) },
+        },
+        shadcn,
+      ).markup,
+    ).toContain(
       '<form role="search" aria-label="Narrow the list" className="flex flex-wrap items-start gap-3" onSubmit={page.narrow}>',
     );
   });
@@ -490,24 +524,64 @@ describe("a page whose list can be narrowed to a range", () => {
     expect(ranged.markup.match(/from "[^."][^"]*";/g)).toEqual(['from "@mui/material";']);
   });
 
-  it("draws the ranges after the fields and before the buttons, in the one form that asks", () => {
+  it("draws the fields, the buttons, and under them what a row does not hold, in the one form that asks", () => {
     expect(
       ascending(
         placed(ranged.markup, [
           'role="search"',
           'label="Ward"',
           'label="Bed"',
+          '<Button type="submit"',
+          "onClick={page.showAll}",
+          // The button that draws the rest, last in the row, and then the
+          // rest: in the document they follow it, which is where the
+          // keyboard goes from it.
+          '<Button type="button" aria-expanded={page.more.open} onClick={page.more.toggle}',
+          "{page.more.label}",
+          "{page.more.open ? (",
+          'aria-label="More filters"',
           'aria-label="Stay"',
           'label="Stay from"',
           'label="Stay to"',
           'aria-label="Weight"',
           'aria-label="Discharge on"',
           'aria-label="Admitted At"',
-          '<Button type="submit"',
-          "onClick={page.showAll}",
         ]),
       ),
     ).toBe(true);
+    // Ranges alone: two of them are a row, and the other two are folded away.
+    expect(
+      ascending(
+        placed(alone.markup, [
+          'aria-label="Stay"',
+          'aria-label="Weight"',
+          '<Button type="submit"',
+          "onClick={page.more.toggle}",
+          'aria-label="More filters"',
+          'aria-label="Discharge on"',
+          'aria-label="Admitted At"',
+        ]),
+      ),
+    ).toBe(true);
+    // The same under shadcn, where a range's id is made of its place among
+    // all the ranges: those folded away count on from the row's.
+    expect(
+      ascending(
+        placed(written({ ...source(), filter: { ...filter, fields: [], ranges } }, shadcn).markup, [
+          'id="visit-list-page-range-1-from"',
+          'id="visit-list-page-range-2-to"',
+          '<Button type="submit"',
+          "aria-expanded={page.more.open}",
+          'aria-label="More filters"',
+          'id="visit-list-page-range-3-from"',
+          'id="visit-list-page-range-4-to"',
+        ]),
+      ),
+    ).toBe(true);
+    // And the state says which it folded, for whoever draws the page.
+    expect(ranged.state).toContain(
+      'const FOLDED: readonly Narrowed[] = ["stay.from", "stay.to", "weight.from", "weight.to", "discharge-on.from", "discharge-on.to", "admittedAt.from", "admittedAt.to"];',
+    );
     // One form, one way to ask, one way back: nothing of a range's own.
     expect(ranged.markup.split("onSubmit={page.narrow}")).toHaveLength(2);
     expect(ranged.markup.split('<Button type="submit"')).toHaveLength(2);

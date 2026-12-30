@@ -594,6 +594,13 @@ describe("a list page that narrows its list to a range", () => {
   const filtered = { ...filter, ranges };
   const source = written(everything, { form, filter: filtered });
   const ranging = flat(source);
+  /**
+   * How Apply is refused. These controls are more than a row holds, so the
+   * last of them are folded away, and a refusal for one of those draws them:
+   * otherwise the view is left as it was.
+   */
+  const REFUSES =
+    "return NARROWED.some((name) => wrongIn(narrowed, name) !== undefined) ? FOLDED.some((name) => wrongIn(narrowed, name) !== undefined) && !held.more ? { ...held, more: true } : held : {";
   const reading = readingIn(source);
   /** What is asked for, for what some of the controls hold and the rest do not. */
   const sent = (held: Readonly<Record<string, string>>): Sent =>
@@ -704,9 +711,7 @@ describe("a list page that narrows its list to a range", () => {
   it("asks nothing while a date control holds what is no day, as while a number is wrong", () => {
     // The one check every control is put to before anything is asked, with
     // the date controls among what it is put to.
-    expect(ranging).toContain(
-      "return NARROWED.some((name) => wrongIn(narrowed, name) !== undefined) ? held : {",
-    );
+    expect(ranging).toContain(REFUSES);
     expect(
       ["discharge-on.from", "discharge-on.to", "admittedAt.from", "admittedAt.to"].map((name) =>
         source.includes(`\n  ${JSON.stringify(name)}: DAY,\n`),
@@ -857,9 +862,7 @@ describe("a list page that narrows its list to a range", () => {
   });
 
   it("asks nothing while any control holds something that cannot be asked for", () => {
-    expect(ranging).toContain(
-      "return NARROWED.some((name) => wrongIn(narrowed, name) !== undefined) ? held : {",
-    );
+    expect(ranging).toContain(REFUSES);
     expect(ranging).toContain(
       "Nothing is asked while a control holds something that cannot be asked * for. The control says so itself.",
     );

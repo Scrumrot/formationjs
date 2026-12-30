@@ -83,160 +83,176 @@ export const HandoverListPage = ({
       <form
         role="search"
         aria-label="Narrow the list"
-        className="flex flex-wrap items-start gap-3"
+        className="flex flex-col gap-3"
         onSubmit={page.narrow}
       >
-        <Field className="w-[calc(50%-0.375rem)] sm:w-48">
-          <FieldLabel htmlFor="handover-list-page-filter-body">Body</FieldLabel>
-          <Input
-            id="handover-list-page-filter-body"
-            value={page.narrowing.body.value}
-            onChange={(event) => page.narrowing.body.setValue(event.target.value)}
-          />
-        </Field>
-        <Field className="w-[calc(50%-0.375rem)] sm:w-48">
-          <FieldLabel htmlFor="handover-list-page-filter-kind">Kind</FieldLabel>
-          <Select
-            value={page.narrowing.kind.value === "" ? "__any__" : page.narrowing.kind.value}
-            onValueChange={(value) =>
-              page.narrowing.kind.setValue(value === "__any__" ? "" : value)
-            }
-          >
-            <SelectTrigger id="handover-list-page-filter-kind" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__any__">Any</SelectItem>
-              <SelectItem value="news">News</SelectItem>
-              <SelectItem value="warning">Warning</SelectItem>
-            </SelectContent>
-          </Select>
-        </Field>
-        <div
-          role="group"
-          aria-label="Created At"
-          className="flex w-full flex-wrap items-start gap-2 sm:w-auto"
-        >
-          <Field
-            className="w-[calc(50%-0.25rem)] sm:w-40"
-            data-invalid={page.narrowing["createdAt.from"].error !== undefined}
-          >
-            <FieldLabel htmlFor="handover-list-page-range-1-from">Created At from</FieldLabel>
+        <div className="flex flex-wrap items-start gap-3">
+          <Field className="w-[calc(50%-0.375rem)] sm:w-48">
+            <FieldLabel htmlFor="handover-list-page-filter-body">Body</FieldLabel>
             <Input
-              id="handover-list-page-range-1-from"
-              type="date"
-              min="0001-01-01"
-              max="9999-12-31"
-              value={page.narrowing["createdAt.from"].value}
-              aria-invalid={page.narrowing["createdAt.from"].error !== undefined}
-              aria-describedby={
-                page.narrowing["createdAt.from"].error !== undefined
-                  ? "handover-list-page-range-1-from-help"
-                  : undefined
-              }
-              onChange={(event) => page.narrowing["createdAt.from"].setValue(event.target.value)}
+              id="handover-list-page-filter-body"
+              value={page.narrowing.body.value}
+              onChange={(event) => page.narrowing.body.setValue(event.target.value)}
             />
-            {page.narrowing["createdAt.from"].error !== undefined ? (
-              <FieldError id="handover-list-page-range-1-from-help">
-                {page.narrowing["createdAt.from"].error}
-              </FieldError>
-            ) : null}
           </Field>
-          <Field
-            className="w-[calc(50%-0.25rem)] sm:w-40"
-            data-invalid={page.narrowing["createdAt.to"].error !== undefined}
+          <Field className="w-[calc(50%-0.375rem)] sm:w-48">
+            <FieldLabel htmlFor="handover-list-page-filter-kind">Kind</FieldLabel>
+            <Select
+              value={page.narrowing.kind.value === "" ? "__any__" : page.narrowing.kind.value}
+              onValueChange={(value) =>
+                page.narrowing.kind.setValue(value === "__any__" ? "" : value)
+              }
+            >
+              <SelectTrigger id="handover-list-page-filter-kind" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__any__">Any</SelectItem>
+                <SelectItem value="news">News</SelectItem>
+                <SelectItem value="warning">Warning</SelectItem>
+              </SelectContent>
+            </Select>
+          </Field>
+          <div
+            role="group"
+            aria-label="Created At"
+            className="flex w-full flex-wrap items-start gap-2 sm:w-auto"
           >
-            <FieldLabel htmlFor="handover-list-page-range-1-to">Created At to</FieldLabel>
-            <Input
-              id="handover-list-page-range-1-to"
-              type="date"
-              min="0001-01-01"
-              max="9999-12-31"
-              value={page.narrowing["createdAt.to"].value}
-              aria-invalid={page.narrowing["createdAt.to"].error !== undefined}
-              aria-describedby={
-                page.narrowing["createdAt.to"].error !== undefined
-                  ? "handover-list-page-range-1-to-help"
-                  : undefined
-              }
-              onChange={(event) => page.narrowing["createdAt.to"].setValue(event.target.value)}
-            />
-            {page.narrowing["createdAt.to"].error !== undefined ? (
-              <FieldError id="handover-list-page-range-1-to-help">
-                {page.narrowing["createdAt.to"].error}
-              </FieldError>
-            ) : null}
-          </Field>
+            <Field
+              className="w-[calc(50%-0.25rem)] sm:w-40"
+              data-invalid={page.narrowing["createdAt.from"].error !== undefined}
+            >
+              <FieldLabel htmlFor="handover-list-page-range-1-from">Created At from</FieldLabel>
+              <Input
+                id="handover-list-page-range-1-from"
+                type="date"
+                min="0001-01-01"
+                max="9999-12-31"
+                value={page.narrowing["createdAt.from"].value}
+                aria-invalid={page.narrowing["createdAt.from"].error !== undefined}
+                aria-describedby={
+                  page.narrowing["createdAt.from"].error !== undefined
+                    ? "handover-list-page-range-1-from-help"
+                    : undefined
+                }
+                onChange={(event) => page.narrowing["createdAt.from"].setValue(event.target.value)}
+              />
+              {page.narrowing["createdAt.from"].error !== undefined ? (
+                <FieldError id="handover-list-page-range-1-from-help">
+                  {page.narrowing["createdAt.from"].error}
+                </FieldError>
+              ) : null}
+            </Field>
+            <Field
+              className="w-[calc(50%-0.25rem)] sm:w-40"
+              data-invalid={page.narrowing["createdAt.to"].error !== undefined}
+            >
+              <FieldLabel htmlFor="handover-list-page-range-1-to">Created At to</FieldLabel>
+              <Input
+                id="handover-list-page-range-1-to"
+                type="date"
+                min="0001-01-01"
+                max="9999-12-31"
+                value={page.narrowing["createdAt.to"].value}
+                aria-invalid={page.narrowing["createdAt.to"].error !== undefined}
+                aria-describedby={
+                  page.narrowing["createdAt.to"].error !== undefined
+                    ? "handover-list-page-range-1-to-help"
+                    : undefined
+                }
+                onChange={(event) => page.narrowing["createdAt.to"].setValue(event.target.value)}
+              />
+              {page.narrowing["createdAt.to"].error !== undefined ? (
+                <FieldError id="handover-list-page-range-1-to-help">
+                  {page.narrowing["createdAt.to"].error}
+                </FieldError>
+              ) : null}
+            </Field>
+          </div>
+          <div className="flex gap-2 sm:mt-[calc(1.203125rem+var(--spacing,0.25rem)*3)]">
+            <Button type="submit" variant="outline">
+              Apply
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={page.showAll === undefined}
+              onClick={page.showAll}
+            >
+              Clear
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              aria-expanded={page.more.open}
+              onClick={page.more.toggle}
+            >
+              {page.more.label}
+            </Button>
+          </div>
         </div>
-        <div
-          role="group"
-          aria-label="Updated At"
-          className="flex w-full flex-wrap items-start gap-2 sm:w-auto"
-        >
-          <Field
-            className="w-[calc(50%-0.25rem)] sm:w-40"
-            data-invalid={page.narrowing["updatedAt.from"].error !== undefined}
-          >
-            <FieldLabel htmlFor="handover-list-page-range-2-from">Updated At from</FieldLabel>
-            <Input
-              id="handover-list-page-range-2-from"
-              type="date"
-              min="0001-01-01"
-              max="9999-12-31"
-              value={page.narrowing["updatedAt.from"].value}
-              aria-invalid={page.narrowing["updatedAt.from"].error !== undefined}
-              aria-describedby={
-                page.narrowing["updatedAt.from"].error !== undefined
-                  ? "handover-list-page-range-2-from-help"
-                  : undefined
-              }
-              onChange={(event) => page.narrowing["updatedAt.from"].setValue(event.target.value)}
-            />
-            {page.narrowing["updatedAt.from"].error !== undefined ? (
-              <FieldError id="handover-list-page-range-2-from-help">
-                {page.narrowing["updatedAt.from"].error}
-              </FieldError>
-            ) : null}
-          </Field>
-          <Field
-            className="w-[calc(50%-0.25rem)] sm:w-40"
-            data-invalid={page.narrowing["updatedAt.to"].error !== undefined}
-          >
-            <FieldLabel htmlFor="handover-list-page-range-2-to">Updated At to</FieldLabel>
-            <Input
-              id="handover-list-page-range-2-to"
-              type="date"
-              min="0001-01-01"
-              max="9999-12-31"
-              value={page.narrowing["updatedAt.to"].value}
-              aria-invalid={page.narrowing["updatedAt.to"].error !== undefined}
-              aria-describedby={
-                page.narrowing["updatedAt.to"].error !== undefined
-                  ? "handover-list-page-range-2-to-help"
-                  : undefined
-              }
-              onChange={(event) => page.narrowing["updatedAt.to"].setValue(event.target.value)}
-            />
-            {page.narrowing["updatedAt.to"].error !== undefined ? (
-              <FieldError id="handover-list-page-range-2-to-help">
-                {page.narrowing["updatedAt.to"].error}
-              </FieldError>
-            ) : null}
-          </Field>
-        </div>
-        <div className="flex gap-2 sm:mt-[calc(1.203125rem+var(--spacing,0.25rem)*3)]">
-          <Button type="submit" variant="outline">
-            Apply
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            disabled={page.showAll === undefined}
-            onClick={page.showAll}
-          >
-            Clear
-          </Button>
-        </div>
+        {page.more.open ? (
+          <div role="group" aria-label="More filters" className="flex flex-wrap items-start gap-3">
+            <div
+              role="group"
+              aria-label="Updated At"
+              className="flex w-full flex-wrap items-start gap-2 sm:w-auto"
+            >
+              <Field
+                className="w-[calc(50%-0.25rem)] sm:w-40"
+                data-invalid={page.narrowing["updatedAt.from"].error !== undefined}
+              >
+                <FieldLabel htmlFor="handover-list-page-range-2-from">Updated At from</FieldLabel>
+                <Input
+                  id="handover-list-page-range-2-from"
+                  type="date"
+                  min="0001-01-01"
+                  max="9999-12-31"
+                  value={page.narrowing["updatedAt.from"].value}
+                  aria-invalid={page.narrowing["updatedAt.from"].error !== undefined}
+                  aria-describedby={
+                    page.narrowing["updatedAt.from"].error !== undefined
+                      ? "handover-list-page-range-2-from-help"
+                      : undefined
+                  }
+                  onChange={(event) =>
+                    page.narrowing["updatedAt.from"].setValue(event.target.value)
+                  }
+                />
+                {page.narrowing["updatedAt.from"].error !== undefined ? (
+                  <FieldError id="handover-list-page-range-2-from-help">
+                    {page.narrowing["updatedAt.from"].error}
+                  </FieldError>
+                ) : null}
+              </Field>
+              <Field
+                className="w-[calc(50%-0.25rem)] sm:w-40"
+                data-invalid={page.narrowing["updatedAt.to"].error !== undefined}
+              >
+                <FieldLabel htmlFor="handover-list-page-range-2-to">Updated At to</FieldLabel>
+                <Input
+                  id="handover-list-page-range-2-to"
+                  type="date"
+                  min="0001-01-01"
+                  max="9999-12-31"
+                  value={page.narrowing["updatedAt.to"].value}
+                  aria-invalid={page.narrowing["updatedAt.to"].error !== undefined}
+                  aria-describedby={
+                    page.narrowing["updatedAt.to"].error !== undefined
+                      ? "handover-list-page-range-2-to-help"
+                      : undefined
+                  }
+                  onChange={(event) => page.narrowing["updatedAt.to"].setValue(event.target.value)}
+                />
+                {page.narrowing["updatedAt.to"].error !== undefined ? (
+                  <FieldError id="handover-list-page-range-2-to-help">
+                    {page.narrowing["updatedAt.to"].error}
+                  </FieldError>
+                ) : null}
+              </Field>
+            </div>
+          </div>
+        ) : null}
       </form>
       {page.problem !== undefined ? (
         <Alert variant="destructive">
