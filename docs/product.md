@@ -1771,9 +1771,11 @@ sync` writes two modules in an `mcp` folder beside the app module and the app mo
   the SDK's own `Client` over `StreamableHTTPClientTransport`), by the emitters' tests,
   by `laws/tools.test.ts` (projects made at random: the tools are the operations there
   are, names never meet, and every input is JSON Schema by Ajv, read from the module as
-  it is served), and by the journey of `examples/golden-app-oidc`, created with `--mcp
-tools` (`scripts/mcp-in-app.ts`, and nine faults planted for it in
-  `scripts/golden-app.mjs`: mounted elsewhere, the caller, the record and the name not
+  it is served), by a test every created TypeScript project has (`test/mcp.test.ts`, from
+  0.8.2: skipped until the config has the key, so a project that turns the tools on later
+  has the test already, or gets it by `formation upgrade`), and by the journey of
+  `examples/golden-app-oidc`, created with `--mcp tools` (nine faults planted for that
+  test in `scripts/golden-app.mjs`: mounted elsewhere, the caller, the record and the name not
   handed on, the address a request came from dropped, its id not sent back, JSON-only
   left off, the tools' own rule about a browser left off, and a route that hears a POST
   alone).

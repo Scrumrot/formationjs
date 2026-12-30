@@ -10,7 +10,7 @@ import { REFUSED } from "../src/cross-site";
 import { schemaText } from "../src/graphql/schema";
 import { listen } from "../src/listen";
 import { LOCAL } from "../src/settings";
-import { callers } from "./graphql-callers";
+import { callers } from "./callers";
 
 // What `POST /graphql` answers in a project as it is created and served: on a
 // port, through the project's own `src/listen.ts`, under whichever web
@@ -19,10 +19,10 @@ import { callers } from "./graphql-callers";
 // surface on ("graphql": "graph" under "server"), and plants the faults this
 // is there to notice.
 //
-// Who is calling is found as `test/graphql-callers.ts` says, which the same
-// script puts there: by the project's own `src/auth.ts`, from a token signed
-// for the test, in a project created checking tokens, and by taking a caller
-// at their word in one created asking nobody.
+// Who is calling is found as the project's own `test/callers.ts` says, which
+// its template wrote: by `src/auth.ts`, from a token signed for the test, in a
+// project created checking tokens, and by taking a caller at their word in one
+// created asking nobody.
 //
 // Not one of the template's own tests, which are written once, when a project
 // is created, and are the same in every project: most answer no GraphQL.

@@ -441,9 +441,13 @@ A third key is taken the same way and brings no package (from 0.8.0): `"mcp": "t
 under `server`, which `formation create` takes as `--mcp`. It gives a service its own
 MCP endpoint at `POST /mcp`, in two generated modules that import nothing but the web
 framework and `zod`, which a template with an API on Hono lists already. A template
-needs nothing for it and has no layer for it. It is refused for a template whose API
-the tools are not built beside (anything but Hono today) or whose config names no
-`app`, and `--mcp none` takes the key out of a project whose template sets it.
+needs nothing for it and has no layer for it. formation's own TypeScript templates carry
+a test of the endpoint (from 0.8.2, `test/mcp.test.ts`), which skips itself where the
+config has no such key: a template file is written once, at create, and the key may come
+later. How it finds a caller is `test/callers.ts`, one for each `auth` layer. The key is
+refused for a template whose API the tools are not built beside (anything but Hono today)
+or whose config names no `app`, and `--mcp none` takes the key out of a project whose
+template sets it.
 
 What draws the app is an option of the template with a layer for each choice, `ui` (from
 0.8.0), and it is a key of the config as well, `"ui"` under `"web"`. `formation create` takes

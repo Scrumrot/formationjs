@@ -544,6 +544,8 @@ const documentRules = (starter: Starter): readonly Rule[] => {
     // Then the paths, and the names in the page of one's own.
     [/schemas\/task\.json/, schema],
     [/alter_tasks\b/, `alter_${slug.replaceAll("-", "_")}`],
+    // A tool for an agent, called by the path with its hyphens as underscores.
+    [/\btasks_list\b/, `${slug.replaceAll("-", "_")}_list`],
     [/\bcreateTaskClient\b/, `create${name}Client`],
     [/\bTaskWire\b/, `${name}Wire`],
     [/\buseTaskDetailsPage\b/, `use${name}DetailsPage`],

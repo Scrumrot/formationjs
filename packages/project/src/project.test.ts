@@ -2209,7 +2209,9 @@ describe("what this package's templates are put together from", () => {
     // this one project: its manifest, how it is described and deployed, and
     // the tests that start its service.
     expect(await filesIn(builtIn("fullstack").root)).toEqual([
+      "auth/client-certificate/README.md",
       "auth/client-certificate/test/certificate.test.tsx",
+      "auth/oidc/README.md",
       "auth/oidc/package.json",
       "auth/oidc/test/client.test.ts",
       "auth/oidc/test/sign-in.test.tsx",

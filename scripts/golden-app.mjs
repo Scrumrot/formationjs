@@ -109,8 +109,9 @@ const apps = [
     // And it has tools for an agent, which a create is asked for as well:
     // `--mcp tools` writes the key and generates `src/mcp/`, with no package
     // to list. Here for the reason the graph is: what a tool answers turns on
-    // who asks and on what is put on record. What is put in afterwards is the
-    // test of it (see `answeringTools`).
+    // who asks and on what is put on record. The test of it is the template's
+    // own (`test/mcp.test.ts`), which every TypeScript project has and which is
+    // skipped where there are no tools: in every other app here.
     //
     // And one of its resources has a state (see `addMoving`): an expense,
     // added after the create as a person adds a resource, whose schema says
@@ -125,7 +126,6 @@ const apps = [
     options: ["--auth", "oidc", "--graphql", "graph", "--mcp", "tools"],
     reads: true,
     graph: true,
-    tools: true,
     moves: true,
   },
 
@@ -934,40 +934,17 @@ const withReadsTheOtherWay = (config) => {
 /**
  * Puts the test of a project's GraphQL beside the app's own
  * (`scripts/graphql-in-app.ts`), which is what notices the faults in
- * `graphFaultsOf`, with the way that test finds a caller: by the project's
- * own check of a token where it was created with one, and by taking a caller
- * at their word where it was created asking nobody and has no check to go
- * through. The surface itself the create wrote (`--graphql graph`): the key,
+ * `graphFaultsOf`. It finds a caller by the template's own `test/callers.ts`,
+ * which is written for each way a project is created asking who that is. The
+ * surface itself the create wrote (`--graphql graph`): the key,
  * the package among the dependencies, and `src/graphql/`. No template has a
  * test of it, since no template has the surface.
  */
-const answeringGraphQL = (directory) => {
+const answeringGraphQL = (directory) =>
   copyFileSync(
     join(root, "scripts", "graphql-in-app.ts"),
     join(directory, "test", "graphql.test.ts"),
   );
-
-  const { auth } = JSON.parse(
-    readFileSync(join(directory, "formation.config.json"), "utf8"),
-  ).server;
-
-  copyFileSync(
-    join(root, "scripts", `graphql-callers-by-${auth === "oidc" ? "token" : "name"}.ts`),
-    join(directory, "test", "graphql-callers.ts"),
-  );
-};
-
-/**
- * Puts the test of a project's tools for an agent beside the app's own
- * (`scripts/mcp-in-app.ts`), which is what notices the faults in
- * `toolFaults`. It finds a caller the way the test of the graph does, by the
- * file `answeringGraphQL` puts there, so it is for an app that has both. The
- * surface itself the create wrote (`--mcp tools`): the key and `src/mcp/`.
- * No template has a test of it, since no template has the surface.
- */
-const answeringTools = (directory) => {
-  copyFileSync(join(root, "scripts", "mcp-in-app.ts"), join(directory, "test", "mcp.test.ts"));
-};
 
 /**
  * A page of the app's own, put in the way the created project's README says to: the
@@ -3369,8 +3346,8 @@ const graphListenerFault = {
 // themselves: `examples/golden-api/src/mcp.test.ts` holds the generated
 // `src/mcp/` to every refusal and every limit. What is left to go wrong is
 // where a project puts those modules together, as for the graph above, and
-// each fault below is one of those places. Each names the tests of
-// `scripts/mcp-in-app.ts` that are written for it.
+// each fault below is one of those places. Each names the tests of the
+// template's own `test/mcp.test.ts` that are written for it.
 //
 // They are made in the one app created with `--mcp tools`, which is on Hono,
 // the one framework the tools are written for. It asks who is calling and
@@ -3804,8 +3781,7 @@ const chosen = (directory) =>
 apps
   .filter((app) => chosen(app.directory))
   .forEach((app) => {
-    const { directory, name, options, reads, graph, tools, moves, purchases, follows, browser } =
-      app;
+    const { directory, name, options, reads, graph, moves, purchases, follows, browser } = app;
 
     // The apps a table is added to after their create. Their committed
     // migrations then hold that table, and a create over them would take the
@@ -3844,7 +3820,6 @@ apps
     }
 
     if (graph === true) answeringGraphQL(join(root, directory));
-    if (tools === true) answeringTools(join(root, directory));
     if (moves === true) {
       addMoving(join(root, directory), (...args) =>
         execFileSync(process.execPath, [cli, ...args], {

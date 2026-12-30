@@ -2790,6 +2790,13 @@ is refused with 400, and one that names none is taken. The header is not asked o
 here, it answers `2025-11-25`. So a client that speaks nothing newer than `2025-03-26`
 cannot connect.
 
+A created project holds its own endpoint to its routes, in `test/mcp.test.ts` (from
+0.8.2). It is there whether or not the project has the tools, skipped until the config has
+the key, and `formation upgrade` brings it to a project that was created before. The
+project's README says how to hand the endpoint to an agent: the address, what a caller
+sends for each way the project may ask who is calling, and how to get a token while
+developing.
+
 What is held, each by a test of the generated modules in a project that runs
 (`examples/golden-api/src/mcp.test.ts`, which also drives the endpoint with the
 protocol's own client):

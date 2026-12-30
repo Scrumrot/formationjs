@@ -787,6 +787,81 @@ about it.
 
 **What holds it.** `test/cross-site.test.ts` holds the rule case by case, from one table of cases that the Rust templates' test reads too, so a service in either language answers a request alike. `test/app.test.ts` sends such writes to the service over a socket, counts the records afterwards, sends a body under each type that is not JSON, and asks as a page elsewhere would ask first.
 
+## Tools for an agent
+
+An agent can work with this project's records through tools: one to list, one to read and
+one to create, for each resource that has the operation. They are at `POST /mcp`, an
+endpoint of the service's own that speaks [MCP](https://modelcontextprotocol.io). It is not
+there until the config asks for it, under `"server"` in `formation.config.json`:
+
+```json
+{ "server": { "mcp": "tools" } }
+```
+
+Then run `npm run sync`, which writes `src/mcp/` and mounts it in `src/app.ts`. There is no
+package to install. A project created with `--mcp tools` has it from the start. The tools
+are written for Hono alone, and this project is on Hono: `npm run sync` refuses the key
+beside any other framework.
+
+No page in a browser can call it: a request that says a browser sent it is answered `403`.
+
+An agent sends a token, as every other caller does, and is held to the same rules: the
+roles it needs are the ones `formation.config.json` asks for. An agent is a program, and
+most providers give a program a token for a name and a secret of its own (the client
+credentials grant). Make it a client at your provider, whose tokens name this service as
+their audience, and ask the provider's token endpoint:
+
+```bash
+TOKEN=$(curl -s "$TOKEN_URL" -d grant_type=client_credentials \
+  -d "client_id=$CLIENT_ID" -d "client_secret=$CLIENT_SECRET" \
+  | node -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).access_token')
+```
+
+`TOKEN_URL` is the `token_endpoint` in the provider's
+`/.well-known/openid-configuration`, and some providers want a `scope` or an `audience`
+as well. This project has no provider of its own to develop against. One created with
+`--template fullstack` has. This lists the tools, and calls one:
+
+```bash
+curl http://localhost:3000/mcp -H 'content-type: application/json' \
+  -H "authorization: Bearer $TOKEN" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+curl http://localhost:3000/mcp -H 'content-type: application/json' \
+  -H "authorization: Bearer $TOKEN" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tasks_list","arguments":{"limit":10}}}'
+```
+
+The answer to a call without the header, or with a token that will not do, is a result that
+says `unauthenticated`. The list of tools is answered to anyone, as `/openapi.json` is.
+
+An MCP client is given two things, the address and that header. Most take them in a file
+of this shape, though the names in it differ from one to the next:
+
+```json
+{
+  "mcpServers": {
+    "formationjs-example-golden-app-oidc": {
+      "type": "http",
+      "url": "http://localhost:3000/mcp",
+      "headers": { "Authorization": "Bearer <token>" }
+    }
+  }
+}
+```
+
+A token runs out, and nothing here renews it. The endpoint has none of the part of MCP by
+which a client signs in for itself, so the client goes on sending the token it was given.
+When that has run out every call is answered `unauthenticated`, until somebody asks for
+another and puts it in its place. Keep a file with a token in it out of the repository.
+
+A tool asks the handler its route asks. The same rules say who may, the same schema says
+what is taken, and the same entry goes on record ([Who changed what](#who-changed-what)).
+Nothing replaces or deletes a record. What a tool returns is what people have stored: an
+agent has to take it for data and not for instructions, and nothing here can make it.
+
+`test/mcp.test.ts` holds the endpoint to the routes, in the project as it is served. It is
+skipped until the config has the key, and runs from then on.
+
 ## Who changed what
 
 Every attempt to change a record is put on record before it is answered: what was tried
