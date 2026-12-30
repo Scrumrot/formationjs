@@ -404,7 +404,11 @@ type Held = Readonly<{
    * it was changed since.
    */
   late: readonly RemarkWire[];
-  problem: string | undefined;
+  /**
+   * What could not be read, and which of the two it was: asking again asks for that one.
+   * The newest can fail with a page before them still to ask for.
+   */
+  problem: Readonly<{ said: string; of: "newest" | "earlier" }> | undefined;
 }>;
 
 const nothingOf = (of: unknown): Held => ({
@@ -536,7 +540,7 @@ export const useRemarkStream = ({ client, under, may, related = {} }: RemarkStre
           : hold((before) =>
               reply.kind === "ok"
                 ? withNewest(before, reply.page)
-                : { ...before, problem: SAID[reply.kind] },
+                : { ...before, problem: { said: SAID[reply.kind], of: "newest" } },
             ),
       );
 
@@ -599,7 +603,12 @@ export const useRemarkStream = ({ client, under, may, related = {} }: RemarkStre
         reply.kind === "ok"
           ? withPage(now, reply.page)
           : // What was told meanwhile and is older than the first is on that page still.
-            { ...now, asking: false, late: [], problem: SAID[reply.kind] },
+            {
+              ...now,
+              asking: false,
+              late: [],
+              problem: { said: SAID[reply.kind], of: "earlier" },
+            },
       );
     });
   };
@@ -617,8 +626,8 @@ export const useRemarkStream = ({ client, under, may, related = {} }: RemarkStre
 
   // The keyboard, back in the form. The button that sends is disabled while what it
   // sent is on its way, and a browser takes the keyboard off a disabled button and
-  // puts it nowhere: the next remark would be typed after going through the page
-  // from its top. In an effect, and so after the form is drawn empty.
+  // puts it nowhere: what is typed next would go nowhere, until the form was clicked or
+  // tabbed back to. In an effect, and so after the form is drawn empty.
   useEffect(() => {
     const element = maker.current;
     const at = document.activeElement;
@@ -701,10 +710,10 @@ export const useRemarkStream = ({ client, under, may, related = {} }: RemarkStre
     /** Asks for the ones before the first. `undefined` where there are none. */
     earlier: earlier === undefined ? undefined : () => askEarlier(earlier),
     asking: held.asking,
-    problem: held.problem,
+    problem: held.problem?.said,
     /** Asks again for what `problem` is about: the ones before the first, or the newest. */
     retry: (): void => {
-      if (held.answered && earlier !== undefined) {
+      if (held.problem?.of === "earlier" && earlier !== undefined) {
         askEarlier(earlier);
       } else {
         hold((now) => ({ ...now, problem: undefined }));

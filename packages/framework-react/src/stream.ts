@@ -293,7 +293,11 @@ type Held = Readonly<{
    * it was changed since.
    */
   late: readonly ${record}[];
-  problem: string | undefined;
+  /**
+   * What could not be read, and which of the two it was: asking again asks for that one.
+   * The newest can fail with a page before them still to ask for.
+   */
+  problem: Readonly<{ said: string; of: "newest" | "earlier" }> | undefined;
 }>;
 
 const nothingOf = (of: unknown): Held => ({
@@ -436,7 +440,7 @@ ${when(counts, "  // How many were made here, for the pick of a field that point
           : hold((before) =>
               reply.kind === ${quoted(list.done)}
                 ? withNewest(before, reply.page)
-                : { ...before, problem: SAID[reply.kind] },
+                : { ...before, problem: { said: SAID[reply.kind], of: "newest" } },
             ),
       );
 
@@ -501,7 +505,12 @@ ${when(counts, "  // How many were made here, for the pick of a field that point
           reply.kind === ${quoted(list.done)}
             ? withPage(now, reply.page)
             : // What was told meanwhile and is older than the first is on that page still.
-              { ...now, asking: false, late: [], problem: SAID[reply.kind] },
+              {
+                ...now,
+                asking: false,
+                late: [],
+                problem: { said: SAID[reply.kind], of: "earlier" },
+              },
         );
       });
   };
@@ -521,8 +530,8 @@ ${when(
 
   // The keyboard, back in the form. The button that sends is disabled while what it
   // sent is on its way, and a browser takes the keyboard off a disabled button and
-  // puts it nowhere: the next ${noun} would be typed after going through the page
-  // from its top. In an effect, and so after the form is drawn empty.
+  // puts it nowhere: what is typed next would go nowhere, until the form was clicked or
+  // tabbed back to. In an effect, and so after the form is drawn empty.
   useEffect(() => {
     const element = maker.current;
     const at = document.activeElement;
@@ -597,10 +606,10 @@ ${asking}
     /** Asks for the ones before the first. \`undefined\` where there are none. */
     earlier: earlier === undefined ? undefined : () => askEarlier(earlier),
     asking: held.asking,
-    problem: held.problem,
+    problem: held.problem?.said,
     /** Asks again for what \`problem\` is about: the ones before the first, or the newest. */
     retry: (): void => {
-      if (held.answered && earlier !== undefined) {
+      if (held.problem?.of === "earlier" && earlier !== undefined) {
         askEarlier(earlier);
       } else {
         hold((now) => ({ ...now, problem: undefined }));
