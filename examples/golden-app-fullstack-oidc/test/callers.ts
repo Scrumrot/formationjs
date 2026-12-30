@@ -5,15 +5,19 @@ import type { Identify } from "../src/app";
 import { roles } from "../src/app";
 import { identifyWith } from "../src/auth";
 
-// Who is calling, for `test/graphql.test.ts`, in a project that was created
-// checking a token (`--auth oidc`): the caller is found by the project's own
+// Who is calling, for a test that asks the service over HTTP and is about who
+// asked (`test/mcp.test.ts`): the caller is found by the project's own
 // `src/auth.ts`, from a token signed here by a provider made for the test.
-// `scripts/golden-app.mjs` puts this beside that test as
-// `test/graphql-callers.ts`. A project created asking nobody has no such check
-// to go through, and gets `scripts/graphql-callers-by-name.ts` there instead.
+// What that file believes and does not is held in `test/auth.test.ts`.
 
 const ISSUER = "https://sso.example.test/realms/app";
 const AUDIENCE = "this-api";
+
+/**
+ * The name the known caller goes by. It is the one the generated examples put
+ * in a list that says whose a record is, so that what they make is theirs.
+ */
+const SUBJECT = "a test";
 
 export type Callers = Readonly<{
   /** How the app is to find out who sent a request. */
@@ -30,7 +34,7 @@ export const callers = async (): Promise<Callers> => {
   const kid = "test-key";
   const published: JWK = { ...(await exportJWK(publicKey)), kid, alg: "RS256" };
   const token = (audience: string): Promise<string> =>
-    new SignJWT({ sub: "alice", resource_access: { [AUDIENCE]: { roles } } })
+    new SignJWT({ sub: SUBJECT, resource_access: { [AUDIENCE]: { roles } } })
       .setProtectedHeader({ alg: "RS256", kid })
       .setIssuer(ISSUER)
       .setAudience(audience)

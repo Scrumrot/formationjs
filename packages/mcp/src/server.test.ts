@@ -879,9 +879,10 @@ describe("a whole project", () => {
         'Unknown mcp "everything". Known: none, tools',
       );
       expect(none.failed).toBe(false);
+      // The template's test of the tools, which is skipped until there are some, and no tools.
       expect(
         none.value.files?.map((file) => file.path).filter((path) => path.includes("mcp")),
-      ).toEqual([]);
+      ).toEqual(["test/mcp.test.ts"]);
       expect(await readdir(cwd)).toEqual(["shop"]);
       // And it is in what the tool says of itself, for whoever lists the tools.
       expect(

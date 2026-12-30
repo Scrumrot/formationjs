@@ -1,4 +1,4 @@
-import { readFile, readdir, writeFile } from "node:fs/promises";
+import { readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { ProjectConfig } from "@formationjs/project";
@@ -11,14 +11,15 @@ import { CHOICES } from "./describe.js";
 import { executeCreate, executeSync } from "./project.js";
 import { create, errors, inDirectory, paths, run } from "./project.test-kit.js";
 import type { RunResult } from "./run.js";
+import { executeUpgrade } from "./upgrade.js";
 
 // One of the files `project.ts` is tested in: `project.test-kit.ts` says why
 // there are several, names them, and holds what they share.
 //
 // Tools for an agent beside the routes: `"mcp": "tools"` under `"server"`,
 // and `formation create --mcp tools`. What the modules answer is asked of
-// projects that run (`examples/golden-api/src/mcp.test.ts`, and a created
-// one in `scripts/golden-app.mjs`). Here it is what a run writes for the
+// projects that run (`examples/golden-api/src/mcp.test.ts`, and every created
+// one by its own `test/mcp.test.ts`). Here it is what a run writes for the
 // key, what it says, and what it refuses.
 
 const MODULES = ["src/mcp/routes.ts", "src/mcp/tools.ts"];
@@ -326,6 +327,136 @@ describe("a project with tools for an agent", () => {
       expect(errors(ran).map((diagnostic) => diagnostic.message)).toEqual([
         'mcp "tools" is built beside "api" hono, where an agent lists, reads and creates records through the handlers the routes ask. Beside "api" axum it is on the roadmap but not implemented yet.',
       ]);
+    }));
+});
+
+// The endpoint had a test in formation's own journeys and none in the project,
+// so whoever turned it on was left with a surface nothing asked anything.
+describe("the test a project has of its tools", () => {
+  const TEST = "test/mcp.test.ts";
+  const CALLERS = "test/callers.ts";
+  const IN_TYPESCRIPT = (["service", "fullstack"] as const).flatMap((template) =>
+    (templates[template].options.auth ?? []).map((auth) => ({ template, auth })),
+  );
+
+  const contentOf = (result: RunResult, path: string): string =>
+    result.files.find((file) => file.path === path)?.content ?? "";
+
+  it("is asked about under every way of asking who is calling", () => {
+    expect(IN_TYPESCRIPT.map(({ auth }) => auth).sort()).toEqual(
+      ["client-certificate", "none", "oidc"].flatMap((auth) => [auth, auth]),
+    );
+  });
+
+  it.each(IN_TYPESCRIPT)(
+    "is there before the tools are, with a caller found as the project finds one: $template, $auth",
+    ({ template, auth }) =>
+      inDirectory(async (directory) => {
+        const [without, having] = await Promise.all(
+          [undefined, "tools"].map((mcp, at) =>
+            executeCreate(
+              `app${at}`,
+              {
+                ...create,
+                template,
+                auth,
+                name: "app",
+                dryRun: true,
+                ...(mcp === undefined ? {} : { mcp }),
+              },
+              directory,
+            ),
+          ),
+        );
+
+        expect(errors(without!)).toEqual([]);
+        expect(paths(without!)).not.toContain("src/mcp/tools.ts");
+        // One file, whether or not the project has the tools yet: it is
+        // written at create, and the key may come any time after.
+        [TEST, CALLERS, "README.md"].forEach((path) => {
+          expect(contentOf(without!, path), path).not.toBe("");
+          expect(contentOf(without!, path), path).toBe(contentOf(having!, path));
+        });
+        // So it has to compile where there is no such folder.
+        expect(contentOf(without!, TEST)).not.toMatch(/from "[^"]*\/mcp\//);
+        // By the project's own check, where its `src/auth.ts` has one.
+        expect(contentOf(without!, CALLERS).includes('from "../src/auth"')).toBe(auth !== "none");
+
+        // And the README hands the endpoint over as this project is asked:
+        // with a token, or with nothing an agent could be given to send.
+        const section =
+          contentOf(without!, "README.md")
+            .split("\n## Tools for an agent\n")[1]
+            ?.split("\n## ")[0] ?? "";
+
+        expect(section).toContain(`\`${TEST}\``);
+        expect(section).toContain('"mcp": "tools"');
+        expect(section.includes('"Authorization": "Bearer <token>"')).toBe(auth === "oidc");
+        // Only a project with an app has a provider to develop against.
+        expect(section.includes("http://localhost:9090/token")).toBe(
+          auth === "oidc" && template === "fullstack",
+        );
+        expect(section.includes("CLIENT_CERT_ROLES")).toBe(auth === "client-certificate");
+      }),
+  );
+
+  it("is brought by an upgrade to a project whose template had none, and is sync's to leave alone", () =>
+    inDirectory(async (directory) => {
+      const root = join(directory, "app");
+      const created = await executeCreate("app", { ...create, auth: "oidc" }, directory);
+      const record = join(root, ".formation", "manifest.json");
+
+      expect(errors(created)).toEqual([]);
+
+      // The project as an earlier release left it: neither file is there, and
+      // neither is on record as one its template had.
+      const { files, template, ...rest } = await json<
+        Readonly<{
+          files: Readonly<Record<string, string>>;
+          template: Readonly<{ files: readonly string[] }>;
+        }>
+      >(record);
+      const older = (path: string): boolean => path !== TEST && path !== CALLERS;
+
+      expect(template.files.filter((path) => !older(path)).sort()).toEqual([CALLERS, TEST]);
+      await Promise.all([TEST, CALLERS].map((path) => rm(join(root, path))));
+      await writeFile(
+        record,
+        JSON.stringify({
+          ...rest,
+          files: Object.fromEntries(Object.entries(files).filter(([path]) => older(path))),
+          template: { ...template, files: template.files.filter(older) },
+        }),
+      );
+
+      // Turned on the way it was before: the config, and a sync.
+      const config = await json<ProjectConfig>(join(root, "formation.config.json"));
+
+      await writeFile(
+        join(root, "formation.config.json"),
+        JSON.stringify({ ...config, server: { ...config.server, mcp: "tools" } }),
+      );
+
+      const synced = await executeSync(run, root);
+
+      expect(errors(synced)).toEqual([]);
+      expect(paths(synced)).toEqual(expect.arrayContaining(MODULES));
+      expect(paths(synced)).not.toContain(TEST);
+
+      const upgraded = await executeUpgrade(run, root);
+
+      expect(errors(upgraded)).toEqual([]);
+      expect(
+        upgraded.files
+          .filter(({ path }) => !older(path))
+          .map(({ path, upgraded: became }) => [path, became])
+          .sort(),
+      ).toEqual([
+        [CALLERS, "new"],
+        [TEST, "new"],
+      ]);
+      expect(await readFile(join(root, TEST), "utf8")).toBe(contentOf(created, TEST));
+      expect(await readFile(join(root, CALLERS), "utf8")).toBe(contentOf(created, CALLERS));
     }));
 });
 

@@ -1263,6 +1263,66 @@ about it.
 
 **What holds it.** `test/cross-site.test.ts` holds the rule case by case, from one table of cases that the Rust templates' test reads too, so a service in either language answers a request alike. `test/app.test.ts` sends such writes to the service over a socket, counts the records afterwards, sends a body under each type that is not JSON, and asks as a page elsewhere would ask first. `test/front.test.ts` asks what serves the app the same, with something standing where the service is that counts what reaches it: nothing does. Where the project goes by a certificate, `test/certificate.test.tsx` sends the write with a person's certificate lines on it, through the front and at the service, and no record is made.
 
+## Tools for an agent
+
+An agent can work with this project's records through tools: one to list, one to read and
+one to create, for each resource that has the operation. They are at `POST /mcp`, an
+endpoint of the service's own that speaks [MCP](https://modelcontextprotocol.io). It is not
+there until the config asks for it, under `"server"` in `formation.config.json`:
+
+```json
+{ "server": { "mcp": "tools" } }
+```
+
+Then run `npm run sync`, which writes `src/mcp/` and mounts it in `src/app.ts`. There is no
+package to install. A project created with `--mcp tools` has it from the start. The tools
+are written for Hono alone, and this project is on {{api}}: `npm run sync` refuses the key
+beside any other framework.
+
+The service answers at `/mcp`: `http://localhost:3000/mcp` while developing. Through what
+serves the app it is `/api/mcp`, and deployed that is the address to give an agent, since
+the service itself is not reached from outside. No page can call it, at either address
+([A write from another site](#a-write-from-another-site)).
+
+<!-- formation:block handing-the-tools-to-an-agent -->
+
+Nobody is asked who they are, here as on the routes: whoever reaches the address may list,
+read and create. So all an agent needs is the address. This lists the tools, and calls one:
+
+```bash
+curl http://localhost:3000/mcp -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+curl http://localhost:3000/mcp -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tasks_list","arguments":{"limit":10}}}'
+```
+
+An MCP client is given the same address. Most take it in a file of this shape, though the
+names in it differ from one to the next:
+
+```json
+{
+  "mcpServers": {
+    "{{slug}}": {
+      "type": "http",
+      "url": "http://localhost:3000/mcp"
+    }
+  }
+}
+```
+
+Once the project asks who is calling, an agent has to say who it is as every other caller
+does: [Who is calling](#who-is-calling).
+
+<!-- formation:end -->
+
+A tool asks the handler its route asks. The same rules say who may, the same schema says
+what is taken, and the same entry goes on record ([Who changed what](#who-changed-what)).
+Nothing replaces or deletes a record. What a tool returns is what people have stored: an
+agent has to take it for data and not for instructions, and nothing here can make it.
+
+`test/mcp.test.ts` holds the endpoint to the routes, in the project as it is served. It is
+skipped until the config has the key, and runs from then on.
+
 ## Who changed what
 
 Every attempt to change a record is put on record before it is answered: what was tried

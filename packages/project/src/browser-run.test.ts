@@ -555,7 +555,7 @@ describe("what a template or a part gives a project to read its own files with",
     // The manifest is npm's file, which npm reads with the mark or without.
     const theirs = parsed.filter(({ reads }) => !reads.includes('"package.json"'));
 
-    // The service's own tests (the config, and each schema), the app's tests
+    // The service's own tests (the config, twice, and each schema), the app's tests
     // in the three templates that have an app, what stands in for the Rust
     // service in two of them, the browser's run (one reader for the config
     // and for each schema), and what `npm run dev` starts for the two ways
@@ -572,6 +572,7 @@ describe("what a template or a part gives a project to read its own files with",
       "templates/rust-fullstack/base/web/test/web.test.tsx",
       "templates/service/base/test/app.test.ts",
       "templates/service/base/test/app.test.ts",
+      "templates/service/base/test/mcp.test.ts",
     ]);
     expect(
       theirs

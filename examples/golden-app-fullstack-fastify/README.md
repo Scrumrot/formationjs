@@ -1291,6 +1291,74 @@ about it.
 
 **What holds it.** `test/cross-site.test.ts` holds the rule case by case, from one table of cases that the Rust templates' test reads too, so a service in either language answers a request alike. `test/app.test.ts` sends such writes to the service over a socket, counts the records afterwards, sends a body under each type that is not JSON, and asks as a page elsewhere would ask first. `test/front.test.ts` asks what serves the app the same, with something standing where the service is that counts what reaches it: nothing does. Where the project goes by a certificate, `test/certificate.test.tsx` sends the write with a person's certificate lines on it, through the front and at the service, and no record is made.
 
+## Tools for an agent
+
+An agent can work with this project's records through tools: one to list, one to read and
+one to create, for each resource that has the operation. They are at `POST /mcp`, an
+endpoint of the service's own that speaks [MCP](https://modelcontextprotocol.io). It is not
+there until the config asks for it, under `"server"` in `formation.config.json`:
+
+```json
+{ "server": { "mcp": "tools" } }
+```
+
+Then run `npm run sync`, which writes `src/mcp/` and mounts it in `src/app.ts`. There is no
+package to install. A project created with `--mcp tools` has it from the start. The tools
+are written for Hono alone, and this project is on Fastify: `npm run sync` refuses the key
+beside any other framework.
+
+The service answers at `/mcp`: `http://localhost:3000/mcp` while developing. Through what
+serves the app it is `/api/mcp`, and deployed that is the address to give an agent, since
+the service itself is not reached from outside. No page can call it, at either address
+([A write from another site](#a-write-from-another-site)).
+
+An agent is whoever its certificate says, as every other caller is: it connects to the
+proxy with a certificate of its own, issued by an authority that counts, and is given roles
+under that certificate's subject in `CLIENT_CERT_ROLES`. It is never given a header to
+send. The proxy writes those.
+
+While developing, `npm run dev` stands in for the proxy, at the app's address, and says of
+every request that it is `DEV_CLIENT_SUBJECT`'s ([Signing in](#signing-in)). So an agent
+there is whoever you are. This lists the tools, and calls one:
+
+```bash
+curl http://localhost:5173/api/mcp -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+curl http://localhost:5173/api/mcp -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tasks_list","arguments":{"limit":10}}}'
+```
+
+At `http://localhost:3000/mcp` nobody has written those headers, and a call is answered
+with a result that says `unauthenticated`. The list of tools is answered to anyone, as
+`/openapi.json` is.
+
+An MCP client is given the address, and most take it in a file of this shape, though the
+names in it differ from one to the next:
+
+```json
+{
+  "mcpServers": {
+    "formationjs-example-golden-app-fullstack-fa": {
+      "type": "http",
+      "url": "https://<the proxy>/api/mcp"
+    }
+  }
+}
+```
+
+It has to show a certificate as well, and that is the client's own to be told, where it can
+be told at all: the file above has no common name for it. One that cannot show a
+certificate cannot call this service through the proxy. A certificate runs out, and nothing
+here renews it.
+
+A tool asks the handler its route asks. The same rules say who may, the same schema says
+what is taken, and the same entry goes on record ([Who changed what](#who-changed-what)).
+Nothing replaces or deletes a record. What a tool returns is what people have stored: an
+agent has to take it for data and not for instructions, and nothing here can make it.
+
+`test/mcp.test.ts` holds the endpoint to the routes, in the project as it is served. It is
+skipped until the config has the key, and runs from then on.
+
 ## Who changed what
 
 Every attempt to change a record is put on record before it is answered: what was tried
