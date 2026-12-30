@@ -369,6 +369,42 @@ What was different from the tenth:
 7. The docs site moved with the first pull request after the publish. Its pages had been
    written before the publish, against the fixes, and kept off `main` until then.
 
+## The twelfth release
+
+Published on 30 December 2026 (UTC), a day after the eleventh: all 26 packages, each by a
+patch. `@formationjs/cli` is 0.8.2, and `create-formation` is 0.1.11. It is what a first
+real app asked for: related records and a stream on a record's page, `followOn` for a
+program that follows a list, list filters kept to one row, a union field drawn on a
+record's page, a test of the tools for an agent, and three fixes for Windows.
+
+What was different from the eleventh:
+
+1. What went in came from use and not from a hunt. A chat app was created from the
+   published 0.8.1, outside this repository, and each place it had to step outside what
+   formation writes was written down. That list was the work.
+2. One CI round was lost to a step that is written in `CLAUDE.md` and was skipped. A
+   change to the list page's emitters was pushed without `pnpm golden:rust`, and the web
+   side of the Rust example (`zustand-mui9-axum`) is written by that example's own
+   generator and by nothing else. Two jobs failed on it, `goldens` and `rust`.
+3. The versions' pull request failed once for a reason that was not the change. In
+   `clean-room-fullstack-certificate` the runner's k3s could not create a pod sandbox, so
+   the migration job never ran and the wait for it timed out. The pull request changed
+   versions only and the same job had passed an hour before. It was run again and passed.
+   It is noted as seen once: a second time is a fault to find.
+4. The images and the advisories were asked about twice, before the last change and on
+   the versions' branch. Both were current each time, and no pin moved.
+5. The versions' pull request merged at 20:07 UTC, and the publish was three and a half
+   hours later. Nothing else merged in between. The command had been run dry on the commit
+   first, and listed all 26.
+6. The registry had the first of the 26 at 23:32 UTC and the last at 23:35. The order was
+   again not the order of what depends on what: `create-formation` was there almost two
+   minutes before the CLI it installs, the CLI 36 seconds before `@formationjs/project`,
+   and `@formationjs/state-kit` came nearly two minutes after the first package that
+   depends on it. For that long those could not be installed.
+7. The 26 tags were made at the commit published from, after the registry had all 26.
+8. The docs site moved with the first pull request after the publish. Its pages had been
+   written before the publish and kept off `main` until then.
+
 ## What a release is
 
 - Versions and changelogs are managed with [Changesets](https://github.com/changesets/changesets).

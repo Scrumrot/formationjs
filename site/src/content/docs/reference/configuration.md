@@ -513,6 +513,7 @@ them that holds nothing.
 | `list`         | the fields that are the columns of the table, in order. A field not named has no column                                                             |
 | `details`      | the fields one record's own page shows, in order. A field not named is not shown. Left out, the page shows every field, in the form's sections      |
 | `detailsBlank` | what one record's own page does with a field that holds nothing: `"show"` says it is not set, and `"hide"` leaves the field out. Left out, `"show"` |
+| `under`        | related records drawn under one record on its own page (from 0.8.2). Each entry is `{ "list", "by" }`, and may say `"as": "stream"`                 |
 
 Inside a section of `form`, `fields` is the names in the order they are drawn, and `wide`
 is those of them that take a whole row. Columns become one on a narrow screen.
@@ -533,6 +534,16 @@ is those of them that take a whole row. Columns become one on a narrow screen.
   in a section of `form`, not in both.
 - **`detailsBlank` is one choice for the whole record.** A switch that is off and a zero
   are values, and are shown.
+- **`under` is a list of related records, by foreign key** (from 0.8.2). `list` is the
+  other resource by its path, and `by` is the field of its records
+  (`x-formation-references`) that holds this record's key:
+  `"under": [{ "list": "replies", "by": "noticeId" }]`. `"as"` is `"list"` (the default:
+  the other resource's list page, filtered to this record) or `"stream"` (a live feed over
+  server-sent events, which needs `"follow": true` on the other resource). It needs `app`
+  under `web`. A resource may be listed under itself, and under one record a resource is
+  listed once.
+  [Resources in the browser](/formationjs/guides/resources-in-the-browser/#related-records-under-a-record)
+  says what each draws.
 - **It needs a `web` section that writes what it lays out.** A `form` layout where no form
   is written does nothing, and the run warns.
 

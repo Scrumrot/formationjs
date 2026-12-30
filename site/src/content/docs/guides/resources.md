@@ -356,17 +356,18 @@ switch (reply.kind) {
 
 Every method resolves to a reply and none throws, so you `switch` on `kind`:
 
-| Method                            | Reply kinds, besides `unreachable` and `unexpected`                                                                                                                                                         |
-| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `list(query?)`                    | `ok` (with `page`); `invalid` where the list has filters                                                                                                                                                    |
-| `read(id)`                        | `found` (with `record`, `version`), `not_found`                                                                                                                                                             |
-| `create(body)`                    | `created` (with `record`, `version`), `invalid`, `too_large`, `conflict`                                                                                                                                    |
-| `update(id, body, version?)`      | `replaced` (with `record`, `version`), `invalid`, `too_large`, `not_found`, `conflict`, `changed`; `not_a_move` (with `field`, `from`, `moves`) where the record has a [state with moves](#a-records-state) |
-| `revise(id, patch, version?)`     | `revised` (with `record`, `version`), and the rest as `update`                                                                                                                                              |
-| `remove(id, version?)`            | `removed`, `not_found`, `conflict`, `changed`; `referenced` (with `by`) where something can point at it                                                                                                     |
-| `listCsv(query?)`                 | `ok` (with `csv`, `rows`, `total`); `invalid` where the list has filters                                                                                                                                    |
-| `createFromCsv(csv)`              | `ok` (with `created`), `invalid` (with `issues`, `total`), `malformed` (with `row`), `too_large`                                                                                                            |
-| `follow(query, onEvent, signal?)` | `ended`, `cut`, `stopped`, `busy`, `invalid`; only where the [list is followed](#a-list-that-is-followed)                                                                                                   |
+| Method                              | Reply kinds, besides `unreachable` and `unexpected`                                                                                                                                                         |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `list(query?)`                      | `ok` (with `page`); `invalid` where the list has filters                                                                                                                                                    |
+| `read(id)`                          | `found` (with `record`, `version`), `not_found`                                                                                                                                                             |
+| `create(body)`                      | `created` (with `record`, `version`), `invalid`, `too_large`, `conflict`                                                                                                                                    |
+| `update(id, body, version?)`        | `replaced` (with `record`, `version`), `invalid`, `too_large`, `not_found`, `conflict`, `changed`; `not_a_move` (with `field`, `from`, `moves`) where the record has a [state with moves](#a-records-state) |
+| `revise(id, patch, version?)`       | `revised` (with `record`, `version`), and the rest as `update`                                                                                                                                              |
+| `remove(id, version?)`              | `removed`, `not_found`, `conflict`, `changed`; `referenced` (with `by`) where something can point at it                                                                                                     |
+| `listCsv(query?)`                   | `ok` (with `csv`, `rows`, `total`); `invalid` where the list has filters                                                                                                                                    |
+| `createFromCsv(csv)`                | `ok` (with `created`), `invalid` (with `issues`, `total`), `malformed` (with `row`), `too_large`                                                                                                            |
+| `follow(query, onEvent, signal?)`   | `ended`, `cut`, `stopped`, `busy`, `invalid`; only where the [list is followed](#a-list-that-is-followed)                                                                                                   |
+| `followOn(query, onEvent, signal?)` | `stopped`, `unauthenticated`, `forbidden`, `invalid`, `unexpected`; only where the list is followed (from 0.8.2)                                                                                            |
 
 `update` sends a `PUT` and `revise` sends a `PATCH`. `unreachable` means the request never
 arrived. `unexpected` means the answer is not one these routes give, such as a proxy's 502.
@@ -787,6 +788,44 @@ list for longer calls again.
 [Resources in the browser](/formationjs/guides/resources-in-the-browser/#a-list-that-is-followed)
 has the React hook that does that (from 0.8.0), and what the generated list page does.
 
+A program that listens for as long as it runs calls `followOn` (from 0.8.2), which is
+that reconnect loop written once:
+
+```ts
+const client = createMessageClient({
+  url: "https://api.example.com/messages",
+  // Asked for each connection, and awaited: renew an expired token here.
+  headers: async () => ({ authorization: `Bearer ${await token()}` }),
+});
+
+const over = await client.followOn(
+  { filter: { threadId } }, // from now on; `from: "start"` delivers what there is first
+  async (event) => {
+    // Called once for each state of a record, and awaited before the next.
+    if (event.kind === "record") await answer(event.record);
+  },
+  stop.signal,
+);
+```
+
+- **It reconnects from where it got to.** At once after a connection the service closed in
+  order, which it does every quarter of an hour. After one that was cut, or while the
+  service is down, with exponential backoff: 1, 2, 4 and up to 30 seconds. A full service
+  is asked again when it says (`retryAfter`).
+- **Each state of a record is delivered once,** deduplicated across reconnects: a record
+  as `record`, and as `changed` each time its `updatedAt` differs, where the records have
+  one.
+- **`from`** is `"now"`, `"start"` or a date and time in UTC.
+- **It resolves** with `stopped` (the `AbortSignal`), or with an answer that a retry
+  would not change: `unauthenticated`, `forbidden`, `invalid` or `unexpected`. If
+  `onEvent` throws, it rejects with that error.
+- **`headers` may be async** (from 0.8.2), so a bearer token is renewed for each
+  connection without another client.
+- **It logs nothing while it waits.** A wrong `url` is retried for good. Log in `headers`,
+  which is called for every connection.
+- **What it has delivered is kept in memory only.** A program that restarts begins where
+  `from` says.
+
 ### Records that change
 
 From 0.8.0 a followed list also tells a record that was changed, to whoever asks. The
@@ -960,6 +999,13 @@ an agent generates code with. Create the project with `--mcp tools`, or add
 - **The protocol versions are `2025-11-25` and `2025-06-18`.** An older client cannot
   connect. Nothing is kept between requests, so there is no session and no stream: a `GET`
   is answered 405.
+
+From 0.8.2 a project tests its own endpoint, in `test/mcp.test.ts`: the tools against
+the routes, as each kind of caller the project's authentication knows. The file is in
+every TypeScript project and is skipped until the config has `"mcp": "tools"`.
+`formation upgrade` brings it to an older project. The project's README says how to
+connect an agent: the URL, what a caller sends for each kind of authentication, and how to
+get a token in development.
 
 Not built: tools that change or delete, MCP's own sign-in, Express, Fastify and Rust. The
 README has the rest, under

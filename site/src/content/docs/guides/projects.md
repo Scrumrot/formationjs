@@ -91,6 +91,8 @@ config.
 - **`--verbose`** (from 0.8.0) lists every file. Without it a run counts the files that
   are as they were, and prints its warnings and errors last. The same commands take it, and
   so does `create`.
+  From 0.8.2 `create` prints one line with the number of files it wrote, and lists them
+  only with `--verbose`.
 
 What cannot go together is refused before anything is written, with what to give instead.
 
@@ -148,7 +150,9 @@ npx create-formation@latest my-chat --template fullstack --resources thread.json
 - **A resource is named by its schema's `title`,** or by its file where the schema has
   none (from 0.8.1): `purchase-order.json` gives a `PurchaseOrder`. The run says so
   (`project/resource-named`), and the name is written into the config. Before 0.8.1 such a
-  schema became a resource called `Generated`, with nothing said. Where neither the title
+  schema became a resource called `Generated`, with nothing said. From 0.8.2 a file
+  named in the plural is read as the singular: `users.json` gives a `User` at `/users`,
+  where 0.8.1 gave a `Users` at `/userses`. Where neither the title
   nor the file gives a name (`2024.json`), the run is refused: give the schema a `title`.
 - **`create` has no flag for one resource's name, plural or key.** Its `--name` is the
   package's. Change the schema, or create without it and `formation add` it afterwards.
@@ -186,6 +190,7 @@ For a `fullstack` project:
 | `test/`                      | the app over HTTP, in memory and on Postgres, and in a browser's document | you                  |
 | `Dockerfile`, `compose.yaml` | the project as one image, and that image beside a real Postgres           | you                  |
 | `.github/workflows/ci.yml`   | typecheck, test, build and an image build, on every push                  | you                  |
+| `.gitattributes`             | line endings: text files are LF on every machine (from 0.8.2)             | you                  |
 | `deploy/kubernetes/`         | the project on a cluster: a base, and an overlay per place                | you                  |
 | `deploy/terraform/aws/`      | a cluster, a Postgres and a registry on AWS                               | you                  |
 
@@ -702,13 +707,14 @@ After `npm run sync`, the form has two sections. "What" has two columns, with th
 across both. The table shows those four fields as its columns, in that order. A task's own
 page shows four fields, and leaves out a field that holds nothing.
 
-| Key            | What it says                                                                                                        |
-| -------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `form`         | the form's sections, in order. Each has `fields`, and may have a `title`, `columns` (1, 2 or 3) and `wide`          |
-| `wide`         | those of a section's fields that take a whole row                                                                   |
-| `list`         | the fields that are the table's columns, in order. A field not named has no column                                  |
-| `details`      | the fields a record's own page shows, in order. A field not named is not shown                                      |
-| `detailsBlank` | `"show"` (the default) writes "Not set" for a field that holds nothing. `"hide"` leaves the field out, name and all |
+| Key            | What it says                                                                                                                          |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `form`         | the form's sections, in order. Each has `fields`, and may have a `title`, `columns` (1, 2 or 3) and `wide`                            |
+| `wide`         | those of a section's fields that take a whole row                                                                                     |
+| `list`         | the fields that are the table's columns, in order. A field not named has no column                                                    |
+| `details`      | the fields a record's own page shows, in order. A field not named is not shown                                                        |
+| `detailsBlank` | `"show"` (the default) writes "Not set" for a field that holds nothing. `"hide"` leaves the field out, name and all                   |
+| `under`        | related records drawn under one record on its own page (from 0.8.2): each is `{ "list", "by" }`, and `"as": "stream"` for a live feed |
 
 - **A field the form's layout does not name is still drawn.** It comes after the sections,
   and the run says which fields those are. The example leaves out `done`, so the sync
@@ -735,6 +741,10 @@ page shows four fields, and leaves out a field that holds nothing.
 
 `layout` has one more key, `given`, for a form that is handed a value by the screen that
 draws it. [Forms](/formationjs/guides/forms/) is about that.
+
+`under` lists the records whose foreign key points at this one, on this record's page:
+[Related records under a record](/formationjs/guides/resources-in-the-browser/#related-records-under-a-record)
+and [A stream under a record](/formationjs/guides/resources-in-the-browser/#a-stream-under-a-record).
 
 ### `theme`: colours, dark mode, corners, density and font
 
@@ -1021,6 +1031,44 @@ shown, and the next upgrade works from it.
 A project created before 0.4 has no record of its template. Say it once:
 `upgrade --template fullstack`. One created from a template of your own is told where that
 is [each time](#bring-projects-up-to-a-changed-template).
+
+### Moving a project to 0.8.2
+
+Nothing in 0.8.2 stops a project that is there. A `sync` changes what is generated, and an
+`upgrade` brings three files.
+
+**After a `sync`,** from the generated files:
+
+- **List pages change.** Filters past one row are behind "More filters". A long text field
+  gains a contains filter. A generated UUID primary key loses its column: name it in
+  `layout.list` to keep it. A foreign key field with no `title` is labelled by its record:
+  "Room", and not "Room Id".
+- **`<Name>Details.tsx` shows union fields** (`oneOf`). A view of one that you wrote
+  beside the component now shows it twice.
+- **`client.ts` gains `followOn`** where the list is followed, and `headers` may be
+  async. Code of your own that builds a whole client as an object, in a test for example,
+  has one more method to give.
+- **`schema/blank-allowed` is no longer said of a field no client sends:** one that is
+  `readOnly`, or that the service writes the caller into.
+
+**After an `upgrade`,** from the template's files:
+
+- `.gitattributes` keeps text files at LF on every machine, so a first commit on Windows
+  does not warn of CRLF for each file. A project that does not upgrade can add the line
+  itself: `* text=auto eol=lf`.
+- `test/mcp.test.ts` tests the project's MCP endpoint, and is skipped until the config has
+  `"mcp": "tools"`.
+- `test/browser/app.spec.ts`, where the project has the browser's run, opens "More
+  filters" before it looks for a filter there. A project that syncs and does not upgrade
+  keeps the old file, which can fail on a list with more than one row of filters.
+
+**On Windows,** `formation` starts `git` and `rustfmt` by their whole path from the search
+path (`PATH`), and no longer one that lies in the project's folder. An entry of `PATH`
+that is not a whole path (`.`, an empty one, `bin`) is passed over on every system.
+
+**A template of your own** that writes two files whose paths differ only by case
+(`src/App.ts` and `src/app.ts`) is refused by `create`, `upgrade` and `check-template`.
+Spell them the same, so that one replaces the other, or rename one.
 
 ### Moving a project to 0.8.1
 
