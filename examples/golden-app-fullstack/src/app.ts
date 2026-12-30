@@ -32,6 +32,16 @@ import {
   replyRefused,
   replyInputSchema,
 } from "./resources/replies";
+import type { HelpdeskRepository } from "./resources/helpdesks";
+import {
+  createMemoryHelpdeskRepository,
+  createPostgresHelpdeskRepository,
+  createHelpdeskRoutes,
+  helpdeskOpenApi,
+  helpdeskExample,
+  helpdeskRefused,
+  helpdeskInputSchema,
+} from "./resources/helpdesks";
 import type { SqlClient } from "./resources/tasks";
 
 /** One repository per resource: everything the app asks of storage. */
@@ -39,6 +49,7 @@ export type Repositories = Readonly<{
   tasks: TaskRepository;
   notices: NoticeRepository;
   replies: ReplyRepository;
+  helpdesks: HelpdeskRepository;
 }>;
 
 /** Storage that lives in memory: for tests, and for a first run with no database. */
@@ -51,6 +62,7 @@ export const memoryRepositories = (): Repositories => {
     tasks: ReturnType<typeof createMemoryTaskRepository>;
     notices: ReturnType<typeof createMemoryNoticeRepository>;
     replies: ReturnType<typeof createMemoryReplyRepository>;
+    helpdesks: ReturnType<typeof createMemoryHelpdeskRepository>;
   }> = {
     tasks: createMemoryTaskRepository(),
     notices: createMemoryNoticeRepository({
@@ -64,6 +76,7 @@ export const memoryRepositories = (): Repositories => {
         noticeId: (key) => held.notices.has(key),
       },
     }),
+    helpdesks: createMemoryHelpdeskRepository(),
   };
 
   return held;
@@ -74,12 +87,13 @@ export const postgresRepositories = (client: SqlClient): Repositories => ({
   tasks: createPostgresTaskRepository(client),
   notices: createPostgresNoticeRepository(client),
   replies: createPostgresReplyRepository(client),
+  helpdesks: createPostgresHelpdeskRepository(client),
 });
 
 export type { SqlClient };
 
 /** The path each resource is mounted under, in the order they are mounted. */
-export const resources = ["tasks", "notices", "replies"] as const;
+export const resources = ["tasks", "notices", "replies", "helpdesks"] as const;
 
 /**
  * The resources that can be listed: a GET at such a resource's own path
@@ -87,7 +101,25 @@ export const resources = ["tasks", "notices", "replies"] as const;
  * like the rest and is not in here, so whatever walks every collection (a
  * test of the whole app, an index page) reads this list, not `resources`.
  */
-export const listable: readonly (typeof resources)[number][] = ["tasks", "notices", "replies"];
+export const listable: readonly (typeof resources)[number][] = [
+  "tasks",
+  "notices",
+  "replies",
+  "helpdesks",
+];
+
+/**
+ * The columns of each resource's CSV whose text is written as its JSON, in
+ * quotes: a field that may have one of several shapes (a word or a list), or
+ * that holds a value of any kind, where a bare `5` could not be told from the
+ * number. For a test that writes the cell it expects, or a file to send. A
+ * list or an object is its JSON in every column, so a field that is never
+ * anything else has no need to be here. A resource with no such field is not.
+ */
+export const textAsJson: Readonly<Partial<Record<(typeof resources)[number], readonly string[]>>> =
+  {
+    helpdesks: ["reach", "openTo"],
+  };
 
 /**
  * What it takes to write to a resource, for a test that knows none of them.
@@ -141,6 +173,14 @@ export const examples: readonly ResourceExample[] = [
     bodies: noticeExample,
     refused: noticeRefused,
     accepted: (body) => noticeInputSchema.parseAsync(body),
+  },
+  {
+    resource: "helpdesks",
+    key: "id",
+    operations: ["list", "read", "create", "update", "delete"],
+    bodies: helpdeskExample,
+    refused: helpdeskRefused,
+    accepted: (body) => helpdeskInputSchema.parseAsync(body),
   },
 ];
 
@@ -503,6 +543,7 @@ export const openApi = (info: ApiInfo) => {
     taskOpenApi("/tasks"),
     noticeOpenApi("/notices"),
     replyOpenApi("/replies"),
+    helpdeskOpenApi("/helpdesks"),
   ];
 
   return {
@@ -571,6 +612,7 @@ export const createApp = (
   app.route("/tasks", createTaskRoutes(repositories.tasks, audit));
   app.route("/notices", createNoticeRoutes(repositories.notices, audit, attended));
   app.route("/replies", createReplyRoutes(repositories.replies, audit));
+  app.route("/helpdesks", createHelpdeskRoutes(repositories.helpdesks, audit));
 
   return app;
 };

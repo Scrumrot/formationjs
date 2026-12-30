@@ -16,12 +16,28 @@ import { supplierInputSchema } from "./schema";
 export type SupplierValues = Readonly<{
   name: string;
   email: string | undefined;
+  reach:
+    | Readonly<{
+        by: "web";
+        address: string;
+      }>
+    | Readonly<{
+        by: "desk";
+        room: string;
+      }>
+    | undefined;
+  openTo: "everyone" | "staff" | readonly string[] | undefined;
 }>;
 
 /** What `onSubmit` receives: the schema's parsed output. */
 export type SupplierData = z.output<typeof supplierInputSchema>;
 
-export const supplierInitialValues: SupplierValues = { name: "", email: undefined };
+export const supplierInitialValues: SupplierValues = {
+  name: "",
+  email: undefined,
+  reach: undefined,
+  openTo: undefined,
+};
 
 /**
  * A record this form can open on, taken as loosely as one may arrive: the
@@ -32,6 +48,18 @@ export const supplierInitialValues: SupplierValues = { name: "", email: undefine
 export type SupplierStored = Readonly<{
   name?: string | null | undefined;
   email?: string | null | undefined;
+  reach?:
+    | Readonly<{
+        by: "web";
+        address?: string | null | undefined;
+      }>
+    | Readonly<{
+        by: "desk";
+        room?: string | null | undefined;
+      }>
+    | null
+    | undefined;
+  openTo?: "everyone" | "staff" | readonly (string | null | undefined)[] | null | undefined;
 }>;
 
 /**
@@ -45,15 +73,36 @@ export type SupplierStored = Readonly<{
 export const supplierValuesFrom = (stored: SupplierStored): SupplierValues => ({
   name: stored.name ?? "",
   email: stored.email ?? undefined,
+  reach: ((union) =>
+    union === undefined || union === null
+      ? undefined
+      : union.by === "web"
+        ? { by: "web" as const, address: union.address ?? "" }
+        : union.by === "desk"
+          ? { by: "desk" as const, room: union.room ?? "" }
+          : undefined)(stored.reach),
+  openTo: ((union) =>
+    union === undefined || union === null
+      ? undefined
+      : union === "everyone" || union === "staff"
+        ? union
+        : Array.isArray(union)
+          ? union.map((row2) => row2 ?? "")
+          : undefined)(stored.openTo),
 });
 
 // ---- Paths -------------------------------------------------------------------
 
 // One union per kind of control, so a typo'd path — or a number path handed to
 // a text control — fails to compile at the hook instead of rendering blank.
-export type SupplierTextPath = "name" | "email";
+export type SupplierTextPath =
+  "name" | "email" | "reach.address" | "reach.room" | `openTo.${number}`;
 
-export type SupplierPath = SupplierTextPath;
+export type SupplierListPath = "openTo";
+
+export type SupplierVariantPath = "reach" | "openTo";
+
+export type SupplierPath = SupplierTextPath | SupplierListPath | SupplierVariantPath;
 
 type Dict<T> = Readonly<Record<string, T | undefined>>;
 
@@ -67,6 +116,59 @@ type Dict<T> = Readonly<Record<string, T | undefined>>;
 const emptyValues: Dict<null | undefined> = {
   email: undefined,
 };
+
+/** The row `append` adds to each list. */
+const blankRows: Dict<unknown> = {
+  openTo: "",
+};
+
+/**
+ * How each union says which branch it is in, and the value each of its
+ * branches starts from. `tag` names the property that says, where the
+ * branches are objects. `list` is what the picker calls the list, where a
+ * union is one of some words or a list and the value itself says.
+ */
+const unions: Dict<
+  Readonly<{ tag?: string; list?: string; blanks: Readonly<Record<string, unknown>> }>
+> = {
+  reach: { tag: "by", blanks: { web: { by: "web", address: "" }, desk: { by: "desk", room: "" } } },
+  openTo: { list: "list", blanks: { everyone: "everyone", staff: "staff", list: [] } },
+};
+
+/** Where the value that says a union's branch is: at its tag, or the union's own where the value itself says. */
+const branchPath = (path: string): string => {
+  const tag = unions[patternOf(path)]?.tag;
+
+  return tag === undefined ? path : `${path}.${tag}`;
+};
+
+/**
+ * The branch a union is in, as its picker names it, from what was read at
+ * `branchPath`. "" is none of them, which is what a blank union is and what
+ * a word nobody lists is taken for.
+ */
+const branchOf = (path: string, read: unknown): string => {
+  const union = unions[patternOf(path)];
+  const spelled = typeof read === "string" || typeof read === "number" ? String(read) : "";
+
+  return union === undefined
+    ? ""
+    : union.tag !== undefined
+      ? spelled
+      : Array.isArray(read)
+        ? (union.list ?? "")
+        : spelled !== union.list && Object.hasOwn(union.blanks, spelled)
+          ? spelled
+          : "";
+};
+
+/**
+ * Whether the branch a union is in is its list. What is wrong at the union's
+ * path is then the list's to say, under its rows, and a picker that said it
+ * too would say it twice.
+ */
+const listChosen = (path: string, branch: string): boolean =>
+  branch !== "" && branch === unions[patternOf(path)]?.list;
 
 // ---- Path helpers ------------------------------------------------------------
 
@@ -185,10 +287,15 @@ type SupplierState = Readonly<{
    * dropped, and nothing of it is shown on what the form holds now.
    */
   resets: number;
+  /** Stable React keys per list, so removing a row does not remount the ones after it. */
+  rowIds: Dict<readonly string[]>;
+  nextRowId: number;
   setValue: (path: SupplierPath, value: unknown) => void;
   blur: (path: SupplierPath) => void;
   /** Pass "" as the path for an error that belongs to the form as a whole. */
   setFieldError: (path: SupplierPath | "", message: string) => void;
+  appendRow: (path: SupplierListPath) => void;
+  removeRow: (path: SupplierListPath, index: number) => void;
   reset: (values?: SupplierValues) => void;
   submit: (
     onValid: (data: SupplierData, still: () => boolean) => SubmitOutcome | Promise<SubmitOutcome>,
@@ -203,7 +310,22 @@ const idle = (values: SupplierValues) => ({
   touched: {},
   submitCount: 0,
   submitting: false,
+  rowIds: {},
+  nextRowId: 0,
 });
+
+const rowsAt = (values: SupplierValues, path: string): readonly unknown[] => {
+  const rows = getAt(values, path);
+
+  return Array.isArray(rows) ? rows : [];
+};
+
+// Stored ids are trusted only while they match the row count. reset() and
+// whole-array writes replace rows without updating them; positions stand in then.
+const idsFor = (ids: readonly string[] | undefined, length: number): readonly string[] =>
+  ids !== undefined && ids.length === length
+    ? ids
+    : Array.from({ length }, (_, index) => String(index));
 
 /**
  * One store per form, created at module load. It outlives the component, so a
@@ -230,6 +352,48 @@ export const useSupplierStore = create<SupplierState>()((set, get) => ({
 
   setFieldError: (path, message) =>
     set((state) => ({ serverErrors: { ...state.serverErrors, [path]: message } })),
+
+  appendRow: (path) =>
+    set((state) => {
+      const rows = rowsAt(state.values, path);
+      const values = setAt(state.values, segmentsOf(path), [
+        ...rows,
+        blankRows[patternOf(path)],
+      ]) as SupplierValues;
+
+      return {
+        values,
+        errors: errorsOf(values),
+        touched: { ...state.touched, [path]: true },
+        rowIds: {
+          ...state.rowIds,
+          [path]: [...idsFor(state.rowIds[path], rows.length), `row-${state.nextRowId}`],
+        },
+        nextRowId: state.nextRowId + 1,
+      };
+    }),
+
+  removeRow: (path, index) =>
+    set((state) => {
+      const rows = rowsAt(state.values, path);
+      const keep = <T>(items: readonly T[]): readonly T[] =>
+        items.filter((_, position) => position !== index);
+      const values = setAt(state.values, segmentsOf(path), keep(rows)) as SupplierValues;
+      // Everything keyed beneath the list has just shifted by one row. Dropping
+      // it beats leaving an error or a "touched" mark pointing at a neighbour.
+      const beneath = (key: string): boolean => key.startsWith(`${path}.`);
+
+      return {
+        values,
+        errors: errorsOf(values),
+        serverErrors: dropKeys(state.serverErrors, beneath),
+        touched: { ...dropKeys(state.touched, beneath), [path]: true },
+        rowIds: {
+          ...dropKeys(state.rowIds, beneath),
+          [path]: keep(idsFor(state.rowIds[path], rows.length)),
+        },
+      };
+    }),
 
   reset: (values = supplierInitialValues) =>
     set((state) => ({ ...idle(values), resets: state.resets + 1 })),
@@ -276,6 +440,14 @@ export type FieldHandle<Value> = Readonly<{
   error: string | undefined;
   setValue: (next: Value) => void;
   onBlur: () => void;
+}>;
+
+export type ListHandle = Readonly<{
+  /** One stable key per row, in order. */
+  ids: readonly string[];
+  error: string | undefined;
+  append: () => void;
+  remove: (index: number) => void;
 }>;
 
 /**
@@ -325,7 +497,16 @@ export type FormHandle = Readonly<{
 }>;
 
 /** Every path this form shows an error at. "*" stands for any row. */
-const SHOWN_AT: readonly string[] = ["name", "email"];
+const SHOWN_AT: readonly string[] = [
+  "name",
+  "email",
+  "reach.address",
+  "reach.room",
+  "openTo.*",
+  "openTo",
+  "reach",
+  "reach.by",
+];
 
 /**
  * What a submit was answered with, as this form shows it: one message for
@@ -379,6 +560,55 @@ export const useSupplierText = (path: SupplierTextPath): FieldHandle<string> => 
     value: typeof value === "string" ? value : "",
     error,
     setValue: (text) => setValue(path, text === "" ? emptyOf(path, "") : text),
+    onBlur: () => blur(path),
+  };
+};
+
+export const useSupplierList = (path: SupplierListPath): ListHandle => {
+  // Two primitive-ish selections rather than one derived array: a selector that
+  // builds a fresh array on every call would re-render forever.
+  const length = useSupplierStore((state) => rowsAt(state.values, path).length);
+  const ids = useSupplierStore((state) => state.rowIds[path]);
+  const error = useError(path);
+  const appendRow = useSupplierStore((state) => state.appendRow);
+  const removeRow = useSupplierStore((state) => state.removeRow);
+
+  return {
+    ids: idsFor(ids, length),
+    error,
+    append: () => appendRow(path),
+    remove: (index) => removeRow(path, index),
+  };
+};
+
+export const useSupplierVariant = (path: SupplierVariantPath): FieldHandle<string> => {
+  const union = unions[patternOf(path)];
+  const tagPath = branchPath(path);
+  // Only the branch is selected, as text, so typing in one of the branch's
+  // fields (or in a row, where the branch is a list) does not re-render the
+  // branch picker.
+  const tag = useSupplierStore((state) => branchOf(path, getAt(state.values, tagPath)));
+  // Zod reports a union with no branch at the union's own path, and a branch
+  // it does not recognise at the tag's. Either belongs under this control.
+  const unionError = useError(path);
+  const tagError = useError(tagPath);
+  const setValue = useSupplierStore((state) => state.setValue);
+  const blur = useSupplierStore((state) => state.blur);
+
+  return {
+    name: path,
+    value: tag,
+    error: listChosen(path, tag) ? undefined : (unionError ?? tagError),
+    // Choosing a branch replaces the whole union with that branch's blank.
+    // Keeping the old branch's fields would send them along on submit, where a
+    // strict schema rejects them and a loose one silently accepts stale data.
+    setValue: (text) =>
+      setValue(
+        path,
+        union !== undefined && Object.keys(union.blanks).includes(text)
+          ? union.blanks[text]
+          : emptyOf(path, undefined),
+      ),
     onBlur: () => blur(path),
   };
 };

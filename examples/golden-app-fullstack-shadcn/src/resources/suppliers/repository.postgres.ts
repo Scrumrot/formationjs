@@ -30,8 +30,13 @@ const typed = <T>(value: unknown): T => value as T;
 // SQL has one blank. A value the input leaves out is written as it.
 const plain = (value: unknown): unknown => (value === undefined ? null : value);
 
+// A nested value is one jsonb document. It is written as text and cast, so
+// that a list is stored as a JSON array rather than taken for a Postgres one.
+const json = (value: unknown): string | null =>
+  value === undefined || value === null ? null : JSON.stringify(value);
+
 // Every statement reads the same columns, in the form a record holds them.
-const COLUMNS = `"id", "name", "email"`;
+const COLUMNS = `"id", "name", "email", "reach", "open_to"`;
 
 // What a field contains is asked with `strpos` over text with A to Z folded
 // (`translate`), which no index serves: it reads every row the other tests
@@ -91,21 +96,21 @@ const SORTED: Readonly<
   ],
 };
 
-const CREATE = `insert into "suppliers" ("name", "email")
-values ($1, $2)
+const CREATE = `insert into "suppliers" ("name", "email", "reach", "open_to")
+values ($1, $2, $3::jsonb, $4::jsonb)
 returning ${COLUMNS}`;
 const CREATE_ALL = `with "sent" as (select "row"."formation:at", "record".* from jsonb_array_elements($1::jsonb) with ordinality as "row"("value", "formation:at") cross join lateral jsonb_populate_record((select "formation:row" from "suppliers" as "formation:row" where false), "row"."value") as "record"),
 "refused" as (select 0 as "index", '' as "why", '' as "field" where false),
-"stored" as (insert into "suppliers" ("name", "email") select "name", "email" from "sent" where not exists (select from "refused") order by "formation:at" returning 1)
+"stored" as (insert into "suppliers" ("name", "email", "reach", "open_to") select "name", "email", "reach", "open_to" from "sent" where not exists (select from "refused") order by "formation:at" returning 1)
 select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why", "field") order by "index"), '[]'::jsonb) from "refused") as "refused"`;
 const UPDATE = `update "suppliers"
-set "name" = $2, "email" = $3
+set "name" = $2, "email" = $3, "reach" = $4::jsonb, "open_to" = $5::jsonb
 where "id" = $1
 returning ${COLUMNS}`;
 const HELD = `select ${COLUMNS}, xmin::text as "xmin" from "suppliers" where "id" = $1`;
 const REVISE = `update "suppliers"
-set "name" = $2, "email" = $3
-where "id" = $1 and xmin::text = $4
+set "name" = $2, "email" = $3, "reach" = $4::jsonb, "open_to" = $5::jsonb
+where "id" = $1 and xmin::text = $6
 returning ${COLUMNS}`;
 const REMOVE = `delete from "suppliers" where "id" = $1 returning "id"`;
 const REMOVE_HELD = `delete from "suppliers" where "id" = $1 and xmin::text = $2 returning "id"`;
@@ -164,6 +169,10 @@ const toRecord = (row: Row): Supplier => ({
   id: typed<Supplier["id"]>(row["id"]),
   name: typed<Supplier["name"]>(row["name"]),
   ...(row["email"] === null ? {} : { email: typed<NonNullable<Supplier["email"]>>(row["email"]) }),
+  ...(row["reach"] === null ? {} : { reach: typed<NonNullable<Supplier["reach"]>>(row["reach"]) }),
+  ...(row["open_to"] === null
+    ? {}
+    : { openTo: typed<NonNullable<Supplier["openTo"]>>(row["open_to"]) }),
 });
 
 /**
@@ -208,21 +217,37 @@ export const createPostgresSupplierRepository = (client: SqlClient): SupplierRep
       return row === undefined ? undefined : toRecord(row);
     },
     create: async (input) => {
-      const [row] = await rows(CREATE, [input.name, plain(input.email)]);
+      const [row] = await rows(CREATE, [
+        input.name,
+        plain(input.email),
+        json(input.reach),
+        json(input.openTo),
+      ]);
 
       return row === undefined ? { kind: "conflict" } : { kind: "created", record: toRecord(row) };
     },
     createAll: async (inputs) => {
       // The records as one JSON array, each keyed by the columns a create writes.
       const sent = JSON.stringify(
-        inputs.map((input) => ({ name: input.name, email: input.email })),
+        inputs.map((input) => ({
+          name: input.name,
+          email: input.email,
+          reach: input.reach,
+          open_to: input.openTo,
+        })),
       );
       const [row] = await rows(CREATE_ALL, [sent]);
 
       return { kind: "created", count: Number(row?.["created"] ?? 0) };
     },
     update: async (id, input) => {
-      const [row] = await rows(UPDATE, [id, input.name, plain(input.email)]);
+      const [row] = await rows(UPDATE, [
+        id,
+        input.name,
+        plain(input.email),
+        json(input.reach),
+        json(input.openTo),
+      ]);
 
       return row === undefined ? { kind: "missing" } : { kind: "updated", record: toRecord(row) };
     },
@@ -239,7 +264,14 @@ export const createPostgresSupplierRepository = (client: SqlClient): SupplierRep
         const input = changed.input;
         // Written only over the row `change` was shown: the update asks for the
         // version that was read, and finds no row when another write came between.
-        const [row] = await rows(REVISE, [id, input.name, plain(input.email), held["xmin"]]);
+        const [row] = await rows(REVISE, [
+          id,
+          input.name,
+          plain(input.email),
+          json(input.reach),
+          json(input.openTo),
+          held["xmin"],
+        ]);
 
         if (row !== undefined) return { kind: "revised", record: toRecord(row) };
 

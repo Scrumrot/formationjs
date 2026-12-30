@@ -24,10 +24,20 @@ export const supplierExample: Readonly<{
   create: {
     name: "first name",
     email: "first.email@example.com",
+    reach: {
+      by: "web",
+      address: "help.example",
+    },
+    openTo: "everyone",
   },
   replace: {
     name: "second name",
     email: "second.email@example.com",
+    reach: {
+      by: "desk",
+      room: "Ground floor",
+    },
+    openTo: ["Finance", "Facilities"],
   },
 };
 

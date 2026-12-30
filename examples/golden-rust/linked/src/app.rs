@@ -14,6 +14,14 @@ use time::macros::format_description;
 /// The resources this app serves, each under a path of its own name.
 pub const RESOURCES: [&str; 4] = ["teams", "badges", "desks", "members"];
 
+/// The columns of each resource's CSV whose text is written as its JSON, in
+/// quotes: a field that holds a value of any kind, where a bare `5` could not
+/// be told from the number. For a test that writes the cell it expects, or a
+/// file to send. A list or an object is its JSON in every column, so a field
+/// that is never anything else has no need to be here. A resource with no such
+/// field is not.
+pub const TEXT_AS_JSON: &[(&str, &[&str])] = &[];
+
 /// A resource's generated example, with what a test needs to know in order to
 /// take it through every operation the resource has.
 pub struct ResourceExample {

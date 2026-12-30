@@ -11,6 +11,71 @@
     "email": {
       "type": "string",
       "format": "email"
+    },
+    "reach": {
+      "title": "How to reach it",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["by", "address"],
+          "properties": {
+            "by": {
+              "const": "web"
+            },
+            "address": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["by", "room"],
+          "properties": {
+            "by": {
+              "const": "desk"
+            },
+            "room": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            }
+          }
+        }
+      ],
+      "discriminator": {
+        "propertyName": "by"
+      },
+      "examples": [
+        {
+          "by": "web",
+          "address": "help.example"
+        },
+        {
+          "by": "desk",
+          "room": "Ground floor"
+        }
+      ]
+    },
+    "openTo": {
+      "title": "Open to",
+      "anyOf": [
+        {
+          "enum": ["everyone", "staff"]
+        },
+        {
+          "type": "array",
+          "title": "Named teams",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "maxItems": 10
+        }
+      ],
+      "examples": ["everyone", ["Finance", "Facilities"]]
     }
   }
 }

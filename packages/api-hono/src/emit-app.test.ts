@@ -14,6 +14,7 @@ const tasks: Mounted = {
   from: "./resources/tasks",
   routes: "createTaskRoutes",
   listable: true,
+  textAsJson: [],
   writes: true,
   reads: true,
   repositoryType: "TaskRepository",
@@ -35,6 +36,7 @@ const tickets: Mounted = {
   routes: "createSupportTicketRoutes",
   // Generated without the `list` operation: mounted, and no page to ask for.
   listable: false,
+  textAsJson: [],
   writes: true,
   reads: true,
   repositoryType: "SupportTicketRepository",
@@ -127,6 +129,29 @@ describe("what the module says about itself", () => {
     );
     expect(composeApp([])).toContain(
       "export const listable: readonly (typeof resources)[number][] = [];",
+    );
+  });
+
+  it("says which columns of a file have their text as JSON, by the resource, and names no other", () => {
+    const app = composeApp([{ ...tasks, textAsJson: ["openTo", "x-extra"] }, tickets]);
+
+    expect(app).toContain(
+      ["> = {", 'tasks: ["openTo", "x-extra"],', "};", "", "/**", " * What it takes to write"].join(
+        "\n",
+      ),
+    );
+    // A resource whose path is no name of a property's is under its path all the same.
+    expect(composeApp([{ ...tickets, textAsJson: ["payload"] }])).toContain(
+      '"support-tickets": ["payload"],',
+    );
+    // Always there, so that a test that reads it compiles whatever is mounted.
+    expect(composeApp([])).toContain(
+      [
+        "export const textAsJson: Readonly<",
+        "  Partial<Record<(typeof resources)[number], readonly string[]>>",
+        "> = {",
+        "};",
+      ].join("\n"),
     );
   });
 });
@@ -515,6 +540,7 @@ const called = (name: string, slug: string): Mounted => ({
   from: `./resources/${slug}`,
   routes: `create${name}Routes`,
   listable: true,
+  textAsJson: [],
   writes: true,
   reads: true,
   repositoryType: `${name}Repository`,

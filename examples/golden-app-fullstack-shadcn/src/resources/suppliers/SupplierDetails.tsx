@@ -17,6 +17,62 @@ export const SupplierDetails = ({ record }: SupplierDetailsProps) => {
         <dt className="text-muted-foreground">Email</dt>
         <dd className="whitespace-pre-wrap break-words">{record.email ?? "Not set"}</dd>
       </dl>
+      <div className="flex flex-col gap-2">
+        <h3 className="text-base font-medium">How to reach it</h3>
+        {record.reach !== undefined ? (
+          <div className="flex flex-col gap-2">
+            {record.reach.by === "web" ? (
+              <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
+                <dt className="text-muted-foreground">By</dt>
+                <dd className="whitespace-pre-wrap break-words">Web</dd>
+                <dt className="text-muted-foreground">Address</dt>
+                <dd className="whitespace-pre-wrap break-words">{record.reach.address}</dd>
+              </dl>
+            ) : null}
+            {record.reach.by === "desk" ? (
+              <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
+                <dt className="text-muted-foreground">By</dt>
+                <dd className="whitespace-pre-wrap break-words">Desk</dd>
+                <dt className="text-muted-foreground">Room</dt>
+                <dd className="whitespace-pre-wrap break-words">{record.reach.room}</dd>
+              </dl>
+            ) : null}
+          </div>
+        ) : (
+          <p className="text-muted-foreground text-sm">Not set</p>
+        )}
+      </div>
+      {Array.isArray(record.openTo) === false ? (
+        <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
+          <dt className="text-muted-foreground">Open to</dt>
+          <dd className="whitespace-pre-wrap break-words">
+            {record.openTo === undefined
+              ? "Not set"
+              : record.openTo === "everyone"
+                ? "Everyone"
+                : record.openTo === "staff"
+                  ? "Staff"
+                  : String(record.openTo)}
+          </dd>
+        </dl>
+      ) : null}
+      {Array.isArray(record.openTo) ? (
+        <div className="flex flex-col gap-2">
+          <h3 className="text-base font-medium">Open to</h3>
+          <div className="flex flex-col gap-2">
+            <h4 className="text-sm font-medium">Named teams</h4>
+            {record.openTo.length === 0 ? (
+              <p className="text-muted-foreground text-sm">None</p>
+            ) : (
+              <ul className="list-disc pl-6 text-sm">
+                {record.openTo.map((item, index) => (
+                  <li key={index}>{item}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 };

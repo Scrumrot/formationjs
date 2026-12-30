@@ -38,24 +38,29 @@ describe("what a Rust project publishes for its run in a browser", () => {
       Readonly<{
         resources: readonly string[];
         listable: readonly string[];
-        examples: readonly Readonly<{ accepted: unknown }>[];
+        examples: readonly Readonly<{ resource: string; accepted: unknown }>[];
         linked: readonly Readonly<{ resource: string }>[];
       }>;
     const ours = await publishedOf(join(EXAMPLES, "golden-app-axum-fullstack"));
+    // It has two resources more: one for a form that is given a field
+    // (`layout.given`), and one for the fields of several shapes, which a
+    // service in Rust takes none of.
+    const both = (name: string): boolean => !["replies", "helpdesks"].includes(name);
 
     expect(ours.resources).toEqual(["tasks", "notices"]);
     expect(ours.examples).toHaveLength(2);
     expect(ours).toEqual({
       ...Object.fromEntries(Object.keys(ours).map((name) => [name, theirs[name]])),
       // The validator is a function of the service's, and nothing asks for it here.
-      examples: theirs.examples.map(({ accepted: _, ...example }) => example),
-      // It has a resource more, for a form that is given a field (`layout.given`).
-      resources: theirs.resources.filter((name) => name !== "replies"),
-      listable: theirs.listable.filter((name) => name !== "replies"),
-      linked: theirs.linked.filter(({ resource }) => resource !== "replies"),
+      examples: theirs.examples
+        .filter(({ resource }) => both(resource))
+        .map(({ accepted: _, ...example }) => example),
+      resources: theirs.resources.filter(both),
+      listable: theirs.listable.filter(both),
+      linked: theirs.linked.filter(({ resource }) => both(resource)),
     });
-    // And only that one is passed over.
-    expect(theirs.resources).toEqual(["tasks", "notices", "replies"]);
+    // And only those are passed over.
+    expect(theirs.resources).toEqual(["tasks", "notices", "replies", "helpdesks"]);
   });
 
   it("has the bodies the service's own examples have, and what each needs made first", async () => {

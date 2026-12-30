@@ -522,6 +522,10 @@ In TypeScript (`src/app.ts`):
 - `resources`, `listable`, `examples`, `grants`, `roles`, `openApi` and `openApiPath`,
   which the template's tests walk, so that a test written once covers every resource
   added later.
+- `textAsJson` (from 0.8.2): by resource, the columns of its CSV whose text is written as
+  its JSON, in quotes, because the field may have one of several shapes or a value of any
+  kind. A template's test that writes the cell it expects, or a file to send, has to ask:
+  the same word is written two ways, and a record does not say which. Empty in most projects.
 - `linked`: the examples that cannot be sent as they stand, because a field of the record
   has to hold the key of another resource's record (`"x-formation-references"`). Each
   says which in `needs`. They are apart from `examples` so that a test written before
@@ -579,7 +583,7 @@ In Rust (`src/app.rs`): `memory_app()`, `memory_app_with(audit, identify)`,
 `postgres_app(pool)` and `postgres_app_with(pool, audit, identify)`; the traits `Identify`
 and `Audit`, with `Unidentified`, `ToOutput` and `Unrecorded`; `Caller`, `Grant`,
 `AuditEntry`, `AuditOperation`, `Arrived` and `Claimed`; and `AUTHENTICATION`, `CALLER_PATH`, `GRANTS`, `ROLES`,
-`RESOURCES`, `examples()` and, for the examples that need another record first,
+`RESOURCES`, `TEXT_AS_JSON` (what `textAsJson` is above), `examples()` and, for the examples that need another record first,
 `linked()` with `LinkedExample` and `ExampleNeed`.
 
 One thing an entry point owes the routes, in Rust. Every entry says where its request

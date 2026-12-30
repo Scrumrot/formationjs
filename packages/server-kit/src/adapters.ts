@@ -396,6 +396,13 @@ export type Mounted = Readonly<{
    */
   listable: boolean;
   /**
+   * The columns of its CSV whose text is written as its JSON: what
+   * `csvSpelled` answers for the resource, and most often none. Required for
+   * the reason `listable` is: the app publishes them, and one left out is a
+   * project whose own test takes a right file for a wrong one.
+   */
+  textAsJson: readonly string[];
+  /**
    * Whether anything it does changes a record, and so whether its routes take
    * the app's `audit`. Required for the reason `listable` is: left out, a
    * resource's writes would go unrecorded and nothing would say so.

@@ -1065,12 +1065,17 @@ fn javascript_json(value: &Value) -> String {
 /// return, with or without quotes of its own before that) has a `'` put
 /// before it, and text is quoted where it holds a quote, a comma or a line
 /// break, starts or ends with a space, or is empty.
-fn csv_cell(value: &Value) -> String {
+///
+/// `as_json` is whether the column is one whose text is its JSON, quotes and
+/// all, because it may hold something that is not text. The app says which those
+/// are (`TEXT_AS_JSON`): a record does not, and either cell would be right in
+/// the other's column.
+fn csv_cell(value: &Value, as_json: bool) -> String {
     let text = match value {
         Value::Null => return String::new(),
         Value::Bool(held) => return held.to_string(),
         Value::Number(number) => return javascript_number(number),
-        Value::String(text) => text.clone(),
+        Value::String(text) if !as_json => text.clone(),
         value => javascript_json(value),
     };
     let guarded = text
@@ -1088,6 +1093,13 @@ fn csv_cell(value: &Value) -> String {
     } else {
         text
     }
+}
+
+/// Whether a column of a resource's CSV is one whose text is its JSON.
+fn is_text_as_json(resource: &str, column: &str) -> bool {
+    app::TEXT_AS_JSON
+        .iter()
+        .any(|(of, columns)| *of == resource && columns.contains(&column))
 }
 
 /// The cells of a CSV, a row at a time, each as the text it was written as,
@@ -1182,6 +1194,8 @@ async fn export_of(app: &Router, example: &ResourceExample) {
     // the record's key, or that the schema holds to a pattern or a list of
     // values, may refuse it: such a body lists nothing, and is passed over.
     let mut guarded = 0;
+    // Of those, the ones whose column has its text written bare.
+    let mut guarded_bare = 0;
 
     if let Value::Object(fields) = &example.create {
         for (name, value) in fields {
@@ -1198,6 +1212,9 @@ async fn export_of(app: &Router, example: &ResourceExample) {
                 == StatusCode::CREATED
             {
                 guarded += 1;
+                if !is_text_as_json(example.resource, name) {
+                    guarded_bare += 1;
+                }
             }
         }
     }
@@ -1286,7 +1303,12 @@ async fn export_of(app: &Router, example: &ResourceExample) {
             .map(|item| {
                 columns
                     .iter()
-                    .map(|column| csv_cell(item.get(column).unwrap_or(&Value::Null)))
+                    .map(|column| {
+                        csv_cell(
+                            item.get(column).unwrap_or(&Value::Null),
+                            is_text_as_json(example.resource, column),
+                        )
+                    })
                     .collect()
             })
             .collect();
@@ -1298,7 +1320,9 @@ async fn export_of(app: &Router, example: &ResourceExample) {
     let (_, headers, text) = exported(app, &collection).await;
 
     assert_eq!(said(&headers, "x-total-count"), (1 + guarded).to_string());
-    if guarded > 0 {
+    // Guarded where it is written bare. As JSON it starts with a quote, which no
+    // spreadsheet runs, and is held to its cell above.
+    if guarded_bare > 0 {
         assert!(text.contains("\"'=SUM(1,2)\""), "{text}");
     }
 }

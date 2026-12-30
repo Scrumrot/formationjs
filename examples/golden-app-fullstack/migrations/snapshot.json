@@ -1,7 +1,59 @@
 {
   "version": 1,
-  "migrations": ["0001_create_tasks.sql", "0002_create_notices.sql", "0003_create_replies.sql"],
+  "migrations": [
+    "0001_create_tasks.sql",
+    "0002_create_notices.sql",
+    "0003_create_replies.sql",
+    "0004_create_helpdesks.sql"
+  ],
   "tables": [
+    {
+      "name": "helpdesks",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "gen_random_uuid()",
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "helpdesks_name_min_length",
+              "expression": "char_length(\"name\") >= 1"
+            },
+            {
+              "name": "helpdesks_name_max_length",
+              "expression": "char_length(\"name\") <= 120"
+            }
+          ]
+        },
+        {
+          "name": "reach",
+          "type": "jsonb",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "open_to",
+          "type": "jsonb",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ]
+    },
     {
       "name": "notices",
       "columns": [

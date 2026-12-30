@@ -32,6 +32,9 @@
       "layout": {
         "given": ["noticeId"]
       }
+    },
+    {
+      "schema": "schemas/helpdesk.json"
     }
   ]
 }

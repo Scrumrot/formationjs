@@ -16,6 +16,9 @@
 //   it has not had, applies one when told to, and applies a migration whole or
 //   not at all.
 // - It is still a sound project after a resource is added, and with none.
+// - With a field that may hold a value of any kind it is as sound, and its own
+//   tests fail where the service writes text in one to a file as if it could be
+//   nothing else.
 // - Created to go by a client certificate
 //   (`examples/golden-app-axum-client-certificate`), it is as sound, does not
 //   start until it is told which header to believe, and then lets in whoever
@@ -746,6 +749,86 @@ say(
     stdio: "inherit",
     env: { ...inCopy, ...(databaseUrl === undefined ? {} : { TEST_DATABASE_URL: databaseUrl }) },
   });
+  rmSync(copy, { recursive: true, force: true });
+}
+
+// A resource with a field of any kind, which is as near as a crate comes to a
+// field that may hold text or something else: one of several shapes is refused
+// (`emit/capability-unsupported`), so what the TypeScript apps have committed
+// (`SHAPES`, in scripts/golden-app.mjs) no Rust example can. Here in a copy and
+// not in an example, because a form draws nothing for such a field, and the
+// example with an app and a browser's run would then be one whose run has to be
+// told to leave it out. The text stated is what the tests' record holds.
+const memo = `${JSON.stringify(
+  {
+    title: "Memo",
+    type: "object",
+    required: ["title", "payload"],
+    properties: {
+      title: { type: "string", minLength: 1 },
+      payload: { description: "Whatever goes with it.", examples: ["urgent", ["a", 1]] },
+    },
+  },
+  null,
+  2,
+)}\n`;
+
+// Text in that column of a file is written as its JSON, in quotes, so that it
+// is read back as the text it was. The project's tests say what each cell has to
+// be, and are told by the app which columns are written so. Then the same with
+// the service writing it bare, in the one place that chooses: what holds the
+// choice is those tests, since the crate's own test of the cell asks only how
+// one is written.
+say(
+  "with a field of any kind: its tests pass, and fail where text in it is written bare to a file",
+);
+{
+  const copy = copied("any-kind");
+  const handlers = join(copy, "src", "resources", "memos", "handlers.rs");
+  const CASE = "every_list_is_answered_as_csv_in_memory";
+
+  writeFileSync(join(copy, "schemas", "memo.json"), memo);
+  formation(copy, "add", "schemas/memo.json");
+  execFileSync("cargo", ["fmt", "--check"], { cwd: copy, stdio: "inherit", env: inCopy });
+  execFileSync("cargo", ["clippy", "--all-targets", "--", "-D", "warnings"], {
+    cwd: copy,
+    stdio: "inherit",
+    env: inCopy,
+  });
+  execFileSync("cargo", ["test"], {
+    cwd: copy,
+    stdio: "inherit",
+    env: { ...inCopy, ...(databaseUrl === undefined ? {} : { TEST_DATABASE_URL: databaseUrl }) },
+  });
+
+  const sound = readFileSync(handlers, "utf8");
+  const chosen = "if AS_JSON.contains(column) {";
+
+  if (sound.split(chosen).length !== 2) {
+    fail("the handlers no longer choose how a cell is written where this plants a fault");
+  }
+
+  // Still asked, so that the fault compiles with nothing left unused.
+  writeFileSync(
+    handlers,
+    sound.replace(chosen, () => "if AS_JSON.contains(column) && column.is_empty() {"),
+  );
+
+  const bare = spawnSync("cargo", ["test", "--test", "app", CASE], {
+    cwd: copy,
+    encoding: "utf8",
+    env: inCopy,
+  });
+
+  if (bare.status === 0) {
+    fail("its tests pass with text written bare in a column that is read as JSON");
+  }
+  // That test, having run: a fault that does not compile fails too, and shows nothing.
+  if (!bare.stdout.includes(`test ${CASE} ... FAILED`)) {
+    fail(
+      `with text written bare, its tests did not run to a failure:\n${bare.stderr.slice(-2000)}`,
+    );
+  }
   rmSync(copy, { recursive: true, force: true });
 }
 

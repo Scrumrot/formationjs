@@ -68,6 +68,7 @@ const mounted: Mounted = {
   from: "./orders",
   routes: "orderRoutes",
   listable: true,
+  textAsJson: [],
   writes: true,
   reads: true,
   repositoryType: "OrderRepository",
