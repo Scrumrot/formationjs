@@ -8,6 +8,7 @@ import {
   type PurchaseData,
   type PurchaseGiven,
   purchaseGivenFrom,
+  purchaseInitialValues,
   purchaseValuesFrom,
   usePurchaseForm,
 } from "./PurchaseForm";
@@ -45,7 +46,18 @@ export type PurchaseListPageOptions = Readonly<{
    * offer what there is to pick. Left out, each key is shown and typed as it is.
    */
   related?: PurchaseListPageRelated | undefined;
+  /**
+   * The one record this list is under, on that record's own page. Given, the list
+   * is always of the purchases that point at it. The controls narrow that further
+   * and never widen it. Left out, the list is of all there are.
+   */
+  under?: PurchaseListPageUnder | undefined;
 }>;
+
+/**
+ * The record a list is under, by the field of a purchase that holds its key.
+ */
+export type PurchaseListPageUnder = Readonly<{ supplierId: string }>;
 
 /**
  * Where a link to a record of another resource leads, and what a click on it
@@ -770,10 +782,22 @@ export const usePurchaseListPage = ({
   pageSize,
   may,
   related = {},
+  under,
 }: PurchaseListPageOptions) => {
   const form = usePurchaseForm();
   const [view, setView] = useState<View>(START);
   const { asked } = view;
+  // The field this list is held by, while it is under another record.
+  const heldBy = under === undefined ? undefined : ("supplierId" as const);
+  // What the list is asked for: what the controls hold, and over all of it the
+  // record it is under. Put in here and not among what the controls hold, so that
+  // nothing that empties or changes those can let the list go.
+  const asksFor = (narrowing: Narrowing): PurchaseFilter => ({
+    ...filterOf(narrowing),
+    ...under,
+  });
+  // As text: `under` is most often made on every render, and is the same one.
+  const heldAt = JSON.stringify(under ?? {});
   // What is known of the records the rows point at, one field at a time.
   const pointed = {
     supplierId: useRelated(
@@ -811,7 +835,7 @@ export const usePurchaseListPage = ({
       .list({
         limit: pageSize,
         offset: asked.offset,
-        filter: filterOf(asked.narrowed),
+        filter: asksFor(asked.narrowed),
         ...(asked.sorted === undefined ? {} : { sort: asked.sorted }),
       })
       .then((reply) =>
@@ -841,7 +865,7 @@ export const usePurchaseListPage = ({
       );
 
     return () => question.abort();
-  }, [client, pageSize, asked]);
+  }, [client, pageSize, asked, heldAt]);
 
   // The record an edit is open on. A new one has no version to learn, and a
   // dialog that is shut asks nothing.
@@ -977,8 +1001,11 @@ export const usePurchaseListPage = ({
     setView((held) => ({ ...held, viewing: { ...held.viewing, open: false } }));
 
   const create = (): void => {
-    // Blank, whatever the form was last open on.
-    form.reset();
+    // Blank, whatever the form was last open on, but for the record the list is
+    // under. That is filled in where the form asks for it, for whoever looks to see.
+    form.reset(
+      under === undefined ? undefined : { ...purchaseInitialValues, supplierId: under.supplierId },
+    );
     setView((held) => ({
       ...held,
       editing: {
@@ -1119,7 +1146,7 @@ export const usePurchaseListPage = ({
 
     void client
       .listCsv({
-        filter: filterOf(now.narrowed),
+        filter: asksFor(now.narrowed),
         ...(now.sorted === undefined ? {} : { sort: now.sorted }),
       })
       .then((reply) => {
@@ -1320,8 +1347,10 @@ export const usePurchaseListPage = ({
      * Opens the browser's file picker, for a file of records to take in.
      * `undefined` for someone who may not create: a file of records is
      * records created.
+     * And under another record: each of a file's rows says for itself what it
+     * points at, and the list there would not show what pointed elsewhere.
      */
-    importFile: may.create === false ? undefined : importFile,
+    importFile: heldBy !== undefined || may.create === false ? undefined : importFile,
     /** For the file input the picker is, which is never drawn. */
     picker,
     /** What that input calls with its change event: sends the file picked. */
@@ -1341,5 +1370,11 @@ export const usePurchaseListPage = ({
     removing: view.removing,
     keep,
     confirmRemove,
+    /**
+     * The field the list is held by, while it is under the record that field points
+     * at, and `undefined` otherwise. It is the same on every row, so the page then
+     * draws no column and no control for it.
+     */
+    heldBy,
   };
 };

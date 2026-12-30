@@ -65,7 +65,7 @@ import {
   uiLibraries,
 } from "@formationjs/registry";
 import { CONFIG_FILE, identifiesCallers, parseConfig } from "@formationjs/project";
-import type { ProjectConfig } from "@formationjs/project";
+import type { ProjectConfig, UnderConfig } from "@formationjs/project";
 import { readText } from "./read-text.js";
 import type {
   AccessRules,
@@ -341,6 +341,13 @@ export type ResourceRequest = Readonly<{
    */
   layout?: AskedLayout;
   /**
+   * The fields of this resource that another one's page for one record lists it by,
+   * under that record: what the `under` of the project's other layouts comes to for
+   * this one. Already held to being fields that point at a record and narrow the list
+   * (`underProblems`). Left out, nothing lists it, and its files are as they were.
+   */
+  listedBy?: readonly string[];
+  /**
    * Who may do what to it, in a project that identifies its callers: the rules
    * as its config states them, already read, and the scheme a 401 names. The
    * rules are held against the resource's operations here, where those are
@@ -474,7 +481,10 @@ export type GeneratedResource = Readonly<{
    * the files among `files` that hold it and its state, and what a copy-in UI
    * kit still has to add.
    */
-  listPage?: Pick<GeneratedListPage, "componentName" | "copyIn" | "can" | "queries"> &
+  listPage?: Pick<
+    GeneratedListPage,
+    "componentName" | "copyIn" | "can" | "createsUnder" | "queries"
+  > &
     Readonly<{
       files: readonly string[];
       /** What its heading says, and what a navigation would call it: `Purchase orders`. */
@@ -509,6 +519,12 @@ export type GeneratedResource = Readonly<{
          * takes `may`: which of them whoever is looking may make.
          */
         moves?: true;
+        /**
+         * The lists that page draws under its record, as the layout names them:
+         * each resource by its path, and the field of its records that points
+         * here. The page is handed what draws them (`drawUnder`).
+         */
+        under?: readonly UnderConfig[];
       }>;
       /**
        * The fields its records point at other resources' records by, each
@@ -1074,6 +1090,8 @@ const listTableOf = (
   byRecord: ByRecord | undefined,
   // Whether a page is drawn round it that reads through a cache.
   held: boolean,
+  // The fields the page may be held by, whose column it then leaves out.
+  listedBy: readonly string[],
 ): Outcome<GeneratedListTable> =>
   !resource.operations.includes("list")
     ? unlisted(
@@ -1094,6 +1112,7 @@ const listTableOf = (
             ...(columns === undefined ? {} : { columns }),
             ...(byRecord === undefined ? {} : { byRecord }),
             ...(held ? { held: true as const } : {}),
+            ...(listedBy.length === 0 ? {} : { without: listedBy }),
             ...(client.calls?.sort === undefined
               ? {}
               : {
@@ -1264,12 +1283,23 @@ const listPageOf = (
   byRecord: ByRecord | undefined,
   // What the pages keep answers in, where the project keeps them in a cache.
   data: ResourceRequest["data"],
+  // The fields other resources' pages list this one by.
+  listedBy: readonly string[],
+  // Whether its own page for one record has lists drawn under the record.
+  holds: boolean,
 ): Outcome<GeneratedListPage> => {
   // The record's state, where the page for one record makes its moves.
   const moved = pageMovesOf(resource, client, byRecord);
   // The fields the form is given that the page cannot say a new record's
   // value of. The state is not one of them: a record starts as one word.
   const unknown = given.filter((name) => moved === undefined || name !== moved.field);
+  // Unless it is the one record the list may be drawn under: there the page knows.
+  const [parent] = unknown;
+  const givenUnder =
+    unknown.length === 1 && parent !== undefined && listedBy.includes(parent) ? parent : undefined;
+  const asked = inputFields(resource)
+    .map(fieldName)
+    .filter((name) => !given.includes(name));
   const calls = client?.calls;
   const list = calls?.methods.list;
 
@@ -1332,7 +1362,21 @@ const listPageOf = (
         // The table was written to take `held` exactly where the page has
         // one to hand it: where there is a cache.
         ...(data === undefined ? {} : { held: true as const }),
+        ...(listTable.without ? { without: true as const } : {}),
       },
+      ...(listedBy.length === 0
+        ? {}
+        : {
+            under: listedBy.map((field) => ({
+              field,
+              key:
+                resource.references.find((reference) => reference.field === field)?.to.key.type ===
+                "integer"
+                  ? ("number" as const)
+                  : ("string" as const),
+              ...(form !== undefined && asked.includes(field) ? { asked: true as const } : {}),
+            })),
+          }),
       ...(calls.uncounted === true ? { uncounted: true } : {}),
       // A line that says what is new, where the list is followed. The hook it
       // is counted by is written by `viewsOf`, page or no page.
@@ -1457,6 +1501,7 @@ const listPageOf = (
               key: resource.key.type,
               read: calls.methods.read,
               ...(moved === undefined ? {} : { moves: moved }),
+              ...(holds ? { under: true as const } : {}),
             },
           }),
       ...(form === undefined
@@ -1477,6 +1522,23 @@ const listPageOf = (
                     given: {
                       ...form.names.given,
                       start: { field: moved.field, word: resource.moves.start },
+                    },
+                  }
+                : {}),
+              // Or all but one, and that one is the record the list may be under:
+              // there the page creates, and nowhere else.
+              ...(form.names.given !== undefined && givenUnder !== undefined
+                ? {
+                    given: {
+                      ...form.names.given,
+                      under: {
+                        field: givenUnder,
+                        ...(moved !== undefined &&
+                        resource.moves !== undefined &&
+                        given.includes(moved.field)
+                          ? { start: { field: moved.field, word: resource.moves.start } }
+                          : {}),
+                      },
                     },
                   }
                 : {}),
@@ -1508,7 +1570,11 @@ const listPageOf = (
           {
             severity: "info" as const,
             code: "emit/capability-unsupported" as const,
-            message: `${paged.value.componentName} was written with no New${calls.imported === undefined ? "" : " or Import"} button: ${listed(unknown)} ${unknown.length === 1 ? "is" : "are"} given to ${form.componentName} by the screen that draws it, and a page of the whole list has no value to give. Draw ${form.componentName} on a screen that knows ${unknown.length === 1 ? "it" : "them"}.`,
+            message: `${paged.value.componentName} was written with no New${calls.imported === undefined ? "" : " or Import"} button: ${listed(unknown)} ${unknown.length === 1 ? "is" : "are"} given to ${form.componentName} by the screen that draws it, and a page of the whole list has no value to give. ${
+              givenUnder === undefined
+                ? `Draw ${form.componentName} on a screen that knows ${unknown.length === 1 ? "it" : "them"}.`
+                : "The button is there where the list is drawn under the record it points at."
+            }`,
           },
         ]
       : []),
@@ -1710,7 +1776,7 @@ const theirsOf = (
 const viewsOf = (
   request: Pick<
     ResourceRequest,
-    "form" | "listTable" | "listPage" | "data" | "project" | "layout" | "web"
+    "form" | "listTable" | "listPage" | "data" | "project" | "layout" | "listedBy" | "web"
   >,
   resource: Resource,
   described: FormIR,
@@ -1733,6 +1799,7 @@ const viewsOf = (
   // before either stops the run, so a layout wrong in its form and in its
   // list is told both.
   const asked = request.layout;
+  const listedBy = request.listedBy ?? [];
   // The field the form is given because a page moves it: the record's state,
   // where the page for one record is written with its buttons. A change of
   // it from the form would be a move made with no button, and a form filled
@@ -1873,6 +1940,7 @@ const viewsOf = (
           // Only where the page is written too: a table alone is drawn by a
           // screen of the project's own, which hands it the rows it has.
           request.data !== undefined && request.listPage !== undefined,
+          request.listPage === undefined ? [] : listedBy,
         );
 
   if (tabled?.kind === "failed") {
@@ -1897,6 +1965,8 @@ const viewsOf = (
           asked?.detailsBlank === "hide",
           byRecord,
           request.data,
+          listedBy,
+          asked?.under !== undefined,
         );
 
   if (paged?.kind === "failed") {
@@ -1958,6 +2028,9 @@ const viewsOf = (
                 files: listPage.files.map((file) => file.path),
                 title: spoken(resource.plural),
                 can: listPage.can,
+                ...(listPage.createsUnder === undefined
+                  ? {}
+                  : { createsUnder: listPage.createsUnder }),
                 ...(listPage.queries === undefined ? {} : { queries: listPage.queries }),
                 // A page was written, so there is a client that says what it
                 // is called by: `listPageOf` refuses one that does not.
@@ -1976,6 +2049,7 @@ const viewsOf = (
                         key: resource.key.name,
                         related: listPage.record.related,
                         ...(listPage.record.moves === undefined ? {} : { moves: true as const }),
+                        ...(asked?.under === undefined ? {} : { under: asked.under }),
                       },
                     }),
                 ...(listPage.copyIn === undefined ? {} : { copyIn: listPage.copyIn }),
@@ -2119,8 +2193,12 @@ const generateCalled = (
 const usable = (
   request: ResourceRequest,
   resource: Resource,
-): Pick<ResourceRequest, "form" | "listTable" | "listPage" | "data" | "project" | "layout"> => ({
+): Pick<
+  ResourceRequest,
+  "form" | "listTable" | "listPage" | "data" | "project" | "layout" | "listedBy"
+> => ({
   project: true,
+  ...(request.listedBy === undefined ? {} : { listedBy: request.listedBy }),
   ...(request.layout === undefined ? {} : { layout: request.layout }),
   ...(request.data === undefined ? {} : { data: request.data }),
   ...(request.form === undefined || !(supports(resource, "create") || supports(resource, "update"))

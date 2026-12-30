@@ -110,6 +110,40 @@ const syntaxErrors = (source: string): readonly string[] =>
     }).diagnostics ?? []
   ).map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"));
 
+describe("a list page that may be under another record", () => {
+  const under: NonNullable<ListPageStateInput["under"]> = [{ field: "wardId", key: "string" }];
+  const files = {
+    exported: { call: call("listCsv", "ok"), filename: "visits.csv", plural: "visits" },
+    imported: { call: call("importCsv", "imported"), plural: "visits", limit: 1_000 },
+  };
+
+  it("puts the record over all the controls say, wherever the list is asked for", () => {
+    const source = flat(written(everything, { form, filter, under, ...files }));
+
+    expect(source).toMatch(/\.\.\.filterOf\(narrowing\), \.\.\.under,? \}/);
+    // The list and its file. Neither asks by the controls alone.
+    expect(source.split("filter: asksFor(")).toHaveLength(3);
+    expect(source).not.toContain("filter: filterOf(");
+    expect(syntaxErrors(source)).toEqual([]);
+  });
+
+  it("asks for that record's where there is no control to narrow the list by", () => {
+    const source = flat(written(everything, { form, under, ...files }));
+
+    expect(source.split("filter: under ?? {}")).toHaveLength(3);
+    expect(source).not.toContain("asksFor");
+    expect(syntaxErrors(source)).toEqual([]);
+  });
+
+  it("takes a file of records only on the page of them all", () => {
+    const source = flat(written(everything, { form, filter, under, ...files }));
+
+    expect(source).toContain(
+      "importFile: heldBy !== undefined || may.create === false ? undefined : importFile",
+    );
+  });
+});
+
 describe("a list page's state", () => {
   it("is one module, named for its hook, and says what the markup may bind to", () => {
     const state = emitListPageState(input());

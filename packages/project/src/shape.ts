@@ -185,13 +185,24 @@ export type ResourceLayout = Readonly<{
    * "blank" beside one that says so in words, or that nobody chose to show it.
    */
   detailsBlank?: DetailsBlank;
+  /** The lists drawn under one record on its own page, in order: each of another resource's records that point at it. */
+  under?: readonly UnderConfig[];
+}>;
+
+/** One list drawn under a record, as the file holds it. */
+export type UnderConfig = Readonly<{
+  /** The resource whose records are listed, by its path: `purchase-orders`. */
+  list: string;
+  /** The field of those records that holds this record's key. */
+  by: string;
 }>;
 
 export type DetailsBlank = "show" | "hide";
 
 export const DETAILS_BLANK: readonly DetailsBlank[] = ["show", "hide"];
 
-export const LAYOUT_KEYS = ["form", "given", "list", "details", "detailsBlank"] as const;
+export const LAYOUT_KEYS = ["form", "given", "list", "details", "detailsBlank", "under"] as const;
+export const UNDER_KEYS = ["list", "by"] as const;
 export const FORM_SECTION_KEYS = ["title", "columns", "fields", "wide"] as const;
 
 /**
@@ -363,6 +374,76 @@ const parseForm = (
   };
 };
 
+/**
+ * The lists under a record, or what is wrong with them. Whether each names a
+ * resource, and a field of it that points here, is asked where every schema of
+ * the project has been read.
+ *
+ * One resource is listed once under a record, also where two of its fields point
+ * there. The component that draws the list is named after the two resources, and
+ * two of one name on a page would share the ids their labels are tied by.
+ */
+const parseUnder = (
+  value: unknown,
+  path: readonly string[],
+  source: string,
+): Checked<readonly UnderConfig[]> => {
+  if (!Array.isArray(value) || value.length === 0) {
+    return {
+      value: undefined,
+      problems: [
+        invalid(
+          '"under" must be a list of at least one of { "list": "replies", "by": "noticeId" }: the resource whose records are listed under one of these, by its path, and the field of theirs that points at it. Leave it out to list nothing.',
+          path,
+          source,
+        ),
+      ],
+    };
+  }
+
+  const entries = value as readonly unknown[];
+  const listOf = (entry: unknown): unknown => (isRecord(entry) ? entry["list"] : undefined);
+  const problems = entries.flatMap((entry, index) => {
+    const at = [...path, String(index)];
+
+    if (!isRecord(entry)) {
+      return [
+        invalid(
+          `A list under a record is an object, such as { "list": "replies", "by": "noticeId" }. ${shown(entry)} is not one.`,
+          at,
+          source,
+        ),
+      ];
+    }
+
+    const { list } = entry;
+    const text = (key: "list" | "by", meaning: string) =>
+      typeof entry[key] === "string" && entry[key] !== ""
+        ? []
+        : [invalid(`"${key}" must be ${meaning}, as text.`, [...at, key], source)];
+
+    return [
+      ...unknownKeys(entry, UNDER_KEYS, at, source),
+      ...text("list", 'the path of the resource whose records are listed, such as "replies"'),
+      ...text("by", 'the field of those records that points at this one, such as "noticeId"'),
+      ...(typeof list === "string" && entries.findIndex((other) => listOf(other) === list) !== index
+        ? [
+            invalid(
+              `"${list}" is already listed under this record. A resource is listed there once, by one field.`,
+              [...at, "list"],
+              source,
+            ),
+          ]
+        : []),
+    ];
+  });
+
+  return {
+    value: problems.length > 0 ? undefined : (entries as readonly UnderConfig[]),
+    problems,
+  };
+};
+
 export const parseLayout = (
   value: unknown,
   path: readonly string[],
@@ -373,7 +454,7 @@ export const parseLayout = (
       value: undefined,
       problems: [
         invalid(
-          '"layout" must be an object: "form" for the sections of the resource\'s form, "given" for the fields its form is given and does not ask for, "list" for the columns of its table, "details" for what a record read on its own shows, "detailsBlank" for whether it shows a field that holds nothing. Each may be left out.',
+          '"layout" must be an object: "form" for the sections of the resource\'s form, "given" for the fields its form is given and does not ask for, "list" for the columns of its table, "details" for what a record read on its own shows, "detailsBlank" for whether it shows a field that holds nothing, "under" for the lists of other records drawn under it. Each may be left out.',
           path,
           source,
         ),
@@ -388,6 +469,10 @@ export const parseLayout = (
   const given = named("given");
   const list = named("list");
   const details = named("details");
+  const under =
+    value["under"] === undefined
+      ? undefined
+      : parseUnder(value["under"], [...path, "under"], source);
   const blank = value["detailsBlank"];
   const blankWrong = blank === undefined ? undefined : oneOf(DETAILS_BLANK)(blank);
   const problems = [
@@ -416,6 +501,7 @@ export const parseLayout = (
     ...(blankWrong === undefined
       ? []
       : [invalid(`"detailsBlank" ${blankWrong}`, [...path, "detailsBlank"], source)]),
+    ...(under?.problems ?? []),
   ];
 
   return {
@@ -428,6 +514,7 @@ export const parseLayout = (
             list: list?.value,
             details: details?.value,
             detailsBlank: blank as DetailsBlank | undefined,
+            under: under?.value,
           }) as ResourceLayout),
     problems,
   };
@@ -446,6 +533,9 @@ export const orderedLayout = (layout: ResourceLayout): JsonRecord =>
       ...(layout.form === undefined
         ? {}
         : { form: layout.form.map((section) => ordered(section, FORM_SECTION_KEYS)) }),
+      ...(layout.under === undefined
+        ? {}
+        : { under: layout.under.map((entry) => ordered(entry, UNDER_KEYS)) }),
     },
     LAYOUT_KEYS,
   );

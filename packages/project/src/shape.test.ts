@@ -238,11 +238,11 @@ describe("a resource's layout, in the config", () => {
     expect(problems(laidOut({ form: [], table: ["title"], filters: [] }))).toEqual([
       [
         "resources.0.layout.table",
-        'Unknown key "table". Known here: form, given, list, details, detailsBlank.',
+        'Unknown key "table". Known here: form, given, list, details, detailsBlank, under.',
       ],
       [
         "resources.0.layout.filters",
-        'Unknown key "filters". Known here: form, given, list, details, detailsBlank.',
+        'Unknown key "filters". Known here: form, given, list, details, detailsBlank, under.',
       ],
     ]);
     expect(problems(laidOut({ form: [{ fields: ["title"], span: 2, x: 0 }] }))).toEqual([
@@ -354,6 +354,39 @@ describe("a resource's layout, in the config", () => {
           .resources[0]?.layout ?? {},
       ),
     ).toEqual(["form", "given", "list", "details", "detailsBlank"]);
+  });
+
+  it("reads the lists under a record, and writes them back in one order", () => {
+    const layout = { under: [{ by: "taskId", list: "notes" }], given: ["ownerId"] };
+    const read = config(laidOut(layout));
+
+    expect(read.resources[0]?.layout).toEqual(layout);
+    expect(JSON.stringify(JSON.parse(serializeConfig(read)))).toContain(
+      '"layout":{"given":["ownerId"],"under":[{"list":"notes","by":"taskId"}]}',
+    );
+  });
+
+  it("holds each list under a record to a resource and a field, and a resource to one of them", () => {
+    const AT = "resources.0.layout.under";
+    const one = { list: "notes", by: "taskId" };
+
+    expect(refusedAt(laidOut({ under: one }))).toEqual([AT]);
+    expect(refusedAt(laidOut({ under: [] }))).toEqual([AT]);
+    expect(refusedAt(laidOut({ under: ["notes"] }))).toEqual([`${AT}.0`]);
+    expect(refusedAt(laidOut({ under: [one, { list: "files" }] }))).toEqual([`${AT}.1.by`]);
+    expect(refusedAt(laidOut({ under: [{ list: "", by: 3 }] }))).toEqual([
+      `${AT}.0.list`,
+      `${AT}.0.by`,
+    ]);
+    expect(problems(laidOut({ under: [{ ...one, as: "stream" }] }))).toEqual([
+      [`${AT}.0.as`, 'Unknown key "as". Known here: list, by.'],
+    ]);
+    expect(problems(laidOut({ under: [one, { list: "notes", by: "otherId" }] }))).toEqual([
+      [
+        `${AT}.1.list`,
+        '"notes" is already listed under this record. A resource is listed there once, by one field.',
+      ],
+    ]);
   });
 
   it("holds both to a list of names, each once, and at least one", () => {

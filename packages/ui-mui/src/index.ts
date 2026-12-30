@@ -848,7 +848,21 @@ const columnHeading = (column: TableColumn): ElementNode =>
         plainHeading(column),
       );
 
-const table: UiAdapter["table"] = ({ label, columns, rows, row, key, actions, withheld, empty }) =>
+/** One of a column's elements, drawn where the column is: always, but for one that may be left out. */
+const ofColumn = (column: TableColumn, drawn: ElementNode): ElementNode =>
+  column.shown === undefined ? drawn : when(column.shown, drawn);
+
+const table: UiAdapter["table"] = ({
+  label,
+  columns,
+  rows,
+  row,
+  key,
+  actions,
+  withheld,
+  empty,
+  span,
+}) =>
   element(
     "TableContainer",
     [],
@@ -865,7 +879,7 @@ const table: UiAdapter["table"] = ({ label, columns, rows, row, key, actions, wi
                 "TableRow",
                 [],
                 [
-                  ...columns.map(columnHeading),
+                  ...columns.map((column) => ofColumn(column, columnHeading(column))),
                   ...actionCells(actions, (present) =>
                     when(
                       present,
@@ -894,7 +908,11 @@ const table: UiAdapter["table"] = ({ label, columns, rows, row, key, actions, wi
                   [
                     element(
                       "TableCell",
-                      [staticProp("colSpan", columns.length + (actions.length === 0 ? 0 : 1))],
+                      [
+                        span === undefined
+                          ? staticProp("colSpan", columns.length + (actions.length === 0 ? 0 : 1))
+                          : exprProp("colSpan", span),
+                      ],
                       [exprNode(empty)],
                     ),
                   ],
@@ -910,14 +928,17 @@ const table: UiAdapter["table"] = ({ label, columns, rows, row, key, actions, wi
                   [],
                   [
                     ...columns.map((column) =>
-                      element(
-                        "TableCell",
-                        column.numeric
-                          ? [staticProp("align", "right")]
-                          : column.prose === true
-                            ? [PROSE]
-                            : [],
-                        [column.content ?? exprNode(column.cell)],
+                      ofColumn(
+                        column,
+                        element(
+                          "TableCell",
+                          column.numeric
+                            ? [staticProp("align", "right")]
+                            : column.prose === true
+                              ? [PROSE]
+                              : [],
+                          [column.content ?? exprNode(column.cell)],
+                        ),
                       ),
                     ),
                     ...actionCells(actions, (present) =>
@@ -1302,7 +1323,9 @@ const filterBar = (filters: ListFilters): ElementNode =>
       eventProp("submit", filters.apply),
     ],
     [
-      ...filters.fields.map(filterField),
+      ...filters.fields.map((field) =>
+        field.shown === undefined ? filterField(field) : when(field.shown, filterField(field)),
+      ),
       ...filters.ranges.map(rangeGroup),
       element(
         "Button",
@@ -1513,6 +1536,7 @@ const newsLine = (site: NonNullable<ListPageSite["news"]>): ElementNode =>
 
 const listPage: UiAdapter["listPage"] = ({
   title,
+  held,
   id,
   problem,
   reload,
@@ -1559,7 +1583,14 @@ const listPage: UiAdapter["listPage"] = ({
     acrossOrUnder("space-between", [
       element(
         "Typography",
-        [staticProp("variant", "h5"), staticProp("component", "h1")],
+        // Under another record's page, whose own heading is the `h1`: a level
+        // further in, and smaller than it.
+        held === undefined
+          ? [staticProp("variant", "h5"), staticProp("component", "h1")]
+          : [
+              exprProp("variant", cond(held, lit("h6"), lit("h5"))),
+              exprProp("component", cond(held, lit("h2"), lit("h1"))),
+            ],
         [text(title)],
       ),
       // The files beside the new record, and quieter: they change nothing.
@@ -1572,7 +1603,13 @@ const listPage: UiAdapter["listPage"] = ({
       // does, as a group that went under the heading whole already did.
       ...(files.length === 0 ? creating : [acrossOrUnder("flex-start", [...files, ...creating])]),
     ]),
-    ...(filters === undefined ? [] : [filterBar(filters)]),
+    ...(filters === undefined
+      ? []
+      : [
+          filters.shown === undefined
+            ? filterBar(filters)
+            : when(filters.shown, filterBar(filters)),
+        ]),
     problemBanner(problem, reload),
     ...(taken === undefined ? [] : [importOutcome(taken)]),
     ...(news === undefined ? [] : [newsLine(news)]),
@@ -1797,6 +1834,7 @@ const detailsPage: UiAdapter["detailsPage"] = ({
   reload,
   body,
   moves,
+  under: drawn,
 }) =>
   stack([
     when(
@@ -1832,6 +1870,7 @@ const detailsPage: UiAdapter["detailsPage"] = ({
     ),
     body,
     ...(moves === undefined ? [] : movesOf(moves)),
+    ...(drawn === undefined ? [] : [drawn]),
   ]);
 
 /**

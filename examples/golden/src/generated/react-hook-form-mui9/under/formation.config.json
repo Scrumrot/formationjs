@@ -1,0 +1,54 @@
+{
+  "server": {
+    "api": "hono",
+    "client": "fetch",
+    "auth": "oidc",
+    "out": "resources",
+    "app": "app.ts"
+  },
+  "web": {
+    "state": "react-hook-form",
+    "ui": "mui@9",
+    "list": "page",
+    "app": "web/pages.tsx"
+  },
+  "resources": [
+    {
+      "schema": "../../../../schemas/topic.json",
+      "access": {
+        "read": "signed-in",
+        "write": "signed-in"
+      },
+      "layout": {
+        "under": [
+          {
+            "list": "remarks",
+            "by": "topicId"
+          },
+          {
+            "list": "decisions",
+            "by": "topicId"
+          }
+        ]
+      }
+    },
+    {
+      "schema": "../../../../schemas/remark.json",
+      "access": {
+        "read": "signed-in",
+        "write": "signed-in"
+      },
+      "follow": true,
+      "layout": {
+        "given": ["topicId"]
+      }
+    },
+    {
+      "schema": "../../../../schemas/decision.json",
+      "access": {
+        "read": ["clerk"],
+        "write": ["clerk"]
+      }
+    }
+  ]
+}

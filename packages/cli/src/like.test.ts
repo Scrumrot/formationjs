@@ -208,6 +208,21 @@ describe("adding a resource like one the config has", () => {
       expect(said(run)).not.toContain("Copied from SpendDecision: operations");
     }));
 
+  // What is listed under the other points at the other, and at nothing of the new one.
+  it("does not copy the lists drawn under a record", () => {
+    const layout = { given: ["threadId"], under: [{ list: "notes", by: "decisionId" }] };
+    const from = (held: object) =>
+      copyFrom(
+        { entry: { schema: "a.json", layout: held }, name: "A" } as never,
+        { schema: "b.json" },
+        [],
+      );
+
+    expect(from(layout)).toMatchObject({ value: { entry: { layout: { given: ["threadId"] } } } });
+    expect(JSON.stringify(from(layout))).not.toContain("decisionId");
+    expect(JSON.stringify(from({ under: layout.under }))).not.toContain("layout");
+  });
+
   it("refuses a part that names fields the schema does not have, in one sentence with the way out", () =>
     inBench(async (bench) => {
       const before = await bench.config();

@@ -28,12 +28,15 @@ export const written = (path: string): unknown =>
 export const configured = <Read>(): Read => written(CONFIG_FILE) as Read;
 
 /** An entry of the config, as far as where its fields go on a record's own page. */
-type Entry = Readonly<{ layout?: Readonly<{ details?: readonly string[] }> }>;
+type Entry = Readonly<{
+  layout?: Readonly<{
+    details?: readonly string[];
+    under?: readonly Readonly<{ list: string; by: string }>[];
+  }>;
+}>;
 
 /**
- * The fields one record of a resource shows where it is read on its own, as
- * the config chooses them ("details", under "layout"): those and no others
- * are drawn. Nothing where it chooses none, and the page shows every field.
+ * What the config says of how a resource is laid out, or nothing where it says none.
  *
  * `mounted` is the service's resources, in the order it mounts them, and
  * `resource` is one of them. That is the order the config lists them in, one
@@ -41,13 +44,27 @@ type Entry = Readonly<{ layout?: Readonly<{ details?: readonly string[] }> }>;
  * own to be found by. Where the two are not of one length no place says
  * whose an entry is, and nothing is read.
  */
+const layoutOf = (resource: string, mounted: readonly string[]): Entry["layout"] => {
+  const entries = configured<Readonly<{ resources?: readonly Entry[] }>>().resources ?? [];
+
+  return entries.length === mounted.length ? entries[mounted.indexOf(resource)]?.layout : undefined;
+};
+
+/**
+ * The fields one record of a resource shows where it is read on its own, as
+ * the config chooses them ("details", under "layout"): those and no others
+ * are drawn. Nothing where it chooses none, and the page shows every field.
+ */
 export const detailsOf = (
   resource: string,
   mounted: readonly string[],
-): readonly string[] | undefined => {
-  const entries = configured<Readonly<{ resources?: readonly Entry[] }>>().resources ?? [];
+): readonly string[] | undefined => layoutOf(resource, mounted)?.details;
 
-  return entries.length === mounted.length
-    ? entries[mounted.indexOf(resource)]?.layout?.details
-    : undefined;
-};
+/**
+ * The lists drawn under one record of a resource, on its own page ("under", in
+ * "layout"): each another resource, and the field of its records that points here.
+ */
+export const underOf = (
+  resource: string,
+  mounted: readonly string[],
+): readonly Readonly<{ list: string; by: string }>[] => layoutOf(resource, mounted)?.under ?? [];

@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import type { MouseEvent, ReactElement } from "react";
 
+import type { SupplierWire } from "../resources/suppliers/client";
 import { PurchaseDetailsPage } from "../resources/purchases/PurchaseDetailsPage";
 import { PurchaseListPage } from "../resources/purchases/PurchaseListPage";
 import { SupplierDetailsPage } from "../resources/suppliers/SupplierDetailsPage";
@@ -166,7 +167,53 @@ const SupplierPage = ({ api, navigation }: PageProps): ReactElement => {
   );
 };
 
-const SupplierRecordPage = ({ api, id, navigation }: RecordPageProps): ReactElement => {
+/** The purchases that point at one record of the Suppliers page, under it on its own page. */
+const SupplierPurchasesList = ({
+  api,
+  navigation,
+  record,
+}: PageProps & Readonly<{ record: SupplierWire }>): ReactElement => {
+  // Made when the API it calls changes and not on every render: a new client
+  // is a reason for the page to load again.
+  const client = useMemo(
+    () => createPurchaseClient({ url: `${api.url}/purchases`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+  // The suppliers its records point at, asked by a client of their own.
+  const supplierClient = useMemo(
+    () => createSupplierClient({ url: `${api.url}/suppliers`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+
+  return (
+    <section aria-label="Purchases">
+      <PurchaseListPage
+        client={client}
+        under={{ supplierId: record.id }}
+        // The other resources its records point at: each record is shown by
+        // what it is called, and linked to where the app can go to it.
+        related={{
+          supplierId: {
+            client: supplierClient,
+            linkTo:
+              navigation === undefined
+                ? undefined
+                : (key) => navigation.linkTo(`/suppliers/${encodeURIComponent(String(key))}`),
+          },
+        }}
+        // Given somewhere to go, View goes to the record's own page, which has
+        // an address. Without, the record is opened over the list.
+        onView={
+          navigation === undefined
+            ? undefined
+            : (record) => navigation.go(`/purchases/${encodeURIComponent(String(record.id))}`)
+        }
+      />
+    </section>
+  );
+};
+
+const SupplierRecordPage = ({ api, viewer, id, navigation }: RecordPageProps): ReactElement => {
   // Made when the API it calls changes and not on every render: a new client
   // is a reason for the page to load again.
   const client = useMemo(
@@ -174,7 +221,24 @@ const SupplierRecordPage = ({ api, id, navigation }: RecordPageProps): ReactElem
     [api.url, api.fetch],
   );
 
-  return <SupplierDetailsPage client={client} id={id} back={navigation?.linkTo("/suppliers")} />;
+  return (
+    <SupplierDetailsPage
+      client={client}
+      id={id}
+      back={navigation?.linkTo("/suppliers")}
+      // The lists of the records that point at it, each for whoever may list them.
+      // By the record's key, so that another record's list is begun anew.
+      drawUnder={(record) => (
+        <SupplierPurchasesList
+          key={String(record.id)}
+          api={api}
+          viewer={viewer}
+          navigation={navigation}
+          record={record}
+        />
+      )}
+    />
+  );
 };
 
 const PurchasePage = ({ api, navigation }: PageProps): ReactElement => {

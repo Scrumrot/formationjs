@@ -17,8 +17,8 @@ export {
   withStarterAccess,
 } from "./config.js";
 
-export type { FormSectionConfig, ResourceLayout, ThemeConfig } from "./shape.js";
-export { DETAILS_BLANK, FORM_SECTION_KEYS, LAYOUT_KEYS } from "./shape.js";
+export type { FormSectionConfig, ResourceLayout, ThemeConfig, UnderConfig } from "./shape.js";
+export { DETAILS_BLANK, FORM_SECTION_KEYS, LAYOUT_KEYS, UNDER_KEYS } from "./shape.js";
 
 export { nearestName } from "./nearest.js";
 export { packageNameProblem } from "./package-name.js";

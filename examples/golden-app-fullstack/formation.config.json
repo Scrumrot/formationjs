@@ -25,7 +25,15 @@
     },
     {
       "schema": "schemas/notice.json",
-      "follow": true
+      "follow": true,
+      "layout": {
+        "under": [
+          {
+            "list": "replies",
+            "by": "noticeId"
+          }
+        ]
+      }
     },
     {
       "schema": "schemas/reply.json",

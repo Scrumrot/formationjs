@@ -2,8 +2,8 @@
 // edited: code of your own goes in a file beside it.
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import type { MouseEvent } from "react";
-import type { SupplierClient } from "./client";
+import type { MouseEvent, ReactNode } from "react";
+import type { SupplierClient, SupplierWire } from "./client";
 import { SupplierDetails } from "./SupplierDetails";
 import { useSupplierDetailsPage } from "./useSupplierDetailsPage";
 
@@ -14,10 +14,12 @@ export type SupplierDetailsPageProps = Readonly<{
   id: string;
   /** Given, a link back to the list is drawn over the page: where it leads, and what a click on it does (in an app that changes page without loading again, that). Left out, there is no link. */
   back?: Readonly<{ href: string; onClick: (event: MouseEvent<HTMLElement>) => void }> | undefined;
+  /** What is drawn under the supplier, called with it once it has arrived: the lists of the records that point at it. Left out, or where the supplier did not arrive, nothing is. */
+  drawUnder?: ((record: SupplierWire) => ReactNode) | undefined;
 }>;
 
 /** One supplier, as a page of its own: asked for by its key, and drawn by SupplierDetails once it arrives. Everything it does is in `useSupplierDetailsPage`; this is what it looks like. It knows nothing of how the app is routed: whoever draws it hands it the key from the address, and a link back to the list. */
-export const SupplierDetailsPage = ({ client, id, back }: SupplierDetailsPageProps) => {
+export const SupplierDetailsPage = ({ client, id, back, drawUnder }: SupplierDetailsPageProps) => {
   const page = useSupplierDetailsPage({ client, id });
 
   return (
@@ -54,6 +56,7 @@ export const SupplierDetailsPage = ({ client, id, back }: SupplierDetailsPagePro
         </p>
       ) : null}
       {page.record !== undefined ? <SupplierDetails record={page.record} /> : null}
+      {page.record !== undefined && drawUnder !== undefined ? <>{drawUnder(page.record)}</> : null}
     </div>
   );
 };

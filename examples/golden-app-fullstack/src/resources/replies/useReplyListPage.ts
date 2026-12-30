@@ -24,6 +24,7 @@ import {
  * so on this page whatever this says.
  */
 export type ReplyListPageMay = Readonly<{
+  create?: boolean;
   edit?: boolean;
   remove?: boolean;
 }>;
@@ -44,7 +45,18 @@ export type ReplyListPageOptions = Readonly<{
    * offer what there is to pick. Left out, each key is shown and typed as it is.
    */
   related?: ReplyListPageRelated | undefined;
+  /**
+   * The one record this list is under, on that record's own page. Given, the list
+   * is always of the replies that point at it. The controls narrow that further
+   * and never widen it. Left out, the list is of all there are.
+   */
+  under?: ReplyListPageUnder | undefined;
 }>;
+
+/**
+ * The record a list is under, by the field of a reply that holds its key.
+ */
+export type ReplyListPageUnder = Readonly<{ noticeId: string }>;
 
 /**
  * Where a link to a record of another resource leads, and what a click on it
@@ -636,6 +648,7 @@ type View = Readonly<{
    *
    * `given` is the values of the fields the form has no control for, read off
    * the same record the form was filled from.
+   * For a new one, the record the list is under.
    */
   editing: Readonly<{
     open: boolean;
@@ -707,10 +720,27 @@ const lastOffset = (total: number, pageSize: number): number =>
  */
 const shown = (view: View): Asked => (view.loading ? view.asked : (view.answered ?? view.asked));
 
-export const useReplyListPage = ({ client, pageSize, may, related = {} }: ReplyListPageOptions) => {
+export const useReplyListPage = ({
+  client,
+  pageSize,
+  may,
+  related = {},
+  under,
+}: ReplyListPageOptions) => {
   const form = useReplyForm();
   const [view, setView] = useState<View>(START);
   const { asked } = view;
+  // The field this list is held by, while it is under another record.
+  const heldBy = under === undefined ? undefined : ("noticeId" as const);
+  // What the list is asked for: what the controls hold, and over all of it the
+  // record it is under. Put in here and not among what the controls hold, so that
+  // nothing that empties or changes those can let the list go.
+  const asksFor = (narrowing: Narrowing): ReplyFilter => ({
+    ...filterOf(narrowing),
+    ...under,
+  });
+  // As text: `under` is most often made on every render, and is the same one.
+  const heldAt = JSON.stringify(under ?? {});
   // What is known of the records the rows point at, one field at a time.
   const pointed = {
     noticeId: useRelated(
@@ -748,7 +778,7 @@ export const useReplyListPage = ({ client, pageSize, may, related = {} }: ReplyL
       .list({
         limit: pageSize,
         offset: asked.offset,
-        filter: filterOf(asked.narrowed),
+        filter: asksFor(asked.narrowed),
         ...(asked.sorted === undefined ? {} : { sort: asked.sorted }),
       })
       .then((reply) =>
@@ -778,7 +808,7 @@ export const useReplyListPage = ({ client, pageSize, may, related = {} }: ReplyL
       );
 
     return () => question.abort();
-  }, [client, pageSize, asked]);
+  }, [client, pageSize, asked, heldAt]);
 
   // The record an edit is open on. A new one has no version to learn, and a
   // dialog that is shut asks nothing.
@@ -913,6 +943,28 @@ export const useReplyListPage = ({ client, pageSize, may, related = {} }: ReplyL
   const closeDetails = (): void =>
     setView((held) => ({ ...held, viewing: { ...held.viewing, open: false } }));
 
+  const create = (): void => {
+    // Offered only under the record the form is given, so there is one. Said for
+    // the compiler.
+    if (under === undefined) return;
+
+    // Blank, whatever the form was last open on.
+    form.reset();
+    setView((held) => ({
+      ...held,
+      editing: {
+        open: true,
+        record: undefined,
+        opening: held.editing.opening + 1,
+        given: { noticeId: under.noticeId },
+        version: undefined,
+        behind: false,
+        answered: undefined,
+        sent: false,
+      },
+    }));
+  };
+
   const edit = (record: ReplyWire): void => {
     form.reset(replyValuesFrom(record));
     // The form goes over the list, and not over the record it was opened from.
@@ -946,14 +998,10 @@ export const useReplyListPage = ({ client, pageSize, may, related = {} }: ReplyL
   const save = async (data: ReplyData) => {
     const { record, opening, version, behind } = view.editing;
 
-    // Opened by `edit` and by nothing else, so there is one. Said for the
-    // compiler, which sees a dialog that starts shut.
-    if (record === undefined) return undefined;
-
     // Somebody else's change came in while this was being typed over the
     // record as it was. Sent, what was typed would undo theirs, whatever
     // version it named: so it is not, and the form says why.
-    if (behind) {
+    if (record !== undefined && behind) {
       return [{ path: "", message: SAID.changed }];
     }
 
@@ -961,9 +1009,12 @@ export const useReplyListPage = ({ client, pageSize, may, related = {} }: ReplyL
     // the form holds has been sent, and is not to be replaced under it.
     setView((held) => ({ ...held, editing: { ...held.editing, sent: true } }));
 
-    const reply = await client.update(record.id, data, version);
+    const reply =
+      record === undefined
+        ? await client.create(data)
+        : await client.update(record.id, data, version);
 
-    if (reply.kind === "replaced") {
+    if (reply.kind === "created" || reply.kind === "replaced") {
       // The page in view is fetched again: the record may be on it. And the
       // dialog is shut, where it is still the opening this save was made in.
       // One answered late, after that was cancelled and the form opened on
@@ -1016,7 +1067,7 @@ export const useReplyListPage = ({ client, pageSize, may, related = {} }: ReplyL
 
     void client
       .listCsv({
-        filter: filterOf(now.narrowed),
+        filter: asksFor(now.narrowed),
         ...(now.sorted === undefined ? {} : { sort: now.sorted }),
       })
       .then((reply) => {
@@ -1122,6 +1173,7 @@ export const useReplyListPage = ({ client, pageSize, may, related = {} }: ReplyL
     /** Asks for the list in view as a file, and hands it to the browser to save. */
     exportList,
     // `undefined` for someone who may not, which is how a button is left out.
+    create: heldBy !== "noticeId" || may.create === false ? undefined : create,
     edit: may.edit === false ? undefined : edit,
     remove: may.remove === false ? undefined : remove,
     editing: view.editing,
@@ -1130,5 +1182,11 @@ export const useReplyListPage = ({ client, pageSize, may, related = {} }: ReplyL
     removing: view.removing,
     keep,
     confirmRemove,
+    /**
+     * The field the list is held by, while it is under the record that field points
+     * at, and `undefined` otherwise. It is the same on every row, so the page then
+     * draws no column and no control for it.
+     */
+    heldBy,
   };
 };

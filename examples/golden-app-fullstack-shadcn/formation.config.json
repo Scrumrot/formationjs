@@ -24,7 +24,15 @@
       "schema": "schemas/task.json"
     },
     {
-      "schema": "schemas/supplier.json"
+      "schema": "schemas/supplier.json",
+      "layout": {
+        "under": [
+          {
+            "list": "purchases",
+            "by": "supplierId"
+          }
+        ]
+      }
     },
     {
       "schema": "schemas/purchase.json"

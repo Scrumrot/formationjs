@@ -27,6 +27,7 @@ import { PurchaseListTable } from "./PurchaseListTable";
 import {
   type PurchaseListPageMay,
   type PurchaseListPageRelated,
+  type PurchaseListPageUnder,
   usePurchaseListPage,
 } from "./usePurchaseListPage";
 
@@ -39,6 +40,8 @@ export type PurchaseListPageProps = Readonly<{
   onView?: ((record: PurchaseWire) => void) | undefined;
   /** For each field whose value is another record's key, that resource's client (and, where there is one, how to link to one of its records): the table and the record in view then show each record by what it is called, and the form and the controls over the list offer what there is to pick. Left out, every key is shown and typed as it is. */
   related?: PurchaseListPageRelated;
+  /** Given, the page is one of the purchases that point at this one record, for that record's own page to draw under it: the list is always asked for so, whatever its controls hold, and the field is given to a new purchase. The field has no control and no column then, the heading is a level further in, and a file of records is not taken in: its rows say for themselves what they point at. Give the page a `key` of the record's, so that another record's list starts anew. Left out, the page is of all of them. */
+  under?: PurchaseListPageUnder | undefined;
   /** What whoever is looking may do. Each is allowed unless it says `false`, and a button for something not allowed is not drawn. */
   may?: PurchaseListPageMay;
 }>;
@@ -49,14 +52,19 @@ export const PurchaseListPage = ({
   pageSize = 25,
   onView,
   related,
+  under,
   may = {},
 }: PurchaseListPageProps) => {
-  const page = usePurchaseListPage({ client, pageSize, may, related });
+  const page = usePurchaseListPage({ client, pageSize, may, related, under });
 
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <h1 className="text-2xl font-semibold tracking-tight">Purchases</h1>
+        {page.heldBy !== undefined ? (
+          <h2 className="text-xl font-semibold tracking-tight">Purchases</h2>
+        ) : (
+          <h1 className="text-2xl font-semibold tracking-tight">Purchases</h1>
+        )}
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" variant="outline" onClick={page.exportList}>
             Export
@@ -102,13 +110,17 @@ export const PurchaseListPage = ({
             onChange={(event) => page.narrowing.item.setValue(event.target.value)}
           />
         </Field>
-        {page.narrowing.supplierId.from !== undefined ? (
-          <PurchaseListPick
-            label="Supplier"
-            held={page.narrowing.supplierId}
-            from={page.narrowing.supplierId.from}
-            noun="supplier"
-          />
+        {page.heldBy !== "supplierId" ? (
+          <>
+            {page.narrowing.supplierId.from !== undefined ? (
+              <PurchaseListPick
+                label="Supplier"
+                held={page.narrowing.supplierId}
+                from={page.narrowing.supplierId.from}
+                noun="supplier"
+              />
+            ) : null}
+          </>
         ) : null}
         <Field
           className="w-[calc(50%-0.375rem)] sm:w-48"
@@ -368,6 +380,7 @@ export const PurchaseListPage = ({
         onView={onView ?? page.view}
         onEdit={page.edit}
         onRemove={page.remove}
+        without={page.heldBy}
         related={page.related}
       />
       <div className="flex items-center justify-end gap-2">

@@ -104,6 +104,14 @@ export type ListTableInput = Readonly<{
    * Absent, it takes no such prop, and is the file it is without.
    */
   held?: true;
+  /**
+   * The top-level fields whose column whatever draws the table may ask to have left
+   * out: those a page may be held by, under the record they point at, where every row
+   * would show the same one. The table then takes `without`, the name of the one to
+   * leave out. Absent, or with none of them a column, it takes no such prop, and is
+   * the file it is without.
+   */
+  without?: readonly string[];
 }>;
 
 export type AssembledListTable = Readonly<{
@@ -131,6 +139,11 @@ export type AssembledListTable = Readonly<{
    * a file that does not compile.
    */
   related: boolean;
+  /**
+   * Whether the component takes `without`: only where a column is of a field it may
+   * be asked to leave out. Handed on as `related` is, and for its reason.
+   */
+  without: boolean;
 }>;
 
 const ROW = "row";
@@ -402,6 +415,16 @@ const HELD_PROP = {
   doc: "Set while the rows are what a cache held and not yet what the routes answered with: every row's button is then disabled, so that nothing is opened on a record the routes may be about to refuse. Left out, none is.",
 } as const;
 
+const WITHOUT = "without";
+
+/** The prop that says which column is left out, of those that may be. */
+const withoutProp = (fields: readonly string[]): PropDecl => ({
+  name: WITHOUT,
+  type: `${fields.map((field) => JSON.stringify(field)).join(" | ")} | undefined`,
+  optional: true,
+  doc: "The field whose column is left out: for rows drawn under the one record it points at, which are all of that record. Left out, every column is drawn.",
+});
+
 /** Nobody asked, or the record is one it answers yes for. */
 const offeredBy = (name: string, row: Expr): Expr =>
   binary("||", binary("===", ref(name), undefinedExpr), call(ref(name), [row]));
@@ -431,6 +454,11 @@ export const assembleListTable = (input: ListTableInput, ui: UiAdapter): Assembl
   // Only where a heading sorts: a table with no such heading takes no prop
   // for an order and imports no type for one, and is the file it always was.
   const sort = sorts.length === 0 ? undefined : input.sort;
+  // The columns that may be left out: those of a field the page may be held by.
+  const leaving = columns.flatMap(({ of }) =>
+    of !== undefined && input.without?.includes(of) === true ? [of] : [],
+  );
+  const drawn = (field: string): Expr => binary("!==", ref(WITHOUT), lit(field));
   const shown: readonly TableColumn[] = columns.map((column) => ({
     header: column.header,
     cell: column.cell.cell,
@@ -438,6 +466,7 @@ export const assembleListTable = (input: ListTableInput, ui: UiAdapter): Assembl
     ...(column.prose === undefined ? {} : { prose: column.prose }),
     ...(column.of !== undefined && sorts.includes(column.of) ? { sort: sortOf(column.of) } : {}),
     ...(column.content === undefined ? {} : { content: column.content }),
+    ...(column.of !== undefined && leaving.includes(column.of) ? { shown: drawn(column.of) } : {}),
   }));
   // Only where a column draws one: a table with none takes no prop for it.
   const related = columns.some((column) => column.content !== undefined);
@@ -489,6 +518,7 @@ export const assembleListTable = (input: ListTableInput, ui: UiAdapter): Assembl
       },
       ...(input.byRecord?.remove === true ? [mayProp("mayRemove", "Remove", record)] : []),
       ...(input.held === true ? [HELD_PROP] : []),
+      ...(leaving.length === 0 ? [] : [withoutProp(input.without ?? [])]),
     ],
     setup: [
       ...dateFormatSetup(columns.map((column) => column.cell.format)),
@@ -516,6 +546,17 @@ export const assembleListTable = (input: ListTableInput, ui: UiAdapter): Assembl
       ],
       ...(input.held === true ? { withheld: ref(HELD_PROP.name) } : {}),
       empty: ref("emptyLabel"),
+      // One fewer while one of them is left out, and the column of buttons counted.
+      // Only one ever is: a page is under one record.
+      ...(leaving.length === 0
+        ? {}
+        : {
+            span: cond(
+              leaving.map(drawn).reduce((all, one) => binary("&&", all, one)),
+              lit(columns.length + 1),
+              lit(columns.length),
+            ),
+          }),
     }),
   };
 
@@ -535,5 +576,6 @@ export const assembleListTable = (input: ListTableInput, ui: UiAdapter): Assembl
     sorts,
     omitted,
     related,
+    without: leaving.length > 0,
   };
 };

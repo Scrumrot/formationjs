@@ -80,6 +80,11 @@ export type StateBinding = Readonly<{
    */
   valuesFrom: string;
   /**
+   * Name of the form's values when it is blank, exported from the same two places:
+   * for whatever opens the form with some of them filled in.
+   */
+  initialValues: string;
+  /**
    * Type of what `onSubmit` may answer with: nothing, or the issues a server
    * found in what it was sent, which the form then shows beside its fields.
    */
@@ -258,6 +263,11 @@ export type TableColumn = Readonly<{
   /** Given for a column the list can be put in order of. Absent, the heading is its words and nothing else. */
   sort?: TableColumnSort;
   /**
+   * Given for a column that may be left out, heading and cells: both are drawn only
+   * while this holds. Absent, the column is always there.
+   */
+  shown?: Expr;
+  /**
    * Drawn in the cell in place of `cell`, where given: an element and not a
    * line of text, for a value that is better drawn than written. A field that
    * points at another record is the one: what it shows may be a link.
@@ -300,6 +310,11 @@ export type TableSite = Readonly<{
   withheld?: Expr;
   /** Text shown in place of the rows when there are none. */
   empty: Expr;
+  /**
+   * How many columns the cell that holds `empty` stands across, given where a column
+   * may be left out (`TableColumn.shown`). Absent, it is every column there is.
+   */
+  span?: Expr;
 }>;
 
 /**
@@ -540,6 +555,21 @@ export type ListPageBinding = Readonly<{
    * Absent, the page takes and hands on neither.
    */
   related?: Readonly<{ type: string; choices: boolean }>;
+  /**
+   * Set where another resource's page for one record draws this page under that
+   * record, held to the records that point at it. The page then takes `under` (of
+   * `type`, exported by the state module) and hands it to the state; the page's
+   * handle has `heldBy`, the name of the field it is held by, one of `fields`, and
+   * `undefined` where it is a page of its own. What the page leaves out while it is
+   * held is asked of that. Absent, neither.
+   */
+  under?: Readonly<{ type: string; fields: readonly string[] }>;
+  /**
+   * Set where `can.create` holds only while the page is under another record: the
+   * handle's `create` is `undefined` at any other time, whoever is looking. For
+   * whoever says what a viewer may do, who has nothing to say of it there.
+   */
+  createsUnder?: true;
 }>;
 
 /**
@@ -591,6 +621,12 @@ export type ListRangeSite = Readonly<{
 export type ListPageSite = Readonly<{
   /** The page's heading: what it is a page of. */
   title: string;
+  /**
+   * Given where the page may be drawn under another record, on that record's page:
+   * holds while it is. The heading is then a level further in, an `h2` under that
+   * page's `h1`, and quieter than one. Absent, it is always an `h1`.
+   */
+  held?: Expr;
   /**
    * A prefix no other component's markup uses, for a kit that has to name a
    * dialog by pointing at its title's `id`. Fixed text and not `useId`: the
@@ -684,7 +720,11 @@ export type ListPageSite = Readonly<{
        * uuid is one nobody can use.
        */
       pick?: Readonly<{ drawn: ElementNode; from: Expr; typed: boolean }>;
+      /** Given for a control that may be left out: it is drawn only while this holds. */
+      shown?: Expr;
     }>[];
+    /** Given where every one of the controls may be left out: the whole group is drawn only while this holds. */
+    shown?: Expr;
     /**
      * Drawn after `fields`, each as one group of two controls: the least a
      * record may hold, then the most. Either end may be left empty.
@@ -818,6 +858,12 @@ export type DetailsPageSite = Readonly<{
   reload: Expr;
   /** The record, already an element: nothing until it has arrived. */
   body: ElementNode;
+  /**
+   * What is drawn under the record, after its moves: the lists of the records that
+   * point at it. Already an element, and nothing until the record has arrived or
+   * where the page was handed nothing to draw. Absent for a page that takes none.
+   */
+  under?: ElementNode;
   /**
    * The moves the record's state allows, drawn under the record as one
    * button each. Absent for a resource whose records have no such state, and

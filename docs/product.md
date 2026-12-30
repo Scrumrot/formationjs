@@ -1186,6 +1186,10 @@ every later `sync` until the edit is taken out or forced away):
   screen that draws it (`given`, 2026-12-23), for a record that belongs to another: it is
   a prop, sent and never asked for, and the list page then has no New. What one record
   shows can be chosen (`details`), and whether it shows what is blank (`detailsBlank`).
+  A record's page can list the records that point at it (`under`, 0.8.2): the other
+  resource's own list page, held to this record, with New. Not built: that list drawn as a
+  stream of messages with the form under it, a file imported there, and one resource listed
+  twice under a record by two of its fields.
   A form drawn on a screen of the app's own starts again for something new where it is
   asked to (`startsAgain`), and its resource turns the client's answer into what the form
   takes (`outcome.ts`). A module beside the app's pages maps each resource to what is
@@ -1933,7 +1937,8 @@ tools` (`scripts/mcp-in-app.ts`, and nine faults planted for it in
   list, creates a record through the form, reads it, moves it where its state has moves,
   changes it, removes it, and provokes one refusal, in light and in dark and at a phone's
   width. Where a form is given a field its page has no New: the record is made at the
-  service, and the run names what it left out. Each page it stops at is measured: the contrast of text, what runs off the screen
+  service, and the run names what it left out. Where a record's page lists what points at it,
+  one is made there and looked for under that record and under no other. Each page it stops at is measured: the contrast of text, what runs off the screen
   sideways, and controls with no name. The buttons of a row in a list are held to being in
   sight, which a table wider than a phone once put past its edge. That the app has its styles at all is asked once. The tests are written once and made of what the app
   publishes (its pages, its examples, its moves), so nothing is regenerated for a resource

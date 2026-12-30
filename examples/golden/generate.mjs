@@ -287,6 +287,52 @@ targets.forEach(({ state, ui }) =>
   }),
 );
 
+// And a topic whose own page lists what points at it ("under", in its layout), with the
+// pages asking the client themselves and with them reading through a cache. Two kinds:
+// a remark, whose form is given its topic and whose list is followed, and a decision,
+// whose form asks for it and whose list is for a clerk alone. `under.test.tsx` draws
+// the topic's page over the service the same config makes.
+targets.forEach(({ state, ui }) =>
+  [
+    { name: "under", data: {} },
+    { name: "under-cached", data: { data: "tanstack-query" } },
+  ].forEach(({ name, data }) => {
+    const folder = `src/generated/${state}-${ui.replace("@", "")}/${name}`;
+    const open = { read: "signed-in", write: "signed-in" };
+    const config = {
+      server: { api: "hono", client: "fetch", auth: "oidc", out: "resources", app: "app.ts" },
+      web: { state, ui, list: "page", app: "web/pages.tsx", ...data },
+      resources: [
+        {
+          schema: "../../../../schemas/topic.json",
+          access: open,
+          layout: {
+            under: [
+              { list: "remarks", by: "topicId" },
+              { list: "decisions", by: "topicId" },
+            ],
+          },
+        },
+        {
+          schema: "../../../../schemas/remark.json",
+          access: open,
+          follow: true,
+          layout: { given: ["topicId"] },
+        },
+        {
+          schema: "../../../../schemas/decision.json",
+          access: { read: ["clerk"], write: ["clerk"] },
+        },
+      ],
+    };
+
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(`${folder}/formation.config.json`, `${JSON.stringify(config, null, 2)}\n`);
+    execFileSync(process.execPath, [prettier, "--write", `${folder}/formation.config.json`]);
+    execFileSync(process.execPath, [cli, "sync", "--force"], { cwd: folder, stdio: "inherit" });
+  }),
+);
+
 // A page is written to match what its resource can do, so it is not one file
 // but several, and the run above writes only the fullest of them. These are
 // the others, each a resource that lacks something: the page for it has no

@@ -578,7 +578,7 @@
             ]
           },
           "layout": {
-            "description": "Where the resource's fields go: the sections of its form, the fields the form is given and does not ask for, the columns of its table, and what one record read on its own shows. Top-level fields only, by name. It needs a \"web\" section that writes what it lays out.",
+            "description": "Where the resource's fields go: the sections of its form, the fields the form is given and does not ask for, the columns of its table, what one record read on its own shows, and the lists drawn under it. Top-level fields only, by name. It needs a \"web\" section that writes what it lays out.",
             "type": "object",
             "additionalProperties": false,
             "properties": {
@@ -661,6 +661,45 @@
                 "enum": [
                   "show",
                   "hide"
+                ]
+              },
+              "under": {
+                "description": "The lists drawn under one record on its own page, in order: each of another resource's records that point at it, held to those. New is offered there and gives the record to what it makes. A resource is listed once. It needs \"app\" under \"web\".",
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "list": {
+                      "description": "The path of the resource whose records are listed, as its address spells it.",
+                      "type": "string",
+                      "minLength": 1,
+                      "examples": [
+                        "replies"
+                      ]
+                    },
+                    "by": {
+                      "description": "The top-level field of those records that points at this one.",
+                      "type": "string",
+                      "minLength": 1,
+                      "examples": [
+                        "noticeId"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "list",
+                    "by"
+                  ]
+                },
+                "examples": [
+                  [
+                    {
+                      "list": "replies",
+                      "by": "noticeId"
+                    }
+                  ]
                 ]
               }
             },
