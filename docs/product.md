@@ -2110,6 +2110,11 @@ UI kit (C#, Python, USWDS) is started until the list is done.
    that SonarQube reads, and is created above that line and held there by a golden
    example. SonarQube also reports code smells and duplicated code, so the generated
    Java is written to pass its default quality gate and not only the coverage figure.
+   Database migrations there are run by Liquibase, which those projects use to manage a
+   schema. formation already writes each migration as SQL from the schemas, and Liquibase
+   takes a changelog in SQL (a "formatted SQL" changelog, where a comment line names each
+   changeset). So the first design to try is the same SQL formation writes today, with
+   those comment lines, and not a second way of working a migration out.
    The Spring Boot version is not yet known and is asked before the work begins.
 5. **A shared runtime kit in the project.** What every resource's files repeat moves into
    one project-local module, the client first. Two generated `client.ts` files of about
