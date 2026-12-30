@@ -1,5 +1,152 @@
 # @formationjs/cli
 
+## 0.8.2
+
+### Patch Changes
+
+- ae2ef1c: A created project's own tests pass where a field may be a word or a list. Two of them failed, "answers the list of … as CSV", in memory and in Postgres, and the service was right. It writes a word in such a column as its JSON, in quotes, so that a file taken back in has the word and not a number or a refusal. The test wrote the word bare. In a Rust project it was the same for a field of any kind that holds text. (A field of several shapes is still refused there.)
+
+  The app now says which columns are written so: `textAsJson` in `src/app.ts`, `TEXT_AS_JSON` in `src/app.rs`. The tests ask it, and hold every cell to the one spelling that is right for its column.
+
+  **In a project you have,** `sync` writes the new export and leaves the tests, which are yours. If your schema has no such field, nothing was wrong and there is nothing to do. If it has one, those two tests are wrong about it, and not your service. `formation upgrade` brings the new tests in. By hand, in `test/app.test.ts`:
+
+  - Import `textAsJson` from `../src/app`.
+  - Give `csvCell` a second parameter, `asJson: boolean`, and take text as it is only where that is false: `typeof value === "string" && !asJson ? value : JSON.stringify(value)`.
+  - Say which columns those are: `const isTextAsJson = (resource: string, column: string): boolean => Object.entries(textAsJson).some(([of, columns]) => of === resource && columns.includes(column));`
+  - Where `exportOf` calls `csvCell`, pass `isTextAsJson(example.resource, column)`. Give `fileOf` the name of the resource the file is for, and pass the same there for each field by its name.
+  - If no other field of the resource takes any text, the last line of `exportOf` looks for a `'=SUM(1,2)` that is not there: take it out.
+
+  In `tests/app.rs` it is `csv_cell` that takes the second parameter, `as_json: bool`, with `Value::String(text) if !as_json => text.clone()`, and `export_of` that passes whether `app::TEXT_AS_JSON` names the column under the resource.
+
+- aa36c8f: A generated list has no column for a key the service makes. A UUID that no client sends (`readOnly`, `"format": "uuid"`) was the first column of every list and the widest, and on a phone it was all a row showed. It is left out where nobody chose the columns and the record has something else to show. A row is still keyed by it and its buttons are still named by it, the record's own page still shows it, and the table's comment says how to have the column: name the key in the resource's `layout`, under `list`. A key a client writes, a number, and a key that is no UUID keep their column.
+
+  Under MUI a column of long text keeps a width of its own, as it already did under shadcn. In a table too wide for a phone it was the column that gave way, and a message came out two words to a line.
+
+- 9fb9ced: A record's page draws a field that may have one of several shapes. The form could fill one in and `<Name>Details` left it out, so a person could write a value that no page showed them back. What the form can fill in, the page now shows, in the schema's order and with the schema's labels.
+
+  - **Shapes told apart by a property** (`oneOf` with a `discriminator`, `z.discriminatedUnion`): under the field's name, which shape the value has, in the words of the form's picker, and then that shape's fields and no other's.
+  - **A word or a list:** the word beside the field's name, or the list under it.
+  - **A list of either** is drawn item by item.
+
+  One that may be absent or null, and is, is said to be not set, or is left out with its name under `"detailsBlank": "hide"`. `layout.details` may name such a field, and the run says so where it does not.
+
+  A field whose shapes nothing tells apart has no picker in the form. It is still left out of the page, and the component's comment says why. A table still has no column for any of these.
+
+  **In a project you have,** the next `sync` writes `<Name>Details.tsx` again where a schema has such a field. A view of it that you wrote beside the component now shows it a second time.
+
+  The browser's run of a new project looks on a record's page for what it typed in such a field. A project that already has the run keeps the one it was created with.
+
+- aa36c8f: A field that holds another record's key (`x-formation-references`) is labelled by the record where its schema gives it no title: `roomId` is "Room", and no longer "Room Id". The picker drawn for it shows the room by what it is known by, so the label was the one place the key showed, in the form, the filter and the list's heading. A `title` in the schema is kept as written, and a field that points at no record keeps its `Id`.
+
+  `schema/blank-allowed` is not said of a field no client sends: one that is `readOnly`, or that the service writes the caller into (`x-formation-caller`). No form holds such a field, so none leaves it blank, and the note was printed on every run of a project that keeps who wrote a record.
+
+- e641f18: On Windows, `formation` no longer starts a `git.exe` or a `rustfmt.exe` that lies in the project. It starts both by name in the project's folder, and Windows looks in that folder before the search path, so a program of that name in a project ran in place of the real one: at `formation upgrade` for `git`, and at any run that writes Rust for `rustfmt`. A project's files are not all your own. A template writes some, and so does whoever a repository was cloned from.
+
+  Each is now looked for on the search path alone and started by its whole path. An entry of the search path that is no whole path (`.`, an empty one, `bin`) is passed over on every system, since it means a folder under wherever the run happens to be. Where the only `git` or `rustfmt` you have is reached through such an entry, the run goes on as it does on a machine without one, and says so.
+
+- 9b09ad6: A program can follow a list for as long as it runs. The generated client of a followed list has `followOn({ filter, from }, onEvent, signal)`, which makes one connection after another and tells each state of a record once. `follow` is one connection, which the service closes every quarter of an hour, and the next one tells some records again. A script had to write the loop around it, and one that did answered the same message twice. `followOn` goes on from the place it got to, at once after a connection that was closed in order, and after a wait where one was cut, the service is full or cannot be reached. `from` is `"now"`, `"start"` or a date and time. It comes back when its signal is aborted, or with an answer that trying again would not better.
+
+  The client's `headers` may be a function that returns a promise, so that a token is renewed for each request without another client. An object, or a function that returns one, works as before.
+
+  **In a project you have,** the next `sync` writes `client.ts` again for every resource. Code of your own that writes out a whole client of a followed list as an object, in a test for example, has one more method to give.
+
+- 2d6f05a: What points at a record can be drawn on its page as a stream: the messages of a room, the comments on a ticket. An app with such a screen had to write it by hand, on the hook that follows the list.
+
+  ```json
+  {
+    "schema": "schemas/room.json",
+    "layout": { "under": [{ "list": "messages", "by": "roomId", "as": "stream" }] }
+  }
+  ```
+
+  - **As they come.** Oldest first and the newest at the bottom. A record that somebody else stores is there with no click, and one that is changed is changed where it stands. The page begins with the newest twenty, and a button asks for the ones before them.
+  - **Who and when** is over each one, and the viewer's own are set apart, where the schema says who made it (`"x-formation-caller": "creator"`).
+  - **The form is under it**, always open, where a list there would have New. What is sent is in the stream at once, the form is empty again, and the keyboard is left in it for the next one.
+  - **Whoever is reading is left alone.** The box stays at the end for whoever is there, and does not pull down whoever has scrolled up.
+
+  The other resource needs `"follow": true`, and is refused without it. `"as": "list"` is what `under` drew before and draws with `as` left out. With no stream in a config every generated file is as it was.
+
+  The browser's run of a new project goes through each stream its config has. A project that already has the run keeps the one it was created with.
+
+- 0bb932b: A record's page lists the records that point at it. A list page shows every record of its resource and knows no one parent, so a reply's had no New button and a notice's page said nothing of its replies. An app with a thread and its messages had to write that screen by hand.
+
+  ```json
+  {
+    "schema": "schemas/notice.json",
+    "layout": { "under": [{ "list": "replies", "by": "noticeId" }] }
+  }
+  ```
+
+  - **The list is held to the record.** It is the other resource's own list page, always narrowed to this record, whatever its controls hold. The field has no column and no control there, Export is of these records, and a followed list tells only of these.
+  - **New is there.** A form that is given the field is given this record. A form that asks for it opens with it filled in. There is no Import there, since each row of a file says for itself what it points at.
+  - **Who sees it** is whoever `access` lets list the other resource.
+
+  `under` needs `app` under `web`, which is where one resource's page is drawn inside another's. An entry that cannot be drawn is refused at its place in the config, with the reason. With no `under` every file is written as it was.
+
+  The browser's run of a new project makes a record under another where the config lists one, and looks for it on that page and on no other's. A project that already has the run keeps the one it was created with.
+
+- f51710b: A list page keeps its filters to one row, with the rest behind "More filters", and a long text field gets a contains filter.
+
+  **The row.** A field's control counts as one box and a range as two. The first four boxes' worth stay over the table with Apply and Clear, and the rest are folded away behind a third button, More filters. It draws them under the row and folds them away again. Folded away they still narrow the list, and the button says how many of them hold something: "More filters (2)". Where Apply is refused for one of them, they are drawn. Before, every control was drawn: a resource with a few fields and the two stamps' ranges began its list halfway down the window, and under MUI Clear could be left on a line by itself. Apply and Clear now wrap together. Under MUI every box over a list is one width, where a text box was drawn wider than a pick: four of them and the buttons were wider than the page.
+
+  **A long text.** A field of prose (`"format": "multiline"`, or room for a paragraph) had no control over a list, since nobody types a paragraph to the letter. It has a box now, which asks for the records whose text contains what was typed (`body.contains`), as a short text's box does. A secret still has none.
+
+  `npm run sync` brings both to a project that exists. Its browser tests (`test/browser/app.spec.ts`) open the fold before they look for a control in it, and look at the page with it open: `formation upgrade` brings that file.
+
+- 2529feb: `create` counts the files it wrote in one line and no longer lists them. A new project is about a hundred files, each on a line that said the same, and the three lines to type next were all that was left on the screen. `--verbose` lists them, and a dry run lists what it would write, as before.
+- aa36c8f: A created project has a `.gitattributes` that keeps its text files with a line feed on every machine. Without one, the first commit on Windows warned once for each file ("LF will be replaced by CRLF"), about 170 times, and a fresh clone there had every generated file with the other line ending, which the next `sync` took for changed and wrote again. A project made before this can add the one line itself: `* text=auto eol=lf`.
+
+  The READMEs say two things they left out. Under the first commands: that a project which asks who is calling answers them 401 as they stand, and where it is told what each has to carry. Beside "A page of your own": how to put a page of the project's own in place of the generated page for one record, with a page that does it, and what the project's tests then ask of it.
+
+- 72814b8: A schema file called by all it holds gives a resource that is one of them. `formation create --resources users.json`, for a schema with no `title`, called the resource `Users` and made that plural a second time: the table was `userses` and the project answered at `/userses`. It is now a `User`, at `/users`, and the run says the name is the file's in the singular. A schema with a `title` is named by it as before, and so is a file called by one thing (`status.json`, `delivery-address.json`).
+
+  **What one of a list is called is right for more words.** A list field called `expenses` had the button "Add expens", and its items were an `Expens` in Rust and in GraphQL. The same went for `cases`, `purchases`, `responses`, `databases` and `sizes`: the "e" is the word's own, and was taken with the "s". `movies` gave a "Movy" and `ties` a "Ty". Words that are one thing and end in s are left as they are: an alias, a canvas, a lens, the news, a series.
+
+  **In a project you have,** the next `sync` writes those names again where a list field has one of them: a label in a form, and the name of a nested type in a Rust service or a GraphQL schema. Code of your own that names such a type (`Expens`) has to follow. `formation dump` reads a table called `expenses` as an `Expense`.
+
+  The `create_project` tool for an agent now says how a resource is named, and that the result says so under `project/resource-named`.
+
+- 67d4ddd: A project that turns on its tools for an agent has a test of them. `"mcp": "tools"` gave a project `src/mcp/` and nothing that asked it anything. A created TypeScript project now has `test/mcp.test.ts`, which is skipped until `formation.config.json` has the key and runs from then on. It asks the service on a port what an agent would, and holds each tool to its route: the same answer to the same caller, the same entry on record, and nothing for a page in a browser. It asks about a resource the project has, whatever that is. How it finds a caller is in `test/callers.ts`, written for the way the project was created asking who that is.
+
+  The project's README has a section that says how to hand the endpoint to an agent: the address, what a caller sends, how to get a token while developing, and what an MCP client is given. It also says that a token runs out and nothing renews it.
+
+  **In a project you have,** `formation upgrade` brings both test files and the section. `sync` does not: they are the template's.
+
+- 43fc638: A template that writes two files whose paths differ only by capitals is refused, by `create`, `upgrade` and `check-template`. A layer replaces a file by its path as it is spelt, so `src/App.ts` in a choice's directory did not replace `src/app.ts` in `base`, and a project was given both. On Windows and on a Mac the two are one file: it held whichever was written last, and the project's record listed two. The refusal names every spelling. Spell them the same, so that the one replaces the other, or give one another name.
+- Updated dependencies [ae2ef1c]
+- Updated dependencies [aa36c8f]
+- Updated dependencies [9fb9ced]
+- Updated dependencies [aa36c8f]
+- Updated dependencies [9b09ad6]
+- Updated dependencies [2d6f05a]
+- Updated dependencies [0bb932b]
+- Updated dependencies [f51710b]
+- Updated dependencies [aa36c8f]
+- Updated dependencies [72814b8]
+- Updated dependencies [67d4ddd]
+- Updated dependencies [43fc638]
+  - @formationjs/server-kit@0.6.2
+  - @formationjs/api-axum@0.6.2
+  - @formationjs/project@0.7.2
+  - @formationjs/core@0.7.2
+  - @formationjs/ui-mui@0.5.2
+  - @formationjs/ingest-json-schema@0.6.2
+  - @formationjs/client-fetch@0.6.2
+  - @formationjs/framework-react@0.6.2
+  - @formationjs/ui-shadcn@0.5.2
+  - @formationjs/api-express@0.5.2
+  - @formationjs/api-fastify@0.6.2
+  - @formationjs/api-hono@0.5.2
+  - @formationjs/db-postgres@0.5.2
+  - @formationjs/ingest-zod@0.1.10
+  - @formationjs/registry@0.4.2
+  - @formationjs/resource@0.6.2
+  - @formationjs/schema-zod@0.2.8
+  - @formationjs/state-formstand@0.4.3
+  - @formationjs/state-react-hook-form@0.4.3
+  - @formationjs/state-tanstack-form@0.4.3
+  - @formationjs/state-zustand@0.4.3
+
 ## 0.8.1
 
 ### Patch Changes

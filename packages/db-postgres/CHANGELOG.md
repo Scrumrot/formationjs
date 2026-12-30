@@ -1,5 +1,20 @@
 # @formationjs/db-postgres
 
+## 0.5.2
+
+### Patch Changes
+
+- Updated dependencies [ae2ef1c]
+- Updated dependencies [aa36c8f]
+- Updated dependencies [9fb9ced]
+- Updated dependencies [2d6f05a]
+- Updated dependencies [0bb932b]
+- Updated dependencies [f51710b]
+- Updated dependencies [72814b8]
+  - @formationjs/server-kit@0.6.2
+  - @formationjs/core@0.7.2
+  - @formationjs/resource@0.6.2
+
 ## 0.5.1
 
 ### Patch Changes

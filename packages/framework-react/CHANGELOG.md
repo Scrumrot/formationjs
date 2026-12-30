@@ -1,5 +1,60 @@
 # @formationjs/framework-react
 
+## 0.6.2
+
+### Patch Changes
+
+- 2d6f05a: What points at a record can be drawn on its page as a stream: the messages of a room, the comments on a ticket. An app with such a screen had to write it by hand, on the hook that follows the list.
+
+  ```json
+  {
+    "schema": "schemas/room.json",
+    "layout": { "under": [{ "list": "messages", "by": "roomId", "as": "stream" }] }
+  }
+  ```
+
+  - **As they come.** Oldest first and the newest at the bottom. A record that somebody else stores is there with no click, and one that is changed is changed where it stands. The page begins with the newest twenty, and a button asks for the ones before them.
+  - **Who and when** is over each one, and the viewer's own are set apart, where the schema says who made it (`"x-formation-caller": "creator"`).
+  - **The form is under it**, always open, where a list there would have New. What is sent is in the stream at once, the form is empty again, and the keyboard is left in it for the next one.
+  - **Whoever is reading is left alone.** The box stays at the end for whoever is there, and does not pull down whoever has scrolled up.
+
+  The other resource needs `"follow": true`, and is refused without it. `"as": "list"` is what `under` drew before and draws with `as` left out. With no stream in a config every generated file is as it was.
+
+  The browser's run of a new project goes through each stream its config has. A project that already has the run keeps the one it was created with.
+
+- 0bb932b: A record's page lists the records that point at it. A list page shows every record of its resource and knows no one parent, so a reply's had no New button and a notice's page said nothing of its replies. An app with a thread and its messages had to write that screen by hand.
+
+  ```json
+  {
+    "schema": "schemas/notice.json",
+    "layout": { "under": [{ "list": "replies", "by": "noticeId" }] }
+  }
+  ```
+
+  - **The list is held to the record.** It is the other resource's own list page, always narrowed to this record, whatever its controls hold. The field has no column and no control there, Export is of these records, and a followed list tells only of these.
+  - **New is there.** A form that is given the field is given this record. A form that asks for it opens with it filled in. There is no Import there, since each row of a file says for itself what it points at.
+  - **Who sees it** is whoever `access` lets list the other resource.
+
+  `under` needs `app` under `web`, which is where one resource's page is drawn inside another's. An entry that cannot be drawn is refused at its place in the config, with the reason. With no `under` every file is written as it was.
+
+  The browser's run of a new project makes a record under another where the config lists one, and looks for it on that page and on no other's. A project that already has the run keeps the one it was created with.
+
+- f51710b: A list page keeps its filters to one row, with the rest behind "More filters", and a long text field gets a contains filter.
+
+  **The row.** A field's control counts as one box and a range as two. The first four boxes' worth stay over the table with Apply and Clear, and the rest are folded away behind a third button, More filters. It draws them under the row and folds them away again. Folded away they still narrow the list, and the button says how many of them hold something: "More filters (2)". Where Apply is refused for one of them, they are drawn. Before, every control was drawn: a resource with a few fields and the two stamps' ranges began its list halfway down the window, and under MUI Clear could be left on a line by itself. Apply and Clear now wrap together. Under MUI every box over a list is one width, where a text box was drawn wider than a pick: four of them and the buttons were wider than the page.
+
+  **A long text.** A field of prose (`"format": "multiline"`, or room for a paragraph) had no control over a list, since nobody types a paragraph to the letter. It has a box now, which asks for the records whose text contains what was typed (`body.contains`), as a short text's box does. A secret still has none.
+
+  `npm run sync` brings both to a project that exists. Its browser tests (`test/browser/app.spec.ts`) open the fold before they look for a control in it, and look at the page with it open: `formation upgrade` brings that file.
+
+- Updated dependencies [aa36c8f]
+- Updated dependencies [9fb9ced]
+- Updated dependencies [2d6f05a]
+- Updated dependencies [0bb932b]
+- Updated dependencies [f51710b]
+- Updated dependencies [72814b8]
+  - @formationjs/core@0.7.2
+
 ## 0.6.1
 
 ### Patch Changes

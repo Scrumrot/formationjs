@@ -1,5 +1,13 @@
 # @formationjs/api-fastify
 
+## 0.6.2
+
+### Patch Changes
+
+- Updated dependencies [ae2ef1c]
+  - @formationjs/server-kit@0.6.2
+  - @formationjs/resource@0.6.2
+
 ## 0.6.1
 
 ### Patch Changes
