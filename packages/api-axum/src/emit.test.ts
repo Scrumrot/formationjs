@@ -3819,12 +3819,11 @@ describe("a list asked for as CSV", () => {
   });
 
   it("writes text as its JSON in a column that may hold text or something else", () => {
-    const loose = fileOf(
-      emit([field("status", text), field("payload", { kind: "unsupported", reason: "no type" })], {
-        operations: ["list"],
-      }),
-      "handlers.rs",
+    const output = emit(
+      [field("status", text), field("payload", { kind: "unsupported", reason: "no type" })],
+      { operations: ["list"] },
     );
+    const loose = fileOf(output, "handlers.rs");
 
     expect(loose).toContain('const AS_JSON: &[&str] = &["payload"];');
     expect(loose).toContain("fn json_cell(value: Option<&Value>) -> String {");
@@ -3835,6 +3834,9 @@ describe("a list asked for as CSV", () => {
     expect(loose.trimEnd().endsWith("}")).toBe(true);
     // And nowhere where every column holds one type.
     expect(fileOf(listOnly, "handlers.rs")).not.toContain("AS_JSON");
+    // The app publishes the same columns, for a test that writes the cell it expects.
+    expect(output.mount?.textAsJson).toEqual(["payload"]);
+    expect(listOnly.mount?.textAsJson).toEqual([]);
     expect(fileOf(listOnly, "handlers.rs")).not.toContain("json_cell");
   });
 

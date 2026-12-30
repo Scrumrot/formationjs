@@ -73,6 +73,13 @@ export type AxumMounted = Readonly<{
    */
   reads: boolean;
   /**
+   * The columns of its CSV whose text is written as its JSON: what
+   * `csvSpelled` answers for the resource, and most often none. Required for
+   * the reason `writes` is: the app publishes them, and one left out is a
+   * project whose own test takes a right file for a wrong one.
+   */
+  textAsJson: readonly string[];
+  /**
    * Who each of its operations is open to, in a project that identifies its
    * callers. Its routes take the app's `identify` when any of them asks who
    * is calling. Left out by mistake, the app would hand a guarded resource's
@@ -427,6 +434,30 @@ const description = (
   ];
 };
 
+/**
+ * The columns of each resource's CSV whose text is its JSON, published as a
+ * TypeScript app publishes them (`textAsJson`), and like `GRANTS` by the path
+ * a resource is served under. Not a field of `ResourceExample`, which a
+ * project's tests make one of field by field: they are written once, and a
+ * field more would stop them compiling at the next sync.
+ */
+const spelledColumns = (mounted: readonly AxumMounted[]): readonly string[] => [
+  "/// The columns of each resource's CSV whose text is written as its JSON, in",
+  "/// quotes: a field that holds a value of any kind, where a bare `5` could not",
+  "/// be told from the number. For a test that writes the cell it expects, or a",
+  "/// file to send. A list or an object is its JSON in every column, so a field",
+  "/// that is never anything else has no need to be here. A resource with no such",
+  "/// field is not.",
+  `pub const TEXT_AS_JSON: &[(&str, &[&str])] = &[${mounted
+    .filter((resource) => resource.textAsJson.length > 0)
+    .map(
+      (resource) =>
+        `(${rustString(resource.slug)}, &[${resource.textAsJson.map(rustString).join(", ")}])`,
+    )
+    .join(", ")}];`,
+  "",
+];
+
 /** What an example says it needs of the resources that are mounted beside it. */
 const needsOf = (
   resource: AxumMounted,
@@ -720,6 +751,7 @@ export const composeAxumApp = (
     "/// The resources this app serves, each under a path of its own name.",
     `pub const RESOURCES: [&str; ${mounted.length}] = [${mounted.map((resource) => rustString(resource.slug)).join(", ")}];`,
     "",
+    ...spelledColumns(mounted),
     "/// A resource's generated example, with what a test needs to know in order to",
     "/// take it through every operation the resource has.",
     "pub struct ResourceExample {",

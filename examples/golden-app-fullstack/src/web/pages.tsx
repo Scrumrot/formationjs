@@ -3,12 +3,15 @@
 import { useMemo } from "react";
 import type { MouseEvent, ReactElement } from "react";
 
+import { HelpdeskDetailsPage } from "../resources/helpdesks/HelpdeskDetailsPage";
+import { HelpdeskListPage } from "../resources/helpdesks/HelpdeskListPage";
 import { NoticeDetailsPage } from "../resources/notices/NoticeDetailsPage";
 import { NoticeListPage } from "../resources/notices/NoticeListPage";
 import { ReplyDetailsPage } from "../resources/replies/ReplyDetailsPage";
 import { ReplyListPage } from "../resources/replies/ReplyListPage";
 import { TaskDetailsPage } from "../resources/tasks/TaskDetailsPage";
 import { TaskListPage } from "../resources/tasks/TaskListPage";
+import { createHelpdeskClient } from "../resources/helpdesks/client";
 import { createNoticeClient } from "../resources/notices/client";
 import { createReplyClient } from "../resources/replies/client";
 import { createTaskClient } from "../resources/tasks/client";
@@ -248,6 +251,39 @@ const ReplyRecordPage = ({ api, id, navigation }: RecordPageProps): ReactElement
   );
 };
 
+const HelpdeskPage = ({ api, navigation }: PageProps): ReactElement => {
+  // Made when the API it calls changes and not on every render: a new client
+  // is a reason for the page to load again.
+  const client = useMemo(
+    () => createHelpdeskClient({ url: `${api.url}/helpdesks`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+
+  return (
+    <HelpdeskListPage
+      client={client}
+      // Given somewhere to go, View goes to the record's own page, which has
+      // an address. Without, the record is opened over the list.
+      onView={
+        navigation === undefined
+          ? undefined
+          : (record) => navigation.go(`/helpdesks/${encodeURIComponent(String(record.id))}`)
+      }
+    />
+  );
+};
+
+const HelpdeskRecordPage = ({ api, id, navigation }: RecordPageProps): ReactElement => {
+  // Made when the API it calls changes and not on every render: a new client
+  // is a reason for the page to load again.
+  const client = useMemo(
+    () => createHelpdeskClient({ url: `${api.url}/helpdesks`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+
+  return <HelpdeskDetailsPage client={client} id={id} back={navigation?.linkTo("/helpdesks")} />;
+};
+
 /** In the order formation.config.json lists its resources, which is the navigation's order. */
 export const pages: readonly AppPage[] = [
   {
@@ -278,6 +314,16 @@ export const pages: readonly AppPage[] = [
     record: {
       shownTo: () => true,
       Page: ReplyRecordPage,
+    },
+  },
+  {
+    path: "/helpdesks",
+    title: "Helpdesks",
+    shownTo: () => true,
+    Page: HelpdeskPage,
+    record: {
+      shownTo: () => true,
+      Page: HelpdeskRecordPage,
     },
   },
 ];

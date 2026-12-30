@@ -8,5 +8,7 @@ create table "suppliers" (
   "name" text not null
     constraint "suppliers_name_min_length" check (char_length("name") >= 1)
     constraint "suppliers_name_max_length" check (char_length("name") <= 120),
-  "email" text
+  "email" text,
+  "reach" jsonb,
+  "open_to" jsonb
 );

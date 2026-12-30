@@ -245,6 +245,37 @@ const GRAPH_ROUTES_APART = "createRoutesForGraph";
 const TOOLS_ROUTES_APART = "createRoutesForAnAgent";
 
 /**
+ * The columns of each resource's CSV whose text is its JSON, published for a
+ * test that writes the cell it expects. A column of text and one of these hold
+ * the same word two ways, and nothing in a record says which column it is of.
+ *
+ * A value of its own and not a field of `ResourceExample`. A Rust project's
+ * tests make one of those out of another, field by field, and are written
+ * once: a field more would stop them compiling at the next sync. The two
+ * languages publish the same thing in the same place, so it is apart in both.
+ */
+const spelledColumns = (mounted: readonly Mounted[]): readonly string[] => [
+  "/**",
+  " * The columns of each resource's CSV whose text is written as its JSON, in",
+  " * quotes: a field that may have one of several shapes (a word or a list), or",
+  " * that holds a value of any kind, where a bare `5` could not be told from the",
+  " * number. For a test that writes the cell it expects, or a file to send. A",
+  " * list or an object is its JSON in every column, so a field that is never",
+  " * anything else has no need to be here. A resource with no such field is not.",
+  " */",
+  "export const textAsJson: Readonly<",
+  "  Partial<Record<(typeof resources)[number], readonly string[]>>",
+  "> = {",
+  ...mounted.flatMap((entry) =>
+    entry.textAsJson.length === 0
+      ? []
+      : [`${key(entry.slug)}: [${entry.textAsJson.map((name) => tsString(name)).join(", ")}],`],
+  ),
+  "};",
+  "",
+];
+
+/**
  * What it takes to write to each resource, published for whatever tests the
  * app as a whole. A list of entries and not an object keyed by path, because
  * it is walked and never looked up, and because a resource with no example is
@@ -1062,6 +1093,7 @@ export const composeAppWith =
       " */",
       `export const listable: readonly (typeof resources)[number][] = [${slugs(mounted.filter((entry) => entry.listable))}];`,
       "",
+      ...spelledColumns(mounted),
       ...examples(mounted),
       "/** What the API says of itself at the top of its own description. */",
       "export type ApiInfo = Readonly<{ title: string; version: string; description?: string }>;",

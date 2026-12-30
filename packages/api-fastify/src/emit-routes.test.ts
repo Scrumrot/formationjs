@@ -269,6 +269,7 @@ describe("the app module", () => {
     from: "./resources/tasks",
     routes: "createTaskRoutes",
     listable: true,
+    textAsJson: [],
     writes: true,
     reads: true,
     repositoryType: "TaskRepository",

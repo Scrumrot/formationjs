@@ -14,6 +14,7 @@ const tasks: AxumMounted = {
   memoryRepository: "MemoryTaskRepository",
   writes: true,
   reads: true,
+  textAsJson: [],
   postgresRepository: "PostgresTaskRepository",
   example: { make: "task_example", key: "id", operations: ["list", "read", "create"] },
 };
@@ -25,6 +26,7 @@ const orders: AxumMounted = {
   memoryRepository: "MemoryPurchaseOrderRepository",
   writes: true,
   reads: true,
+  textAsJson: [],
   postgresRepository: "PostgresPurchaseOrderRepository",
 };
 
@@ -36,6 +38,7 @@ const prices: AxumMounted = {
   memoryRepository: "MemoryPriceRepository",
   writes: false,
   reads: true,
+  textAsJson: [],
   postgresRepository: "PostgresPriceRepository",
 };
 
@@ -123,6 +126,18 @@ describe("the app", () => {
       "crate::resources::purchase_orders::postgres::PostgresPurchaseOrderRepository::new(pool), audit)",
     );
     expect(app).toContain('.route("/health", get(health))');
+  });
+
+  it("says which columns of a file have their text as JSON, by the resource, and names no other", () => {
+    expect(
+      composeAxumApp([{ ...orders, textAsJson: ["payload", "extra"] }, tasks], options),
+    ).toContain(
+      'pub const TEXT_AS_JSON: &[(&str, &[&str])] = &[("purchase-orders", &["payload", "extra"])];',
+    );
+    // Always there, so that a test that reads it compiles whatever is mounted.
+    expect(composeAxumApp([tasks], options)).toContain(
+      "pub const TEXT_AS_JSON: &[(&str, &[&str])] = &[];",
+    );
   });
 
   it("names a module by its whole path, so that one named for a crate takes no name from the app", () => {

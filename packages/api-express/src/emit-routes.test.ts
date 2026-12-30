@@ -327,6 +327,7 @@ describe("the app that mounts a project", () => {
         from: "./resources/tasks",
         routes: "createTaskRoutes",
         listable: true,
+        textAsJson: [],
         writes: true,
         reads: true,
         repositoryType: "TaskRepository",

@@ -444,7 +444,9 @@ Each one ends with something a golden project checks.
   holds no order. And it
   opens a row in `<Name>Details.tsx`, a third kind of component: one record, each name
   beside its value, with the groups and lists a table has no column for, and a value of one
-  of several shapes as the one it has, wherever the form can fill it in (0.8.2). The table
+  of several shapes as the one it has, wherever the form can fill it in (0.8.2; filled in and
+  read back in a browser by the journeys of `examples/golden-app-fullstack` and
+  `examples/golden-app-fullstack-shadcn`). The table
   and the record read a value through one function, so the two cannot write it differently. Where
   the resource can be read one at a time there is a second page, `<Name>DetailsPage.tsx`
   with its own hook, which is handed a key as text and asks for that record: the page an
@@ -1110,7 +1112,13 @@ the order they are worth doing:
   from the list goes back in once the columns the server writes itself are taken out of
   it; the Rust service answers every file with the same bytes. The client has `createFromCsv`, and the list page an Import button beside
   Export, which sends the file picked as its bytes and says what came of it: how many were
-  stored, or each issue by its row. Not built: a file that updates the records it names.
+  stored, or each issue by its row. A word in a field of several shapes is written as its
+  JSON, so that it is read back as a word, and the app says which columns those are
+  (`textAsJson`, 0.8.2), which a created project's tests go by. Until then they wrote the
+  word bare and failed over a right file. Held by the journey of
+  `examples/golden-app-fullstack` with a fault planted for it (`shapeFaults`), and for a
+  crate, whose one such field is of any kind, by `scripts/golden-app-rust.mjs`. Not built: a
+  file that updates the records it names.
 - **The kit for somebody else's adapter.** `plan.md` §9 has `plugin-kit`, and nothing has
   been built of it. The laws and the golden schemas are what an adapter has to satisfy, and
   they can only be run from inside this repository. Given out, with a way for a project to
@@ -2014,7 +2022,8 @@ tools` (`scripts/mcp-in-app.ts`, and nine faults planted for it in
   - _Held by_ the journey of `examples/golden-app-fullstack-shadcn`, created with
     `--tests playwright`: every resource's pages in light, in dark and at a phone's width,
     over a resource with a field of each kind the kit draws (a line, a paragraph, a number,
-    a switch, a choice, a date, another record, a state with moves), and five faults only
+    a switch, a choice, a date, another record, a state with moves, one of several shapes, a
+    word or a list), and five faults only
     that run finds (`kitFaults` in `scripts/golden-app.mjs`). Beside a sign-in it is held
     by the journey of `examples/golden-app-fullstack-shadcn-oidc`: its own tests take a
     person through an identity provider, and three faults in the frame are planted there

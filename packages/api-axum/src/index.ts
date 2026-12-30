@@ -9,7 +9,7 @@ import {
   suppliedFields,
   supports,
 } from "@formationjs/resource";
-import { FOLLOW, describeResource, serverNames } from "@formationjs/server-kit";
+import { FOLLOW, csvSpelled, describeResource, serverNames } from "@formationjs/server-kit";
 
 import type { AccessSource } from "./emit-access.js";
 import { grantsOf, guards } from "./emit-access.js";
@@ -445,6 +445,7 @@ export const emitAxumResource = ({
       memoryRepository: names.memoryRepository,
       writes: writes(resource),
       reads: readsRecords(resource),
+      textAsJson: csvSpelled(resource),
       ...(followed(resource) ? { followed: true as const } : {}),
       ...(access === undefined ? {} : { access: grantsOf(resource, access) }),
       ...(table === undefined ? {} : { postgresRepository: names.postgresRepository }),

@@ -15,6 +15,7 @@ const called = (name: string, slug: string): Mounted => ({
   from: `./resources/${slug}`,
   routes: `create${name}Routes`,
   listable: true,
+  textAsJson: [],
   writes: true,
   reads: true,
   repositoryType: `${name}Repository`,

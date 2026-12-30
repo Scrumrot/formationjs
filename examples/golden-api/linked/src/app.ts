@@ -120,6 +120,17 @@ export const listable: readonly (typeof resources)[number][] = [
 ];
 
 /**
+ * The columns of each resource's CSV whose text is written as its JSON, in
+ * quotes: a field that may have one of several shapes (a word or a list), or
+ * that holds a value of any kind, where a bare `5` could not be told from the
+ * number. For a test that writes the cell it expects, or a file to send. A
+ * list or an object is its JSON in every column, so a field that is never
+ * anything else has no need to be here. A resource with no such field is not.
+ */
+export const textAsJson: Readonly<Partial<Record<(typeof resources)[number], readonly string[]>>> =
+  {};
+
+/**
  * What it takes to write to a resource, for a test that knows none of them.
  */
 export type ResourceExample = Readonly<{

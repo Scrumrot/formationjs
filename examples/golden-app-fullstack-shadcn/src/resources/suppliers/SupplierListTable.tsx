@@ -29,7 +29,7 @@ export type SupplierListTableProps = Readonly<{
   onRemove?: ((record: SupplierWire) => void) | undefined;
 }>;
 
-/** Suppliers, one to a row. It draws what it is handed and calls back when a button is pressed: loading the rows, paging them, putting them in order and deciding who may edit are the page's. */
+/** Suppliers, one to a row. It draws what it is handed and calls back when a button is pressed: loading the rows, paging them, putting them in order and deciding who may edit are the page's. Not shown, having no single line of text to show: reach (one of several shapes), openTo (one of several shapes). */
 export const SupplierListTable = ({
   rows,
   emptyLabel = "No suppliers to show.",

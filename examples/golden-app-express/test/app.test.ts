@@ -29,6 +29,7 @@ import {
   records,
   resources,
   roles,
+  textAsJson,
 } from "../src/app";
 import type { Database, MigrationText, Session } from "../src/database";
 import {
@@ -528,18 +529,27 @@ const inDatabase = async (body: (database: Database) => Promise<void>): Promise<
  * return, with or without quotes of its own before that) has a `'` put
  * before it, and text is quoted where it holds a quote, a comma or a line
  * break, starts or ends with a space, or is empty.
+ *
+ * `asJson` is whether the column is one whose text is its JSON, quotes and
+ * all, because it may hold something that is not text. The app says which those
+ * are (`textAsJson`): a record does not, and either cell would be right in the
+ * other's column.
  */
-const csvCell = (value: unknown): string => {
+const csvCell = (value: unknown, asJson: boolean): string => {
   if (value === undefined || value === null) return "";
   if (typeof value === "number" || typeof value === "boolean") return String(value);
 
-  const text = typeof value === "string" ? value : JSON.stringify(value);
+  const text = typeof value === "string" && !asJson ? value : JSON.stringify(value);
   const guarded = /^'*[=+\-@\t\r]/.test(text) ? `'${text}` : text;
 
   return guarded !== text || /[",\r\n]|^ | $|^$/.test(guarded)
     ? `"${guarded.replaceAll('"', '""')}"`
     : guarded;
 };
+
+/** Whether a column of a resource's CSV is one whose text is its JSON. */
+const isTextAsJson = (resource: string, column: string): boolean =>
+  Object.entries(textAsJson).some(([of, columns]) => of === resource && columns.includes(column));
 
 /**
  * The cells of a CSV, a row at a time, each as the text it was written as:
@@ -595,12 +605,12 @@ const exportOf = async (ask: Ask, example: ResourceExample): Promise<void> => {
   // values, may refuse it: such a body lists nothing, and is passed over.
   const guarded = await Object.entries(body)
     .filter(([, value]) => typeof value === "string")
-    .reduce<Promise<number>>(async (previous, [name]) => {
+    .reduce<Promise<readonly string[]>>(async (previous, [name]) => {
       const before = await previous;
       const answer = await send(ask, "POST", at, { ...body, [name]: "=SUM(1,2)" });
 
-      return answer.status === 201 ? before + 1 : before;
-    }, Promise.resolve(0));
+      return answer.status === 201 ? [...before, name] : before;
+    }, Promise.resolve([]));
 
   const record = created.body as Readonly<Record<string, unknown>>;
   const queries = [
@@ -658,15 +668,21 @@ const exportOf = async (ask: Ask, example: ResourceExample): Promise<void> => {
       page.items.flatMap((item) => Object.keys(item).filter((name) => !columns.includes(name))),
     ).toEqual([]);
     expect(cells, `${path} as CSV`).toEqual(
-      page.items.map((item) => columns.map((column) => csvCell(item[column]))),
+      page.items.map((item) =>
+        columns.map((column) => csvCell(item[column], isTextAsJson(example.resource, column))),
+      ),
     );
   }, Promise.resolve());
 
   // The whole list holds every record that was made, the guarded ones too.
   const whole = await exported(ask, at);
 
-  expect(whole.total).toBe(String(1 + guarded));
-  if (guarded > 0) expect(whole.text).toContain(`"'=SUM(1,2)"`);
+  expect(whole.total).toBe(String(1 + guarded.length));
+  // Guarded where it is written bare. As JSON it starts with a quote, which no
+  // spreadsheet runs, and is held to its cell above.
+  if (guarded.some((name) => !isTextAsJson(example.resource, name))) {
+    expect(whole.text).toContain(`"'=SUM(1,2)"`);
+  }
 };
 
 /**
@@ -1814,9 +1830,14 @@ const oneTold = (
 
 type WithRules = (typeof withRules)[number];
 
-/** A body as a file of one record: a row naming its fields, and a row of what each holds. */
-const fileOf = (body: unknown): string =>
-  [Object.keys(body as Body), Object.values(body as Body).map(csvCell)]
+/** A body as a file of one record of a resource: a row naming its fields, and a row of what each holds. */
+const fileOf = (resource: string, body: unknown): string =>
+  [
+    Object.keys(body as Body),
+    Object.entries(body as Body).map(([name, value]) =>
+      csvCell(value, isTextAsJson(resource, name)),
+    ),
+  ]
     .map((row) => `${row.join(",")}\r\n`)
     .join("");
 
@@ -1941,9 +1962,15 @@ const notGiven = async (
         ).toEqual(await told(mine, "POST", from, aimed(ready.bodies.create, absent)));
         // And the same record as a file of one: a second way in, asked the same.
         expect(
-          await sendFile(mine, from, fileOf(aimed(ready.bodies.create, hidden[key]))),
+          await sendFile(
+            mine,
+            from,
+            fileOf(pointing.resource, aimed(ready.bodies.create, hidden[key])),
+          ),
           `POST ${from}, a file with ${need.field} naming a record of ${resource} the caller is not given`,
-        ).toEqual(await sendFile(mine, from, fileOf(aimed(ready.bodies.create, absent))));
+        ).toEqual(
+          await sendFile(mine, from, fileOf(pointing.resource, aimed(ready.bodies.create, absent))),
+        );
       }
       if (!(pointing.operations.includes("create") && pointing.operations.includes("update"))) {
         return had;
@@ -2437,7 +2464,7 @@ const signedByItsMaker = async (
     body: { [field]: STRANGER },
   });
   if (operations.includes("list")) {
-    const filed = await sendFile(theirs, at, fileOf(other.bodies.create));
+    const filed = await sendFile(theirs, at, fileOf(resource, other.bodies.create));
 
     // Every record that is new was made by them, however it was sent. A
     // resource that takes no file has stored none, and says so its own way.
@@ -2527,7 +2554,7 @@ const madeForItsMaker = async (
     // sent the file, and is theirs to read like any other they make.
     if (operations.includes("list")) {
       const before = (await mineNow()).map((item) => item[key]);
-      const filed = await sendFile(mine, at, fileOf(naming(others(least))));
+      const filed = await sendFile(mine, at, fileOf(resource, naming(others(least))));
 
       // A resource that takes no file has stored none, and says so its own way.
       expect([201, 404, 405, 415, 422], `a file of ${resource}`).toContain(filed.status);
@@ -2549,7 +2576,7 @@ const madeForItsMaker = async (
       expect(
         [404, 405, 415, 422],
         `a file of ${resource}, with ${field} full and not naming the caller`,
-      ).toContain((await sendFile(mine, at, fileOf(naming(others(most))))).status);
+      ).toContain((await sendFile(mine, at, fileOf(resource, naming(others(most))))).status);
       expect(await mineNow()).toEqual(before);
     }
   }
@@ -3160,7 +3187,8 @@ const startedWhereItStarts = async (repositories: Repositories, entry: Moving): 
   // holds what a cell cannot is refused for that, and says nothing of states.
   const elsewhere = await serving(memoryRepositories());
   const there = await readied(elsewhere, entry.resource);
-  const filed = (await sendFile(elsewhere, at, fileOf(there.bodies.create))).status === 201;
+  const filed =
+    (await sendFile(elsewhere, at, fileOf(entry.resource, there.bodies.create))).status === 201;
 
   await eachInTurn(
     entry.words.filter((word) => word !== entry.start),
@@ -3175,7 +3203,7 @@ const startedWhereItStarts = async (repositories: Repositories, entry: Moving): 
       if (filed) {
         // The header is row 1 of a file, and its one record row 2.
         expect(
-          await sendFile(ask, at, fileOf(naming(word))),
+          await sendFile(ask, at, fileOf(entry.resource, naming(word))),
           `a file to ${at}, as ${word}`,
         ).toEqual({
           status: 422,

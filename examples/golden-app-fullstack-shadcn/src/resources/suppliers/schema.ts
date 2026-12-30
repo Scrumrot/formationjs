@@ -5,4 +5,31 @@ import { z } from "zod";
 export const supplierSchema = z.object({
   name: z.string().min(1, "Required").max(120, "Must be at most 120 characters"),
   email: z.email("Enter a valid email address").optional(),
+  reach: z
+    .discriminatedUnion(
+      "by",
+      [
+        z.object({
+          by: z.literal("web", "Select an option"),
+          address: z.string().min(1, "Required").max(200, "Must be at most 200 characters"),
+        }),
+        z.object({
+          by: z.literal("desk", "Select an option"),
+          room: z.string().min(1, "Required").max(40, "Must be at most 40 characters"),
+        }),
+      ],
+      "Select an option",
+    )
+    .optional(),
+  openTo: z
+    .union(
+      [
+        z.enum(["everyone", "staff"], "Select an option"),
+        z
+          .array(z.string().min(1, "Required").max(40, "Must be at most 40 characters"))
+          .max(10, "No more than 10 items"),
+      ],
+      "Select an option",
+    )
+    .optional(),
 });

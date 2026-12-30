@@ -618,7 +618,14 @@ const narrowed = (
 const CSV_LIMIT = 10000;
 
 /** The columns of the CSV: a record's fields, in the order its JSON has them. */
-const COLUMNS: readonly string[] = ["id", "name", "email"];
+const COLUMNS: readonly string[] = ["id", "name", "email", "reach", "openTo"];
+
+/**
+ * The columns that may hold text or something else, which a file taken in
+ * reads as JSON for that reason: text in one is written as its JSON, in
+ * quotes (`jsonCell`), so that it is read back as the text it was.
+ */
+const AS_JSON: readonly string[] = ["reach", "openTo"];
 
 /**
  * Whether a request's `Accept` header asks for the list as CSV: it names
@@ -742,6 +749,15 @@ const cell = (value: unknown): string =>
       : textCell(typeof value === "string" ? value : JSON.stringify(value));
 
 /**
+ * A value as a cell of a column that is read back as JSON. Text is its JSON,
+ * in quotes: bare, `5` would come back a number and `open` would be refused.
+ * It starts with a quote, so no spreadsheet takes it for a formula and it has
+ * no guard put before it. Anything else is written as it is anywhere.
+ */
+const jsonCell = (value: unknown): string =>
+  cell(typeof value === "string" ? JSON.stringify(value) : value);
+
+/**
  * The records as CSV: a byte order mark, which is how a spreadsheet knows the
  * file is UTF-8, then a row naming the columns, then a row for each record.
  * Every row ends with CR LF, the last one too.
@@ -756,7 +772,9 @@ const csvOf = (records: readonly Supplier[]): string =>
     ...records.map((record) => {
       const written = new Map(Object.entries(JSON.parse(JSON.stringify(record)) as object));
 
-      return COLUMNS.map((column) => cell(written.get(column)));
+      return COLUMNS.map((column) =>
+        AS_JSON.includes(column) ? jsonCell(written.get(column)) : cell(written.get(column)),
+      );
     }),
   ]
     .map((row) => `${row.join(",")}\r\n`)
@@ -897,11 +915,21 @@ const NOT_JSON: SupplierAnswer = { status: 400, body: { error: "malformed" } };
 const OVER_LIMIT: SupplierAnswer = { status: 413, body: { error: "too_large" } };
 const OUT_OF_TIME: SupplierAnswer = { status: 408, body: { error: "timed_out" } };
 
+/**
+ * What is wrong with a value, as whoever sent it needs it. The schema's own
+ * sentence for a wrong choice is a form's, read under the choices: here they are
+ * named.
+ */
+const optionSaid = (issue: z.core.$ZodIssue): string =>
+  issue.code === "invalid_value" && issue.message === "Select an option"
+    ? `Must be ${issue.values.length === 1 ? "" : "one of: "}${issue.values.map(String).join(", ")}`
+    : issue.message;
+
 const invalid = (error: z.ZodError): SupplierAnswer =>
   rejected(
     error.issues.map((issue) => ({
       path: issue.path.map(String).join("."),
-      message: issue.message,
+      message: optionSaid(issue),
     })),
   );
 
@@ -1404,6 +1432,8 @@ const CSV_FIELDS: ReadonlyMap<
 > = new Map([
   ["name", { kind: "text", optional: false }],
   ["email", { kind: "text", optional: true }],
+  ["reach", { kind: "json", optional: true }],
+  ["openTo", { kind: "json", optional: true }],
 ] as const);
 
 /**
@@ -1706,7 +1736,7 @@ const answering = (repository: SupplierRepository): SupplierHandlers => ({
             issues: parsed.error.issues.map((issue) => ({
               row: row.row,
               path: issue.path.map(String).join("."),
-              message: issue.message,
+              message: optionSaid(issue),
             })),
           };
 

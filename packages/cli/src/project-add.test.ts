@@ -83,6 +83,31 @@ describe("adding a resource", () => {
       );
     }));
 
+  it("says in the app which columns of a file have their text as JSON", () =>
+    inProject(async ({ root, read }) => {
+      await copyFile(
+        fixture("../../golden/schemas/bulletin.json"),
+        join(root, "schemas/bulletin.json"),
+      );
+
+      const added = await executeAdd("schemas/bulletin.json", add, root);
+      const app = (await read("src/app.ts")) ?? "";
+      const handlers = (await read("src/resources/bulletins/handlers.ts")) ?? "";
+      const [, written = ""] =
+        /const AS_JSON: readonly string\[\] = \[([^\]]*)\]/.exec(handlers) ?? [];
+      const [, published = ""] =
+        /bulletins: \[([^\]]*)\],\s*\};?/.exec(app.split("textAsJson")[1] ?? "") ?? [];
+      const names = (list: string): readonly string[] =>
+        [...list.matchAll(/"([^"]+)"/g)].map(([, name = ""]) => name);
+
+      // The columns the service writes so are the ones the app says it does. The
+      // project's own test has nothing else to go by: told of none, it took the
+      // service's right file for a wrong one, in every project with such a field.
+      expect(added.ok).toBe(true);
+      expect(names(written)).toEqual(["card", "reply", "pinned", "readers", "writers"]);
+      expect(names(published)).toEqual(names(written));
+    }));
+
   it("leaves the config alone when the schema cannot be generated from", () =>
     inProject(async ({ root, read }) => {
       await copyFile(fixture("product.json"), join(root, "schemas/product.json"));

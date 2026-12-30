@@ -2,9 +2,156 @@
 // edited: code of your own goes in a file beside it.
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Field, FieldGroup } from "@/components/ui/field";
+import {
+  Field,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+} from "@/components/ui/field";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { useId } from "react";
 import { TextControl } from "./controls";
-import { type SubmitOutcome, type SupplierData, useSupplierForm } from "./store";
+import {
+  type SubmitOutcome,
+  type SupplierData,
+  useSupplierForm,
+  useSupplierList,
+  useSupplierVariant,
+} from "./store";
+
+export type SupplierReachVariantsProps = Readonly<{
+  path: "reach";
+}>;
+
+export const SupplierReachVariants = ({ path }: SupplierReachVariantsProps) => {
+  const variant = useSupplierVariant(path);
+  const id = useId();
+  const helpId = `${id}-help`;
+
+  return (
+    <FieldGroup>
+      <Field data-invalid={variant.error !== undefined}>
+        <FieldLabel htmlFor={id}>How to reach it</FieldLabel>
+        <Select
+          name={variant.name}
+          value={variant.value}
+          onValueChange={(value) => variant.setValue(value === "__none__" ? "" : value)}
+        >
+          <SelectTrigger
+            id={id}
+            className="w-full"
+            aria-invalid={variant.error !== undefined}
+            aria-describedby={variant.error !== undefined ? helpId : undefined}
+            onBlur={(event) =>
+              event.currentTarget.getAttribute("data-state") === "closed" && variant.onBlur()
+            }
+          >
+            <SelectValue placeholder="Select…" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="__none__">None</SelectItem>
+            <SelectItem value="web">Web</SelectItem>
+            <SelectItem value="desk">Desk</SelectItem>
+          </SelectContent>
+        </Select>
+        {variant.error !== undefined ? <FieldError id={helpId}>{variant.error}</FieldError> : null}
+      </Field>
+      {variant.value === "web" ? (
+        <FieldGroup>
+          <TextControl path={`${path}.address`} label="Address" required />
+        </FieldGroup>
+      ) : null}
+      {variant.value === "desk" ? (
+        <FieldGroup>
+          <TextControl path={`${path}.room`} label="Room" required />
+        </FieldGroup>
+      ) : null}
+    </FieldGroup>
+  );
+};
+
+export type SupplierOpenToListProps = Readonly<{
+  path: "openTo";
+}>;
+
+export const SupplierOpenToList = ({ path }: SupplierOpenToListProps) => {
+  const list = useSupplierList(path);
+
+  return (
+    <FieldSet>
+      <FieldLegend variant="label">Named teams</FieldLegend>
+      {list.ids.map((rowId, index) => (
+        <div key={rowId} className="flex items-end gap-3">
+          <FieldGroup>
+            <TextControl path={`${path}.${index}`} label="Named team" required />
+          </FieldGroup>
+          <Button type="button" variant="ghost" onClick={() => list.remove(index)}>
+            Remove
+          </Button>
+        </div>
+      ))}
+      {list.error !== undefined ? <FieldError>{list.error}</FieldError> : null}
+      <Button type="button" variant="outline" className="self-start" onClick={list.append}>
+        Add named team
+      </Button>
+    </FieldSet>
+  );
+};
+
+export type SupplierOpenToVariantsProps = Readonly<{
+  path: "openTo";
+}>;
+
+export const SupplierOpenToVariants = ({ path }: SupplierOpenToVariantsProps) => {
+  const variant = useSupplierVariant(path);
+  const id = useId();
+  const helpId = `${id}-help`;
+
+  return (
+    <FieldGroup>
+      <Field data-invalid={variant.error !== undefined}>
+        <FieldLabel htmlFor={id}>Open to</FieldLabel>
+        <Select
+          name={variant.name}
+          value={variant.value}
+          onValueChange={(value) => variant.setValue(value === "__none__" ? "" : value)}
+        >
+          <SelectTrigger
+            id={id}
+            className="w-full"
+            aria-invalid={variant.error !== undefined}
+            aria-describedby={variant.error !== undefined ? helpId : undefined}
+            onBlur={(event) =>
+              event.currentTarget.getAttribute("data-state") === "closed" && variant.onBlur()
+            }
+          >
+            <SelectValue placeholder="Select…" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="__none__">None</SelectItem>
+            <SelectItem value="everyone">Everyone</SelectItem>
+            <SelectItem value="staff">Staff</SelectItem>
+            <SelectItem value="list">Named teams</SelectItem>
+          </SelectContent>
+        </Select>
+        {variant.error !== undefined ? <FieldError id={helpId}>{variant.error}</FieldError> : null}
+      </Field>
+      {variant.value === "list" ? (
+        <FieldGroup>
+          <SupplierOpenToList path={`${path}`} />
+        </FieldGroup>
+      ) : null}
+    </FieldGroup>
+  );
+};
 
 export type SupplierFormProps = Readonly<{
   /** Called with the parsed, validated values. A returned promise keeps the form submitting. Answer with a server's issues (`{ path, message }`, as a generated client's `invalid` reply carries them) and each is shown beside the field at its path. `still` answers whether the form still holds what was sent: ask it before emptying the form after a save, since somebody may have typed on, or the form may be on something else by then. */
@@ -22,6 +169,8 @@ export const SupplierForm = ({ onSubmit, submitLabel = "Submit", onCancel }: Sup
       <FieldGroup>
         <TextControl path="name" label="Name" required />
         <TextControl path="email" label="Email" type="email" />
+        <SupplierReachVariants path="reach" />
+        <SupplierOpenToVariants path="openTo" />
         {form.error !== undefined ? (
           <Alert variant="destructive">
             <AlertDescription>{form.error}</AlertDescription>

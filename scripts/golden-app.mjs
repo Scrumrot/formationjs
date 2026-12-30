@@ -145,6 +145,11 @@ const apps = [
     // to. Here, beside the app on Axum that has the same, because what a page
     // says of a record somebody else stored is a claim about a page, a service
     // and what stands between the two, and only this run has all three.
+    //
+    // And another has a field of each kind that may have one of several shapes
+    // (`SHAPES`), which nothing else committed is a whole app of: typed into the
+    // form and looked for on the record's page in a browser, and written to a
+    // file and taken back in by the project's own tests. See `shapeFaults`.
     directory: "examples/golden-app-fullstack",
     name: "@formationjs/example-golden-app-fullstack",
     options: ["--template", "fullstack", "--tests", "playwright"],
@@ -165,7 +170,8 @@ const apps = [
     // starter schema leaves out what this kit draws in its own way: a number,
     // a field that points at another record, and a button for each move of a
     // state. Committed with them, so that the first thing seen when the
-    // emitter changes is these files.
+    // emitter changes is these files. The first of them has the two fields of
+    // several shapes too, since this kit draws the picker for one in its own way.
     directory: "examples/golden-app-fullstack-shadcn",
     name: "@formationjs/example-golden-app-fullstack-shadcn",
     options: ["--template", "fullstack", "--ui", "shadcn", "--tests", "playwright"],
@@ -498,9 +504,76 @@ const expense = `${JSON.stringify(
   2,
 )}\n`;
 
+// The two fields that may have one of several shapes: one told apart by a
+// property (a page to open, or a desk to go to), and a word or a list. Each kit
+// draws a picker for them that no other field has, a record's page draws the
+// shape a value has, and a file of records writes a word in the second as its
+// JSON, so that it is read back as a word. Two examples are stated of each: the
+// record the tests make then has the one shape, and what it is changed to has
+// the other, so both are typed in and both are read back.
+const SHAPES = {
+  reach: {
+    title: "How to reach it",
+    oneOf: [
+      {
+        type: "object",
+        required: ["by", "address"],
+        properties: {
+          by: { const: "web" },
+          address: { type: "string", minLength: 1, maxLength: 200 },
+        },
+      },
+      {
+        type: "object",
+        required: ["by", "room"],
+        properties: {
+          by: { const: "desk" },
+          room: { type: "string", minLength: 1, maxLength: 40 },
+        },
+      },
+    ],
+    discriminator: { propertyName: "by" },
+    examples: [
+      { by: "web", address: "help.example" },
+      { by: "desk", room: "Ground floor" },
+    ],
+  },
+  openTo: {
+    title: "Open to",
+    anyOf: [
+      { enum: ["everyone", "staff"] },
+      {
+        type: "array",
+        title: "Named teams",
+        items: { type: "string", minLength: 1, maxLength: 40 },
+        maxItems: 10,
+      },
+    ],
+    examples: ["everyone", ["Finance", "Facilities"]],
+  },
+};
+
+// A resource that is a name and those two, for the app whose others are held
+// equal to a Rust project's (`packages/cli/src/published.test.ts`): a service in
+// Rust takes no field of several shapes. It points at nothing, on purpose. A
+// project's tests ask for the file of a list only where its example can be sent
+// as it stands.
+const helpdesk = `${JSON.stringify(
+  {
+    title: "Helpdesk",
+    type: "object",
+    required: ["name", "reach", "openTo"],
+    properties: { name: { type: "string", minLength: 1, maxLength: 120 }, ...SHAPES },
+  },
+  null,
+  2,
+)}\n`;
+
 // Two resources that between them have one of everything a form here draws: a
 // line of text and a long one, a number, a switch, a choice, a date, a field
-// that points at another record, and a state with its moves.
+// that points at another record, a state with its moves, and the two that may
+// have one of several shapes. Those are the supplier's, for the reason above:
+// a purchase points at one.
 const supplier = `${JSON.stringify(
   {
     title: "Supplier",
@@ -509,6 +582,7 @@ const supplier = `${JSON.stringify(
     properties: {
       name: { type: "string", minLength: 1, maxLength: 120 },
       email: { type: "string", format: "email" },
+      ...SHAPES,
     },
   },
   null,
@@ -567,7 +641,7 @@ const addPurchases = (directory, formation) =>
 const ADDED = {
   moves: ["expenses"],
   purchases: ["suppliers", "purchases"],
-  follows: ["notices", "replies"],
+  follows: ["notices", "replies", "helpdesks"],
 };
 
 /**
@@ -586,21 +660,25 @@ const MOVING = {
 /**
  * Adds the notice, with its list followed, which takes no line written by hand: the
  * entry point closes what is followed from the start. And the reply, whose form
- * is handed the notice it is to.
+ * is handed the notice it is to. And the helpdesk, for its two fields that may have
+ * one of several shapes.
  */
 const addFollowed = (directory, formation) => {
   const path = join(directory, "schemas", "notice.json");
   const reply = join(directory, "schemas", "reply.json");
+  const desk = join(directory, "schemas", "helpdesk.json");
   const config = join(directory, "formation.config.json");
 
   writeFileSync(path, `${JSON.stringify(NOTICE, null, 2)}\n`);
   formation("add", "schemas/notice.json");
   writeFileSync(reply, `${JSON.stringify(REPLY, null, 2)}\n`);
   formation("add", "schemas/reply.json");
+  writeFileSync(desk, helpdesk);
+  formation("add", "schemas/helpdesk.json");
   rewriteJson(config, withNoticesFollowed);
   rewriteJson(config, withRepliesHanded);
   // Committed, so held to the repository's format check, as the expense is.
-  execFileSync(process.execPath, [prettier, "--write", path, reply, config]);
+  execFileSync(process.execPath, [prettier, "--write", path, reply, desk, config]);
   formation("sync");
 };
 
@@ -2340,6 +2418,29 @@ const checkFault = (directory, fault, position, prepare) => {
   noticesFault(directory, fault, position, prepare);
 };
 
+// ---- A field of several shapes -------------------------------------------------------
+//
+// In the full-stack app, as it was created, which has a resource with a word or
+// a list. A word in that column of a file is written as its JSON, in quotes, and
+// a list is its JSON anyway, so a service that wrote the word bare would write a
+// file it could not take back: `everyone` is not JSON. The project's tests say
+// what each cell has to be, and which columns are written so they are told by the
+// app. For a while they were not told, wrote every word bare themselves, and
+// took the right file for the wrong one. No golden app had such a field to show it.
+
+const shapeFaults = [
+  {
+    name: "a word written bare in a column that is read as JSON",
+    file: "src/resources/helpdesks/handlers.ts",
+    from: 'cell(typeof value === "string" ? JSON.stringify(value) : value)',
+    to: "cell(value)",
+    caught: [
+      "answers the list of helpdesks as CSV, in memory",
+      "answers the list of helpdesks as CSV, in a Postgres its own migrations set up",
+    ],
+  },
+];
+
 // ---- What only a browser notices ---------------------------------------------------
 //
 // The full-stack app is created with a browser's own run (`--tests playwright`,
@@ -4049,6 +4150,11 @@ BY_FRAMEWORK.filter(chosen).forEach((directory) =>
       position,
     addBrokenAnswers,
   ),
+);
+// And there, the one in a field of several shapes: see the note over
+// `shapeFaults`. Numbered from nine hundred.
+(chosen(FULL_STACK) ? shapeFaults : []).forEach((fault, position) =>
+  checkFault(FULL_STACK, fault, 900 + position),
 );
 // And there, the ones that only its browser's run notices: see the note over
 // `browserFaults`.

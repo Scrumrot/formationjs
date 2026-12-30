@@ -6,5 +6,9 @@ create table "suppliers" (
   "name" text not null
     constraint "suppliers_name_min_length" check (char_length("name") >= 1)
     constraint "suppliers_name_max_length" check (char_length("name") <= 120),
-  "email" text
+  "email" text,
+  -- a value with several possible shapes, stored as one document; the API validates what is inside
+  "reach" jsonb,
+  -- a value with several possible shapes, stored as one document; the API validates what is inside
+  "open_to" jsonb
 );

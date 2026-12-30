@@ -165,6 +165,22 @@
           "primaryKey": false,
           "identity": false,
           "checks": []
+        },
+        {
+          "name": "reach",
+          "type": "jsonb",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "open_to",
+          "type": "jsonb",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
         }
       ]
     },
