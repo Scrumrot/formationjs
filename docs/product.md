@@ -2115,6 +2115,9 @@ UI kit (C#, Python, USWDS) is started until the list is done.
    takes a changelog in SQL (a "formatted SQL" changelog, where a comment line names each
    changeset). So the first design to try is the same SQL formation writes today, with
    those comment lines, and not a second way of working a migration out.
+   It answers GraphQL as the other services do, as an option and beside the routes: the
+   same schema document, queries and mutations, held to the same tests. Spring has a
+   GraphQL project of its own (Spring for GraphQL), which is the first to look at.
    The Spring Boot version is not yet known and is asked before the work begins.
 5. **A shared runtime kit in the project.** What every resource's files repeat moves into
    one project-local module, the client first. Two generated `client.ts` files of about
