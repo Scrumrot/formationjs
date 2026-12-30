@@ -102,8 +102,24 @@ export type AppPageInput = Readonly<{
      * for one record then takes `drawUnder`, and each page named takes `under`. Each is
      * drawn by a component declared here, `<Name><Others>List`, since this is the one
      * module that may know of both. One that names no page here is left out.
+     *
+     * One with `as` "stream" is drawn by that entry's `stream` and not by its page, and takes
+     * its place under the record as a list does.
      */
-    under?: readonly Readonly<{ list: string; by: string }>[];
+    under?: readonly Readonly<{ list: string; by: string; as?: "list" | "stream" }>[];
+  }>;
+  /**
+   * The component its records are drawn as a stream by, where some `under` names them
+   * so. `related` is which of the fields in `related` below it takes the other resource
+   * for. `create` is set where it has the form a record is made with, and `me` where a
+   * record says who made it: it is then told who is looking.
+   */
+  stream?: Readonly<{
+    from: string;
+    component: string;
+    related: readonly string[];
+    create?: true;
+    me?: true;
   }>;
   /**
    * The fields of its records that point at another resource's records, each
@@ -230,6 +246,7 @@ const importedFor = (page: AppPageInput): readonly string[] => [
   ...(page.client.record === undefined ? [] : [page.client.record]),
   ...(page.client.through === undefined ? [] : [page.client.through.name]),
   ...(page.record === undefined ? [] : [page.record.component]),
+  ...(page.stream === undefined ? [] : [page.stream.component]),
 ];
 
 /** How each name is made from a resource's, and what it is made into where something has it. */
@@ -493,14 +510,14 @@ const relatedProp = (
 const linksOut = (page: NamedPage, pages: readonly NamedPage[]): boolean =>
   relatedOf(page, pages).some(({ to }) => to.record !== undefined);
 
-/** A page as its page for one record is made from it: with the fields that page takes something for. */
-const ofRecord = (page: NamedPage): NamedPage => {
-  const taken = page.record?.related;
-
-  return taken === undefined
+/** A page with only those of its fields that point which are `taken`. */
+const taking = (page: NamedPage, taken: readonly string[] | undefined): NamedPage =>
+  taken === undefined
     ? page
     : { ...page, related: (page.related ?? []).filter(({ field }) => taken.includes(field)) };
-};
+
+/** A page as its page for one record is made from it: with the fields that page takes something for. */
+const ofRecord = (page: NamedPage): NamedPage => taking(page, page.record?.related);
 
 /**
  * A page's markup as it is returned: under the provider of the app's cache
@@ -518,15 +535,20 @@ const provided = (data: AppPagesData | undefined, drawn: readonly string[]): rea
         `    </${data.provider}>`,
       ];
 
-/** One list under a record: the component that draws it, whose records it is of, and the field that points here. */
-type UnderList = Readonly<{ component: string; of: NamedPage; by: string }>;
+/** One list under a record: the component that draws it, whose records it is of, the field that points here, and what it is drawn as. */
+type UnderList = Readonly<{
+  component: string;
+  of: NamedPage;
+  by: string;
+  as: "list" | "stream";
+}>;
 
 const underOf = (page: NamedPage, pages: readonly NamedPage[]): readonly UnderList[] =>
-  (page.record?.under ?? []).flatMap(({ list, by }, index) => {
+  (page.record?.under ?? []).flatMap(({ list, by, as = "list" }, index) => {
     const of = pages.find(({ slug }) => slug === list);
     const component = page.lists[index];
 
-    return of === undefined || component === undefined ? [] : [{ component, of, by }];
+    return of === undefined || component === undefined ? [] : [{ component, of, by, as }];
   });
 
 /** What the page for one record is handed to draw under it, or nothing where it takes nothing. */
@@ -722,6 +744,10 @@ const rulesOf = (page: NamedPage): readonly string[] => {
 /** Whether a page is drawn anew when somebody else is looking (`AppPageInput.followed`). */
 const perViewer = (page: NamedPage): boolean => page.followed === true && page.access !== undefined;
 
+/** A title as the value of an attribute: as text where that says the same, and otherwise as a string. */
+const namedBy = (title: string): string =>
+  /["&\\]/.test(title) ? `{${quoted(title)}}` : quoted(title);
+
 /**
  * A component that draws a resource's list page: `name`, and with `holder` the one
  * that draws it under one of the holder's records and is handed that record. That one
@@ -760,11 +786,7 @@ const listDrawnBy = (
   const region = (lines: readonly string[]): readonly string[] =>
     holder === undefined
       ? lines
-      : [
-          `    <section aria-label=${/["&\\]/.test(page.title) ? `{${quoted(page.title)}}` : quoted(page.title)}>`,
-          ...lines,
-          "    </section>",
-        ];
+      : [`    <section aria-label=${namedBy(page.title)}>`, ...lines, "    </section>"];
 
   const key = perViewer(page) ? " key={whose(viewer)}" : "";
 
@@ -789,9 +811,7 @@ const listDrawnBy = (
                 "      client={client}",
                 ...(holder === undefined
                   ? []
-                  : [
-                      `      under={{ ${/^[A-Za-z_$][\w$]*$/.test(holder.by) ? holder.by : quoted(holder.by)}: ${at("record", holder.page.record?.key ?? "")} }}`,
-                    ]),
+                  : [`      under={${heldTo(holder.page, holder.by)}}`]),
                 ...related,
                 ...(buttons.length === 0
                   ? []
@@ -832,6 +852,65 @@ const listDrawnBy = (
   ];
 };
 
+/** The value a page drawn under a record is held by: the field that points at it, and its key. */
+const heldTo = (holder: NamedPage, by: string): string =>
+  `{ ${/^[A-Za-z_$][\w$]*$/.test(by) ? by : quoted(by)}: ${at("record", holder.record?.key ?? "")} }`;
+
+/**
+ * A component that draws a resource's records under one record as a stream. Its own
+ * heading is the stream's, and it is a part of that record's page with a name of its
+ * own, as a list there is.
+ */
+const streamDrawnBy = (
+  name: string,
+  drawn: NamedPage,
+  pages: readonly NamedPage[],
+  data: AppPagesData | undefined,
+  holder: Readonly<{ page: NamedPage; by: string }>,
+): readonly string[] => {
+  const page = taking(drawn, drawn.stream?.related);
+  const stream = page.stream;
+  const may = stream?.create === true && page.access?.create !== undefined;
+  const key = perViewer(page) ? " key={whose(viewer)}" : "";
+  const taken = [
+    "api",
+    ...(may || stream?.me === true || perViewer(page) || readsThrough(page, pages, data)
+      ? ["viewer"]
+      : []),
+    ...(linksOut(page, pages) ? ["navigation"] : []),
+    "record",
+  ];
+
+  return [
+    `const ${name} = ({ ${taken.join(", ")} }: PageProps & Readonly<{ record: ${holder.page.client.record ?? ""} }>): ReactElement => {`,
+    ...clientOf(page, pages, data),
+    "  return (",
+    `    <section aria-label=${namedBy(page.title)}>`,
+    `    <${stream?.component ?? ""}${key}`,
+    "      client={client}",
+    `      under={${heldTo(holder.page, holder.by)}}`,
+    ...(stream?.me === true
+      ? [
+          "      // As the service writes them into what they make: theirs are set apart.",
+          '      me={viewer.kind === "signed-in" ? viewer.subject : undefined}',
+        ]
+      : []),
+    ...(may
+      ? [
+          "      // Whether the form is drawn, and no more than that: the routes hold the",
+          "      // same rule, and are what keeps anyone out.",
+          `      may={{ create: allows(viewer, ${page.names.rules}.create) }}`,
+        ]
+      : []),
+    ...relatedProp(page, pages, data),
+    "    />",
+    "    </section>",
+    "  );",
+    "};",
+    "",
+  ];
+};
+
 const componentOf = (
   page: NamedPage,
   pages: readonly NamedPage[],
@@ -841,9 +920,9 @@ const componentOf = (
   ...theirsOf(page),
   ...movesOf(page),
   ...listDrawnBy(page.names.page, page, pages, data),
-  ...underOf(page, pages).flatMap(({ component, of, by }) => [
+  ...underOf(page, pages).flatMap(({ component, of, by, as }) => [
     `/** The ${of.title.toLowerCase()} that point at one record of the ${page.title} page, under it on its own page. */`,
-    ...listDrawnBy(component, of, pages, data, { page, by }),
+    ...(as === "stream" ? streamDrawnBy : listDrawnBy)(component, of, pages, data, { page, by }),
   ]),
   ...recordOf(page, pages, data),
 ];
@@ -899,6 +978,9 @@ export const emitAppPages = (input: AppPagesInput): string => {
       ...(page.record === undefined
         ? []
         : [`import { ${page.record.component} } from ${quoted(page.record.from)};`]),
+      ...(page.stream === undefined
+        ? []
+        : [`import { ${page.stream.component} } from ${quoted(page.stream.from)};`]),
     ])
     .sort();
 

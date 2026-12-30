@@ -30,7 +30,10 @@ type Project = Readonly<{
   /** A file of the project's own, written over. */
   write: (path: string, text: string) => Promise<void>;
   /** The project's config with this under `web`, written back, and the project synced. */
-  synced: (web: Readonly<Record<string, unknown>>) => Promise<RunResult>;
+  synced: (
+    web: Readonly<Record<string, unknown>>,
+    resources?: (entries: Config["resources"]) => Config["resources"],
+  ) => Promise<RunResult>;
 }>;
 
 const REPOSITORY = fileURLToPath(new URL("../../../", import.meta.url));
@@ -76,13 +79,18 @@ const inProject = async (body: (project: Project) => Promise<void>): Promise<voi
     await body({
       read: (file) => readFile(join(root, file), "utf8").catch(() => undefined),
       write: (file, text) => writeFile(join(root, file), text, "utf8"),
-      synced: async (web) => {
+      synced: async (web, resources = (same) => same) => {
         const config = JSON.parse(await readFile(path, "utf8")) as Config;
 
         await writeFile(
           path,
           JSON.stringify(
-            { ...config, server: { ...config.server, client: "fetch" }, web },
+            {
+              ...config,
+              server: { ...config.server, client: "fetch" },
+              web,
+              resources: resources(config.resources),
+            },
             null,
             2,
           ),
@@ -198,6 +206,48 @@ const forBrowser = (result: RunResult): readonly Readonly<{ path: string; conten
 // ---- Written -------------------------------------------------------------------
 
 describe("a project whose pages keep what they are answered in one cache", () => {
+  // `examples/golden` has a stream through a cache where callers are known. Here the
+  // routes are open, so nothing in its modules is there for a caller they do not know.
+  it(
+    "typechecks with a stream in it, which asks and writes through the cache",
+    () =>
+      inProject(async ({ synced, write }) => {
+        const id = { type: "string", format: "uuid", readOnly: true };
+
+        await write(
+          "schemas/reply.json",
+          JSON.stringify({
+            title: "Reply",
+            type: "object",
+            required: ["id", "taskId", "body", "createdAt"],
+            properties: {
+              id,
+              taskId: { type: "string", format: "uuid", "x-formation-references": "Task" },
+              body: { type: "string" },
+              createdAt: { type: "string", format: "date-time", readOnly: true },
+            },
+          }),
+        );
+
+        const result = sound(
+          await synced(CACHED, ([task, ...others]) => [
+            {
+              ...task,
+              layout: { under: [{ list: "replies", by: "taskId", as: "stream" }] },
+            },
+            ...others,
+            { schema: "schemas/reply.json", follow: true },
+          ]),
+        );
+        const hook = written(result, "src/resources/replies/useReplyStream.ts");
+
+        expect(hook).toContain("useReplyHeard(client)");
+        expect(hook).toContain("useReplyWrites(client)");
+        expect(complaintsOf(forBrowser(result))).toEqual([]);
+      }),
+    120_000,
+  );
+
   it(
     "is written with the cache's module beside the pages and a module of queries in each resource, and nothing else is different",
     () =>

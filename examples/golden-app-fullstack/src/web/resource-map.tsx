@@ -3,6 +3,8 @@
 import { useMemo } from "react";
 import type { ReactElement } from "react";
 
+import type { CommentFormProps } from "../resources/comments/CommentForm";
+import type { CommentWire } from "../resources/comments/client";
 import type { HelpdeskFormProps } from "../resources/helpdesks/HelpdeskForm";
 import type { HelpdeskWire } from "../resources/helpdesks/client";
 import type { NoticeFormProps } from "../resources/notices/NoticeForm";
@@ -11,6 +13,10 @@ import type { ReplyFormProps } from "../resources/replies/ReplyForm";
 import type { ReplyWire } from "../resources/replies/client";
 import type { TaskFormProps } from "../resources/tasks/TaskForm";
 import type { TaskWire } from "../resources/tasks/client";
+import { CommentDetails } from "../resources/comments/CommentDetails";
+import { CommentDetailsPage } from "../resources/comments/CommentDetailsPage";
+import { CommentForm, useCommentForm } from "../resources/comments/CommentForm";
+import { CommentListPage } from "../resources/comments/CommentListPage";
 import { HelpdeskDetails } from "../resources/helpdesks/HelpdeskDetails";
 import { HelpdeskDetailsPage } from "../resources/helpdesks/HelpdeskDetailsPage";
 import { HelpdeskForm, useHelpdeskForm } from "../resources/helpdesks/HelpdeskForm";
@@ -27,6 +33,8 @@ import { TaskDetails } from "../resources/tasks/TaskDetails";
 import { TaskDetailsPage } from "../resources/tasks/TaskDetailsPage";
 import { TaskForm, useTaskForm } from "../resources/tasks/TaskForm";
 import { TaskListPage } from "../resources/tasks/TaskListPage";
+import { commentOutcome } from "../resources/comments/outcome";
+import { createCommentClient } from "../resources/comments/client";
 import { createHelpdeskClient } from "../resources/helpdesks/client";
 import { createNoticeClient } from "../resources/notices/client";
 import { createReplyClient } from "../resources/replies/client";
@@ -182,6 +190,37 @@ const HelpdeskCreate = ({
   );
 };
 
+const CommentCreate = ({
+  api,
+  onCreated,
+  said,
+  ...form
+}: Creating<CommentFormProps, "comments", Parameters<typeof commentOutcome>[1]>): ReactElement => {
+  const client = useMemo(
+    () => createCommentClient({ url: `${api.url}/comments`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+  const { reset } = useCommentForm();
+
+  return (
+    <CommentForm
+      {...form}
+      onSubmit={async (data, still) => {
+        const reply = await client.create(data);
+
+        if (reply.kind === "created") {
+          // Somebody may have typed on, or be on another thread: what the form
+          // holds by now is only emptied where it is what was just saved.
+          if (still()) reset();
+          onCreated({ resource: "comments", record: reply.record });
+        }
+
+        return commentOutcome(reply, said);
+      }}
+    />
+  );
+};
+
 export const resources = {
   tasks: {
     name: "Task",
@@ -252,12 +291,35 @@ export const resources = {
     ListPage: HelpdeskListPage,
     RecordPage: HelpdeskDetailsPage,
   },
+  comments: {
+    name: "Comment",
+    title: "Comments",
+    path: "/comments",
+    key: "id",
+    followed: true,
+    given: ["noticeId"],
+    pointsAt: { noticeId: "notices" },
+    clientFor: (api: Api) => createCommentClient({ url: `${api.url}/comments`, fetch: api.fetch }),
+    Form: CommentForm,
+    useForm: useCommentForm,
+    outcomeOf: commentOutcome,
+    Create: CommentCreate,
+    Details: CommentDetails,
+    ListPage: CommentListPage,
+    RecordPage: CommentDetailsPage,
+  },
 } as const;
 
 export type ResourceName = keyof typeof resources;
 
 /** In the order formation.config.json lists them. */
-export const resourceNames: readonly ResourceName[] = ["tasks", "notices", "replies", "helpdesks"];
+export const resourceNames: readonly ResourceName[] = [
+  "tasks",
+  "notices",
+  "replies",
+  "helpdesks",
+  "comments",
+];
 
 /** One record of each resource, as its client hands it back. */
 export type ResourceRecords = Readonly<{
@@ -265,6 +327,7 @@ export type ResourceRecords = Readonly<{
   notices: NoticeWire;
   replies: ReplyWire;
   helpdesks: HelpdeskWire;
+  comments: CommentWire;
 }>;
 
 export type RecordOf<Name extends keyof ResourceRecords> = ResourceRecords[Name];
@@ -326,10 +389,11 @@ const DETAILS: {
   notices: NoticeDetails,
   replies: ReplyDetails,
   helpdesks: HelpdeskDetails,
+  comments: CommentDetails,
 };
 
 /** The resources a record of which can be drawn. */
-export type DetailedName = "tasks" | "notices" | "replies" | "helpdesks";
+export type DetailedName = "tasks" | "notices" | "replies" | "helpdesks" | "comments";
 
 /**
  * A record of whichever resource it is, drawn by that resource's own details.

@@ -244,19 +244,23 @@ export const AT = "unwritten-look";
 
 export const canonical = (path: string): string => path.replace(/\\/g, "/").toLowerCase();
 
+/** The same with the other kit, whose components are files of the project. */
+export const EXAMPLE_SHADCN = join(REPOSITORY, "examples/golden-app-fullstack-shadcn/");
+
 export const complaintsOf = (
   files: readonly Readonly<{ path: string; content: string }>[],
+  example = EXAMPLE,
 ): readonly string[] => {
-  const settings = join(EXAMPLE, "tsconfig.json");
+  const settings = join(example, "tsconfig.json");
   const { options } = ts.parseJsonConfigFileContent(
     ts.readConfigFile(settings, ts.sys.readFile).config,
     ts.sys,
-    EXAMPLE,
+    example,
     undefined,
     settings,
   );
   const texts = new Map(
-    files.map((file) => [canonical(join(EXAMPLE, AT, file.path)), file.content]),
+    files.map((file) => [canonical(join(example, AT, file.path)), file.content]),
   );
   const folders = new Set(
     [...texts.keys()].flatMap((path) =>
@@ -285,14 +289,14 @@ export const complaintsOf = (
   return ts
     .getPreEmitDiagnostics(
       ts.createProgram({
-        rootNames: files.map((file) => join(EXAMPLE, AT, file.path)),
+        rootNames: files.map((file) => join(example, AT, file.path)),
         options,
         host,
       }),
     )
     .map(
       (diagnostic) =>
-        `${canonical(diagnostic.file?.fileName ?? "").replace(canonical(join(EXAMPLE, AT)), "")}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, " ")}`,
+        `${canonical(diagnostic.file?.fileName ?? "").replace(canonical(join(example, AT)), "")}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, " ")}`,
     );
 };
 

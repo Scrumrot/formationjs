@@ -37,6 +37,7 @@ import type {
   TemplateChoices,
   TemplateSource,
   TemplateVariables,
+  UnderAs,
 } from "@formationjs/project";
 import {
   CONFIG_FILE,
@@ -1217,6 +1218,17 @@ const pagesOf = (
         },
         ...(page.theirs === undefined ? {} : { theirs: page.theirs }),
         ...(page.followed === undefined ? {} : { followed: page.followed }),
+        ...(page.stream === undefined
+          ? {}
+          : {
+              stream: {
+                from: `${folder}/${page.stream.componentName}`,
+                component: page.stream.componentName,
+                related: page.stream.related,
+                ...(page.stream.create === undefined ? {} : { create: page.stream.create }),
+                ...(page.stream.me === undefined ? {} : { me: page.stream.me }),
+              },
+            }),
         page: {
           from: `${folder}/${page.componentName}`,
           component: page.componentName,
@@ -1981,19 +1993,33 @@ const settleProject = async (
               app: web.value?.app !== undefined,
               ownRoutes: resolution.server.api !== undefined,
               whole: found.length === resources.length,
+              // Of what the entries ask, since a resource read here is not yet told.
+              followed: read.flatMap(({ request }, at) => {
+                const slug = resources[at]?.slug;
+
+                return request.kind === "failed" ||
+                  request.value.follow !== true ||
+                  slug === undefined
+                  ? []
+                  : [slug];
+              }),
             },
             [...layout.at, "under"],
           );
     });
   };
-  /** The fields of one resource the others' pages list it by, each once, in the order the config has them. */
-  const listedBy = (slug: string | undefined, read: readonly Asked[]): readonly string[] => [
+  /** The fields of one resource the others' pages draw it by, as a list or as a stream, each once, in the order the config has them. */
+  const drawnBy = (
+    slug: string | undefined,
+    read: readonly Asked[],
+    drawn: UnderAs,
+  ): readonly string[] => [
     ...new Set(
       read.flatMap(({ request }) =>
         request.kind === "failed"
           ? []
-          : (request.value.layout?.under ?? []).flatMap(({ list, by }) =>
-              list === slug ? [by] : [],
+          : (request.value.layout?.under ?? []).flatMap(({ list, by, as = "list" }) =>
+              list === slug && as === drawn ? [by] : [],
             ),
       ),
     ),
@@ -2002,10 +2028,11 @@ const settleProject = async (
     read: Asked,
     others: Known,
     pointed: ReturnType<typeof pointing>,
-    under: Readonly<{ refused: readonly Diagnostic[]; listedBy: readonly string[] }> = {
-      refused: [],
-      listedBy: [],
-    },
+    under: Readonly<{
+      refused: readonly Diagnostic[];
+      listedBy: readonly string[];
+      streamedBy: readonly string[];
+    }> = { refused: [], listedBy: [], streamedBy: [] },
   ): Promise<Outcome<GeneratedResource>> => {
     if (read.request.kind === "failed") return failed<never>(read.request.diagnostics);
 
@@ -2057,6 +2084,7 @@ const settleProject = async (
             },
           }),
       ...(under.listedBy.length === 0 ? {} : { listedBy: under.listedBy }),
+      ...(under.streamedBy.length === 0 ? {} : { streamedBy: under.streamedBy }),
       others: others.targets,
       referrers: pointed.filter((one) => one.to === self?.name).map((one) => one.referrer),
     });
@@ -2091,7 +2119,8 @@ const settleProject = async (
           read.map((one, index) =>
             generated(one, others, pointed, {
               refused: refused[index] ?? [],
-              listedBy: listedBy(resources[index]?.slug, read),
+              listedBy: drawnBy(resources[index]?.slug, read, "list"),
+              streamedBy: drawnBy(resources[index]?.slug, read, "stream"),
             }),
           ),
         );

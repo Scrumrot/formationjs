@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Message",
+  "type": "object",
+  "required": ["id", "topicId", "author", "body", "urgent", "createdAt", "updatedAt"],
+  "properties": {
+    "id": { "type": "string", "format": "uuid", "readOnly": true },
+    "topicId": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Topic",
+      "x-formation-references": "Topic"
+    },
+    "author": { "type": "string", "readOnly": true, "x-formation-caller": "creator" },
+    "body": { "type": "string", "minLength": 1, "maxLength": 2000 },
+    "urgent": { "type": "boolean", "default": false },
+    "answersId": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Answers",
+      "x-formation-references": "Message"
+    },
+    "createdAt": { "type": "string", "format": "date-time", "readOnly": true },
+    "updatedAt": { "type": "string", "format": "date-time", "readOnly": true }
+  }
+}

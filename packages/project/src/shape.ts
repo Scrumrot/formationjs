@@ -195,14 +195,25 @@ export type UnderConfig = Readonly<{
   list: string;
   /** The field of those records that holds this record's key. */
   by: string;
+  /** What it is drawn as. Left out, it is "list". */
+  as?: UnderAs;
 }>;
+
+/**
+ * What the records under a record are drawn as. `list` is their own page: the table,
+ * with what narrows it. `stream` is the records themselves, oldest first, each new one
+ * as it comes, with the form under them.
+ */
+export type UnderAs = "list" | "stream";
+
+export const UNDER_AS: readonly UnderAs[] = ["list", "stream"];
 
 export type DetailsBlank = "show" | "hide";
 
 export const DETAILS_BLANK: readonly DetailsBlank[] = ["show", "hide"];
 
 export const LAYOUT_KEYS = ["form", "given", "list", "details", "detailsBlank", "under"] as const;
-export const UNDER_KEYS = ["list", "by"] as const;
+export const UNDER_KEYS = ["list", "by", "as"] as const;
 export const FORM_SECTION_KEYS = ["title", "columns", "fields", "wide"] as const;
 
 /**
@@ -416,7 +427,8 @@ const parseUnder = (
       ];
     }
 
-    const { list } = entry;
+    const { list, as } = entry;
+    const drawnWrong = as === undefined ? undefined : oneOf(UNDER_AS)(as);
     const text = (key: "list" | "by", meaning: string) =>
       typeof entry[key] === "string" && entry[key] !== ""
         ? []
@@ -426,6 +438,7 @@ const parseUnder = (
       ...unknownKeys(entry, UNDER_KEYS, at, source),
       ...text("list", 'the path of the resource whose records are listed, such as "replies"'),
       ...text("by", 'the field of those records that points at this one, such as "noticeId"'),
+      ...(drawnWrong === undefined ? [] : [invalid(`"as" ${drawnWrong}`, [...at, "as"], source)]),
       ...(typeof list === "string" && entries.findIndex((other) => listOf(other) === list) !== index
         ? [
             invalid(

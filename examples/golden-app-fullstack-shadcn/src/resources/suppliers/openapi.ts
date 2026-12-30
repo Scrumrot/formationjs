@@ -740,6 +740,14 @@ export const supplierOpenApi = (mount = "/suppliers") => {
                                 },
                                 required: ["resource", "field"],
                               },
+                              {
+                                type: "object",
+                                properties: {
+                                  resource: { const: "Comment" },
+                                  field: { const: "supplierId" },
+                                },
+                                required: ["resource", "field"],
+                              },
                             ],
                           },
                         },

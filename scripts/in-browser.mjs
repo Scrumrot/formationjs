@@ -133,6 +133,107 @@ export const withMessagesFollowed = (config) => ({
   ),
 });
 
+/**
+ * What is drawn as a stream under what it is on ("as": "stream"), for the example of each
+ * kit: `of` is the field that says on what, `on` the resource that is. Of a field that is
+ * text and one that is a switch, so that a record in the stream is more than its words.
+ */
+export const commentOn = (of, on) => ({
+  title: "Comment",
+  type: "object",
+  required: [of, "body", "urgent", "createdAt"],
+  properties: {
+    [of]: { type: "string", format: "uuid", "x-formation-references": on },
+    body: { type: "string", minLength: 1, maxLength: 500 },
+    urgent: { type: "boolean", default: false },
+    createdAt: { type: "string", format: "date-time", readOnly: true },
+  },
+});
+
+/** A project's config, with the comments followed and drawn as a stream under what they are on. */
+export const withCommentsStreamed = (on, by, layout) => (config) => ({
+  ...config,
+  resources: config.resources.map(
+    (resource) =>
+      ({
+        "schemas/comment.json": {
+          ...resource,
+          follow: true,
+          ...(layout === undefined ? {} : { layout }),
+        },
+        [on]: {
+          ...resource,
+          layout: {
+            ...resource.layout,
+            under: [...(resource.layout?.under ?? []), { list: "comments", by, as: "stream" }],
+          },
+        },
+      })[resource.schema] ?? resource,
+  ),
+});
+
+const STREAM = "src/resources/comments/useCommentStream.ts";
+
+/** What is wrong with a stream, in either kit: what it does is one text for both. */
+export const streamFaults = [
+  {
+    // Followed, and what comes is let go of. It is there when the page is opened again.
+    name: "a record that comes while its stream is open and is not shown",
+    file: STREAM,
+    from: "    onRecord: take,\n",
+    to: "    onRecord: () => undefined,\n",
+    look: "light",
+    said: "one that is stored while the page is open is shown",
+  },
+  {
+    // Sent, and in the stream, and there in the box to be sent again.
+    name: "a form under a stream that is not emptied after it was sent",
+    file: STREAM,
+    from: "      if (still()) emptied();\n",
+    to: "      void still;\n",
+    look: "light",
+    said: "the form is empty once it was sent",
+  },
+  {
+    // Only where a browser takes the keyboard off a button that is disabled: the
+    // project's other tests run where it is left on it.
+    name: "a form under a stream that lets go of the keyboard once it was sent",
+    file: STREAM,
+    from: "      setSent({ stored: true });\n",
+    to: "",
+    look: "light",
+    said: "the keyboard is in the form still, for the next one",
+  },
+  {
+    // Every comment there is, under every record. None of them says whose it is.
+    name: "a stream that shows what points at another record",
+    file: STREAM,
+    from: "      .list({ limit: PAGE, filter: under, sort: NEWEST_FIRST })\n",
+    to: "      .list({ limit: PAGE, sort: NEWEST_FIRST })\n",
+    look: "light",
+    said: "what points at another record is not in the stream",
+  },
+  {
+    // Only where something has a height: the project's other tests draw none.
+    name: "a page of earlier records that moves what was being read",
+    file: STREAM,
+    from: "      element.scrollTop = element.scrollHeight - stood.height + stood.top;\n",
+    to: "",
+    look: "light",
+    said: "what was being read stands where it did",
+  },
+  {
+    // Where one is told of, and not on every render: a page of earlier ones asked for
+    // would pull them down too, and the run would fail for that first.
+    name: "a new record that pulls down whoever has scrolled up",
+    file: STREAM,
+    from: "    onRecord: take,\n",
+    to: "    onRecord: (record) => {\n      atEnd.current = true;\n      take(record);\n    },\n",
+    look: "light",
+    said: "a new one does not pull down whoever has scrolled up",
+  },
+];
+
 const PAGE = "src/resources/tasks/useTaskListPage.ts";
 
 /**

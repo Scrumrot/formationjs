@@ -100,6 +100,21 @@ const CONNECTION: readonly string[] = ["ended", "cut", "stopped", "busy"];
 /** How many of the newest records are asked for, to know where "now" is. */
 const NEWEST = 20;
 
+/**
+ * Every reason following a list can be over for, in the order the hook's type has them:
+ * what the routes refuse with, an answer that is not theirs, and a caller's own function
+ * that threw. For whatever has something to say of each.
+ */
+export const followEndings = (follow: ListPageCall, list: ListPageCall): readonly string[] => [
+  ...inOrder(
+    [...follow.others, ...list.others].filter(
+      (kind) => kind !== UNREACHABLE && kind !== UNEXPECTED && !CONNECTION.includes(kind),
+    ),
+  ),
+  UNEXPECTED,
+  "failed",
+];
+
 const typeImports = (input: FollowInput): string => {
   const typed = [
     { type: input.client.type, from: input.client.from },
@@ -178,7 +193,7 @@ export type ${name}FollowInterrupted = "cut" | "busy" | ${quoted(UNREACHABLE)} |
  * \`unexpected\` is an answer that is not these routes' own. \`failed\` is
  * \`onRecord\`${either(" or `onChanged`", "")} having thrown.
  */
-export type ${name}FollowEnded = ${[...refusals, UNEXPECTED, "failed"].map(quoted).join(" | ")};
+export type ${name}FollowEnded = ${followEndings(follow, list).map(quoted).join(" | ")};
 
 /** How following the list stands. */
 export type ${following} =

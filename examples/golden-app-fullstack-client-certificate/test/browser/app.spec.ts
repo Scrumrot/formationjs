@@ -37,7 +37,8 @@ import { opens, test } from "./session";
 // is done, and what only that button starts is passed over, by name.
 //
 // A record's page may list the records that point at it ("under", in "layout").
-// There the list does know the record, and one is made in it with New.
+// There the list does know the record, and one is made in it with New. Or it draws them
+// as a stream ("as": "stream"), and one is made with the form that is open under it.
 //
 // What is looked for on a page is what that page draws, and the config says
 // what that is. A record's page that is told which fields to show ("details",
@@ -555,7 +556,11 @@ paged.forEach(({ page: { path, title, record }, example, stated }) => {
 
     // Each list drawn under a record, on its own page: of what points at that one
     // record and of nothing else, and what is made there points at it too.
-    (record === undefined ? [] : underOf(resource, mounted)).forEach(({ list, by }) => {
+    const drawnUnder = record === undefined ? [] : underOf(resource, mounted);
+
+    drawnUnder.forEach(({ list, by, as }) => {
+      if (as === "stream") return;
+
       const child = paged.find((one) => one.page.path === `/${list}`);
       const its = child?.example;
 
@@ -678,6 +683,200 @@ paged.forEach(({ page: { path, title, record }, example, stated }) => {
           await opensOne(other[by]);
           await expect(rowOf(theirs.body[its.key])).toBeVisible();
           await expect(rowOf(made)).toHaveCount(0);
+        });
+      });
+    });
+
+    // And each drawn there as a stream: there as it is stored, by whoever, in the order
+    // it was, with nothing to press. What a page with no height cannot say is asked
+    // here too: that whoever is reading is left where they are.
+    drawnUnder.forEach(({ list, by, as }) => {
+      if (as !== "stream") return;
+
+      const child = paged.find((one) => one.page.path === `/${list}`);
+      const its = child?.example;
+
+      if (child === undefined || its === undefined) {
+        test.skip(`shows its ${list} under it as they come: the service publishes no example to make one from`, () => {});
+        return;
+      }
+
+      test(`shows its ${list} under it as they come`, async ({ page, service }) => {
+        test.skip(
+          its.key in (its.bodies.create as Body),
+          "its example can be made once, and this takes more",
+        );
+
+        const one = (await ready(service, its)).create;
+        const other = (await ready(service, its)).create;
+
+        test.skip(one[by] === other[by], "there is one record to point at, and no two");
+
+        /** By the service and not on the page, as somebody else's would be. */
+        const stored = async (body: Body): Promise<void> => {
+          expect((await service.ask("POST", list, body)).status, "one stored elsewhere").toBe(201);
+        };
+        const main = page.getByRole("main");
+        const stream = main.getByRole("region", { name: child.page.title, exact: true });
+        const log = stream.getByRole("log");
+        // The records, and not the lists that one of them may hold.
+        const items = log.locator(":scope > ul > li");
+        const opensOne = async (): Promise<void> => {
+          const [followed] = await Promise.all([
+            page.waitForResponse(
+              (answer) =>
+                answer.request().headers()["accept"] === "text/event-stream" &&
+                new URL(answer.url()).pathname === `/api/${list}`,
+              { timeout: 10_000 },
+            ),
+            opens(page, `${path}/${encodeURIComponent(String(one[by]))}`),
+          ]);
+
+          expect(followed.status(), "following what points at the record").toBe(200);
+          await expect(log).toBeVisible();
+          await expect(log.getByText(/^Loading\b/)).toHaveCount(0);
+          await expect(main.getByRole("alert")).toHaveCount(0);
+        };
+
+        await stored(other);
+        await opensOne();
+        await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+        await expect(stream.getByRole("heading", { level: 2 })).toHaveText(child.page.title);
+        await expect(items, "what points at another record is not in the stream").toHaveCount(0);
+        await looksRight(page, `${path}, one record with no ${list} in its stream`);
+
+        const state = child.stated?.field;
+        const handedOthers = handedAt(child.page.path).filter(
+          (field) => field !== state && field !== by,
+        );
+
+        // A form that is handed more than the record is for a screen that knows the rest,
+        // and there is none under the stream.
+        const sent =
+          handedOthers.length > 0
+            ? 0
+            : await test.step("sends one from the form under it", async () => {
+                const form = stream.getByRole("group", { name: /^New / });
+                const asked = typed(one, [state, by]);
+                const box = await pickedOver(form, by, one);
+
+                if (box !== undefined) {
+                  await expect(box, "the record it is under is filled in").toHaveValue(/\S/);
+                }
+
+                const words = await fillForm(page, form, list, asked);
+
+                await looksRight(page, `${path}, the form under its ${list} filled in`);
+
+                const answer = await answerTo(page, list, ["POST"], () =>
+                  form.getByRole("button", { name: "Send", exact: true }).click(),
+                );
+
+                expect(answer, "what is sent under a record points at it").toMatchObject({
+                  status: 201,
+                  body: { [by]: one[by] },
+                });
+                await expect(items, "what was sent is in the stream, and once").toHaveCount(1);
+                await inTurn(words, async ({ field }) => {
+                  const typedOver = await typedIn(form, field, one);
+
+                  if (typedOver !== undefined) {
+                    await expect(typedOver, "the form is empty once it was sent").toHaveValue("");
+                  }
+                });
+
+                if (box !== undefined) {
+                  await expect(box, "and still has the record it is under").toHaveValue(/\S/);
+                }
+
+                // The button that was pressed is disabled while what it sent is on its
+                // way, and a browser takes the keyboard off a disabled button and puts
+                // it nowhere. The next one is typed here, and not from the top of the page.
+                await expect(
+                  form.locator(":focus"),
+                  "the keyboard is in the form still, for the next one",
+                ).toHaveCount(1);
+
+                return 1;
+              });
+
+        await test.step("and one that somebody else stores, with no click", async () => {
+          await stored(other);
+          await stored(one);
+          // The other record's was stored first, so it would be there by now.
+          await expect(items, "one that is stored while the page is open is shown").toHaveCount(
+            sent + 1,
+            { timeout: 10_000 },
+          );
+          // Off the button that was pressed: a kit tints one the pointer is over.
+          await page.mouse.move(0, 0);
+          await looksRight(page, `${path}, one record with its ${list} in a stream`);
+        });
+
+        await test.step("and leaves whoever is reading where they are", async () => {
+          // More than are asked for at a time, and more than its box is high.
+          const more = Array.from({ length: 24 }, () => one);
+
+          await inTurn(more, stored);
+          await opensOne();
+
+          const earlier = stream.getByRole("button", { name: /^Earlier / });
+          /** How far what is in sight of the box is from its end. A box that does not scroll has none. */
+          const fromTheEnd = (): Promise<number> =>
+            log.evaluate((element) =>
+              element.scrollHeight > element.clientHeight
+                ? element.scrollHeight - element.clientHeight - element.scrollTop
+                : Number.MAX_SAFE_INTEGER,
+            );
+          const total = sent + 1 + more.length;
+
+          await expect(earlier).toBeVisible();
+          await expect
+            .poll(fromTheEnd, "the newest is in sight in its box when it is opened")
+            .toBeLessThan(2);
+
+          const held = await items.count();
+          const topOf = (item: Locator): Promise<number> =>
+            item.evaluate((element) => element.getBoundingClientRect().top);
+
+          expect(held, "the newest of them, and not all there are").toBeLessThan(total);
+
+          // At the head of what is there, where the button for more would be pressed.
+          await log.evaluate((element) => element.scrollTo({ top: 0 }));
+          await earlier.scrollIntoViewIfNeeded();
+
+          const boxTop = await topOf(log);
+          const before = (await topOf(items.first())) - boxTop;
+
+          await earlier.click();
+          await expect(items, "and the ones before them, once they are asked for").toHaveCount(
+            total,
+          );
+          await expect(earlier).toHaveCount(0);
+
+          // In its box, since the button over the box is gone.
+          const where = async (item: Locator): Promise<number> =>
+            (await topOf(item)) - (await topOf(log)) - before;
+
+          expect(
+            Math.abs(await where(items.nth(total - held))),
+            "what was being read stands where it did",
+          ).toBeLessThan(2);
+          await looksRight(page, `${path}, one record with many ${list} in a stream`);
+
+          await stored(one);
+          await expect(items).toHaveCount(total + 1, { timeout: 10_000 });
+          expect(
+            Math.abs(await where(items.nth(total - held))),
+            "a new one does not pull down whoever has scrolled up",
+          ).toBeLessThan(2);
+
+          await log.evaluate((element) => element.scrollTo({ top: element.scrollHeight }));
+          await stored(one);
+          await expect(items).toHaveCount(total + 2, { timeout: 10_000 });
+          await expect
+            .poll(fromTheEnd, "a new one is in sight of whoever is at the end")
+            .toBeLessThan(2);
         });
       });
     });

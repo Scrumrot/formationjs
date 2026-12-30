@@ -17,6 +17,7 @@ import type {
   Outcome,
   StateAdapter,
   StateBinding,
+  StreamInput,
   UiAdapter,
 } from "@formationjs/core";
 import {
@@ -25,6 +26,7 @@ import {
   assembleForm,
   assembleListPage,
   assembleListTable,
+  assembleStream,
   camelCase,
   failed,
   hasErrors,
@@ -40,11 +42,13 @@ import type {
   ListPageFilterKind,
   ListPageFilterRules,
   ListPageStateInput,
+  StreamStateInput,
 } from "@formationjs/framework-react";
 import {
   EXTENSION as TSX,
   emitDetailsPageState,
   emitListPageState,
+  emitStreamState,
   printModule,
 } from "@formationjs/framework-react";
 import { fromJsonSchema } from "@formationjs/ingest-json-schema";
@@ -279,6 +283,8 @@ export type GeneratedListPage = Readonly<{
     through: string;
     /** The hook that tells the cache what is followed, where the list is. */
     heard?: string;
+    /** The hook that tells the cache of what is written, where the client writes. */
+    writes?: string;
   }>;
   /**
    * What the page is able to do, which is less than was asked where a part it
@@ -856,6 +862,7 @@ export const listPageFrom = (
               module: queries.binding.module,
               through: queries.binding.through,
               ...(queries.binding.heard === undefined ? {} : { heard: queries.binding.heard }),
+              ...(queries.binding.writes === undefined ? {} : { writes: queries.binding.writes }),
             },
           }),
       can: state.binding.can,
@@ -873,6 +880,83 @@ export const listPageFrom = (
       path: entry.field.path,
     })),
   );
+};
+
+/**
+ * What a stream is made from: the two inputs its halves take, as one, for the reason a
+ * page's are (`ListPageSource`).
+ */
+export type StreamSource = Omit<StreamStateInput, "by" | "form"> &
+  Pick<StreamInput, "title" | "fields" | "creator" | "shown"> &
+  Readonly<{
+    by: StreamStateInput["by"];
+    form?: NonNullable<StreamStateInput["form"]> & Readonly<{ component: string }>;
+  }>;
+
+export type GeneratedStream = Readonly<{
+  componentName: string;
+  /** What it looks like, then what it does. */
+  files: readonly GeneratedFile[];
+  /** Whether it has the form a record is made with, for whoever may. */
+  creates: boolean;
+  copyIn?: Readonly<{ components: readonly string[] }>;
+}>;
+
+/** The records that point at one other, as a stream: two files, split as a page's are. */
+export const streamFrom = (source: StreamSource, target: ViewTarget): Outcome<GeneratedStream> => {
+  const ui = uiAdapters[target.stack.uiLibrary]?.({
+    major: target.stack.uiMajor,
+    componentsAlias: target.componentsAlias,
+  });
+
+  if (ui === undefined) return failed([missingAdapter("UI library", target.stack.uiLibrary)]);
+
+  const { title, fields, creator, shown, form, ...state } = source;
+  const { binding, file } = emitStreamState({
+    ...state,
+    ...(form === undefined ? {} : { form }),
+  });
+  const creates = binding.mayType !== undefined;
+  const assembled = assembleStream(
+    {
+      name: source.name,
+      title,
+      noun: source.noun,
+      plural: source.plural,
+      fields,
+      record: { type: source.client.record, from: source.client.from },
+      key: source.key,
+      stamp: source.stamp,
+      ...(source.change === undefined ? {} : { change: source.change }),
+      ...(creator === undefined ? {} : { creator }),
+      by: source.by.map(({ field }) => field),
+      ...(shown === undefined ? {} : { shown }),
+      ...(source.related === undefined
+        ? {}
+        : { related: source.related.fields.map(({ field }) => field) }),
+      client: { type: source.client.type, from: source.client.from },
+      ...(form === undefined || !creates
+        ? {}
+        : {
+            form: {
+              component: form.component,
+              from: form.from,
+              ...(form.given === undefined ? {} : { given: true as const }),
+            },
+          }),
+      state: binding,
+    },
+    ui,
+  );
+  const files = [drawnFile(assembled.componentName, assembled.module, assembled.imports), file];
+  const copyIn = copyInOf(target, files);
+
+  return ok({
+    componentName: assembled.componentName,
+    files,
+    creates,
+    ...(copyIn === undefined ? {} : { copyIn }),
+  });
 };
 
 export const generateForm = async (request: GenerateRequest): Promise<Outcome<GeneratedForm>> => {

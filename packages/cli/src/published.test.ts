@@ -42,10 +42,10 @@ describe("what a Rust project publishes for its run in a browser", () => {
         linked: readonly Readonly<{ resource: string }>[];
       }>;
     const ours = await publishedOf(join(EXAMPLES, "golden-app-axum-fullstack"));
-    // It has two resources more: one for a form that is given a field
-    // (`layout.given`), and one for the fields of several shapes, which a
-    // service in Rust takes none of.
-    const both = (name: string): boolean => !["replies", "helpdesks"].includes(name);
+    // It has three resources more: one for a form that is given a field
+    // (`layout.given`), one for the fields of several shapes, which a
+    // service in Rust takes none of, and one that a page draws as a stream.
+    const both = (name: string): boolean => !["replies", "helpdesks", "comments"].includes(name);
 
     expect(ours.resources).toEqual(["tasks", "notices"]);
     expect(ours.examples).toHaveLength(2);
@@ -60,7 +60,7 @@ describe("what a Rust project publishes for its run in a browser", () => {
       linked: theirs.linked.filter(({ resource }) => both(resource)),
     });
     // And only those are passed over.
-    expect(theirs.resources).toEqual(["tasks", "notices", "replies", "helpdesks"]);
+    expect(theirs.resources).toEqual(["tasks", "notices", "replies", "helpdesks", "comments"]);
   });
 
   it("has the bodies the service's own examples have, and what each needs made first", async () => {

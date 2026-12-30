@@ -686,6 +686,14 @@
                       "examples": [
                         "noticeId"
                       ]
+                    },
+                    "as": {
+                      "description": "What those records are drawn as (from 0.8.2). \"list\" is their own page, a table with what narrows it. \"stream\" is the records themselves, oldest first, each new one as it comes with nothing pressed, and the form under them for whoever may create: a conversation, a log. It needs \"follow\" on that resource. Left out, it is \"list\".",
+                      "type": "string",
+                      "enum": [
+                        "list",
+                        "stream"
+                      ]
                     }
                   },
                   "required": [

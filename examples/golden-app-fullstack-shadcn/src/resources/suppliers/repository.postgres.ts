@@ -141,6 +141,8 @@ const refusedBy = (thrown: unknown): string | undefined => {
 const HELD_BY: readonly (readonly [string, SupplierReferrer])[] = [
   ["purchases_supplier_id_fkey", { resource: "Purchase", field: "supplierId" }],
   ["purchases_supplier_id_7e88872c_fkey", { resource: "Purchase", field: "supplierId" }],
+  ["comments_supplier_id_fkey", { resource: "Comment", field: "supplierId" }],
+  ["comments_supplier_id_7e88872c_fkey", { resource: "Comment", field: "supplierId" }],
 ];
 
 /**

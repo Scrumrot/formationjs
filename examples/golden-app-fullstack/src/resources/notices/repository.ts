@@ -114,7 +114,9 @@ export type NoticeUpdateResult =
  * What can point at a notice: a resource, and its field that holds the key. While
  * one does, the record is not removed, and the remove ends `referenced`.
  */
-export type NoticeReferrer = Readonly<{ resource: "Reply"; field: "noticeId" }>;
+export type NoticeReferrer =
+  | Readonly<{ resource: "Reply"; field: "noticeId" }>
+  | Readonly<{ resource: "Comment"; field: "noticeId" }>;
 
 /**
  * What a revise is handed to decide with: a function from the record as it is

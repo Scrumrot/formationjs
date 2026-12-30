@@ -910,6 +910,78 @@ export type DetailsPageSite = Readonly<{
   }>;
 }>;
 
+/**
+ * What the hook of a stream tells its component: the names it is asked with, and which
+ * of the parts there are to draw.
+ */
+export type StreamBinding = Readonly<{
+  /** Module the hook lives in, relative to the component. */
+  module: string;
+  hook: string;
+  /** Exported type of the record the stream is under: the field that points at it, and its key. */
+  underType: string;
+  /** Exported type of what whoever is looking may do. Absent where nothing is made here. */
+  mayType?: string;
+  /** Set where its records point at others: the exported type of `related`, and whether the form picks any. */
+  related?: Readonly<{ type: string; choices: boolean }>;
+  /** Set where it may be held by one of several fields: the handle then has `heldBy`. */
+  heldBy?: true;
+  /** Set where the form is handed its record under some of those fields and not under the others: `given` may then be `undefined`. */
+  sometimes?: true;
+}>;
+
+/**
+ * The records that point at one other, drawn as they come: oldest first, the newest at
+ * the foot, in a box of its own height that scrolls.
+ */
+export type StreamSite = Readonly<{
+  /** The heading, an `h2` since this is a part of another record's page, and the name of the log. */
+  title: string;
+  /**
+   * Why nothing new is shown just now, as text, and `undefined` while there is nothing
+   * to say. `again` is defined where it is over until somebody asks: a button
+   * (`label`) then goes with it.
+   */
+  standing: Readonly<{ said: Expr; again: Expr; label: string }>;
+  /** Why the earlier ones could not be had, as text or `undefined`, and what asks again. */
+  problem: Expr;
+  reload: Expr;
+  /**
+   * What asks for the page before the first record held, and `undefined` where there is
+   * none. The button is over the box and not in it, and is never disabled: a button
+   * that is takes the keyboard's place on the page with it.
+   */
+  earlier: Readonly<{ handler: Expr; label: Expr }>;
+  loading: Readonly<{ shown: Expr; label: string }>;
+  empty: Readonly<{ shown: Expr; words: string }>;
+  /**
+   * The box itself: a `log`, bounded in height, that the keyboard can scroll. `box`
+   * is its ref and `scrolled` its scroll handler. The browser's own scroll anchoring
+   * is to be off in it, since the hook keeps the place.
+   */
+  log: Readonly<{ box: Expr; scrolled: Expr; busy: Expr }>;
+  records: Expr;
+  /** The name each record is bound to in what follows, and its key as an expression. */
+  record: string;
+  key: Expr;
+  /** Holds for a record that is the viewer's own, which is set apart. */
+  mine?: Expr;
+  /** Who made it, as text. */
+  who?: Expr;
+  /** When: as the record holds it, and as it is read. */
+  when: Readonly<{ stored: Expr; shown: Expr }>;
+  /** Its own words, as they were written: its line breaks are kept. */
+  lead?: Readonly<{ text: Expr; present?: Expr }>;
+  /** The rest of what it holds. */
+  body?: ElementNode;
+  /**
+   * The form a record is made with, under the box and always open, where `given` holds.
+   * `box` is the ref of what it is in: the hook puts the keyboard back there once one
+   * was sent.
+   */
+  form?: Readonly<{ given: Expr; label: string; box: Expr; body: ElementNode }>;
+}>;
+
 export type UiAdapter = Readonly<{
   /** Where every tag this adapter emits is imported from. */
   imports: ImportMap;
@@ -1009,6 +1081,8 @@ export type UiAdapter = Readonly<{
   details: (site: DetailsSite) => ElementNode;
   /** A page of records: heading, what narrows the list, what went wrong, the table, paging, and the dialogs over it. */
   listPage: (site: ListPageSite) => ElementNode;
+  /** The records that point at one, as a stream: each new one under the last, and the form under them. */
+  stream: (site: StreamSite) => ElementNode;
   /** A page for one record: a way back to the list, a heading, and the record or what is said in place of it. */
   detailsPage: (site: DetailsPageSite) => ElementNode;
 }>;

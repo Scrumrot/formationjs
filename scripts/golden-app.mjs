@@ -39,10 +39,13 @@ import {
   chatIn,
   checkBrowserFault,
   checkInBrowser,
+  commentOn,
   inBrowser,
   lookFaults,
   makeFault,
   plantBrowserFault,
+  streamFaults,
+  withCommentsStreamed,
   withMessagesFollowed,
   withNoticesFollowed,
   withRepliesHanded,
@@ -618,6 +621,19 @@ const purchase = `${JSON.stringify(
   2,
 )}\n`;
 
+/** Adds the comments on something, which its own page draws as a stream, and syncs. */
+const addComments = (directory, formation, schema, streamed) => {
+  const path = join(directory, "schemas", "comment.json");
+  const config = join(directory, "formation.config.json");
+
+  writeFileSync(path, `${JSON.stringify(schema, null, 2)}\n`);
+  formation("add", "schemas/comment.json");
+  rewriteJson(config, streamed);
+  // Committed, so held to the repository's format check, as the expense is.
+  execFileSync(process.execPath, [prettier, "--write", path, config]);
+  formation("sync");
+};
+
 /**
  * Adds the two, the one that is pointed at first, as a person adds a resource. Then
  * each supplier's page lists its purchases: a list whose form asks for the supplier
@@ -649,15 +665,20 @@ const addPurchases = (directory, formation) => {
         : resource,
     ),
   }));
-  execFileSync(process.execPath, [prettier, "--write", join(directory, "formation.config.json")]);
-  formation("sync");
+  // And what is said of a supplier, as a stream: with a form that asks which supplier.
+  addComments(
+    directory,
+    formation,
+    commentOn("supplierId", "Supplier"),
+    withCommentsStreamed("schemas/supplier.json", "supplierId"),
+  );
 };
 
 /** The folders of what those two apps are given after their create, which a create over them would find in its way. */
 const ADDED = {
   moves: ["expenses"],
-  purchases: ["suppliers", "purchases"],
-  follows: ["notices", "replies", "helpdesks"],
+  purchases: ["suppliers", "purchases", "comments"],
+  follows: ["notices", "replies", "helpdesks", "comments"],
 };
 
 /**
@@ -695,7 +716,14 @@ const addFollowed = (directory, formation) => {
   rewriteJson(config, withRepliesHanded);
   // Committed, so held to the repository's format check, as the expense is.
   execFileSync(process.execPath, [prettier, "--write", path, reply, desk, config]);
-  formation("sync");
+  // And what is said of a notice, as a stream beside the list: its form is handed the
+  // notice, as the reply's is.
+  addComments(
+    directory,
+    formation,
+    commentOn("noticeId", "Notice"),
+    withCommentsStreamed("schemas/notice.json", "noticeId", { given: ["noticeId"] }),
+  );
 };
 
 /**
@@ -2484,6 +2512,7 @@ const addOpenMoving = (copy) => {
 
 const browserFaults = [
   ...lookFaults,
+  ...streamFaults,
   {
     // The control is there, takes a choice and shows it, and the list is what it
     // was. The project's other tests press nothing over a list. Not among the faults
@@ -2564,6 +2593,7 @@ const browserFaults = [
 const KIT = "examples/golden-app-fullstack-shadcn";
 
 const kitFaults = [
+  ...streamFaults,
   {
     // The same fault as the other kit's in `lookFaults`, as this one has it.
     name: "the buttons of a row past the edge of a phone",
@@ -2623,6 +2653,25 @@ const kitFaults = [
     file: "src/resources/purchases/usePurchaseListPage.ts",
     from: "{ ...purchaseInitialValues, supplierId: under.supplierId }",
     to: "{ ...purchaseInitialValues }",
+    look: "light",
+    said: "the record it is under is filled in",
+  },
+  // What a stream does is the same text here. What it is drawn with is this kit's: the box
+  // it scrolls in, without which the page is as long as the stream is.
+  {
+    name: "a stream with no box of its own to scroll in",
+    file: "src/resources/comments/CommentStream.tsx",
+    from: "max-h-[60vh] overflow-y-auto ",
+    to: "",
+    look: "light",
+    said: "the newest is in sight in its box when it is opened",
+  },
+  // And its form asks for the supplier, which each new one has to be given again.
+  {
+    name: "a form under a stream that has the record filled in no longer, once it was sent",
+    file: "src/resources/comments/useCommentStream.ts",
+    from: "form.reset({ ...commentInitialValues, supplierId: under.supplierId })",
+    to: "form.reset(commentInitialValues)",
     look: "light",
     said: "the record it is under is filled in",
   },
@@ -2885,10 +2934,14 @@ const SIGNED_AND_MOVED = [
  */
 const HAS_TO_ASK = {
   "examples/golden-app-fullstack": [
-    "reads a record the service made, changes it and removes it",
+    "Replies › reads a record the service made, changes it and removes it",
     "lists its replies under it, and makes one there",
+    "shows its comments under it as they come",
   ],
-  "examples/golden-app-fullstack-shadcn": ["lists its purchases under it, and makes one there"],
+  "examples/golden-app-fullstack-shadcn": [
+    "lists its purchases under it, and makes one there",
+    "shows its comments under it as they come",
+  ],
   "examples/golden-app-fullstack-oidc": SIGNED_AND_MOVED,
   "examples/golden-app-fullstack-express": SIGNED_AND_MOVED,
   "examples/golden-app-fullstack-shadcn-oidc": [

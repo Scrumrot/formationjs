@@ -516,7 +516,7 @@ const ASKED: Readonly<
  * that has a field pointing at one and called once for each such field.
  * `limit` is the most records the routes give in one reply.
  */
-const useRelatedText = (limit: number, narrowing: boolean): string => `
+export const useRelatedText = (limit: number, narrowing: boolean): string => `
 /**
  * The most records a list gives in one reply, which is how many are asked for:
  * where there are no more than that, every record there is comes at once.

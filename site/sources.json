@@ -1,6 +1,6 @@
 {
   "configures-itself.mdx": {
-    "packages/cli/src/config-schema.ts": "2c90207812ffe397"
+    "packages/cli/src/config-schema.ts": "965e90d6a30223db"
   },
   "getting-started.mdx": {
     "README.md#Use it": "4e775c66c1b6e46b",
@@ -71,10 +71,10 @@
   "index.mdx": {},
   "reference/commands.md": {},
   "reference/configuration.md": {
-    "skills/formation/reference/config.md#The config file": "627a71ca9a789ddd"
+    "skills/formation/reference/config.md#The config file": "65a4f384d82f4349"
   },
   "reference/glossary.md": {
-    "skills/formation/reference/config.md#The config file": "627a71ca9a789ddd"
+    "skills/formation/reference/config.md#The config file": "65a4f384d82f4349"
   },
   "reference/stacks.md": {},
   "reference/templates.md": {

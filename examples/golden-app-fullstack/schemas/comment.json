@@ -1,0 +1,26 @@
+{
+  "title": "Comment",
+  "type": "object",
+  "required": ["noticeId", "body", "urgent", "createdAt"],
+  "properties": {
+    "noticeId": {
+      "type": "string",
+      "format": "uuid",
+      "x-formation-references": "Notice"
+    },
+    "body": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "urgent": {
+      "type": "boolean",
+      "default": false
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time",
+      "readOnly": true
+    }
+  }
+}

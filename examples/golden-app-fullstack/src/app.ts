@@ -42,6 +42,16 @@ import {
   helpdeskRefused,
   helpdeskInputSchema,
 } from "./resources/helpdesks";
+import type { CommentRepository } from "./resources/comments";
+import {
+  createMemoryCommentRepository,
+  createPostgresCommentRepository,
+  createCommentRoutes,
+  commentOpenApi,
+  commentExample,
+  commentRefused,
+  commentInputSchema,
+} from "./resources/comments";
 import type { SqlClient } from "./resources/tasks";
 
 /** One repository per resource: everything the app asks of storage. */
@@ -50,6 +60,7 @@ export type Repositories = Readonly<{
   notices: NoticeRepository;
   replies: ReplyRepository;
   helpdesks: HelpdeskRepository;
+  comments: CommentRepository;
 }>;
 
 /** Storage that lives in memory: for tests, and for a first run with no database. */
@@ -63,13 +74,16 @@ export const memoryRepositories = (): Repositories => {
     notices: ReturnType<typeof createMemoryNoticeRepository>;
     replies: ReturnType<typeof createMemoryReplyRepository>;
     helpdesks: ReturnType<typeof createMemoryHelpdeskRepository>;
+    comments: ReturnType<typeof createMemoryCommentRepository>;
   }> = {
     tasks: createMemoryTaskRepository(),
     notices: createMemoryNoticeRepository({
       pointedAt: (key) =>
         held.replies.pointing("noticeId", key)
           ? { resource: "Reply", field: "noticeId" }
-          : undefined,
+          : held.comments.pointing("noticeId", key)
+            ? { resource: "Comment", field: "noticeId" }
+            : undefined,
     }),
     replies: createMemoryReplyRepository({
       holds: {
@@ -77,6 +91,11 @@ export const memoryRepositories = (): Repositories => {
       },
     }),
     helpdesks: createMemoryHelpdeskRepository(),
+    comments: createMemoryCommentRepository({
+      holds: {
+        noticeId: (key) => held.notices.has(key),
+      },
+    }),
   };
 
   return held;
@@ -88,12 +107,13 @@ export const postgresRepositories = (client: SqlClient): Repositories => ({
   notices: createPostgresNoticeRepository(client),
   replies: createPostgresReplyRepository(client),
   helpdesks: createPostgresHelpdeskRepository(client),
+  comments: createPostgresCommentRepository(client),
 });
 
 export type { SqlClient };
 
 /** The path each resource is mounted under, in the order they are mounted. */
-export const resources = ["tasks", "notices", "replies", "helpdesks"] as const;
+export const resources = ["tasks", "notices", "replies", "helpdesks", "comments"] as const;
 
 /**
  * The resources that can be listed: a GET at such a resource's own path
@@ -106,6 +126,7 @@ export const listable: readonly (typeof resources)[number][] = [
   "notices",
   "replies",
   "helpdesks",
+  "comments",
 ];
 
 /**
@@ -203,6 +224,15 @@ export const linked: readonly (ResourceExample &
     bodies: replyExample,
     refused: replyRefused,
     accepted: (body) => replyInputSchema.parseAsync(body),
+    needs: [{ field: "noticeId", of: "notices" }],
+  },
+  {
+    resource: "comments",
+    key: "id",
+    operations: ["list", "read", "create", "update", "delete"],
+    bodies: commentExample,
+    refused: commentRefused,
+    accepted: (body) => commentInputSchema.parseAsync(body),
     needs: [{ field: "noticeId", of: "notices" }],
   },
 ];
@@ -544,6 +574,7 @@ export const openApi = (info: ApiInfo) => {
     noticeOpenApi("/notices"),
     replyOpenApi("/replies"),
     helpdeskOpenApi("/helpdesks"),
+    commentOpenApi("/comments"),
   ];
 
   return {
@@ -613,6 +644,7 @@ export const createApp = (
   app.route("/notices", createNoticeRoutes(repositories.notices, audit, attended));
   app.route("/replies", createReplyRoutes(repositories.replies, audit));
   app.route("/helpdesks", createHelpdeskRoutes(repositories.helpdesks, audit));
+  app.route("/comments", createCommentRoutes(repositories.comments, audit, attended));
 
   return app;
 };

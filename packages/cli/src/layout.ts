@@ -299,7 +299,13 @@ export const underProblems = (
   under: readonly UnderConfig[],
   parent: Resource,
   resources: readonly Resource[],
-  project: Readonly<{ app: boolean; ownRoutes: boolean; whole: boolean }>,
+  project: Readonly<{
+    app: boolean;
+    ownRoutes: boolean;
+    whole: boolean;
+    /** The paths of the resources whose list is followed. */
+    followed: readonly string[];
+  }>,
   at: readonly string[],
 ): readonly Diagnostic[] => {
   // Said once, of the key: no change to one of the lists would mend it.
@@ -316,7 +322,7 @@ export const underProblems = (
 
   if (cannot !== undefined) return [invalid(cannot, at)];
 
-  return under.flatMap(({ list, by }, place) => {
+  return under.flatMap(({ list, by, as }, place) => {
     const here = [...at, String(place)];
     const child = resources.find(({ slug }) => slug === list);
 
@@ -362,12 +368,23 @@ export const underProblems = (
 
     const narrowing = filterFields(child).map(({ name }) => name);
 
-    return narrowing.includes(by)
+    if (!narrowing.includes(by)) {
+      return [
+        invalid(
+          `The list of ${child.name} cannot be narrowed by "${by}", so it cannot be held to one ${parent.name}. A list is narrowed by a field a client sends, and not by one the server fills in or one named as something else the list is asked by. The fields that can be: ${listed(pointing.map(({ field }) => field).filter((field) => narrowing.includes(field)))}.`,
+          [...here, "by"],
+        ),
+      ];
+    }
+
+    // Drawn without it, a stream would be the records there were when the page was
+    // opened, with nothing on it to say that it had stopped there.
+    return as !== "stream" || project.followed.includes(list)
       ? []
       : [
           invalid(
-            `The list of ${child.name} cannot be narrowed by "${by}", so it cannot be held to one ${parent.name}. A list is narrowed by a field a client sends, and not by one the server fills in or one named as something else the list is asked by. The fields that can be: ${listed(pointing.map(({ field }) => field).filter((field) => narrowing.includes(field)))}.`,
-            [...here, "by"],
+            `"stream" draws each ${child.name} as it is stored, which it is told of by following their list, and that list is not followed. Add "follow": true to the resource at "${list}", beside its "schema", or leave "as" out to have them as a list.`,
+            [...here, "as"],
           ),
         ];
   });

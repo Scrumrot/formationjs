@@ -4,7 +4,18 @@ import { alternativeFieldOf, rowField, variantFieldOf } from "./bindings.js";
 import type { DateFormat } from "./cell.js";
 import { absent, cellOf, dateFormatSetup, lastSegment, reasonFor } from "./cell.js";
 import type { ComponentIR, ComponentModule, Expr, ImportMap } from "./component-ir.js";
-import { array, binary, call, lit, member, ref, text, undefinedExpr } from "./component-ir.js";
+import {
+  array,
+  binary,
+  call,
+  lit,
+  member,
+  object,
+  ref,
+  text,
+  undefinedExpr,
+  when,
+} from "./component-ir.js";
 import type { FieldNode, FieldShape, StringFormat } from "./form-ir.js";
 import { pointedComponent, relatedContent, relatedFields, relatedProp } from "./related.js";
 
@@ -72,6 +83,15 @@ export type DetailsInput = Readonly<{
    * its groups and lists: see `heldIn` for what holding nothing is.
    */
   hideBlank?: boolean;
+  /**
+   * Set for a record drawn among others of its kind, one under another (a stream).
+   * What it says beside its first words is then only what sets it apart: blanks are
+   * left out whatever `hideBlank` says, and so is a switch that is off where off is
+   * what the schema starts it as. A record with nothing left to say is drawn as
+   * nothing. `without` is the fields one of which may be the same on all of them: the
+   * component then takes `without`, the name of that one, and leaves it out.
+   */
+  among?: Readonly<{ without: readonly string[] }>;
 }>;
 
 export type AssembledDetails = Readonly<{
@@ -165,7 +185,7 @@ const NEVER_EMPTY: readonly StringFormat[] = ["email", "url", "uuid"];
  * off and a zero are values, and somebody's answer: they are shown. `inside`
  * is what is drawn of a group.
  */
-const heldIn = (
+export const heldIn = (
   field: FieldNode,
   access: Expr,
   inside: readonly DetailsPart[] = [],
@@ -513,7 +533,12 @@ const listOf = (
  * The fields shown as the record they point at, and the component that draws
  * one. Only ever top-level fields: a field inside a nested value cannot point.
  */
-type Pointing = Readonly<{ fields: readonly FieldNode[]; component: string }>;
+type Pointing = Readonly<{
+  fields: readonly FieldNode[];
+  component: string;
+  /** What else is asked before a top-level field is drawn, in a record among others. */
+  also?: (field: FieldNode, access: Expr) => readonly Expr[];
+}>;
 
 const NOT_POINTING: Pointing = { fields: [], component: "" };
 
@@ -534,7 +559,12 @@ const walk = (
       const line = cellOf(drawn, access, wire, ABSENT);
 
       if (line !== undefined) {
-        const present = hides ? heldIn(field, access) : undefined;
+        const present = hides
+          ? allOf([
+              ...(pointing.also?.(field, access) ?? []),
+              ...[heldIn(field, access)].flatMap((test) => (test === undefined ? [] : [test])),
+            ])
+          : undefined;
 
         return {
           parts: [
@@ -695,9 +725,11 @@ const chosen = (
     ? fields
     : shown.flatMap((name) => fields.filter((field) => lastSegment(field) === name));
 
-const docOf = (noun: string, omitted: readonly Omitted[], hides: boolean): string =>
+const docOf = (noun: string, omitted: readonly Omitted[], hides: boolean, among: boolean): string =>
   [
-    `One ${noun}, read on its own: each field's name beside what it holds, a group under its own name, and a list item by item. It draws the record it is handed and nothing else. Where that record came from, and what may be done with it, are whoever draws this one's to decide.`,
+    among
+      ? `What one ${noun} holds beside its first words, drawn among the others: each field's name beside its value, and only what sets it apart.`
+      : `One ${noun}, read on its own: each field's name beside what it holds, a group under its own name, and a list item by item. It draws the record it is handed and nothing else. Where that record came from, and what may be done with it, are whoever draws this one's to decide.`,
     ...(hides ? ["A field that holds nothing is left out, and its name with it."] : []),
     ...(omitted.length === 0
       ? []
@@ -708,6 +740,24 @@ const docOf = (noun: string, omitted: readonly Omitted[], hides: boolean): strin
         ]),
   ].join(" ");
 
+/** Name of the prop that says which field the records it is drawn among all share. */
+const WITHOUT = "without";
+/**
+ * And of what it comes to for each of them. Worked out before anything is drawn: two of
+ * the comparisons beside each other are one the compiler can tell is never true.
+ */
+const SAYS = "says";
+
+/** What a record among others asks of a field before it is drawn: see `DetailsInput.among`. */
+const amongTests =
+  (among: NonNullable<DetailsInput["among"]>) =>
+  (field: FieldNode, access: Expr): readonly Expr[] => [
+    ...(among.without.includes(lastSegment(field)) ? [member(ref(SAYS), lastSegment(field))] : []),
+    ...(field.shape.kind === "boolean" && field.defaultValue === false
+      ? [binary("===", access, lit(true))]
+      : []),
+  ];
+
 export const assembleDetails = (input: DetailsInput, ui: UiAdapter): AssembledDetails => {
   const componentName = `${input.name}Details`;
   const pointed = `${componentName}Related`;
@@ -717,8 +767,13 @@ export const assembleDetails = (input: DetailsInput, ui: UiAdapter): AssembledDe
     (field) =>
       cellOf(field, member(ref(RECORD), lastSegment(field)), input.record.wire) !== undefined,
   );
-  const shownAs: Pointing = { fields: pointing, component: pointed };
-  const hides = input.hideBlank === true;
+  const { among } = input;
+  const shownAs: Pointing = {
+    fields: pointing,
+    component: pointed,
+    ...(among === undefined ? {} : { also: amongTests(among) }),
+  };
+  const hides = input.hideBlank === true || among !== undefined;
   const walked = whole(
     input.sections === undefined || input.shown !== undefined
       ? walk(fields, ref(RECORD), input.record.wire, 0, hides, shownAs)
@@ -727,10 +782,26 @@ export const assembleDetails = (input: DetailsInput, ui: UiAdapter): AssembledDe
   const present = blankable(walked.parts, hides);
   const record = input.record.type;
   const related = pointing.length > 0;
+  const without = (among?.without ?? []).filter((name) =>
+    fields.some((field) => lastSegment(field) === name),
+  );
+  const drawn = ui.details({
+    parts: walked.parts,
+    absent: ABSENT,
+    none: NONE,
+    ...(present === undefined || among !== undefined
+      ? {}
+      : {
+          blank: {
+            when: binary("===", present, lit(false)),
+            words: `Nothing in this ${input.noun} is filled in.`,
+          },
+        }),
+  });
 
   const root: ComponentIR = {
     name: componentName,
-    doc: docOf(input.noun, walked.omitted, hides),
+    doc: docOf(input.noun, walked.omitted, hides, among !== undefined),
     props: [
       {
         name: RECORD,
@@ -740,21 +811,33 @@ export const assembleDetails = (input: DetailsInput, ui: UiAdapter): AssembledDe
         doc: `The ${input.noun} to show, as the client hands one back.`,
       },
       ...(related ? [relatedProp(pointing, input.noun)] : []),
-    ],
-    setup: dateFormatSetup(walked.formats),
-    root: ui.details({
-      parts: walked.parts,
-      absent: ABSENT,
-      none: NONE,
-      ...(present === undefined
-        ? {}
-        : {
-            blank: {
-              when: binary("===", present, lit(false)),
-              words: `Nothing in this ${input.noun} is filled in.`,
+      ...(without.length === 0
+        ? []
+        : [
+            {
+              name: WITHOUT,
+              type: `${without.map((name) => JSON.stringify(name)).join(" | ")} | undefined`,
+              optional: true,
+              doc: `The field that is the same on every ${input.noun} this one is drawn among, which is left out.`,
             },
-          }),
-    }),
+          ]),
+    ],
+    setup: [
+      ...(without.length === 0
+        ? []
+        : [
+            {
+              name: SAYS,
+              init: object(
+                Object.fromEntries(
+                  without.map((name) => [name, binary("!==", ref(WITHOUT), lit(name))]),
+                ),
+              ),
+            },
+          ]),
+      ...dateFormatSetup(walked.formats),
+    ],
+    root: among === undefined || present === undefined ? drawn : when(present, drawn),
   };
 
   return {
