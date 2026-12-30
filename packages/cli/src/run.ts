@@ -243,6 +243,13 @@ const isAsItWas = (file: DeliveredFile): boolean =>
 export const unchangedLine = (count: number): string =>
   `  ${pc.dim(`same   ${countOf(count, "file")} as ${count === 1 ? "it was" : "they were"} (--verbose lists ${count === 1 ? "it" : "them"})`)}`;
 
+/**
+ * How many files a run wrote, where they are counted and not listed: the same words as
+ * the line of one, so that the eye finds it where the list would have been.
+ */
+export const writtenLine = (count: number): string =>
+  `  ${pc.green("wrote")}  ${countOf(count, "file")} ${pc.dim(`(--verbose lists ${count === 1 ? "it" : "them"})`)}`;
+
 const countOf = (count: number, one: string): string => `${count} ${one}${count === 1 ? "" : "s"}`;
 
 /**
@@ -557,11 +564,19 @@ export const printRun = (
   // that an upgrade left as it is because it was edited here is still named, since that
   // is news of a kind.
   const counted = result.files.filter((file) => !verbose && isAsItWas(file));
+  // A project made new is every file written: a hundred lines that each say the same,
+  // after which the lines to type next are all that is left on the screen. Not for a dry
+  // run, which was asked what it would write, and not for any other command, where the
+  // few files that were written are the news.
+  const made = result.files.filter(
+    (file) => !verbose && !dry && result.command === "create" && file.status === "written",
+  );
 
   [
-    ...result.files.filter((file) => file.status !== "unchanged"),
+    ...result.files.filter((file) => file.status !== "unchanged" && !made.includes(file)),
     ...result.files.filter((file) => file.status === "unchanged" && !counted.includes(file)),
   ].forEach((file) => say(fileLine(file, dry)));
+  if (made.length > 0) say(writtenLine(made.length));
   if (counted.length > 0) say(unchangedLine(counted.length));
   if (quiet && notes(result.diagnostics).length > 0) {
     say(

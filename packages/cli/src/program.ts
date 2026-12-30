@@ -299,7 +299,11 @@ export const buildProgram = (): Command => {
       false,
     )
     .option("--dry-run", "run the whole pipeline and report, but write nothing", false)
-    .option("--verbose", VERBOSE_HELP, false)
+    .option(
+      "--verbose",
+      "list every file that was written, which are otherwise counted, and every note",
+      false,
+    )
     .option("--json", JSON_HELP, false)
     .action(async (directory: string, options: Record<string, unknown>) => {
       const name = optionalString(options["name"]);

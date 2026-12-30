@@ -188,6 +188,56 @@ describe("a run on a terminal", () => {
     expect(lines.at(-1)).toContain("Close what is open.");
   });
 
+  const made: RunResult = {
+    ok: true,
+    command: "create",
+    name: "shop",
+    diagnostics: [],
+    files: [
+      { path: "package.json", content: "{}", status: "written" },
+      { path: "src/app.ts", content: "app", status: "written" },
+      { path: "src/server.ts", content: "server", status: "written" },
+    ],
+    next: ["cd shop", "npm install", "npm run dev"],
+  };
+
+  it("counts the files of a project made new, so that what to type next is what is read", () => {
+    const lines = told(made);
+
+    expect(lines.filter((line) => line.includes("src/") || line.includes("package.json"))).toEqual(
+      [],
+    );
+    expect(lines).toContain("  wrote  3 files (--verbose lists them)");
+    expect(lines.slice(-3)).toEqual(["  cd shop", "  npm install", "  npm run dev"]);
+    // One file is one file.
+    expect(told({ ...made, files: made.files.slice(0, 1) })).toContain(
+      "  wrote  1 file (--verbose lists it)",
+    );
+  });
+
+  it("lists them where it is asked to, and for a dry run, which is asked what it would write", () => {
+    const all = ["package.json", "src/app.ts", "src/server.ts"];
+
+    expect(
+      told(made, true)
+        .filter((line) => line.startsWith("  wrote  "))
+        .map((line) => line.slice(9)),
+    ).toEqual(all);
+    expect(
+      printed({ ...made, files: made.files.map((file) => ({ ...file, status: "planned" })) }, true)
+        .replace(/\u001b\[\d+m/g, "")
+        .split("\n")
+        .filter((line) => line.startsWith("  write  "))
+        .map((line) => line.slice(9)),
+    ).toEqual(all);
+  });
+
+  it("still names each file a sync wrote: there the few that changed are the news", () => {
+    expect(
+      told({ ...made, command: "sync" }).filter((line) => line.startsWith("  wrote  ")),
+    ).toHaveLength(3);
+  });
+
   it("counts the notes of a sync that changed nothing, and still says its warning", () => {
     const still = { ...noisy, files: noisy.files.slice(0, 2) };
     const lines = told(still);

@@ -608,6 +608,66 @@ describe.each(apps)("the records under another as a stream, $name", ({ app, page
     expect(under("Messages").queryByText(/The server could not be reached/)).toBeNull();
   });
 
+  it("asks again for the newest where it was the newest that could not be read", async () => {
+    const user = userEvent.setup();
+    const service = serving(app);
+    const milk = await service.store("/topics", { title: "Milk", members: [] });
+    const held: { go: () => void; begun: number; gone: boolean } = {
+      go: () => undefined,
+      begun: 0,
+      gone: false,
+    };
+    const until = new Promise<void>((resolve) => Object.assign(held, { go: resolve }));
+
+    await messages(numbered(23))(service, milk);
+    // The newest are asked for a second time, as where the follow begins anew, and that
+    // time they cannot be read.
+    service.answering((one) => {
+      const begins =
+        one.path === "/messages" &&
+        !one.follows &&
+        one.query.has("topicId") &&
+        one.query.get("sort") === "-updatedAt";
+
+      if (begins) held.begun += 1;
+      // And no connection, which would tell of what was stored meanwhile.
+      if (one.follows && one.path === "/messages") return new Promise(() => {});
+      if (held.gone && streams(one) && !one.query.has("after")) {
+        return Promise.reject(new TypeError("gone"));
+      }
+
+      return begins && held.begun === 2 ? until.then(() => undefined) : undefined;
+    });
+    render(
+      <StrictMode>
+        <Topic api={service.api} viewer={CLERK} id={milk.id} />
+      </StrictMode>,
+    );
+    await waitFor(() => expect(said("Messages")).toHaveLength(20));
+    await service.store("/messages", { topicId: milk.id, body: "Missed.", urgent: false });
+    Object.assign(held, { gone: true });
+    held.go();
+    await waitFor(() =>
+      expect(under("Messages").getByText(/The server could not be reached/)).toBeTruthy(),
+    );
+    // There is a page before these, and it is not what could not be read.
+    expect(under("Messages").getByRole("button", { name: "Earlier messages" })).toBeTruthy();
+
+    const asked = service.lists("/messages").filter(streams).length;
+
+    Object.assign(held, { gone: false });
+    await user.click(under("Messages").getByRole("button", { name: "Load again" }));
+    await waitFor(() => expect(said("Messages").at(-1)).toContain("Missed."));
+    expect(under("Messages").queryByText(/The server could not be reached/)).toBeNull();
+
+    const since = service.lists("/messages").filter(streams).slice(asked);
+
+    // The newest, and not the page before them, which nobody asked for.
+    expect(since.length).toBeGreaterThan(0);
+    expect(since.some(({ query }) => query.has("after"))).toBe(false);
+    expect(said("Messages")).toHaveLength(21);
+  });
+
   it("begins anew on another record's page, with nothing of what was typed", async () => {
     const { bread, turnTo } = await drawn({ before: messages(["One."]) });
 

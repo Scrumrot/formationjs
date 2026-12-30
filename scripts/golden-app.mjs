@@ -43,7 +43,9 @@ import {
   inBrowser,
   lookFaults,
   makeFault,
+  passingTests,
   plantBrowserFault,
+  refusedOnce,
   streamFaults,
   withCommentsStreamed,
   withMessagesFollowed,
@@ -306,6 +308,8 @@ const IDENTIFIES = [
 ];
 
 const inherit = { cwd: root, stdio: "inherit" };
+/** Room for what a project's whole run of tests writes, where that is kept to be read. */
+const LONG_OUTPUT = 64 * 1024 * 1024;
 
 // ---- The project after its config has changed ------------------------------------
 //
@@ -2399,10 +2403,14 @@ const noticesFault = (directory, fault, position, prepare = () => {}) =>
       return;
     }
 
-    const tested = spawnSync(process.execPath, [tool("vitest", "vitest.mjs"), "run"], {
-      cwd: copy,
-      encoding: "utf8",
-    });
+    // Asked again where the machine refused a port: the tests that are for this
+    // fault have to be among what failed, and one that never ran is not.
+    const tested = refusedOnce(() =>
+      spawnSync(process.execPath, [tool("vitest", "vitest.mjs"), "run"], {
+        cwd: copy,
+        encoding: "utf8",
+      }),
+    );
 
     if (tested.status === 0) {
       console.error(tested.stdout);
@@ -3704,7 +3712,14 @@ const checkVariant = (directory, variant) =>
           [tool("typescript", "bin", "tsc"), "--noEmit", ...args],
           inCopy,
         ),
-      test: () => execFileSync(process.execPath, [tool("vitest", "vitest.mjs"), "run"], inCopy),
+      test: () =>
+        passingTests(`${directory}, ${variant.name}`, () =>
+          spawnSync(process.execPath, [tool("vitest", "vitest.mjs"), "run"], {
+            cwd: copy,
+            encoding: "utf8",
+            maxBuffer: LONG_OUTPUT,
+          }),
+        ),
       // Its `test:e2e`, in one of its looks, for the same reason.
       inBrowser: (look) =>
         execFileSync(
@@ -3869,9 +3884,16 @@ apps
     // The rest is asked of the app itself, by whoever has its first part.
     if (!itself) return;
 
-    ["typecheck", "test", "build"].forEach((script) =>
-      execSync(`pnpm --filter ${name} run ${script}`, inherit),
+    execSync(`pnpm --filter ${name} run typecheck`, inherit);
+    passingTests(directory, () =>
+      spawnSync(`pnpm --filter ${name} run test`, {
+        cwd: root,
+        shell: true,
+        encoding: "utf8",
+        maxBuffer: LONG_OUTPUT,
+      }),
     );
+    execSync(`pnpm --filter ${name} run build`, inherit);
 
     execFileSync(process.execPath, [smoke, directory], inherit);
 

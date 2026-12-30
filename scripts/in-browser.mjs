@@ -268,6 +268,48 @@ export const makeFault = (directory, fault, { copy, tool }) => {
   });
 };
 
+/** What Node says where a server asked for a port and the machine had none to give. */
+const REFUSED_A_PORT = "listen ENOBUFS";
+
+/**
+ * A run of a project's own tests, made once more where it was refused a port.
+ *
+ * Windows now and then answers `listen` with ENOBUFS for a port it was left to
+ * choose: on one machine (build 26300) in about half the long runs, in a
+ * different test each time, with ports to spare and nothing left waiting. It
+ * is nothing the project did, and a journey that stops on it says a planted
+ * fault was noticed by tests that never saw it. Once only: a run refused
+ * twice is reported as it is, since a project that used its ports up would
+ * read the same.
+ *
+ * `run` is asked for what `spawnSync` returns, with its output as text.
+ */
+export const refusedOnce = (run) => {
+  const first = run();
+
+  if (first.status === 0 || !`${first.stdout}${first.stderr}`.includes(REFUSED_A_PORT)) {
+    return first;
+  }
+
+  console.error(
+    "This machine refused one of the tests a port (listen ENOBUFS). They are run once more.",
+  );
+
+  return run();
+};
+
+/**
+ * The same of a run whose output is shown as it would be with nothing kept:
+ * what it wrote, once it is over, and an error where it failed.
+ */
+export const passingTests = (said, run) => {
+  const ran = refusedOnce(run);
+
+  process.stdout.write(ran.stdout ?? "");
+  process.stderr.write(ran.stderr ?? "");
+  if (ran.status !== 0) throw new Error(`${said}: its own tests fail.`);
+};
+
 /**
  * A project's `test:e2e`, run in a copy. The browser is not fetched here: the
  * journey has seen to it once.
@@ -337,11 +379,13 @@ export const checkBrowserFault = (directory, fault, project) => {
 
   plantBrowserFault(directory, fault, project);
 
-  const tested = spawnSync(process.execPath, [tool("vitest", "vitest.mjs"), "run"], {
-    cwd: copy,
-    encoding: "utf8",
-    env,
-  });
+  const tested = refusedOnce(() =>
+    spawnSync(process.execPath, [tool("vitest", "vitest.mjs"), "run"], {
+      cwd: copy,
+      encoding: "utf8",
+      env,
+    }),
+  );
 
   if (tested.status !== 0) {
     console.error(tested.stdout, tested.stderr);
