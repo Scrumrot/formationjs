@@ -97,7 +97,7 @@ export const NoticeListPage = ({
           label="Body"
           value={page.narrowing.body.value}
           onChange={(event) => page.narrowing.body.setValue(event.target.value)}
-          sx={{ minWidth: "12rem" }}
+          sx={{ width: "12rem" }}
         />
         <TextField
           size="small"
@@ -105,7 +105,7 @@ export const NoticeListPage = ({
           select
           value={page.narrowing.kind.value}
           onChange={(event) => page.narrowing.kind.setValue(event.target.value)}
-          sx={{ minWidth: "12rem" }}
+          sx={{ width: "12rem" }}
         >
           <MenuItem value="">
             <em>Any</em>
@@ -150,17 +150,19 @@ export const NoticeListPage = ({
             sx={{ width: "11rem" }}
           />
         </Stack>
-        <Button type="submit" variant="outlined" sx={{ height: 40 }}>
-          Apply
-        </Button>
-        <Button
-          type="button"
-          disabled={page.showAll === undefined}
-          onClick={page.showAll}
-          sx={{ height: 40 }}
-        >
-          Clear
-        </Button>
+        <Stack direction="row" spacing={1}>
+          <Button type="submit" variant="outlined" sx={{ height: 40 }}>
+            Apply
+          </Button>
+          <Button
+            type="button"
+            disabled={page.showAll === undefined}
+            onClick={page.showAll}
+            sx={{ height: 40 }}
+          >
+            Clear
+          </Button>
+        </Stack>
       </Stack>
       {page.problem !== undefined ? (
         <Alert

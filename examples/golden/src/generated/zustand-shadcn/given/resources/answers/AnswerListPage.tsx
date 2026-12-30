@@ -58,190 +58,218 @@ export const AnswerListPage = ({
       <form
         role="search"
         aria-label="Narrow the list"
-        className="flex flex-wrap items-start gap-3"
+        className="flex flex-col gap-3"
         onSubmit={page.narrow}
       >
-        <Field
-          className="w-[calc(50%-0.375rem)] sm:w-48"
-          data-invalid={page.narrowing.questionId.error !== undefined}
-        >
-          <FieldLabel htmlFor="answer-list-page-filter-questionId">Question</FieldLabel>
-          <Input
-            id="answer-list-page-filter-questionId"
-            inputMode="numeric"
-            value={page.narrowing.questionId.value}
-            aria-invalid={page.narrowing.questionId.error !== undefined}
-            aria-describedby={
-              page.narrowing.questionId.error !== undefined
-                ? "answer-list-page-filter-questionId-help"
-                : undefined
-            }
-            onChange={(event) => page.narrowing.questionId.setValue(event.target.value)}
-          />
-          {page.narrowing.questionId.error !== undefined ? (
-            <FieldError id="answer-list-page-filter-questionId-help">
-              {page.narrowing.questionId.error}
-            </FieldError>
-          ) : null}
-        </Field>
-        <Field className="w-[calc(50%-0.375rem)] sm:w-48">
-          <FieldLabel htmlFor="answer-list-page-filter-internal">Internal</FieldLabel>
-          <Select
-            value={page.narrowing.internal.value === "" ? "__any__" : page.narrowing.internal.value}
-            onValueChange={(value) =>
-              page.narrowing.internal.setValue(value === "__any__" ? "" : value)
-            }
-          >
-            <SelectTrigger id="answer-list-page-filter-internal" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__any__">Any</SelectItem>
-              <SelectItem value="true">Yes</SelectItem>
-              <SelectItem value="false">No</SelectItem>
-            </SelectContent>
-          </Select>
-        </Field>
-        <Field
-          className="w-[calc(50%-0.375rem)] sm:w-48"
-          data-invalid={page.narrowing.confidence.error !== undefined}
-        >
-          <FieldLabel htmlFor="answer-list-page-filter-confidence">Confidence</FieldLabel>
-          <Input
-            id="answer-list-page-filter-confidence"
-            inputMode="numeric"
-            value={page.narrowing.confidence.value}
-            aria-invalid={page.narrowing.confidence.error !== undefined}
-            aria-describedby={
-              page.narrowing.confidence.error !== undefined
-                ? "answer-list-page-filter-confidence-help"
-                : undefined
-            }
-            onChange={(event) => page.narrowing.confidence.setValue(event.target.value)}
-          />
-          {page.narrowing.confidence.error !== undefined ? (
-            <FieldError id="answer-list-page-filter-confidence-help">
-              {page.narrowing.confidence.error}
-            </FieldError>
-          ) : null}
-        </Field>
-        <div
-          role="group"
-          aria-label="Question"
-          className="flex w-full flex-wrap items-start gap-2 sm:w-auto"
-        >
+        <div className="flex flex-wrap items-start gap-3">
           <Field
-            className="w-[calc(50%-0.25rem)] sm:w-40"
-            data-invalid={page.narrowing["questionId.from"].error !== undefined}
+            className="w-[calc(50%-0.375rem)] sm:w-48"
+            data-invalid={page.narrowing.questionId.error !== undefined}
           >
-            <FieldLabel htmlFor="answer-list-page-range-1-from">Question from</FieldLabel>
+            <FieldLabel htmlFor="answer-list-page-filter-questionId">Question</FieldLabel>
             <Input
-              id="answer-list-page-range-1-from"
+              id="answer-list-page-filter-questionId"
               inputMode="numeric"
-              value={page.narrowing["questionId.from"].value}
-              aria-invalid={page.narrowing["questionId.from"].error !== undefined}
+              value={page.narrowing.questionId.value}
+              aria-invalid={page.narrowing.questionId.error !== undefined}
               aria-describedby={
-                page.narrowing["questionId.from"].error !== undefined
-                  ? "answer-list-page-range-1-from-help"
+                page.narrowing.questionId.error !== undefined
+                  ? "answer-list-page-filter-questionId-help"
                   : undefined
               }
-              onChange={(event) => page.narrowing["questionId.from"].setValue(event.target.value)}
+              onChange={(event) => page.narrowing.questionId.setValue(event.target.value)}
             />
-            {page.narrowing["questionId.from"].error !== undefined ? (
-              <FieldError id="answer-list-page-range-1-from-help">
-                {page.narrowing["questionId.from"].error}
+            {page.narrowing.questionId.error !== undefined ? (
+              <FieldError id="answer-list-page-filter-questionId-help">
+                {page.narrowing.questionId.error}
               </FieldError>
             ) : null}
           </Field>
-          <Field
-            className="w-[calc(50%-0.25rem)] sm:w-40"
-            data-invalid={page.narrowing["questionId.to"].error !== undefined}
-          >
-            <FieldLabel htmlFor="answer-list-page-range-1-to">Question to</FieldLabel>
+          <Field className="w-[calc(50%-0.375rem)] sm:w-48">
+            <FieldLabel htmlFor="answer-list-page-filter-internal">Internal</FieldLabel>
+            <Select
+              value={
+                page.narrowing.internal.value === "" ? "__any__" : page.narrowing.internal.value
+              }
+              onValueChange={(value) =>
+                page.narrowing.internal.setValue(value === "__any__" ? "" : value)
+              }
+            >
+              <SelectTrigger id="answer-list-page-filter-internal" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__any__">Any</SelectItem>
+                <SelectItem value="true">Yes</SelectItem>
+                <SelectItem value="false">No</SelectItem>
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field className="w-[calc(50%-0.375rem)] sm:w-48">
+            <FieldLabel htmlFor="answer-list-page-filter-body">Body</FieldLabel>
             <Input
-              id="answer-list-page-range-1-to"
+              id="answer-list-page-filter-body"
+              value={page.narrowing.body.value}
+              onChange={(event) => page.narrowing.body.setValue(event.target.value)}
+            />
+          </Field>
+          <Field
+            className="w-[calc(50%-0.375rem)] sm:w-48"
+            data-invalid={page.narrowing.confidence.error !== undefined}
+          >
+            <FieldLabel htmlFor="answer-list-page-filter-confidence">Confidence</FieldLabel>
+            <Input
+              id="answer-list-page-filter-confidence"
               inputMode="numeric"
-              value={page.narrowing["questionId.to"].value}
-              aria-invalid={page.narrowing["questionId.to"].error !== undefined}
+              value={page.narrowing.confidence.value}
+              aria-invalid={page.narrowing.confidence.error !== undefined}
               aria-describedby={
-                page.narrowing["questionId.to"].error !== undefined
-                  ? "answer-list-page-range-1-to-help"
+                page.narrowing.confidence.error !== undefined
+                  ? "answer-list-page-filter-confidence-help"
                   : undefined
               }
-              onChange={(event) => page.narrowing["questionId.to"].setValue(event.target.value)}
+              onChange={(event) => page.narrowing.confidence.setValue(event.target.value)}
             />
-            {page.narrowing["questionId.to"].error !== undefined ? (
-              <FieldError id="answer-list-page-range-1-to-help">
-                {page.narrowing["questionId.to"].error}
+            {page.narrowing.confidence.error !== undefined ? (
+              <FieldError id="answer-list-page-filter-confidence-help">
+                {page.narrowing.confidence.error}
               </FieldError>
             ) : null}
           </Field>
+          <div className="flex gap-2 sm:mt-[calc(1.203125rem+var(--spacing,0.25rem)*3)]">
+            <Button type="submit" variant="outline">
+              Apply
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={page.showAll === undefined}
+              onClick={page.showAll}
+            >
+              Clear
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              aria-expanded={page.more.open}
+              onClick={page.more.toggle}
+            >
+              {page.more.label}
+            </Button>
+          </div>
         </div>
-        <div
-          role="group"
-          aria-label="Confidence"
-          className="flex w-full flex-wrap items-start gap-2 sm:w-auto"
-        >
-          <Field
-            className="w-[calc(50%-0.25rem)] sm:w-40"
-            data-invalid={page.narrowing["confidence.from"].error !== undefined}
-          >
-            <FieldLabel htmlFor="answer-list-page-range-2-from">Confidence from</FieldLabel>
-            <Input
-              id="answer-list-page-range-2-from"
-              inputMode="numeric"
-              value={page.narrowing["confidence.from"].value}
-              aria-invalid={page.narrowing["confidence.from"].error !== undefined}
-              aria-describedby={
-                page.narrowing["confidence.from"].error !== undefined
-                  ? "answer-list-page-range-2-from-help"
-                  : undefined
-              }
-              onChange={(event) => page.narrowing["confidence.from"].setValue(event.target.value)}
-            />
-            {page.narrowing["confidence.from"].error !== undefined ? (
-              <FieldError id="answer-list-page-range-2-from-help">
-                {page.narrowing["confidence.from"].error}
-              </FieldError>
-            ) : null}
-          </Field>
-          <Field
-            className="w-[calc(50%-0.25rem)] sm:w-40"
-            data-invalid={page.narrowing["confidence.to"].error !== undefined}
-          >
-            <FieldLabel htmlFor="answer-list-page-range-2-to">Confidence to</FieldLabel>
-            <Input
-              id="answer-list-page-range-2-to"
-              inputMode="numeric"
-              value={page.narrowing["confidence.to"].value}
-              aria-invalid={page.narrowing["confidence.to"].error !== undefined}
-              aria-describedby={
-                page.narrowing["confidence.to"].error !== undefined
-                  ? "answer-list-page-range-2-to-help"
-                  : undefined
-              }
-              onChange={(event) => page.narrowing["confidence.to"].setValue(event.target.value)}
-            />
-            {page.narrowing["confidence.to"].error !== undefined ? (
-              <FieldError id="answer-list-page-range-2-to-help">
-                {page.narrowing["confidence.to"].error}
-              </FieldError>
-            ) : null}
-          </Field>
-        </div>
-        <div className="flex gap-2 sm:mt-[calc(1.203125rem+var(--spacing,0.25rem)*3)]">
-          <Button type="submit" variant="outline">
-            Apply
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            disabled={page.showAll === undefined}
-            onClick={page.showAll}
-          >
-            Clear
-          </Button>
-        </div>
+        {page.more.open ? (
+          <div role="group" aria-label="More filters" className="flex flex-wrap items-start gap-3">
+            <div
+              role="group"
+              aria-label="Question"
+              className="flex w-full flex-wrap items-start gap-2 sm:w-auto"
+            >
+              <Field
+                className="w-[calc(50%-0.25rem)] sm:w-40"
+                data-invalid={page.narrowing["questionId.from"].error !== undefined}
+              >
+                <FieldLabel htmlFor="answer-list-page-range-1-from">Question from</FieldLabel>
+                <Input
+                  id="answer-list-page-range-1-from"
+                  inputMode="numeric"
+                  value={page.narrowing["questionId.from"].value}
+                  aria-invalid={page.narrowing["questionId.from"].error !== undefined}
+                  aria-describedby={
+                    page.narrowing["questionId.from"].error !== undefined
+                      ? "answer-list-page-range-1-from-help"
+                      : undefined
+                  }
+                  onChange={(event) =>
+                    page.narrowing["questionId.from"].setValue(event.target.value)
+                  }
+                />
+                {page.narrowing["questionId.from"].error !== undefined ? (
+                  <FieldError id="answer-list-page-range-1-from-help">
+                    {page.narrowing["questionId.from"].error}
+                  </FieldError>
+                ) : null}
+              </Field>
+              <Field
+                className="w-[calc(50%-0.25rem)] sm:w-40"
+                data-invalid={page.narrowing["questionId.to"].error !== undefined}
+              >
+                <FieldLabel htmlFor="answer-list-page-range-1-to">Question to</FieldLabel>
+                <Input
+                  id="answer-list-page-range-1-to"
+                  inputMode="numeric"
+                  value={page.narrowing["questionId.to"].value}
+                  aria-invalid={page.narrowing["questionId.to"].error !== undefined}
+                  aria-describedby={
+                    page.narrowing["questionId.to"].error !== undefined
+                      ? "answer-list-page-range-1-to-help"
+                      : undefined
+                  }
+                  onChange={(event) => page.narrowing["questionId.to"].setValue(event.target.value)}
+                />
+                {page.narrowing["questionId.to"].error !== undefined ? (
+                  <FieldError id="answer-list-page-range-1-to-help">
+                    {page.narrowing["questionId.to"].error}
+                  </FieldError>
+                ) : null}
+              </Field>
+            </div>
+            <div
+              role="group"
+              aria-label="Confidence"
+              className="flex w-full flex-wrap items-start gap-2 sm:w-auto"
+            >
+              <Field
+                className="w-[calc(50%-0.25rem)] sm:w-40"
+                data-invalid={page.narrowing["confidence.from"].error !== undefined}
+              >
+                <FieldLabel htmlFor="answer-list-page-range-2-from">Confidence from</FieldLabel>
+                <Input
+                  id="answer-list-page-range-2-from"
+                  inputMode="numeric"
+                  value={page.narrowing["confidence.from"].value}
+                  aria-invalid={page.narrowing["confidence.from"].error !== undefined}
+                  aria-describedby={
+                    page.narrowing["confidence.from"].error !== undefined
+                      ? "answer-list-page-range-2-from-help"
+                      : undefined
+                  }
+                  onChange={(event) =>
+                    page.narrowing["confidence.from"].setValue(event.target.value)
+                  }
+                />
+                {page.narrowing["confidence.from"].error !== undefined ? (
+                  <FieldError id="answer-list-page-range-2-from-help">
+                    {page.narrowing["confidence.from"].error}
+                  </FieldError>
+                ) : null}
+              </Field>
+              <Field
+                className="w-[calc(50%-0.25rem)] sm:w-40"
+                data-invalid={page.narrowing["confidence.to"].error !== undefined}
+              >
+                <FieldLabel htmlFor="answer-list-page-range-2-to">Confidence to</FieldLabel>
+                <Input
+                  id="answer-list-page-range-2-to"
+                  inputMode="numeric"
+                  value={page.narrowing["confidence.to"].value}
+                  aria-invalid={page.narrowing["confidence.to"].error !== undefined}
+                  aria-describedby={
+                    page.narrowing["confidence.to"].error !== undefined
+                      ? "answer-list-page-range-2-to-help"
+                      : undefined
+                  }
+                  onChange={(event) => page.narrowing["confidence.to"].setValue(event.target.value)}
+                />
+                {page.narrowing["confidence.to"].error !== undefined ? (
+                  <FieldError id="answer-list-page-range-2-to-help">
+                    {page.narrowing["confidence.to"].error}
+                  </FieldError>
+                ) : null}
+              </Field>
+            </div>
+          </div>
+        ) : null}
       </form>
       {page.problem !== undefined ? (
         <Alert variant="destructive">

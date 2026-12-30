@@ -66,115 +66,147 @@ export const AnswerListPage = ({
         component="form"
         role="search"
         aria-label="Narrow the list"
-        direction="row"
         spacing={2}
-        useFlexGap
-        sx={{ alignItems: "flex-start", flexWrap: "wrap" }}
         onSubmit={page.narrow}
       >
-        <TextField
-          size="small"
-          label="Question"
-          slotProps={{ htmlInput: { inputMode: "numeric" } }}
-          value={page.narrowing.questionId.value}
-          onChange={(event) => page.narrowing.questionId.setValue(event.target.value)}
-          error={page.narrowing.questionId.error !== undefined}
-          helperText={page.narrowing.questionId.error}
-          sx={{ minWidth: "12rem" }}
-        />
-        <TextField
-          size="small"
-          label="Internal"
-          select
-          value={page.narrowing.internal.value}
-          onChange={(event) => page.narrowing.internal.setValue(event.target.value)}
-          sx={{ minWidth: "12rem" }}
-        >
-          <MenuItem value="">
-            <em>Any</em>
-          </MenuItem>
-          <MenuItem value="true">Yes</MenuItem>
-          <MenuItem value="false">No</MenuItem>
-        </TextField>
-        <TextField
-          size="small"
-          label="Confidence"
-          slotProps={{ htmlInput: { inputMode: "numeric" } }}
-          value={page.narrowing.confidence.value}
-          onChange={(event) => page.narrowing.confidence.setValue(event.target.value)}
-          error={page.narrowing.confidence.error !== undefined}
-          helperText={page.narrowing.confidence.error}
-          sx={{ minWidth: "12rem" }}
-        />
         <Stack
-          role="group"
-          aria-label="Question"
           direction="row"
-          spacing={1}
+          spacing={2}
           useFlexGap
-          sx={{ alignItems: "flex-start", flexWrap: "wrap", rowGap: 2 }}
+          sx={{ alignItems: "flex-start", flexWrap: "wrap" }}
         >
           <TextField
             size="small"
-            label="Question from"
-            slotProps={{ inputLabel: { shrink: true }, htmlInput: { inputMode: "numeric" } }}
-            value={page.narrowing["questionId.from"].value}
-            onChange={(event) => page.narrowing["questionId.from"].setValue(event.target.value)}
-            error={page.narrowing["questionId.from"].error !== undefined}
-            helperText={page.narrowing["questionId.from"].error}
-            sx={{ width: "11rem" }}
+            label="Question"
+            slotProps={{ htmlInput: { inputMode: "numeric" } }}
+            value={page.narrowing.questionId.value}
+            onChange={(event) => page.narrowing.questionId.setValue(event.target.value)}
+            error={page.narrowing.questionId.error !== undefined}
+            helperText={page.narrowing.questionId.error}
+            sx={{ width: "12rem" }}
           />
           <TextField
             size="small"
-            label="Question to"
-            slotProps={{ inputLabel: { shrink: true }, htmlInput: { inputMode: "numeric" } }}
-            value={page.narrowing["questionId.to"].value}
-            onChange={(event) => page.narrowing["questionId.to"].setValue(event.target.value)}
-            error={page.narrowing["questionId.to"].error !== undefined}
-            helperText={page.narrowing["questionId.to"].error}
-            sx={{ width: "11rem" }}
+            label="Internal"
+            select
+            value={page.narrowing.internal.value}
+            onChange={(event) => page.narrowing.internal.setValue(event.target.value)}
+            sx={{ width: "12rem" }}
+          >
+            <MenuItem value="">
+              <em>Any</em>
+            </MenuItem>
+            <MenuItem value="true">Yes</MenuItem>
+            <MenuItem value="false">No</MenuItem>
+          </TextField>
+          <TextField
+            size="small"
+            label="Body"
+            value={page.narrowing.body.value}
+            onChange={(event) => page.narrowing.body.setValue(event.target.value)}
+            sx={{ width: "12rem" }}
           />
+          <TextField
+            size="small"
+            label="Confidence"
+            slotProps={{ htmlInput: { inputMode: "numeric" } }}
+            value={page.narrowing.confidence.value}
+            onChange={(event) => page.narrowing.confidence.setValue(event.target.value)}
+            error={page.narrowing.confidence.error !== undefined}
+            helperText={page.narrowing.confidence.error}
+            sx={{ width: "12rem" }}
+          />
+          <Stack direction="row" spacing={1}>
+            <Button type="submit" variant="outlined" sx={{ height: 40 }}>
+              Apply
+            </Button>
+            <Button
+              type="button"
+              disabled={page.showAll === undefined}
+              onClick={page.showAll}
+              sx={{ height: 40 }}
+            >
+              Clear
+            </Button>
+            <Button
+              type="button"
+              aria-expanded={page.more.open}
+              onClick={page.more.toggle}
+              sx={{ height: 40 }}
+            >
+              {page.more.label}
+            </Button>
+          </Stack>
         </Stack>
-        <Stack
-          role="group"
-          aria-label="Confidence"
-          direction="row"
-          spacing={1}
-          useFlexGap
-          sx={{ alignItems: "flex-start", flexWrap: "wrap", rowGap: 2 }}
-        >
-          <TextField
-            size="small"
-            label="Confidence from"
-            slotProps={{ inputLabel: { shrink: true }, htmlInput: { inputMode: "numeric" } }}
-            value={page.narrowing["confidence.from"].value}
-            onChange={(event) => page.narrowing["confidence.from"].setValue(event.target.value)}
-            error={page.narrowing["confidence.from"].error !== undefined}
-            helperText={page.narrowing["confidence.from"].error}
-            sx={{ width: "11rem" }}
-          />
-          <TextField
-            size="small"
-            label="Confidence to"
-            slotProps={{ inputLabel: { shrink: true }, htmlInput: { inputMode: "numeric" } }}
-            value={page.narrowing["confidence.to"].value}
-            onChange={(event) => page.narrowing["confidence.to"].setValue(event.target.value)}
-            error={page.narrowing["confidence.to"].error !== undefined}
-            helperText={page.narrowing["confidence.to"].error}
-            sx={{ width: "11rem" }}
-          />
-        </Stack>
-        <Button type="submit" variant="outlined" sx={{ height: 40 }}>
-          Apply
-        </Button>
-        <Button
-          type="button"
-          disabled={page.showAll === undefined}
-          onClick={page.showAll}
-          sx={{ height: 40 }}
-        >
-          Clear
-        </Button>
+        {page.more.open ? (
+          <Stack
+            role="group"
+            aria-label="More filters"
+            direction="row"
+            spacing={2}
+            useFlexGap
+            sx={{ alignItems: "flex-start", flexWrap: "wrap" }}
+          >
+            <Stack
+              role="group"
+              aria-label="Question"
+              direction="row"
+              spacing={1}
+              useFlexGap
+              sx={{ alignItems: "flex-start", flexWrap: "wrap", rowGap: 2 }}
+            >
+              <TextField
+                size="small"
+                label="Question from"
+                slotProps={{ inputLabel: { shrink: true }, htmlInput: { inputMode: "numeric" } }}
+                value={page.narrowing["questionId.from"].value}
+                onChange={(event) => page.narrowing["questionId.from"].setValue(event.target.value)}
+                error={page.narrowing["questionId.from"].error !== undefined}
+                helperText={page.narrowing["questionId.from"].error}
+                sx={{ width: "11rem" }}
+              />
+              <TextField
+                size="small"
+                label="Question to"
+                slotProps={{ inputLabel: { shrink: true }, htmlInput: { inputMode: "numeric" } }}
+                value={page.narrowing["questionId.to"].value}
+                onChange={(event) => page.narrowing["questionId.to"].setValue(event.target.value)}
+                error={page.narrowing["questionId.to"].error !== undefined}
+                helperText={page.narrowing["questionId.to"].error}
+                sx={{ width: "11rem" }}
+              />
+            </Stack>
+            <Stack
+              role="group"
+              aria-label="Confidence"
+              direction="row"
+              spacing={1}
+              useFlexGap
+              sx={{ alignItems: "flex-start", flexWrap: "wrap", rowGap: 2 }}
+            >
+              <TextField
+                size="small"
+                label="Confidence from"
+                slotProps={{ inputLabel: { shrink: true }, htmlInput: { inputMode: "numeric" } }}
+                value={page.narrowing["confidence.from"].value}
+                onChange={(event) => page.narrowing["confidence.from"].setValue(event.target.value)}
+                error={page.narrowing["confidence.from"].error !== undefined}
+                helperText={page.narrowing["confidence.from"].error}
+                sx={{ width: "11rem" }}
+              />
+              <TextField
+                size="small"
+                label="Confidence to"
+                slotProps={{ inputLabel: { shrink: true }, htmlInput: { inputMode: "numeric" } }}
+                value={page.narrowing["confidence.to"].value}
+                onChange={(event) => page.narrowing["confidence.to"].setValue(event.target.value)}
+                error={page.narrowing["confidence.to"].error !== undefined}
+                helperText={page.narrowing["confidence.to"].error}
+                sx={{ width: "11rem" }}
+              />
+            </Stack>
+          </Stack>
+        ) : null}
       </Stack>
       {page.problem !== undefined ? (
         <Alert

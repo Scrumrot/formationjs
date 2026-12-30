@@ -59,113 +59,127 @@ export const EstimateListPage = ({
       <form
         role="search"
         aria-label="Narrow the list"
-        className="flex flex-wrap items-start gap-3"
+        className="flex flex-col gap-3"
         onSubmit={page.narrow}
       >
-        {page.narrowing.topicId.from !== undefined ? (
-          <EstimateListPick
-            label="Topic"
-            held={page.narrowing.topicId}
-            from={page.narrowing.topicId.from}
-            noun="topic"
-          />
-        ) : null}
-        <Field
-          className="w-[calc(50%-0.375rem)] sm:w-48"
-          data-invalid={page.narrowing.days.error !== undefined}
-        >
-          <FieldLabel htmlFor="estimate-list-page-filter-days">Days</FieldLabel>
-          <Input
-            id="estimate-list-page-filter-days"
-            inputMode="numeric"
-            value={page.narrowing.days.value}
-            aria-invalid={page.narrowing.days.error !== undefined}
-            aria-describedby={
-              page.narrowing.days.error !== undefined
-                ? "estimate-list-page-filter-days-help"
-                : undefined
-            }
-            onChange={(event) => page.narrowing.days.setValue(event.target.value)}
-          />
-          {page.narrowing.days.error !== undefined ? (
-            <FieldError id="estimate-list-page-filter-days-help">
-              {page.narrowing.days.error}
-            </FieldError>
+        <div className="flex flex-wrap items-start gap-3">
+          {page.narrowing.topicId.from !== undefined ? (
+            <EstimateListPick
+              label="Topic"
+              held={page.narrowing.topicId}
+              from={page.narrowing.topicId.from}
+              noun="topic"
+            />
           ) : null}
-        </Field>
-        <Field className="w-[calc(50%-0.375rem)] sm:w-48">
-          <FieldLabel htmlFor="estimate-list-page-filter-note">Note</FieldLabel>
-          <Input
-            id="estimate-list-page-filter-note"
-            value={page.narrowing.note.value}
-            onChange={(event) => page.narrowing.note.setValue(event.target.value)}
-          />
-        </Field>
-        <div
-          role="group"
-          aria-label="Days"
-          className="flex w-full flex-wrap items-start gap-2 sm:w-auto"
-        >
           <Field
-            className="w-[calc(50%-0.25rem)] sm:w-40"
-            data-invalid={page.narrowing["days.from"].error !== undefined}
+            className="w-[calc(50%-0.375rem)] sm:w-48"
+            data-invalid={page.narrowing.days.error !== undefined}
           >
-            <FieldLabel htmlFor="estimate-list-page-range-1-from">Days from</FieldLabel>
+            <FieldLabel htmlFor="estimate-list-page-filter-days">Days</FieldLabel>
             <Input
-              id="estimate-list-page-range-1-from"
+              id="estimate-list-page-filter-days"
               inputMode="numeric"
-              value={page.narrowing["days.from"].value}
-              aria-invalid={page.narrowing["days.from"].error !== undefined}
+              value={page.narrowing.days.value}
+              aria-invalid={page.narrowing.days.error !== undefined}
               aria-describedby={
-                page.narrowing["days.from"].error !== undefined
-                  ? "estimate-list-page-range-1-from-help"
+                page.narrowing.days.error !== undefined
+                  ? "estimate-list-page-filter-days-help"
                   : undefined
               }
-              onChange={(event) => page.narrowing["days.from"].setValue(event.target.value)}
+              onChange={(event) => page.narrowing.days.setValue(event.target.value)}
             />
-            {page.narrowing["days.from"].error !== undefined ? (
-              <FieldError id="estimate-list-page-range-1-from-help">
-                {page.narrowing["days.from"].error}
+            {page.narrowing.days.error !== undefined ? (
+              <FieldError id="estimate-list-page-filter-days-help">
+                {page.narrowing.days.error}
               </FieldError>
             ) : null}
           </Field>
-          <Field
-            className="w-[calc(50%-0.25rem)] sm:w-40"
-            data-invalid={page.narrowing["days.to"].error !== undefined}
-          >
-            <FieldLabel htmlFor="estimate-list-page-range-1-to">Days to</FieldLabel>
+          <Field className="w-[calc(50%-0.375rem)] sm:w-48">
+            <FieldLabel htmlFor="estimate-list-page-filter-note">Note</FieldLabel>
             <Input
-              id="estimate-list-page-range-1-to"
-              inputMode="numeric"
-              value={page.narrowing["days.to"].value}
-              aria-invalid={page.narrowing["days.to"].error !== undefined}
-              aria-describedby={
-                page.narrowing["days.to"].error !== undefined
-                  ? "estimate-list-page-range-1-to-help"
-                  : undefined
-              }
-              onChange={(event) => page.narrowing["days.to"].setValue(event.target.value)}
+              id="estimate-list-page-filter-note"
+              value={page.narrowing.note.value}
+              onChange={(event) => page.narrowing.note.setValue(event.target.value)}
             />
-            {page.narrowing["days.to"].error !== undefined ? (
-              <FieldError id="estimate-list-page-range-1-to-help">
-                {page.narrowing["days.to"].error}
-              </FieldError>
-            ) : null}
           </Field>
+          <div className="flex gap-2 sm:mt-[calc(1.203125rem+var(--spacing,0.25rem)*3)]">
+            <Button type="submit" variant="outline">
+              Apply
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={page.showAll === undefined}
+              onClick={page.showAll}
+            >
+              Clear
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              aria-expanded={page.more.open}
+              onClick={page.more.toggle}
+            >
+              {page.more.label}
+            </Button>
+          </div>
         </div>
-        <div className="flex gap-2 sm:mt-[calc(1.203125rem+var(--spacing,0.25rem)*3)]">
-          <Button type="submit" variant="outline">
-            Apply
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            disabled={page.showAll === undefined}
-            onClick={page.showAll}
-          >
-            Clear
-          </Button>
-        </div>
+        {page.more.open ? (
+          <div role="group" aria-label="More filters" className="flex flex-wrap items-start gap-3">
+            <div
+              role="group"
+              aria-label="Days"
+              className="flex w-full flex-wrap items-start gap-2 sm:w-auto"
+            >
+              <Field
+                className="w-[calc(50%-0.25rem)] sm:w-40"
+                data-invalid={page.narrowing["days.from"].error !== undefined}
+              >
+                <FieldLabel htmlFor="estimate-list-page-range-1-from">Days from</FieldLabel>
+                <Input
+                  id="estimate-list-page-range-1-from"
+                  inputMode="numeric"
+                  value={page.narrowing["days.from"].value}
+                  aria-invalid={page.narrowing["days.from"].error !== undefined}
+                  aria-describedby={
+                    page.narrowing["days.from"].error !== undefined
+                      ? "estimate-list-page-range-1-from-help"
+                      : undefined
+                  }
+                  onChange={(event) => page.narrowing["days.from"].setValue(event.target.value)}
+                />
+                {page.narrowing["days.from"].error !== undefined ? (
+                  <FieldError id="estimate-list-page-range-1-from-help">
+                    {page.narrowing["days.from"].error}
+                  </FieldError>
+                ) : null}
+              </Field>
+              <Field
+                className="w-[calc(50%-0.25rem)] sm:w-40"
+                data-invalid={page.narrowing["days.to"].error !== undefined}
+              >
+                <FieldLabel htmlFor="estimate-list-page-range-1-to">Days to</FieldLabel>
+                <Input
+                  id="estimate-list-page-range-1-to"
+                  inputMode="numeric"
+                  value={page.narrowing["days.to"].value}
+                  aria-invalid={page.narrowing["days.to"].error !== undefined}
+                  aria-describedby={
+                    page.narrowing["days.to"].error !== undefined
+                      ? "estimate-list-page-range-1-to-help"
+                      : undefined
+                  }
+                  onChange={(event) => page.narrowing["days.to"].setValue(event.target.value)}
+                />
+                {page.narrowing["days.to"].error !== undefined ? (
+                  <FieldError id="estimate-list-page-range-1-to-help">
+                    {page.narrowing["days.to"].error}
+                  </FieldError>
+                ) : null}
+              </Field>
+            </div>
+          </div>
+        ) : null}
       </form>
       {page.problem !== undefined ? (
         <Alert variant="destructive">

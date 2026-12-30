@@ -58,6 +58,7 @@ const SAID: Readonly<Record<Refused, string>> = {
 const NARROWED = [
   "currency",
   "express",
+  "notes",
   "reference",
   "placedAt.from",
   "placedAt.to",
@@ -78,6 +79,7 @@ type Narrowing = Readonly<Record<Narrowed, string>>;
 const UNNARROWED: Narrowing = {
   currency: "",
   express: "",
+  notes: "",
   reference: "",
   "placedAt.from": "",
   "placedAt.to": "",
@@ -86,6 +88,20 @@ const UNNARROWED: Narrowing = {
   "discount.from": "",
   "discount.to": "",
 };
+
+/**
+ * The controls that are folded away behind a button, the last of them: more
+ * than a row of them pushed the list down the page. They narrow the list
+ * like any other, drawn or not.
+ */
+const FOLDED: readonly Narrowed[] = [
+  "placedAt.from",
+  "placedAt.to",
+  "deliverBy.from",
+  "deliverBy.to",
+  "discount.from",
+  "discount.to",
+];
 
 /**
  * A day a calendar has, as `YYYY-MM-DD`: the 30th of February is not one. It
@@ -188,6 +204,7 @@ const instantOf = (day: string, end: "from" | "to"): string | undefined => {
 const READ: Readonly<Record<Narrowed, (held: string) => OrderFilter>> = {
   currency: (held) => ({ currency: held }),
   express: (held) => ({ express: held === "true" }),
+  notes: (held) => ({ "notes.contains": held }),
   reference: (held) => ({ "reference.contains": held }),
   "placedAt.from": (held) => {
     const at = instantOf(held, "from");
@@ -332,6 +349,8 @@ type View = Readonly<{
    * asked for, and `asked` is what says what it was last asked for.
    */
   narrowing: Narrowing;
+  /** Whether the controls that are folded away are drawn. */
+  more: boolean;
   /**
    * The record held up to be read on its own, as the list had it when it was
    * opened: nothing is fetched for it. `record` outlives `open`, so that a
@@ -450,6 +469,7 @@ const START: View = {
   answered: undefined,
   problem: undefined,
   narrowing: UNNARROWED,
+  more: false,
   viewing: { open: false, record: undefined },
   editing: { open: false, record: undefined, opening: 0 },
   importing: false,
@@ -548,7 +568,9 @@ export const useOrderListPage = ({ client, pageSize, may }: OrderListPageOptions
       const narrowed = trimmed(held.narrowing);
 
       return NARROWED.some((name) => wrongIn(narrowed, name) !== undefined)
-        ? held
+        ? FOLDED.some((name) => wrongIn(narrowed, name) !== undefined) && !held.more
+          ? { ...held, more: true }
+          : held
         : {
             ...held,
             narrowing: narrowed,
@@ -720,6 +742,12 @@ export const useOrderListPage = ({ client, pageSize, may }: OrderListPageOptions
 
   const dismissImport = (): void => change({ imported: undefined });
 
+  // How many of the controls that are folded away hold something, or narrow
+  // the list as it was last asked for.
+  const inUse = FOLDED.filter(
+    (name) => view.narrowing[name] !== "" || asked.narrowed[name] !== "",
+  ).length;
+
   return {
     rows: view.rows,
     loading: view.loading,
@@ -733,6 +761,10 @@ export const useOrderListPage = ({ client, pageSize, may }: OrderListPageOptions
       express: {
         value: view.narrowing.express,
         setValue: (value: string): void => hold("express", value),
+      },
+      notes: {
+        value: view.narrowing.notes,
+        setValue: (value: string): void => hold("notes", value),
       },
       reference: {
         value: view.narrowing.reference,
@@ -777,6 +809,17 @@ export const useOrderListPage = ({ client, pageSize, may }: OrderListPageOptions
       : undefined,
     /** Whether the list was asked for narrowed. One that then comes back empty is empty for that reason. */
     narrowed: NARROWED.some((name) => asked.narrowed[name] !== ""),
+    /**
+     * The controls that are folded away: whether they are drawn, what the
+     * button beside the others calls, and what it says. Folded, it says how
+     * many of them hold something or narrow the list as it stands, so that a
+     * list is never narrowed by what nothing on the page admits to.
+     */
+    more: {
+      open: view.more,
+      toggle: (): void => setView((held) => ({ ...held, more: !held.more })),
+      label: view.more ? "Fewer filters" : inUse === 0 ? "More filters" : `More filters (${inUse})`,
+    },
     /**
      * What the list is in order of, for the heading of that column to say:
      * `undefined` while it is in its own order. As it was asked for while the

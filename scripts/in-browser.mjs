@@ -490,6 +490,18 @@ export const lookFaults = [
     look: "light",
     said: "what somebody else changed is said to be changed",
   },
+  {
+    // The button is there and says there is more, and pressing it draws
+    // nothing: what a row did not hold is then out of everybody's reach. None
+    // of the project's other tests presses it.
+    name: "controls over a list that are folded away and never drawn",
+    file: "src/resources/tasks/useTaskListPage.ts",
+    from: "      toggle: (): void => setView((held) => ({ ...held, more: !held.more })),\n",
+    to: "      toggle: (): void => undefined,\n",
+    look: "light",
+    // The button as a failure names it. The file names it in double quotes.
+    said: "getByRole('button', { name: 'More filters', exact: true })",
+  },
 ];
 
 /** The app's half of a sign-out, as far as the provider is told where to send the browser. */

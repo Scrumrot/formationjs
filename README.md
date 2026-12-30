@@ -227,6 +227,8 @@ as `standing`. `formation generate` on a terminal still names the files and no m
 On a terminal a run names the files it wrote and counts the ones that are as they were
 (from 0.8.0), and what it warns of or refuses comes last. `--verbose` lists every file, and
 every note a `sync` that changed nothing only counts. `--json` always has all of it.
+`create` counts the files it wrote as well (from 0.8.2): a new project is about a hundred,
+and the lines to type next are what should be left on the screen. `--verbose` lists them.
 
 Three details keep that rule from misfiring. Generated files are formatted with your
 project's own Prettier configuration, `.editorconfig` included, so your formatter leaves
@@ -256,7 +258,9 @@ That is a running HTTP API: a `tasks` resource on Hono, Express or Fastify and P
 validator, routes, table, repository and typed client generated from `schemas/task.json`.
 It needs no database installed (without `DATABASE_URL` it runs Postgres embedded in the
 process and keeps its data in `.data/`), it describes itself at `/openapi.json`, and it
-passes its own tests as created.
+passes its own tests as created. Its `.gitattributes` keeps its text files with a line feed
+on every machine (from 0.8.2), so a first commit on Windows warns of nothing and a clone
+there is not taken for changed by the next `sync`.
 
 The project's package name is the directory's name, or `--name`. A `--name` has to be one
 npm would give a new package: lower case, URL-safe characters, an optional `@scope/`, at
@@ -698,7 +702,10 @@ position: sections, columns and order, and no coordinates.
 - `given` is the fields the form does not ask for, because the screen that draws it knows
   them: the thread a message is in, the question an answer is to. See below.
 - `list` is the fields that are the columns of the table, in order. A field not named
-  has no column.
+  has no column. Left out, the table has a column for each field it can show but one: a
+  key the service makes (a `readOnly` UUID) has none from 0.8.2, where the record has
+  something else to show. A row is still keyed by it, and naming it here brings the
+  column back.
 - `details` is the fields one record read on its own shows, in order, in place of the
   form's sections. A field not named is not shown.
 - `detailsBlank` is what a record read on its own does with a field that holds nothing:
@@ -3463,7 +3470,10 @@ const orders = createOrderClient({ url: "/orders" });
   its start, and Clear empties them. A box of text asks for the records whose text
   contains what was typed (`title.contains`): `milk` finds the titles with milk anywhere
   in them, A to Z in either case. A box the routes have no `.contains` for, and a
-  number, ask for exactly the value given. A field of prose has no control, and neither
+  number, ask for exactly the value given. A field of prose (several lines, or room for
+  a paragraph) has a box too, from 0.8.2, which asks only for what its text contains:
+  nobody types a paragraph to the letter, and a list of messages is searched by a word of
+  one. Before that it had no control. A secret has none, and neither
   has a date or a fraction: what is asked of those is a range. A field that
   points at another record (`x-formation-references`) is picked by what that record is
   called, with the combobox the form has (from 0.8.0, in a project): Thread over the
@@ -3494,6 +3504,16 @@ const orders = createOrderClient({ url: "/orders" });
   Enter, are kept from page to page, when the order changes and after a save or a
   removal, and are emptied by Clear. A resource with no such field has a page with none
   of this in it.
+- **It keeps the filters to one row** (from 0.8.2). A field's control counts as one box
+  and a range as two. In the order they are drawn, the first four boxes' worth stay over
+  the table with Apply and Clear, and the rest are folded away behind a third button,
+  More filters. It draws them under the row, in the same form, and folds them away again
+  ("Fewer filters"). Folded away they narrow the list all the same, and the button says
+  how many of them hold something: "More filters (2)". Where Apply is refused for one of
+  them, they are drawn, since a control says what is wrong with it only where it can be
+  seen. A list with no more than a row of controls has no such button. Before 0.8.2 every
+  control was drawn, and a resource with a few fields and three ranges began its list
+  halfway down the window.
 - **It puts the list in order.** The heading of a column is a button where the routes sort
   a list by that column's field. What the routes sort by and the table has no column for
   (a key they mint, say) is not sorted by from the page. A
@@ -3887,7 +3907,9 @@ answered 422 at create.
   apart, as `linked`, each with its `needs`, and a created project's tests make the
   records needed and then ask what a foreign key keeps. Refusing is the one rule for a
   delete: no record is deleted along with another, and no field is blanked. In a
-  project's web app the record pointed at is shown by what it is called: a resource's
+  project's web app the field is labelled by the record where its schema gives it no
+  `title` (from 0.8.2): `roomId` is "Room", where it was "Room Id". The record pointed at
+  is shown by what it is called: a resource's
   `label` in `formation.config.json` names the top-level field (text or a number) a
   record is known by, and left out it is the first of `name`, `title`, `label` and
   `displayName` that is required text, or none, and then the key is shown

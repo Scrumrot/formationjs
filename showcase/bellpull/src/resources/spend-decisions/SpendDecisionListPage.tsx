@@ -67,91 +67,123 @@ export const SpendDecisionListPage = ({
         component="form"
         role="search"
         aria-label="Narrow the list"
-        direction="row"
         spacing={2}
-        useFlexGap
-        sx={{ alignItems: "flex-start", flexWrap: "wrap" }}
         onSubmit={page.narrow}
       >
-        {page.narrowing.threadId.from !== undefined ? (
-          <SpendDecisionListPick
-            label="Thread"
-            held={page.narrowing.threadId}
-            from={page.narrowing.threadId.from}
-            noun="thread"
-          />
-        ) : null}
-        {page.narrowing.questionId.from !== undefined ? (
-          <SpendDecisionListPick
-            label="Question"
-            held={page.narrowing.questionId}
-            from={page.narrowing.questionId.from}
-            noun="question"
-          />
-        ) : null}
-        <TextField
-          size="small"
-          label="Your answer"
-          select
-          value={page.narrowing.decision.value}
-          onChange={(event) => page.narrowing.decision.setValue(event.target.value)}
-          sx={{ minWidth: "12rem" }}
-        >
-          <MenuItem value="">
-            <em>Any</em>
-          </MenuItem>
-          <MenuItem value="yes">Yes, go ahead</MenuItem>
-          <MenuItem value="no">No</MenuItem>
-          <MenuItem value="not-yet">Not yet</MenuItem>
-        </TextField>
         <Stack
-          role="group"
-          aria-label="Answered at"
           direction="row"
-          spacing={1}
+          spacing={2}
           useFlexGap
-          sx={{ alignItems: "flex-start", flexWrap: "wrap", rowGap: 2 }}
+          sx={{ alignItems: "flex-start", flexWrap: "wrap" }}
         >
+          {page.narrowing.threadId.from !== undefined ? (
+            <SpendDecisionListPick
+              label="Thread"
+              held={page.narrowing.threadId}
+              from={page.narrowing.threadId.from}
+              noun="thread"
+            />
+          ) : null}
+          {page.narrowing.questionId.from !== undefined ? (
+            <SpendDecisionListPick
+              label="Question"
+              held={page.narrowing.questionId}
+              from={page.narrowing.questionId.from}
+              noun="question"
+            />
+          ) : null}
           <TextField
             size="small"
-            label="Answered at from"
-            type="date"
-            slotProps={{
-              inputLabel: { shrink: true },
-              htmlInput: { min: "0001-01-01", max: "9999-12-31" },
-            }}
-            value={page.narrowing["createdAt.from"].value}
-            onChange={(event) => page.narrowing["createdAt.from"].setValue(event.target.value)}
-            error={page.narrowing["createdAt.from"].error !== undefined}
-            helperText={page.narrowing["createdAt.from"].error}
-            sx={{ width: "11rem" }}
-          />
+            label="Your answer"
+            select
+            value={page.narrowing.decision.value}
+            onChange={(event) => page.narrowing.decision.setValue(event.target.value)}
+            sx={{ width: "12rem" }}
+          >
+            <MenuItem value="">
+              <em>Any</em>
+            </MenuItem>
+            <MenuItem value="yes">Yes, go ahead</MenuItem>
+            <MenuItem value="no">No</MenuItem>
+            <MenuItem value="not-yet">Not yet</MenuItem>
+          </TextField>
           <TextField
             size="small"
-            label="Answered at to"
-            type="date"
-            slotProps={{
-              inputLabel: { shrink: true },
-              htmlInput: { min: "0001-01-01", max: "9999-12-31" },
-            }}
-            value={page.narrowing["createdAt.to"].value}
-            onChange={(event) => page.narrowing["createdAt.to"].setValue(event.target.value)}
-            error={page.narrowing["createdAt.to"].error !== undefined}
-            helperText={page.narrowing["createdAt.to"].error}
-            sx={{ width: "11rem" }}
+            label="Reason"
+            value={page.narrowing.reason.value}
+            onChange={(event) => page.narrowing.reason.setValue(event.target.value)}
+            sx={{ width: "12rem" }}
           />
+          <Stack direction="row" spacing={1}>
+            <Button type="submit" variant="outlined" sx={{ height: 40 }}>
+              Apply
+            </Button>
+            <Button
+              type="button"
+              disabled={page.showAll === undefined}
+              onClick={page.showAll}
+              sx={{ height: 40 }}
+            >
+              Clear
+            </Button>
+            <Button
+              type="button"
+              aria-expanded={page.more.open}
+              onClick={page.more.toggle}
+              sx={{ height: 40 }}
+            >
+              {page.more.label}
+            </Button>
+          </Stack>
         </Stack>
-        <Button type="submit" variant="outlined" sx={{ height: 40 }}>
-          Apply
-        </Button>
-        <Button
-          type="button"
-          disabled={page.showAll === undefined}
-          onClick={page.showAll}
-          sx={{ height: 40 }}
-        >
-          Clear
-        </Button>
+        {page.more.open ? (
+          <Stack
+            role="group"
+            aria-label="More filters"
+            direction="row"
+            spacing={2}
+            useFlexGap
+            sx={{ alignItems: "flex-start", flexWrap: "wrap" }}
+          >
+            <Stack
+              role="group"
+              aria-label="Answered at"
+              direction="row"
+              spacing={1}
+              useFlexGap
+              sx={{ alignItems: "flex-start", flexWrap: "wrap", rowGap: 2 }}
+            >
+              <TextField
+                size="small"
+                label="Answered at from"
+                type="date"
+                slotProps={{
+                  inputLabel: { shrink: true },
+                  htmlInput: { min: "0001-01-01", max: "9999-12-31" },
+                }}
+                value={page.narrowing["createdAt.from"].value}
+                onChange={(event) => page.narrowing["createdAt.from"].setValue(event.target.value)}
+                error={page.narrowing["createdAt.from"].error !== undefined}
+                helperText={page.narrowing["createdAt.from"].error}
+                sx={{ width: "11rem" }}
+              />
+              <TextField
+                size="small"
+                label="Answered at to"
+                type="date"
+                slotProps={{
+                  inputLabel: { shrink: true },
+                  htmlInput: { min: "0001-01-01", max: "9999-12-31" },
+                }}
+                value={page.narrowing["createdAt.to"].value}
+                onChange={(event) => page.narrowing["createdAt.to"].setValue(event.target.value)}
+                error={page.narrowing["createdAt.to"].error !== undefined}
+                helperText={page.narrowing["createdAt.to"].error}
+                sx={{ width: "11rem" }}
+              />
+            </Stack>
+          </Stack>
+        ) : null}
       </Stack>
       {page.problem !== undefined ? (
         <Alert

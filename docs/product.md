@@ -423,8 +423,8 @@ Each one ends with something a golden project checks.
   the resource's form on nothing or on a row's record, saves through the client, asks
   before a removal, and has one sentence for every reply the client can give that is not
   the one a call was made for. It narrows the list with a control for each field the
-  routes narrow by that someone would type or pick (so not prose, and not a date, which
-  wants a range), and with two controls, a least and a most, for each field the routes
+  routes narrow by that someone would type or pick (prose by what it contains, from
+  0.8.2, and not a date, which wants a range), and with two controls, a least and a most, for each field the routes
   narrow to a range of, but for the key: a number typed and held to the routes' own rule
   and words (the CLI hands the hook the patterns and the messages from where the routes
   have them, for a field's own whole number as for an end of a range, so they are stated

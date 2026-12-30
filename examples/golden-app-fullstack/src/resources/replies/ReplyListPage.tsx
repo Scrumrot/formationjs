@@ -103,6 +103,13 @@ export const ReplyListPage = ({
             ) : null}
           </>
         ) : null}
+        <TextField
+          size="small"
+          label="Body"
+          value={page.narrowing.body.value}
+          onChange={(event) => page.narrowing.body.setValue(event.target.value)}
+          sx={{ width: "12rem" }}
+        />
         <Stack
           role="group"
           aria-label="Created At"
@@ -140,17 +147,19 @@ export const ReplyListPage = ({
             sx={{ width: "11rem" }}
           />
         </Stack>
-        <Button type="submit" variant="outlined" sx={{ height: 40 }}>
-          Apply
-        </Button>
-        <Button
-          type="button"
-          disabled={page.showAll === undefined}
-          onClick={page.showAll}
-          sx={{ height: 40 }}
-        >
-          Clear
-        </Button>
+        <Stack direction="row" spacing={1}>
+          <Button type="submit" variant="outlined" sx={{ height: 40 }}>
+            Apply
+          </Button>
+          <Button
+            type="button"
+            disabled={page.showAll === undefined}
+            onClick={page.showAll}
+            sx={{ height: 40 }}
+          >
+            Clear
+          </Button>
+        </Stack>
       </Stack>
       {page.problem !== undefined ? (
         <Alert

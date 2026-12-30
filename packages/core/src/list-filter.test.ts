@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import type { ListRangeKind } from "./adapters.js";
-import { LIST_RANGE_DAYS, listFilterControl, listRangeControl } from "./assemble-page.js";
+import {
+  LIST_FILTERS_ROW,
+  LIST_RANGE_DAYS,
+  foldedListFilters,
+  listFilterControl,
+  listRangeControl,
+} from "./assemble-page.js";
 import { isProse } from "./bindings.js";
 import type { FieldNode, FieldShape } from "./form-ir.js";
 
@@ -65,6 +71,17 @@ describe("the control a list is narrowed with", () => {
     expect(listFilterControl(field({ kind: "string", max: { value: 1000 } }))).toBeUndefined();
   });
 
+  it("is typed for prose where the routes look in its text: part of a paragraph is what somebody knows", () => {
+    expect(listFilterControl(field({ kind: "string", format: "multiline" }), true)).toEqual({
+      kind: "text",
+    });
+    expect(listFilterControl(field({ kind: "string", max: { value: 1000 } }), true)).toEqual({
+      kind: "text",
+    });
+    // Never a secret, whatever the routes are said to do.
+    expect(listFilterControl(field({ kind: "string", format: "password" }), true)).toBeUndefined();
+  });
+
   it("is nothing for a secret", () => {
     expect(listFilterControl(field({ kind: "string", format: "password" }))).toBeUndefined();
   });
@@ -113,6 +130,33 @@ describe("the control one end of a range is asked for with", () => {
       "day",
       "decimal",
       "whole",
+    ]);
+  });
+});
+
+describe("the controls of a list that are folded away", () => {
+  const range = (name: string) => ({ from: `${name}.from`, to: `${name}.to` });
+
+  it("are none while a row holds them all: a field is one box and a range is two", () => {
+    expect(LIST_FILTERS_ROW).toBe(4);
+    expect(foldedListFilters(["a", "b", "c", "d"], [])).toEqual([]);
+    expect(foldedListFilters(["a", "b"], [range("made")])).toEqual([]);
+    expect(foldedListFilters([], [range("made"), range("changed")])).toEqual([]);
+    expect(foldedListFilters([], [])).toEqual([]);
+  });
+
+  it("are the first that would take the row past what it holds, and every one after it", () => {
+    expect(foldedListFilters(["a", "b", "c", "d", "e"], [])).toEqual(["e"]);
+    // Both ends of a range, or neither: three fields leave room for half of one.
+    expect(foldedListFilters(["a", "b", "c"], [range("made"), range("changed")])).toEqual([
+      "made.from",
+      "made.to",
+      "changed.from",
+      "changed.to",
+    ]);
+    expect(foldedListFilters(["a"], [range("made"), range("changed")])).toEqual([
+      "changed.from",
+      "changed.to",
     ]);
   });
 });

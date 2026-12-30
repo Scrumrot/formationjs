@@ -83,179 +83,193 @@ export const VisitNoteListPage = ({
       <form
         role="search"
         aria-label="Narrow the list"
-        className="flex flex-wrap items-start gap-3"
+        className="flex flex-col gap-3"
         onSubmit={page.narrow}
       >
-        <Field className="w-[calc(50%-0.375rem)] sm:w-48">
-          <FieldLabel htmlFor="visit-note-list-page-filter-summary">Summary</FieldLabel>
-          <Input
-            id="visit-note-list-page-filter-summary"
-            value={page.narrowing.summary.value}
-            onChange={(event) => page.narrowing.summary.setValue(event.target.value)}
-          />
-        </Field>
-        <Field
-          className="w-[calc(50%-0.375rem)] sm:w-48"
-          data-invalid={page.narrowing.count.error !== undefined}
-        >
-          <FieldLabel htmlFor="visit-note-list-page-filter-count">Count</FieldLabel>
-          <Input
-            id="visit-note-list-page-filter-count"
-            inputMode="numeric"
-            value={page.narrowing.count.value}
-            aria-invalid={page.narrowing.count.error !== undefined}
-            aria-describedby={
-              page.narrowing.count.error !== undefined
-                ? "visit-note-list-page-filter-count-help"
-                : undefined
-            }
-            onChange={(event) => page.narrowing.count.setValue(event.target.value)}
-          />
-          {page.narrowing.count.error !== undefined ? (
-            <FieldError id="visit-note-list-page-filter-count-help">
-              {page.narrowing.count.error}
-            </FieldError>
-          ) : null}
-        </Field>
-        <Field className="w-[calc(50%-0.375rem)] sm:w-48">
-          <FieldLabel htmlFor="visit-note-list-page-filter-paid">Paid</FieldLabel>
-          <Select
-            value={page.narrowing.paid.value === "" ? "__any__" : page.narrowing.paid.value}
-            onValueChange={(value) =>
-              page.narrowing.paid.setValue(value === "__any__" ? "" : value)
-            }
-          >
-            <SelectTrigger id="visit-note-list-page-filter-paid" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__any__">Any</SelectItem>
-              <SelectItem value="true">Yes</SelectItem>
-              <SelectItem value="false">No</SelectItem>
-            </SelectContent>
-          </Select>
-        </Field>
-        <div
-          role="group"
-          aria-label="Count"
-          className="flex w-full flex-wrap items-start gap-2 sm:w-auto"
-        >
-          <Field
-            className="w-[calc(50%-0.25rem)] sm:w-40"
-            data-invalid={page.narrowing["count.from"].error !== undefined}
-          >
-            <FieldLabel htmlFor="visit-note-list-page-range-1-from">Count from</FieldLabel>
+        <div className="flex flex-wrap items-start gap-3">
+          <Field className="w-[calc(50%-0.375rem)] sm:w-48">
+            <FieldLabel htmlFor="visit-note-list-page-filter-summary">Summary</FieldLabel>
             <Input
-              id="visit-note-list-page-range-1-from"
+              id="visit-note-list-page-filter-summary"
+              value={page.narrowing.summary.value}
+              onChange={(event) => page.narrowing.summary.setValue(event.target.value)}
+            />
+          </Field>
+          <Field
+            className="w-[calc(50%-0.375rem)] sm:w-48"
+            data-invalid={page.narrowing.count.error !== undefined}
+          >
+            <FieldLabel htmlFor="visit-note-list-page-filter-count">Count</FieldLabel>
+            <Input
+              id="visit-note-list-page-filter-count"
               inputMode="numeric"
-              value={page.narrowing["count.from"].value}
-              aria-invalid={page.narrowing["count.from"].error !== undefined}
+              value={page.narrowing.count.value}
+              aria-invalid={page.narrowing.count.error !== undefined}
               aria-describedby={
-                page.narrowing["count.from"].error !== undefined
-                  ? "visit-note-list-page-range-1-from-help"
+                page.narrowing.count.error !== undefined
+                  ? "visit-note-list-page-filter-count-help"
                   : undefined
               }
-              onChange={(event) => page.narrowing["count.from"].setValue(event.target.value)}
+              onChange={(event) => page.narrowing.count.setValue(event.target.value)}
             />
-            {page.narrowing["count.from"].error !== undefined ? (
-              <FieldError id="visit-note-list-page-range-1-from-help">
-                {page.narrowing["count.from"].error}
+            {page.narrowing.count.error !== undefined ? (
+              <FieldError id="visit-note-list-page-filter-count-help">
+                {page.narrowing.count.error}
               </FieldError>
             ) : null}
           </Field>
-          <Field
-            className="w-[calc(50%-0.25rem)] sm:w-40"
-            data-invalid={page.narrowing["count.to"].error !== undefined}
-          >
-            <FieldLabel htmlFor="visit-note-list-page-range-1-to">Count to</FieldLabel>
-            <Input
-              id="visit-note-list-page-range-1-to"
-              inputMode="numeric"
-              value={page.narrowing["count.to"].value}
-              aria-invalid={page.narrowing["count.to"].error !== undefined}
-              aria-describedby={
-                page.narrowing["count.to"].error !== undefined
-                  ? "visit-note-list-page-range-1-to-help"
-                  : undefined
+          <Field className="w-[calc(50%-0.375rem)] sm:w-48">
+            <FieldLabel htmlFor="visit-note-list-page-filter-paid">Paid</FieldLabel>
+            <Select
+              value={page.narrowing.paid.value === "" ? "__any__" : page.narrowing.paid.value}
+              onValueChange={(value) =>
+                page.narrowing.paid.setValue(value === "__any__" ? "" : value)
               }
-              onChange={(event) => page.narrowing["count.to"].setValue(event.target.value)}
-            />
-            {page.narrowing["count.to"].error !== undefined ? (
-              <FieldError id="visit-note-list-page-range-1-to-help">
-                {page.narrowing["count.to"].error}
-              </FieldError>
-            ) : null}
+            >
+              <SelectTrigger id="visit-note-list-page-filter-paid" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__any__">Any</SelectItem>
+                <SelectItem value="true">Yes</SelectItem>
+                <SelectItem value="false">No</SelectItem>
+              </SelectContent>
+            </Select>
           </Field>
+          <div className="flex gap-2 sm:mt-[calc(1.203125rem+var(--spacing,0.25rem)*3)]">
+            <Button type="submit" variant="outline">
+              Apply
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={page.showAll === undefined}
+              onClick={page.showAll}
+            >
+              Clear
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              aria-expanded={page.more.open}
+              onClick={page.more.toggle}
+            >
+              {page.more.label}
+            </Button>
+          </div>
         </div>
-        <div
-          role="group"
-          aria-label="Seen At"
-          className="flex w-full flex-wrap items-start gap-2 sm:w-auto"
-        >
-          <Field
-            className="w-[calc(50%-0.25rem)] sm:w-40"
-            data-invalid={page.narrowing["seenAt.from"].error !== undefined}
-          >
-            <FieldLabel htmlFor="visit-note-list-page-range-2-from">Seen At from</FieldLabel>
-            <Input
-              id="visit-note-list-page-range-2-from"
-              type="date"
-              min="0001-01-01"
-              max="9999-12-31"
-              value={page.narrowing["seenAt.from"].value}
-              aria-invalid={page.narrowing["seenAt.from"].error !== undefined}
-              aria-describedby={
-                page.narrowing["seenAt.from"].error !== undefined
-                  ? "visit-note-list-page-range-2-from-help"
-                  : undefined
-              }
-              onChange={(event) => page.narrowing["seenAt.from"].setValue(event.target.value)}
-            />
-            {page.narrowing["seenAt.from"].error !== undefined ? (
-              <FieldError id="visit-note-list-page-range-2-from-help">
-                {page.narrowing["seenAt.from"].error}
-              </FieldError>
-            ) : null}
-          </Field>
-          <Field
-            className="w-[calc(50%-0.25rem)] sm:w-40"
-            data-invalid={page.narrowing["seenAt.to"].error !== undefined}
-          >
-            <FieldLabel htmlFor="visit-note-list-page-range-2-to">Seen At to</FieldLabel>
-            <Input
-              id="visit-note-list-page-range-2-to"
-              type="date"
-              min="0001-01-01"
-              max="9999-12-31"
-              value={page.narrowing["seenAt.to"].value}
-              aria-invalid={page.narrowing["seenAt.to"].error !== undefined}
-              aria-describedby={
-                page.narrowing["seenAt.to"].error !== undefined
-                  ? "visit-note-list-page-range-2-to-help"
-                  : undefined
-              }
-              onChange={(event) => page.narrowing["seenAt.to"].setValue(event.target.value)}
-            />
-            {page.narrowing["seenAt.to"].error !== undefined ? (
-              <FieldError id="visit-note-list-page-range-2-to-help">
-                {page.narrowing["seenAt.to"].error}
-              </FieldError>
-            ) : null}
-          </Field>
-        </div>
-        <div className="flex gap-2 sm:mt-[calc(1.203125rem+var(--spacing,0.25rem)*3)]">
-          <Button type="submit" variant="outline">
-            Apply
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            disabled={page.showAll === undefined}
-            onClick={page.showAll}
-          >
-            Clear
-          </Button>
-        </div>
+        {page.more.open ? (
+          <div role="group" aria-label="More filters" className="flex flex-wrap items-start gap-3">
+            <div
+              role="group"
+              aria-label="Count"
+              className="flex w-full flex-wrap items-start gap-2 sm:w-auto"
+            >
+              <Field
+                className="w-[calc(50%-0.25rem)] sm:w-40"
+                data-invalid={page.narrowing["count.from"].error !== undefined}
+              >
+                <FieldLabel htmlFor="visit-note-list-page-range-1-from">Count from</FieldLabel>
+                <Input
+                  id="visit-note-list-page-range-1-from"
+                  inputMode="numeric"
+                  value={page.narrowing["count.from"].value}
+                  aria-invalid={page.narrowing["count.from"].error !== undefined}
+                  aria-describedby={
+                    page.narrowing["count.from"].error !== undefined
+                      ? "visit-note-list-page-range-1-from-help"
+                      : undefined
+                  }
+                  onChange={(event) => page.narrowing["count.from"].setValue(event.target.value)}
+                />
+                {page.narrowing["count.from"].error !== undefined ? (
+                  <FieldError id="visit-note-list-page-range-1-from-help">
+                    {page.narrowing["count.from"].error}
+                  </FieldError>
+                ) : null}
+              </Field>
+              <Field
+                className="w-[calc(50%-0.25rem)] sm:w-40"
+                data-invalid={page.narrowing["count.to"].error !== undefined}
+              >
+                <FieldLabel htmlFor="visit-note-list-page-range-1-to">Count to</FieldLabel>
+                <Input
+                  id="visit-note-list-page-range-1-to"
+                  inputMode="numeric"
+                  value={page.narrowing["count.to"].value}
+                  aria-invalid={page.narrowing["count.to"].error !== undefined}
+                  aria-describedby={
+                    page.narrowing["count.to"].error !== undefined
+                      ? "visit-note-list-page-range-1-to-help"
+                      : undefined
+                  }
+                  onChange={(event) => page.narrowing["count.to"].setValue(event.target.value)}
+                />
+                {page.narrowing["count.to"].error !== undefined ? (
+                  <FieldError id="visit-note-list-page-range-1-to-help">
+                    {page.narrowing["count.to"].error}
+                  </FieldError>
+                ) : null}
+              </Field>
+            </div>
+            <div
+              role="group"
+              aria-label="Seen At"
+              className="flex w-full flex-wrap items-start gap-2 sm:w-auto"
+            >
+              <Field
+                className="w-[calc(50%-0.25rem)] sm:w-40"
+                data-invalid={page.narrowing["seenAt.from"].error !== undefined}
+              >
+                <FieldLabel htmlFor="visit-note-list-page-range-2-from">Seen At from</FieldLabel>
+                <Input
+                  id="visit-note-list-page-range-2-from"
+                  type="date"
+                  min="0001-01-01"
+                  max="9999-12-31"
+                  value={page.narrowing["seenAt.from"].value}
+                  aria-invalid={page.narrowing["seenAt.from"].error !== undefined}
+                  aria-describedby={
+                    page.narrowing["seenAt.from"].error !== undefined
+                      ? "visit-note-list-page-range-2-from-help"
+                      : undefined
+                  }
+                  onChange={(event) => page.narrowing["seenAt.from"].setValue(event.target.value)}
+                />
+                {page.narrowing["seenAt.from"].error !== undefined ? (
+                  <FieldError id="visit-note-list-page-range-2-from-help">
+                    {page.narrowing["seenAt.from"].error}
+                  </FieldError>
+                ) : null}
+              </Field>
+              <Field
+                className="w-[calc(50%-0.25rem)] sm:w-40"
+                data-invalid={page.narrowing["seenAt.to"].error !== undefined}
+              >
+                <FieldLabel htmlFor="visit-note-list-page-range-2-to">Seen At to</FieldLabel>
+                <Input
+                  id="visit-note-list-page-range-2-to"
+                  type="date"
+                  min="0001-01-01"
+                  max="9999-12-31"
+                  value={page.narrowing["seenAt.to"].value}
+                  aria-invalid={page.narrowing["seenAt.to"].error !== undefined}
+                  aria-describedby={
+                    page.narrowing["seenAt.to"].error !== undefined
+                      ? "visit-note-list-page-range-2-to-help"
+                      : undefined
+                  }
+                  onChange={(event) => page.narrowing["seenAt.to"].setValue(event.target.value)}
+                />
+                {page.narrowing["seenAt.to"].error !== undefined ? (
+                  <FieldError id="visit-note-list-page-range-2-to-help">
+                    {page.narrowing["seenAt.to"].error}
+                  </FieldError>
+                ) : null}
+              </Field>
+            </div>
+          </div>
+        ) : null}
       </form>
       {page.problem !== undefined ? (
         <Alert variant="destructive">

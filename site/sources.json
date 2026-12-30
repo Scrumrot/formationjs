@@ -25,7 +25,7 @@
   },
   "guides/forms.md": {
     "README.md#Use it": "4e775c66c1b6e46b",
-    "README.md#What you get": "5906f9e708610d78"
+    "README.md#What you get": "8b56f804559215cf"
   },
   "guides/projects.md": {
     "packages/project/templates/fullstack/base/README.md#What is here": "d9725467a8661af8",
@@ -35,12 +35,12 @@
     "packages/project/TEMPLATES.md#The manifest": "196dc75013b75bbd"
   },
   "guides/resources-in-the-browser.md": {
-    "README.md#The server side": "4c67ce205e6673a7",
-    "skills/formation/reference/server.md#Generate an entity's server side": "ae91e628ad99d7e8"
+    "README.md#The server side": "9936f4a4f04441ee",
+    "skills/formation/reference/server.md#Generate an entity's server side": "cf903ba796552f77"
   },
   "guides/resources.md": {
-    "README.md#The server side": "4c67ce205e6673a7",
-    "skills/formation/reference/server.md#Generate an entity's server side": "ae91e628ad99d7e8"
+    "README.md#The server side": "9936f4a4f04441ee",
+    "skills/formation/reference/server.md#Generate an entity's server side": "cf903ba796552f77"
   },
   "guides/schemas.md": {
     "skills/formation/reference/schema.md#Shape the schema, not the output": "d969544fd2046c9d",

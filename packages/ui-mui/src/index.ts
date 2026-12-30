@@ -1192,9 +1192,12 @@ const filterBox = (field: ListFilters["fields"][number]): ElementNode =>
       ...(field.error === undefined
         ? []
         : [exprProp("error", isDefined(field.error)), exprProp("helperText", field.error)]),
-      // A select with nothing picked is as wide as nothing, which cuts its
-      // own label short.
-      exprProp("sx", object({ minWidth: lit("12rem") })),
+      // One width for every box, a select and a box of text alike. A select
+      // with nothing picked is as wide as nothing, which cuts its own label
+      // short, and a box of text left to itself is wider than this: four of
+      // those and the buttons were a few pixels more than the page, and the
+      // buttons went to a line of their own.
+      exprProp("sx", object({ width: lit("12rem") })),
     ],
     field.control.kind === "choice"
       ? [
@@ -1303,30 +1306,54 @@ const rangeGroup = (range: ListRangeSite): ElementNode =>
   );
 
 /**
- * The controls over the list, as a form of their own: Enter in any of them
- * asks, and so does the button. Named as a search, which is the landmark a
- * screen reader's user goes to for this.
+ * What makes a `Stack` a row of controls: wrapped onto a second row where
+ * they do not fit, with the same gap between rows as between fields, and
+ * from the top, so that a line of help under one does not move the others.
  */
-const filterBar = (filters: ListFilters): ElementNode =>
+const FILTER_ROW: readonly PropBinding[] = [
+  staticProp("direction", "row"),
+  staticProp("spacing", 2),
+  staticProp("useFlexGap"),
+  exprProp("sx", object({ alignItems: lit("flex-start"), flexWrap: lit("wrap") })),
+];
+
+/** What makes a `Stack` the form the controls are in, laid out as `laid` says: see `filterBar`. */
+const filterForm = (filters: ListFilters, laid: readonly PropBinding[]): readonly PropBinding[] => [
+  staticProp("component", "form"),
+  staticProp("role", "search"),
+  staticProp("aria-label", "Narrow the list"),
+  ...laid,
+  eventProp("submit", filters.apply),
+];
+
+/** Controls as they stand in a row: the fields, then the ranges. */
+const filterControls = (
+  fields: ListFilters["fields"],
+  ranges: ListFilters["ranges"],
+): readonly ElementNode[] => [
+  ...fields.map((field) =>
+    field.shown === undefined ? filterField(field) : when(field.shown, filterField(field)),
+  ),
+  ...ranges.map(rangeGroup),
+];
+
+/**
+ * The buttons, as one thing in the row: where the row wraps they go down
+ * together. Each by itself, Clear was left alone on a line under Apply.
+ *
+ * The last of them, where some controls are folded away, draws those and
+ * folds them away again. It says which it will do, and whether what it opens
+ * is open (`aria-expanded`). It is last so that nothing is moved by its words
+ * changing, and so that what it opens, which follows the row, is where the
+ * keyboard goes from it.
+ */
+const filterButtons = (filters: ListFilters): ElementNode =>
   element(
     "Stack",
+    // Closer to each other than the fields are: two of them are drawn as
+    // text, with room of their own round the words.
+    [staticProp("direction", "row"), staticProp("spacing", 1)],
     [
-      staticProp("component", "form"),
-      staticProp("role", "search"),
-      staticProp("aria-label", "Narrow the list"),
-      staticProp("direction", "row"),
-      staticProp("spacing", 2),
-      // Wrapped onto a second row where they do not fit, with the same gap
-      // between rows as between fields.
-      staticProp("useFlexGap"),
-      exprProp("sx", object({ alignItems: lit("flex-start"), flexWrap: lit("wrap") })),
-      eventProp("submit", filters.apply),
-    ],
-    [
-      ...filters.fields.map((field) =>
-        field.shown === undefined ? filterField(field) : when(field.shown, filterField(field)),
-      ),
-      ...filters.ranges.map(rangeGroup),
       element(
         "Button",
         [staticProp("type", "submit"), staticProp("variant", "outlined"), BESIDE_A_FIELD],
@@ -1342,8 +1369,50 @@ const filterBar = (filters: ListFilters): ElementNode =>
         ],
         [text("Clear")],
       ),
+      ...(filters.more === undefined
+        ? []
+        : [
+            element(
+              "Button",
+              [
+                staticProp("type", "button"),
+                exprProp("aria-expanded", filters.more.open),
+                eventProp("click", filters.more.toggle),
+                BESIDE_A_FIELD,
+              ],
+              [exprNode(filters.more.label)],
+            ),
+          ]),
     ],
   );
+
+/**
+ * The controls over the list, as a form of their own: Enter in any of them
+ * asks, and so does the button. Named as a search, which is the landmark a
+ * screen reader's user goes to for this.
+ *
+ * Where some are folded away the form is the row and, under it while they
+ * are drawn, a second row of those: in the same form, so that Enter in one
+ * of them asks as well. That row is a group with a name, for whoever comes
+ * to one of its controls and is told what they are among.
+ */
+const filterBar = (filters: ListFilters): ElementNode => {
+  const row = [...filterControls(filters.fields, filters.ranges), filterButtons(filters)];
+
+  return filters.more === undefined
+    ? element("Stack", filterForm(filters, FILTER_ROW), row)
+    : element("Stack", filterForm(filters, [staticProp("spacing", 2)]), [
+        element("Stack", FILTER_ROW, row),
+        when(
+          filters.more.open,
+          element(
+            "Stack",
+            [staticProp("role", "group"), staticProp("aria-label", "More filters"), ...FILTER_ROW],
+            filterControls(filters.more.fields, filters.more.ranges),
+          ),
+        ),
+      ]);
+};
 
 /** Children side by side, as the pager's parts are. */
 const across = (justifyContent: string, children: readonly ElementNode[]): ElementNode =>

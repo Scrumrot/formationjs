@@ -92,7 +92,7 @@ export const MemoListPage = ({ client, pageSize = 25, onView, may = {} }: MemoLi
           label="Title"
           value={page.narrowing.title.value}
           onChange={(event) => page.narrowing.title.setValue(event.target.value)}
-          sx={{ minWidth: "12rem" }}
+          sx={{ width: "12rem" }}
         />
         <TextField
           size="small"
@@ -100,7 +100,7 @@ export const MemoListPage = ({ client, pageSize = 25, onView, may = {} }: MemoLi
           select
           value={page.narrowing.status.value}
           onChange={(event) => page.narrowing.status.setValue(event.target.value)}
-          sx={{ minWidth: "12rem" }}
+          sx={{ width: "12rem" }}
         >
           <MenuItem value="">
             <em>Any</em>
@@ -109,17 +109,19 @@ export const MemoListPage = ({ client, pageSize = 25, onView, may = {} }: MemoLi
           <MenuItem value="sent">Sent</MenuItem>
           <MenuItem value="filed">Filed</MenuItem>
         </TextField>
-        <Button type="submit" variant="outlined" sx={{ height: 40 }}>
-          Apply
-        </Button>
-        <Button
-          type="button"
-          disabled={page.showAll === undefined}
-          onClick={page.showAll}
-          sx={{ height: 40 }}
-        >
-          Clear
-        </Button>
+        <Stack direction="row" spacing={1}>
+          <Button type="submit" variant="outlined" sx={{ height: 40 }}>
+            Apply
+          </Button>
+          <Button
+            type="button"
+            disabled={page.showAll === undefined}
+            onClick={page.showAll}
+            sx={{ height: 40 }}
+          >
+            Clear
+          </Button>
+        </Stack>
       </Stack>
       {page.problem !== undefined ? (
         <Alert

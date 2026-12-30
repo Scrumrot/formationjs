@@ -117,17 +117,19 @@ export const PickupListPage = ({ client, pageSize = 25, onView, related }: Picku
             sx={{ width: "11rem" }}
           />
         </Stack>
-        <Button type="submit" variant="outlined" sx={{ height: 40 }}>
-          Apply
-        </Button>
-        <Button
-          type="button"
-          disabled={page.showAll === undefined}
-          onClick={page.showAll}
-          sx={{ height: 40 }}
-        >
-          Clear
-        </Button>
+        <Stack direction="row" spacing={1}>
+          <Button type="submit" variant="outlined" sx={{ height: 40 }}>
+            Apply
+          </Button>
+          <Button
+            type="button"
+            disabled={page.showAll === undefined}
+            onClick={page.showAll}
+            sx={{ height: 40 }}
+          >
+            Clear
+          </Button>
+        </Stack>
       </Stack>
       {page.problem !== undefined ? (
         <Alert

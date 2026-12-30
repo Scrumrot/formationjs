@@ -78,231 +78,257 @@ export const OrderListPage = ({ client, pageSize = 25, onView, may = {} }: Order
       <form
         role="search"
         aria-label="Narrow the list"
-        className="flex flex-wrap items-start gap-3"
+        className="flex flex-col gap-3"
         onSubmit={page.narrow}
       >
-        <Field className="w-[calc(50%-0.375rem)] sm:w-48">
-          <FieldLabel htmlFor="order-list-page-filter-currency">Currency</FieldLabel>
-          <Select
-            value={page.narrowing.currency.value === "" ? "__any__" : page.narrowing.currency.value}
-            onValueChange={(value) =>
-              page.narrowing.currency.setValue(value === "__any__" ? "" : value)
-            }
-          >
-            <SelectTrigger id="order-list-page-filter-currency" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__any__">Any</SelectItem>
-              <SelectItem value="USD">US dollar</SelectItem>
-              <SelectItem value="EUR">Euro</SelectItem>
-              <SelectItem value="GBP">Pound sterling</SelectItem>
-            </SelectContent>
-          </Select>
-        </Field>
-        <Field className="w-[calc(50%-0.375rem)] sm:w-48">
-          <FieldLabel htmlFor="order-list-page-filter-express">Express</FieldLabel>
-          <Select
-            value={page.narrowing.express.value === "" ? "__any__" : page.narrowing.express.value}
-            onValueChange={(value) =>
-              page.narrowing.express.setValue(value === "__any__" ? "" : value)
-            }
-          >
-            <SelectTrigger id="order-list-page-filter-express" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__any__">Any</SelectItem>
-              <SelectItem value="true">Yes</SelectItem>
-              <SelectItem value="false">No</SelectItem>
-            </SelectContent>
-          </Select>
-        </Field>
-        <Field className="w-[calc(50%-0.375rem)] sm:w-48">
-          <FieldLabel htmlFor="order-list-page-filter-reference">Reference</FieldLabel>
-          <Input
-            id="order-list-page-filter-reference"
-            value={page.narrowing.reference.value}
-            onChange={(event) => page.narrowing.reference.setValue(event.target.value)}
-          />
-        </Field>
-        <div
-          role="group"
-          aria-label="Placed At"
-          className="flex w-full flex-wrap items-start gap-2 sm:w-auto"
-        >
-          <Field
-            className="w-[calc(50%-0.25rem)] sm:w-40"
-            data-invalid={page.narrowing["placedAt.from"].error !== undefined}
-          >
-            <FieldLabel htmlFor="order-list-page-range-1-from">Placed At from</FieldLabel>
-            <Input
-              id="order-list-page-range-1-from"
-              type="date"
-              min="0001-01-01"
-              max="9999-12-31"
-              value={page.narrowing["placedAt.from"].value}
-              aria-invalid={page.narrowing["placedAt.from"].error !== undefined}
-              aria-describedby={
-                page.narrowing["placedAt.from"].error !== undefined
-                  ? "order-list-page-range-1-from-help"
-                  : undefined
+        <div className="flex flex-wrap items-start gap-3">
+          <Field className="w-[calc(50%-0.375rem)] sm:w-48">
+            <FieldLabel htmlFor="order-list-page-filter-currency">Currency</FieldLabel>
+            <Select
+              value={
+                page.narrowing.currency.value === "" ? "__any__" : page.narrowing.currency.value
               }
-              onChange={(event) => page.narrowing["placedAt.from"].setValue(event.target.value)}
-            />
-            {page.narrowing["placedAt.from"].error !== undefined ? (
-              <FieldError id="order-list-page-range-1-from-help">
-                {page.narrowing["placedAt.from"].error}
-              </FieldError>
-            ) : null}
-          </Field>
-          <Field
-            className="w-[calc(50%-0.25rem)] sm:w-40"
-            data-invalid={page.narrowing["placedAt.to"].error !== undefined}
-          >
-            <FieldLabel htmlFor="order-list-page-range-1-to">Placed At to</FieldLabel>
-            <Input
-              id="order-list-page-range-1-to"
-              type="date"
-              min="0001-01-01"
-              max="9999-12-31"
-              value={page.narrowing["placedAt.to"].value}
-              aria-invalid={page.narrowing["placedAt.to"].error !== undefined}
-              aria-describedby={
-                page.narrowing["placedAt.to"].error !== undefined
-                  ? "order-list-page-range-1-to-help"
-                  : undefined
+              onValueChange={(value) =>
+                page.narrowing.currency.setValue(value === "__any__" ? "" : value)
               }
-              onChange={(event) => page.narrowing["placedAt.to"].setValue(event.target.value)}
-            />
-            {page.narrowing["placedAt.to"].error !== undefined ? (
-              <FieldError id="order-list-page-range-1-to-help">
-                {page.narrowing["placedAt.to"].error}
-              </FieldError>
-            ) : null}
+            >
+              <SelectTrigger id="order-list-page-filter-currency" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__any__">Any</SelectItem>
+                <SelectItem value="USD">US dollar</SelectItem>
+                <SelectItem value="EUR">Euro</SelectItem>
+                <SelectItem value="GBP">Pound sterling</SelectItem>
+              </SelectContent>
+            </Select>
           </Field>
+          <Field className="w-[calc(50%-0.375rem)] sm:w-48">
+            <FieldLabel htmlFor="order-list-page-filter-express">Express</FieldLabel>
+            <Select
+              value={page.narrowing.express.value === "" ? "__any__" : page.narrowing.express.value}
+              onValueChange={(value) =>
+                page.narrowing.express.setValue(value === "__any__" ? "" : value)
+              }
+            >
+              <SelectTrigger id="order-list-page-filter-express" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__any__">Any</SelectItem>
+                <SelectItem value="true">Yes</SelectItem>
+                <SelectItem value="false">No</SelectItem>
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field className="w-[calc(50%-0.375rem)] sm:w-48">
+            <FieldLabel htmlFor="order-list-page-filter-notes">Notes</FieldLabel>
+            <Input
+              id="order-list-page-filter-notes"
+              value={page.narrowing.notes.value}
+              onChange={(event) => page.narrowing.notes.setValue(event.target.value)}
+            />
+          </Field>
+          <Field className="w-[calc(50%-0.375rem)] sm:w-48">
+            <FieldLabel htmlFor="order-list-page-filter-reference">Reference</FieldLabel>
+            <Input
+              id="order-list-page-filter-reference"
+              value={page.narrowing.reference.value}
+              onChange={(event) => page.narrowing.reference.setValue(event.target.value)}
+            />
+          </Field>
+          <div className="flex gap-2 sm:mt-[calc(1.203125rem+var(--spacing,0.25rem)*3)]">
+            <Button type="submit" variant="outline">
+              Apply
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={page.showAll === undefined}
+              onClick={page.showAll}
+            >
+              Clear
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              aria-expanded={page.more.open}
+              onClick={page.more.toggle}
+            >
+              {page.more.label}
+            </Button>
+          </div>
         </div>
-        <div
-          role="group"
-          aria-label="Deliver By"
-          className="flex w-full flex-wrap items-start gap-2 sm:w-auto"
-        >
-          <Field
-            className="w-[calc(50%-0.25rem)] sm:w-40"
-            data-invalid={page.narrowing["deliverBy.from"].error !== undefined}
-          >
-            <FieldLabel htmlFor="order-list-page-range-2-from">Deliver By from</FieldLabel>
-            <Input
-              id="order-list-page-range-2-from"
-              type="date"
-              min="0001-01-01"
-              max="9999-12-31"
-              value={page.narrowing["deliverBy.from"].value}
-              aria-invalid={page.narrowing["deliverBy.from"].error !== undefined}
-              aria-describedby={
-                page.narrowing["deliverBy.from"].error !== undefined
-                  ? "order-list-page-range-2-from-help"
-                  : undefined
-              }
-              onChange={(event) => page.narrowing["deliverBy.from"].setValue(event.target.value)}
-            />
-            {page.narrowing["deliverBy.from"].error !== undefined ? (
-              <FieldError id="order-list-page-range-2-from-help">
-                {page.narrowing["deliverBy.from"].error}
-              </FieldError>
-            ) : null}
-          </Field>
-          <Field
-            className="w-[calc(50%-0.25rem)] sm:w-40"
-            data-invalid={page.narrowing["deliverBy.to"].error !== undefined}
-          >
-            <FieldLabel htmlFor="order-list-page-range-2-to">Deliver By to</FieldLabel>
-            <Input
-              id="order-list-page-range-2-to"
-              type="date"
-              min="0001-01-01"
-              max="9999-12-31"
-              value={page.narrowing["deliverBy.to"].value}
-              aria-invalid={page.narrowing["deliverBy.to"].error !== undefined}
-              aria-describedby={
-                page.narrowing["deliverBy.to"].error !== undefined
-                  ? "order-list-page-range-2-to-help"
-                  : undefined
-              }
-              onChange={(event) => page.narrowing["deliverBy.to"].setValue(event.target.value)}
-            />
-            {page.narrowing["deliverBy.to"].error !== undefined ? (
-              <FieldError id="order-list-page-range-2-to-help">
-                {page.narrowing["deliverBy.to"].error}
-              </FieldError>
-            ) : null}
-          </Field>
-        </div>
-        <div
-          role="group"
-          aria-label="Discount"
-          className="flex w-full flex-wrap items-start gap-2 sm:w-auto"
-        >
-          <Field
-            className="w-[calc(50%-0.25rem)] sm:w-40"
-            data-invalid={page.narrowing["discount.from"].error !== undefined}
-          >
-            <FieldLabel htmlFor="order-list-page-range-3-from">Discount from</FieldLabel>
-            <Input
-              id="order-list-page-range-3-from"
-              inputMode="decimal"
-              value={page.narrowing["discount.from"].value}
-              aria-invalid={page.narrowing["discount.from"].error !== undefined}
-              aria-describedby={
-                page.narrowing["discount.from"].error !== undefined
-                  ? "order-list-page-range-3-from-help"
-                  : undefined
-              }
-              onChange={(event) => page.narrowing["discount.from"].setValue(event.target.value)}
-            />
-            {page.narrowing["discount.from"].error !== undefined ? (
-              <FieldError id="order-list-page-range-3-from-help">
-                {page.narrowing["discount.from"].error}
-              </FieldError>
-            ) : null}
-          </Field>
-          <Field
-            className="w-[calc(50%-0.25rem)] sm:w-40"
-            data-invalid={page.narrowing["discount.to"].error !== undefined}
-          >
-            <FieldLabel htmlFor="order-list-page-range-3-to">Discount to</FieldLabel>
-            <Input
-              id="order-list-page-range-3-to"
-              inputMode="decimal"
-              value={page.narrowing["discount.to"].value}
-              aria-invalid={page.narrowing["discount.to"].error !== undefined}
-              aria-describedby={
-                page.narrowing["discount.to"].error !== undefined
-                  ? "order-list-page-range-3-to-help"
-                  : undefined
-              }
-              onChange={(event) => page.narrowing["discount.to"].setValue(event.target.value)}
-            />
-            {page.narrowing["discount.to"].error !== undefined ? (
-              <FieldError id="order-list-page-range-3-to-help">
-                {page.narrowing["discount.to"].error}
-              </FieldError>
-            ) : null}
-          </Field>
-        </div>
-        <div className="flex gap-2 sm:mt-[calc(1.203125rem+var(--spacing,0.25rem)*3)]">
-          <Button type="submit" variant="outline">
-            Apply
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            disabled={page.showAll === undefined}
-            onClick={page.showAll}
-          >
-            Clear
-          </Button>
-        </div>
+        {page.more.open ? (
+          <div role="group" aria-label="More filters" className="flex flex-wrap items-start gap-3">
+            <div
+              role="group"
+              aria-label="Placed At"
+              className="flex w-full flex-wrap items-start gap-2 sm:w-auto"
+            >
+              <Field
+                className="w-[calc(50%-0.25rem)] sm:w-40"
+                data-invalid={page.narrowing["placedAt.from"].error !== undefined}
+              >
+                <FieldLabel htmlFor="order-list-page-range-1-from">Placed At from</FieldLabel>
+                <Input
+                  id="order-list-page-range-1-from"
+                  type="date"
+                  min="0001-01-01"
+                  max="9999-12-31"
+                  value={page.narrowing["placedAt.from"].value}
+                  aria-invalid={page.narrowing["placedAt.from"].error !== undefined}
+                  aria-describedby={
+                    page.narrowing["placedAt.from"].error !== undefined
+                      ? "order-list-page-range-1-from-help"
+                      : undefined
+                  }
+                  onChange={(event) => page.narrowing["placedAt.from"].setValue(event.target.value)}
+                />
+                {page.narrowing["placedAt.from"].error !== undefined ? (
+                  <FieldError id="order-list-page-range-1-from-help">
+                    {page.narrowing["placedAt.from"].error}
+                  </FieldError>
+                ) : null}
+              </Field>
+              <Field
+                className="w-[calc(50%-0.25rem)] sm:w-40"
+                data-invalid={page.narrowing["placedAt.to"].error !== undefined}
+              >
+                <FieldLabel htmlFor="order-list-page-range-1-to">Placed At to</FieldLabel>
+                <Input
+                  id="order-list-page-range-1-to"
+                  type="date"
+                  min="0001-01-01"
+                  max="9999-12-31"
+                  value={page.narrowing["placedAt.to"].value}
+                  aria-invalid={page.narrowing["placedAt.to"].error !== undefined}
+                  aria-describedby={
+                    page.narrowing["placedAt.to"].error !== undefined
+                      ? "order-list-page-range-1-to-help"
+                      : undefined
+                  }
+                  onChange={(event) => page.narrowing["placedAt.to"].setValue(event.target.value)}
+                />
+                {page.narrowing["placedAt.to"].error !== undefined ? (
+                  <FieldError id="order-list-page-range-1-to-help">
+                    {page.narrowing["placedAt.to"].error}
+                  </FieldError>
+                ) : null}
+              </Field>
+            </div>
+            <div
+              role="group"
+              aria-label="Deliver By"
+              className="flex w-full flex-wrap items-start gap-2 sm:w-auto"
+            >
+              <Field
+                className="w-[calc(50%-0.25rem)] sm:w-40"
+                data-invalid={page.narrowing["deliverBy.from"].error !== undefined}
+              >
+                <FieldLabel htmlFor="order-list-page-range-2-from">Deliver By from</FieldLabel>
+                <Input
+                  id="order-list-page-range-2-from"
+                  type="date"
+                  min="0001-01-01"
+                  max="9999-12-31"
+                  value={page.narrowing["deliverBy.from"].value}
+                  aria-invalid={page.narrowing["deliverBy.from"].error !== undefined}
+                  aria-describedby={
+                    page.narrowing["deliverBy.from"].error !== undefined
+                      ? "order-list-page-range-2-from-help"
+                      : undefined
+                  }
+                  onChange={(event) =>
+                    page.narrowing["deliverBy.from"].setValue(event.target.value)
+                  }
+                />
+                {page.narrowing["deliverBy.from"].error !== undefined ? (
+                  <FieldError id="order-list-page-range-2-from-help">
+                    {page.narrowing["deliverBy.from"].error}
+                  </FieldError>
+                ) : null}
+              </Field>
+              <Field
+                className="w-[calc(50%-0.25rem)] sm:w-40"
+                data-invalid={page.narrowing["deliverBy.to"].error !== undefined}
+              >
+                <FieldLabel htmlFor="order-list-page-range-2-to">Deliver By to</FieldLabel>
+                <Input
+                  id="order-list-page-range-2-to"
+                  type="date"
+                  min="0001-01-01"
+                  max="9999-12-31"
+                  value={page.narrowing["deliverBy.to"].value}
+                  aria-invalid={page.narrowing["deliverBy.to"].error !== undefined}
+                  aria-describedby={
+                    page.narrowing["deliverBy.to"].error !== undefined
+                      ? "order-list-page-range-2-to-help"
+                      : undefined
+                  }
+                  onChange={(event) => page.narrowing["deliverBy.to"].setValue(event.target.value)}
+                />
+                {page.narrowing["deliverBy.to"].error !== undefined ? (
+                  <FieldError id="order-list-page-range-2-to-help">
+                    {page.narrowing["deliverBy.to"].error}
+                  </FieldError>
+                ) : null}
+              </Field>
+            </div>
+            <div
+              role="group"
+              aria-label="Discount"
+              className="flex w-full flex-wrap items-start gap-2 sm:w-auto"
+            >
+              <Field
+                className="w-[calc(50%-0.25rem)] sm:w-40"
+                data-invalid={page.narrowing["discount.from"].error !== undefined}
+              >
+                <FieldLabel htmlFor="order-list-page-range-3-from">Discount from</FieldLabel>
+                <Input
+                  id="order-list-page-range-3-from"
+                  inputMode="decimal"
+                  value={page.narrowing["discount.from"].value}
+                  aria-invalid={page.narrowing["discount.from"].error !== undefined}
+                  aria-describedby={
+                    page.narrowing["discount.from"].error !== undefined
+                      ? "order-list-page-range-3-from-help"
+                      : undefined
+                  }
+                  onChange={(event) => page.narrowing["discount.from"].setValue(event.target.value)}
+                />
+                {page.narrowing["discount.from"].error !== undefined ? (
+                  <FieldError id="order-list-page-range-3-from-help">
+                    {page.narrowing["discount.from"].error}
+                  </FieldError>
+                ) : null}
+              </Field>
+              <Field
+                className="w-[calc(50%-0.25rem)] sm:w-40"
+                data-invalid={page.narrowing["discount.to"].error !== undefined}
+              >
+                <FieldLabel htmlFor="order-list-page-range-3-to">Discount to</FieldLabel>
+                <Input
+                  id="order-list-page-range-3-to"
+                  inputMode="decimal"
+                  value={page.narrowing["discount.to"].value}
+                  aria-invalid={page.narrowing["discount.to"].error !== undefined}
+                  aria-describedby={
+                    page.narrowing["discount.to"].error !== undefined
+                      ? "order-list-page-range-3-to-help"
+                      : undefined
+                  }
+                  onChange={(event) => page.narrowing["discount.to"].setValue(event.target.value)}
+                />
+                {page.narrowing["discount.to"].error !== undefined ? (
+                  <FieldError id="order-list-page-range-3-to-help">
+                    {page.narrowing["discount.to"].error}
+                  </FieldError>
+                ) : null}
+              </Field>
+            </div>
+          </div>
+        ) : null}
       </form>
       {page.problem !== undefined ? (
         <Alert variant="destructive">

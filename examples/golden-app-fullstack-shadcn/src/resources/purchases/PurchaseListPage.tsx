@@ -99,230 +99,254 @@ export const PurchaseListPage = ({
       <form
         role="search"
         aria-label="Narrow the list"
-        className="flex flex-wrap items-start gap-3"
+        className="flex flex-col gap-3"
         onSubmit={page.narrow}
       >
-        <Field className="w-[calc(50%-0.375rem)] sm:w-48">
-          <FieldLabel htmlFor="purchase-list-page-filter-item">Item</FieldLabel>
-          <Input
-            id="purchase-list-page-filter-item"
-            value={page.narrowing.item.value}
-            onChange={(event) => page.narrowing.item.setValue(event.target.value)}
-          />
-        </Field>
-        {page.heldBy !== "supplierId" ? (
-          <>
-            {page.narrowing.supplierId.from !== undefined ? (
-              <PurchaseListPick
-                label="Supplier"
-                held={page.narrowing.supplierId}
-                from={page.narrowing.supplierId.from}
-                noun="supplier"
-              />
-            ) : null}
-          </>
-        ) : null}
-        <Field
-          className="w-[calc(50%-0.375rem)] sm:w-48"
-          data-invalid={page.narrowing.quantity.error !== undefined}
-        >
-          <FieldLabel htmlFor="purchase-list-page-filter-quantity">Quantity</FieldLabel>
-          <Input
-            id="purchase-list-page-filter-quantity"
-            inputMode="numeric"
-            value={page.narrowing.quantity.value}
-            aria-invalid={page.narrowing.quantity.error !== undefined}
-            aria-describedby={
-              page.narrowing.quantity.error !== undefined
-                ? "purchase-list-page-filter-quantity-help"
-                : undefined
-            }
-            onChange={(event) => page.narrowing.quantity.setValue(event.target.value)}
-          />
-          {page.narrowing.quantity.error !== undefined ? (
-            <FieldError id="purchase-list-page-filter-quantity-help">
-              {page.narrowing.quantity.error}
-            </FieldError>
+        <div className="flex flex-wrap items-start gap-3">
+          <Field className="w-[calc(50%-0.375rem)] sm:w-48">
+            <FieldLabel htmlFor="purchase-list-page-filter-item">Item</FieldLabel>
+            <Input
+              id="purchase-list-page-filter-item"
+              value={page.narrowing.item.value}
+              onChange={(event) => page.narrowing.item.setValue(event.target.value)}
+            />
+          </Field>
+          {page.heldBy !== "supplierId" ? (
+            <>
+              {page.narrowing.supplierId.from !== undefined ? (
+                <PurchaseListPick
+                  label="Supplier"
+                  held={page.narrowing.supplierId}
+                  from={page.narrowing.supplierId.from}
+                  noun="supplier"
+                />
+              ) : null}
+            </>
           ) : null}
-        </Field>
-        <Field className="w-[calc(50%-0.375rem)] sm:w-48">
-          <FieldLabel htmlFor="purchase-list-page-filter-category">Category</FieldLabel>
-          <Select
-            value={page.narrowing.category.value === "" ? "__any__" : page.narrowing.category.value}
-            onValueChange={(value) =>
-              page.narrowing.category.setValue(value === "__any__" ? "" : value)
-            }
-          >
-            <SelectTrigger id="purchase-list-page-filter-category" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__any__">Any</SelectItem>
-              <SelectItem value="hardware">Hardware</SelectItem>
-              <SelectItem value="software">Software</SelectItem>
-              <SelectItem value="services">Services</SelectItem>
-            </SelectContent>
-          </Select>
-        </Field>
-        <Field className="w-[calc(50%-0.375rem)] sm:w-48">
-          <FieldLabel htmlFor="purchase-list-page-filter-urgent">Urgent</FieldLabel>
-          <Select
-            value={page.narrowing.urgent.value === "" ? "__any__" : page.narrowing.urgent.value}
-            onValueChange={(value) =>
-              page.narrowing.urgent.setValue(value === "__any__" ? "" : value)
-            }
-          >
-            <SelectTrigger id="purchase-list-page-filter-urgent" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__any__">Any</SelectItem>
-              <SelectItem value="true">Yes</SelectItem>
-              <SelectItem value="false">No</SelectItem>
-            </SelectContent>
-          </Select>
-        </Field>
-        <Field className="w-[calc(50%-0.375rem)] sm:w-48">
-          <FieldLabel htmlFor="purchase-list-page-filter-status">Status</FieldLabel>
-          <Select
-            value={page.narrowing.status.value === "" ? "__any__" : page.narrowing.status.value}
-            onValueChange={(value) =>
-              page.narrowing.status.setValue(value === "__any__" ? "" : value)
-            }
-          >
-            <SelectTrigger id="purchase-list-page-filter-status" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__any__">Any</SelectItem>
-              <SelectItem value="draft">Draft</SelectItem>
-              <SelectItem value="submitted">Submitted</SelectItem>
-              <SelectItem value="approved">Approved</SelectItem>
-              <SelectItem value="rejected">Rejected</SelectItem>
-            </SelectContent>
-          </Select>
-        </Field>
-        <div
-          role="group"
-          aria-label="Quantity"
-          className="flex w-full flex-wrap items-start gap-2 sm:w-auto"
-        >
           <Field
-            className="w-[calc(50%-0.25rem)] sm:w-40"
-            data-invalid={page.narrowing["quantity.from"].error !== undefined}
+            className="w-[calc(50%-0.375rem)] sm:w-48"
+            data-invalid={page.narrowing.quantity.error !== undefined}
           >
-            <FieldLabel htmlFor="purchase-list-page-range-1-from">Quantity from</FieldLabel>
+            <FieldLabel htmlFor="purchase-list-page-filter-quantity">Quantity</FieldLabel>
             <Input
-              id="purchase-list-page-range-1-from"
+              id="purchase-list-page-filter-quantity"
               inputMode="numeric"
-              value={page.narrowing["quantity.from"].value}
-              aria-invalid={page.narrowing["quantity.from"].error !== undefined}
+              value={page.narrowing.quantity.value}
+              aria-invalid={page.narrowing.quantity.error !== undefined}
               aria-describedby={
-                page.narrowing["quantity.from"].error !== undefined
-                  ? "purchase-list-page-range-1-from-help"
+                page.narrowing.quantity.error !== undefined
+                  ? "purchase-list-page-filter-quantity-help"
                   : undefined
               }
-              onChange={(event) => page.narrowing["quantity.from"].setValue(event.target.value)}
+              onChange={(event) => page.narrowing.quantity.setValue(event.target.value)}
             />
-            {page.narrowing["quantity.from"].error !== undefined ? (
-              <FieldError id="purchase-list-page-range-1-from-help">
-                {page.narrowing["quantity.from"].error}
+            {page.narrowing.quantity.error !== undefined ? (
+              <FieldError id="purchase-list-page-filter-quantity-help">
+                {page.narrowing.quantity.error}
               </FieldError>
             ) : null}
           </Field>
-          <Field
-            className="w-[calc(50%-0.25rem)] sm:w-40"
-            data-invalid={page.narrowing["quantity.to"].error !== undefined}
-          >
-            <FieldLabel htmlFor="purchase-list-page-range-1-to">Quantity to</FieldLabel>
-            <Input
-              id="purchase-list-page-range-1-to"
-              inputMode="numeric"
-              value={page.narrowing["quantity.to"].value}
-              aria-invalid={page.narrowing["quantity.to"].error !== undefined}
-              aria-describedby={
-                page.narrowing["quantity.to"].error !== undefined
-                  ? "purchase-list-page-range-1-to-help"
-                  : undefined
+          <Field className="w-[calc(50%-0.375rem)] sm:w-48">
+            <FieldLabel htmlFor="purchase-list-page-filter-category">Category</FieldLabel>
+            <Select
+              value={
+                page.narrowing.category.value === "" ? "__any__" : page.narrowing.category.value
               }
-              onChange={(event) => page.narrowing["quantity.to"].setValue(event.target.value)}
-            />
-            {page.narrowing["quantity.to"].error !== undefined ? (
-              <FieldError id="purchase-list-page-range-1-to-help">
-                {page.narrowing["quantity.to"].error}
-              </FieldError>
-            ) : null}
+              onValueChange={(value) =>
+                page.narrowing.category.setValue(value === "__any__" ? "" : value)
+              }
+            >
+              <SelectTrigger id="purchase-list-page-filter-category" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__any__">Any</SelectItem>
+                <SelectItem value="hardware">Hardware</SelectItem>
+                <SelectItem value="software">Software</SelectItem>
+                <SelectItem value="services">Services</SelectItem>
+              </SelectContent>
+            </Select>
           </Field>
+          <div className="flex gap-2 sm:mt-[calc(1.203125rem+var(--spacing,0.25rem)*3)]">
+            <Button type="submit" variant="outline">
+              Apply
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={page.showAll === undefined}
+              onClick={page.showAll}
+            >
+              Clear
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              aria-expanded={page.more.open}
+              onClick={page.more.toggle}
+            >
+              {page.more.label}
+            </Button>
+          </div>
         </div>
-        <div
-          role="group"
-          aria-label="Needed On"
-          className="flex w-full flex-wrap items-start gap-2 sm:w-auto"
-        >
-          <Field
-            className="w-[calc(50%-0.25rem)] sm:w-40"
-            data-invalid={page.narrowing["neededOn.from"].error !== undefined}
-          >
-            <FieldLabel htmlFor="purchase-list-page-range-2-from">Needed On from</FieldLabel>
-            <Input
-              id="purchase-list-page-range-2-from"
-              type="date"
-              min="0001-01-01"
-              max="9999-12-31"
-              value={page.narrowing["neededOn.from"].value}
-              aria-invalid={page.narrowing["neededOn.from"].error !== undefined}
-              aria-describedby={
-                page.narrowing["neededOn.from"].error !== undefined
-                  ? "purchase-list-page-range-2-from-help"
-                  : undefined
-              }
-              onChange={(event) => page.narrowing["neededOn.from"].setValue(event.target.value)}
-            />
-            {page.narrowing["neededOn.from"].error !== undefined ? (
-              <FieldError id="purchase-list-page-range-2-from-help">
-                {page.narrowing["neededOn.from"].error}
-              </FieldError>
-            ) : null}
-          </Field>
-          <Field
-            className="w-[calc(50%-0.25rem)] sm:w-40"
-            data-invalid={page.narrowing["neededOn.to"].error !== undefined}
-          >
-            <FieldLabel htmlFor="purchase-list-page-range-2-to">Needed On to</FieldLabel>
-            <Input
-              id="purchase-list-page-range-2-to"
-              type="date"
-              min="0001-01-01"
-              max="9999-12-31"
-              value={page.narrowing["neededOn.to"].value}
-              aria-invalid={page.narrowing["neededOn.to"].error !== undefined}
-              aria-describedby={
-                page.narrowing["neededOn.to"].error !== undefined
-                  ? "purchase-list-page-range-2-to-help"
-                  : undefined
-              }
-              onChange={(event) => page.narrowing["neededOn.to"].setValue(event.target.value)}
-            />
-            {page.narrowing["neededOn.to"].error !== undefined ? (
-              <FieldError id="purchase-list-page-range-2-to-help">
-                {page.narrowing["neededOn.to"].error}
-              </FieldError>
-            ) : null}
-          </Field>
-        </div>
-        <div className="flex gap-2 sm:mt-[calc(1.203125rem+var(--spacing,0.25rem)*3)]">
-          <Button type="submit" variant="outline">
-            Apply
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            disabled={page.showAll === undefined}
-            onClick={page.showAll}
-          >
-            Clear
-          </Button>
-        </div>
+        {page.more.open ? (
+          <div role="group" aria-label="More filters" className="flex flex-wrap items-start gap-3">
+            <Field className="w-[calc(50%-0.375rem)] sm:w-48">
+              <FieldLabel htmlFor="purchase-list-page-filter-urgent">Urgent</FieldLabel>
+              <Select
+                value={page.narrowing.urgent.value === "" ? "__any__" : page.narrowing.urgent.value}
+                onValueChange={(value) =>
+                  page.narrowing.urgent.setValue(value === "__any__" ? "" : value)
+                }
+              >
+                <SelectTrigger id="purchase-list-page-filter-urgent" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__any__">Any</SelectItem>
+                  <SelectItem value="true">Yes</SelectItem>
+                  <SelectItem value="false">No</SelectItem>
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field className="w-[calc(50%-0.375rem)] sm:w-48">
+              <FieldLabel htmlFor="purchase-list-page-filter-reason">Reason</FieldLabel>
+              <Input
+                id="purchase-list-page-filter-reason"
+                value={page.narrowing.reason.value}
+                onChange={(event) => page.narrowing.reason.setValue(event.target.value)}
+              />
+            </Field>
+            <Field className="w-[calc(50%-0.375rem)] sm:w-48">
+              <FieldLabel htmlFor="purchase-list-page-filter-status">Status</FieldLabel>
+              <Select
+                value={page.narrowing.status.value === "" ? "__any__" : page.narrowing.status.value}
+                onValueChange={(value) =>
+                  page.narrowing.status.setValue(value === "__any__" ? "" : value)
+                }
+              >
+                <SelectTrigger id="purchase-list-page-filter-status" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__any__">Any</SelectItem>
+                  <SelectItem value="draft">Draft</SelectItem>
+                  <SelectItem value="submitted">Submitted</SelectItem>
+                  <SelectItem value="approved">Approved</SelectItem>
+                  <SelectItem value="rejected">Rejected</SelectItem>
+                </SelectContent>
+              </Select>
+            </Field>
+            <div
+              role="group"
+              aria-label="Quantity"
+              className="flex w-full flex-wrap items-start gap-2 sm:w-auto"
+            >
+              <Field
+                className="w-[calc(50%-0.25rem)] sm:w-40"
+                data-invalid={page.narrowing["quantity.from"].error !== undefined}
+              >
+                <FieldLabel htmlFor="purchase-list-page-range-1-from">Quantity from</FieldLabel>
+                <Input
+                  id="purchase-list-page-range-1-from"
+                  inputMode="numeric"
+                  value={page.narrowing["quantity.from"].value}
+                  aria-invalid={page.narrowing["quantity.from"].error !== undefined}
+                  aria-describedby={
+                    page.narrowing["quantity.from"].error !== undefined
+                      ? "purchase-list-page-range-1-from-help"
+                      : undefined
+                  }
+                  onChange={(event) => page.narrowing["quantity.from"].setValue(event.target.value)}
+                />
+                {page.narrowing["quantity.from"].error !== undefined ? (
+                  <FieldError id="purchase-list-page-range-1-from-help">
+                    {page.narrowing["quantity.from"].error}
+                  </FieldError>
+                ) : null}
+              </Field>
+              <Field
+                className="w-[calc(50%-0.25rem)] sm:w-40"
+                data-invalid={page.narrowing["quantity.to"].error !== undefined}
+              >
+                <FieldLabel htmlFor="purchase-list-page-range-1-to">Quantity to</FieldLabel>
+                <Input
+                  id="purchase-list-page-range-1-to"
+                  inputMode="numeric"
+                  value={page.narrowing["quantity.to"].value}
+                  aria-invalid={page.narrowing["quantity.to"].error !== undefined}
+                  aria-describedby={
+                    page.narrowing["quantity.to"].error !== undefined
+                      ? "purchase-list-page-range-1-to-help"
+                      : undefined
+                  }
+                  onChange={(event) => page.narrowing["quantity.to"].setValue(event.target.value)}
+                />
+                {page.narrowing["quantity.to"].error !== undefined ? (
+                  <FieldError id="purchase-list-page-range-1-to-help">
+                    {page.narrowing["quantity.to"].error}
+                  </FieldError>
+                ) : null}
+              </Field>
+            </div>
+            <div
+              role="group"
+              aria-label="Needed On"
+              className="flex w-full flex-wrap items-start gap-2 sm:w-auto"
+            >
+              <Field
+                className="w-[calc(50%-0.25rem)] sm:w-40"
+                data-invalid={page.narrowing["neededOn.from"].error !== undefined}
+              >
+                <FieldLabel htmlFor="purchase-list-page-range-2-from">Needed On from</FieldLabel>
+                <Input
+                  id="purchase-list-page-range-2-from"
+                  type="date"
+                  min="0001-01-01"
+                  max="9999-12-31"
+                  value={page.narrowing["neededOn.from"].value}
+                  aria-invalid={page.narrowing["neededOn.from"].error !== undefined}
+                  aria-describedby={
+                    page.narrowing["neededOn.from"].error !== undefined
+                      ? "purchase-list-page-range-2-from-help"
+                      : undefined
+                  }
+                  onChange={(event) => page.narrowing["neededOn.from"].setValue(event.target.value)}
+                />
+                {page.narrowing["neededOn.from"].error !== undefined ? (
+                  <FieldError id="purchase-list-page-range-2-from-help">
+                    {page.narrowing["neededOn.from"].error}
+                  </FieldError>
+                ) : null}
+              </Field>
+              <Field
+                className="w-[calc(50%-0.25rem)] sm:w-40"
+                data-invalid={page.narrowing["neededOn.to"].error !== undefined}
+              >
+                <FieldLabel htmlFor="purchase-list-page-range-2-to">Needed On to</FieldLabel>
+                <Input
+                  id="purchase-list-page-range-2-to"
+                  type="date"
+                  min="0001-01-01"
+                  max="9999-12-31"
+                  value={page.narrowing["neededOn.to"].value}
+                  aria-invalid={page.narrowing["neededOn.to"].error !== undefined}
+                  aria-describedby={
+                    page.narrowing["neededOn.to"].error !== undefined
+                      ? "purchase-list-page-range-2-to-help"
+                      : undefined
+                  }
+                  onChange={(event) => page.narrowing["neededOn.to"].setValue(event.target.value)}
+                />
+                {page.narrowing["neededOn.to"].error !== undefined ? (
+                  <FieldError id="purchase-list-page-range-2-to-help">
+                    {page.narrowing["neededOn.to"].error}
+                  </FieldError>
+                ) : null}
+              </Field>
+            </div>
+          </div>
+        ) : null}
       </form>
       {page.problem !== undefined ? (
         <Alert variant="destructive">

@@ -519,6 +519,15 @@ export type ListPageBinding = Readonly<{
    */
   ranges: readonly ListPageRangeBinding[];
   /**
+   * The names under `narrowing` whose controls are folded away, behind a
+   * button (`foldedListFilters`): a field's own name, and both ends of a
+   * range. Where there are any, the page's handle has `more`: whether they
+   * are drawn (`open`), what to call to draw them or fold them away
+   * (`toggle`), and the button's words (`label`). Absent or empty where
+   * every control is on the row, and the handle then has no `more`.
+   */
+  folded?: readonly string[];
+  /**
    * Whether the state holds what the list is in order of. Where it does, the
    * page's handle has `sort` (what the list was asked for in order of, or
    * `undefined`) and `sortBy` (what a column's heading calls with its field's
@@ -618,6 +627,35 @@ export type ListRangeSite = Readonly<{
  * as expressions over the page's handle; what is left for a kit is its own
  * heading, banner, buttons and dialogs.
  */
+/** One control over a list that narrows it to the records that hold a value. */
+export type ListFilterSite = Readonly<{
+  /** The field's own name: stable, and unique among these. For an `id`. */
+  name: string;
+  label: string;
+  control: ListFilterControl;
+  /** What the control holds, as text: "" where the list is not narrowed by it. */
+  value: Expr;
+  /** A callback that takes what the control now holds, as text. */
+  change: Expr;
+  /**
+   * What is wrong with what the control holds, as text, or `undefined`.
+   * Given only for a control that can hold something wrong: a number.
+   */
+  error?: Expr;
+  /**
+   * Given for a field whose value is another record's key: the control that
+   * picks that record by what it is called, already an element (`listPick`),
+   * and what it picks from, which is `undefined` where there is nothing to
+   * pick from (the page was handed no client for the records, or they were
+   * refused). Drawn in place of `control` where there is. Where there is not,
+   * `control` is drawn if `typed` holds, and otherwise nothing: a box for a
+   * uuid is one nobody can use.
+   */
+  pick?: Readonly<{ drawn: ElementNode; from: Expr; typed: boolean }>;
+  /** Given for a control that may be left out: it is drawn only while this holds. */
+  shown?: Expr;
+}>;
+
 export type ListPageSite = Readonly<{
   /** The page's heading: what it is a page of. */
   title: string;
@@ -696,33 +734,7 @@ export type ListPageSite = Readonly<{
    * those that hold one between two. Either may be empty, and not both.
    */
   filters?: Readonly<{
-    fields: readonly Readonly<{
-      /** The field's own name: stable, and unique among these. For an `id`. */
-      name: string;
-      label: string;
-      control: ListFilterControl;
-      /** What the control holds, as text: "" where the list is not narrowed by it. */
-      value: Expr;
-      /** A callback that takes what the control now holds, as text. */
-      change: Expr;
-      /**
-       * What is wrong with what the control holds, as text, or `undefined`.
-       * Given only for a control that can hold something wrong: a number.
-       */
-      error?: Expr;
-      /**
-       * Given for a field whose value is another record's key: the control that
-       * picks that record by what it is called, already an element (`listPick`),
-       * and what it picks from, which is `undefined` where there is nothing to
-       * pick from (the page was handed no client for the records, or they were
-       * refused). Drawn in place of `control` where there is. Where there is not,
-       * `control` is drawn if `typed` holds, and otherwise nothing: a box for a
-       * uuid is one nobody can use.
-       */
-      pick?: Readonly<{ drawn: ElementNode; from: Expr; typed: boolean }>;
-      /** Given for a control that may be left out: it is drawn only while this holds. */
-      shown?: Expr;
-    }>[];
+    fields: readonly ListFilterSite[];
     /** Given where every one of the controls may be left out: the whole group is drawn only while this holds. */
     shown?: Expr;
     /**
@@ -732,6 +744,26 @@ export type ListPageSite = Readonly<{
     ranges: readonly ListRangeSite[];
     apply: Expr;
     clear: Expr;
+    /**
+     * Given where there are more controls than one row holds
+     * (`foldedListFilters`): the rest, which are in neither `fields` nor
+     * `ranges` and are drawn under the row, in the same form, only while
+     * `open` holds. A button beside Apply and Clear draws them and folds
+     * them away. It calls `toggle`, says `label` (text: "More filters",
+     * with how many of them hold something, or "Fewer filters") and carries
+     * `aria-expanded`. They come straight after it in the document, so the
+     * keyboard goes from the button into what it opened. Its fields are
+     * drawn first and its ranges after them, as the row's are. A range's
+     * place among the ranges, where a kit makes an id of it, goes on from
+     * the row's.
+     */
+    more?: Readonly<{
+      fields: readonly ListFilterSite[];
+      ranges: readonly ListRangeSite[];
+      open: Expr;
+      toggle: Expr;
+      label: Expr;
+    }>;
   }>;
   /**
    * What there is that is not in view, for a page that follows its list:

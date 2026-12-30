@@ -73,77 +73,102 @@ export const EstimateListPage = ({
         component="form"
         role="search"
         aria-label="Narrow the list"
-        direction="row"
         spacing={2}
-        useFlexGap
-        sx={{ alignItems: "flex-start", flexWrap: "wrap" }}
         onSubmit={page.narrow}
       >
-        {page.narrowing.topicId.from !== undefined ? (
-          <EstimateListPick
-            label="Topic"
-            held={page.narrowing.topicId}
-            from={page.narrowing.topicId.from}
-            noun="topic"
-          />
-        ) : null}
-        <TextField
-          size="small"
-          label="Days"
-          slotProps={{ htmlInput: { inputMode: "numeric" } }}
-          value={page.narrowing.days.value}
-          onChange={(event) => page.narrowing.days.setValue(event.target.value)}
-          error={page.narrowing.days.error !== undefined}
-          helperText={page.narrowing.days.error}
-          sx={{ minWidth: "12rem" }}
-        />
-        <TextField
-          size="small"
-          label="Note"
-          value={page.narrowing.note.value}
-          onChange={(event) => page.narrowing.note.setValue(event.target.value)}
-          sx={{ minWidth: "12rem" }}
-        />
         <Stack
-          role="group"
-          aria-label="Days"
           direction="row"
-          spacing={1}
+          spacing={2}
           useFlexGap
-          sx={{ alignItems: "flex-start", flexWrap: "wrap", rowGap: 2 }}
+          sx={{ alignItems: "flex-start", flexWrap: "wrap" }}
         >
+          {page.narrowing.topicId.from !== undefined ? (
+            <EstimateListPick
+              label="Topic"
+              held={page.narrowing.topicId}
+              from={page.narrowing.topicId.from}
+              noun="topic"
+            />
+          ) : null}
           <TextField
             size="small"
-            label="Days from"
-            slotProps={{ inputLabel: { shrink: true }, htmlInput: { inputMode: "numeric" } }}
-            value={page.narrowing["days.from"].value}
-            onChange={(event) => page.narrowing["days.from"].setValue(event.target.value)}
-            error={page.narrowing["days.from"].error !== undefined}
-            helperText={page.narrowing["days.from"].error}
-            sx={{ width: "11rem" }}
+            label="Days"
+            slotProps={{ htmlInput: { inputMode: "numeric" } }}
+            value={page.narrowing.days.value}
+            onChange={(event) => page.narrowing.days.setValue(event.target.value)}
+            error={page.narrowing.days.error !== undefined}
+            helperText={page.narrowing.days.error}
+            sx={{ width: "12rem" }}
           />
           <TextField
             size="small"
-            label="Days to"
-            slotProps={{ inputLabel: { shrink: true }, htmlInput: { inputMode: "numeric" } }}
-            value={page.narrowing["days.to"].value}
-            onChange={(event) => page.narrowing["days.to"].setValue(event.target.value)}
-            error={page.narrowing["days.to"].error !== undefined}
-            helperText={page.narrowing["days.to"].error}
-            sx={{ width: "11rem" }}
+            label="Note"
+            value={page.narrowing.note.value}
+            onChange={(event) => page.narrowing.note.setValue(event.target.value)}
+            sx={{ width: "12rem" }}
           />
+          <Stack direction="row" spacing={1}>
+            <Button type="submit" variant="outlined" sx={{ height: 40 }}>
+              Apply
+            </Button>
+            <Button
+              type="button"
+              disabled={page.showAll === undefined}
+              onClick={page.showAll}
+              sx={{ height: 40 }}
+            >
+              Clear
+            </Button>
+            <Button
+              type="button"
+              aria-expanded={page.more.open}
+              onClick={page.more.toggle}
+              sx={{ height: 40 }}
+            >
+              {page.more.label}
+            </Button>
+          </Stack>
         </Stack>
-        <Button type="submit" variant="outlined" sx={{ height: 40 }}>
-          Apply
-        </Button>
-        <Button
-          type="button"
-          disabled={page.showAll === undefined}
-          onClick={page.showAll}
-          sx={{ height: 40 }}
-        >
-          Clear
-        </Button>
+        {page.more.open ? (
+          <Stack
+            role="group"
+            aria-label="More filters"
+            direction="row"
+            spacing={2}
+            useFlexGap
+            sx={{ alignItems: "flex-start", flexWrap: "wrap" }}
+          >
+            <Stack
+              role="group"
+              aria-label="Days"
+              direction="row"
+              spacing={1}
+              useFlexGap
+              sx={{ alignItems: "flex-start", flexWrap: "wrap", rowGap: 2 }}
+            >
+              <TextField
+                size="small"
+                label="Days from"
+                slotProps={{ inputLabel: { shrink: true }, htmlInput: { inputMode: "numeric" } }}
+                value={page.narrowing["days.from"].value}
+                onChange={(event) => page.narrowing["days.from"].setValue(event.target.value)}
+                error={page.narrowing["days.from"].error !== undefined}
+                helperText={page.narrowing["days.from"].error}
+                sx={{ width: "11rem" }}
+              />
+              <TextField
+                size="small"
+                label="Days to"
+                slotProps={{ inputLabel: { shrink: true }, htmlInput: { inputMode: "numeric" } }}
+                value={page.narrowing["days.to"].value}
+                onChange={(event) => page.narrowing["days.to"].setValue(event.target.value)}
+                error={page.narrowing["days.to"].error !== undefined}
+                helperText={page.narrowing["days.to"].error}
+                sx={{ width: "11rem" }}
+              />
+            </Stack>
+          </Stack>
+        ) : null}
       </Stack>
       {page.problem !== undefined ? (
         <Alert
