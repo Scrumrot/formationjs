@@ -158,6 +158,8 @@ export type {
   FormSectionSite,
   ListFilterControl,
   ListPageBinding,
+  StreamBinding,
+  StreamSite,
   ListPageRangeBinding,
   ListPageSite,
   ListRangeControl,
@@ -215,6 +217,8 @@ export {
 } from "./assemble-page.js";
 export type { AssembledDetailsPage, DetailsPageInput } from "./assemble-details-page.js";
 export { assembleDetailsPage } from "./assemble-details-page.js";
+export type { AssembledStream, StreamInput } from "./assemble-stream.js";
+export { assembleStream, streamFields } from "./assemble-stream.js";
 
 export {
   article,

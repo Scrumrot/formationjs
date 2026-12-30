@@ -30,12 +30,21 @@
           {
             "list": "purchases",
             "by": "supplierId"
+          },
+          {
+            "list": "comments",
+            "by": "supplierId",
+            "as": "stream"
           }
         ]
       }
     },
     {
       "schema": "schemas/purchase.json"
+    },
+    {
+      "schema": "schemas/comment.json",
+      "follow": true
     }
   ]
 }

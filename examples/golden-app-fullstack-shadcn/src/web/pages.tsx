@@ -4,12 +4,16 @@ import { useMemo } from "react";
 import type { MouseEvent, ReactElement } from "react";
 
 import type { SupplierWire } from "../resources/suppliers/client";
+import { CommentDetailsPage } from "../resources/comments/CommentDetailsPage";
+import { CommentListPage } from "../resources/comments/CommentListPage";
+import { CommentStream } from "../resources/comments/CommentStream";
 import { PurchaseDetailsPage } from "../resources/purchases/PurchaseDetailsPage";
 import { PurchaseListPage } from "../resources/purchases/PurchaseListPage";
 import { SupplierDetailsPage } from "../resources/suppliers/SupplierDetailsPage";
 import { SupplierListPage } from "../resources/suppliers/SupplierListPage";
 import { TaskDetailsPage } from "../resources/tasks/TaskDetailsPage";
 import { TaskListPage } from "../resources/tasks/TaskListPage";
+import { createCommentClient } from "../resources/comments/client";
 import { createPurchaseClient } from "../resources/purchases/client";
 import { createSupplierClient } from "../resources/suppliers/client";
 import { createTaskClient } from "../resources/tasks/client";
@@ -213,6 +217,45 @@ const SupplierPurchasesList = ({
   );
 };
 
+/** The comments that point at one record of the Suppliers page, under it on its own page. */
+const SupplierCommentsList = ({
+  api,
+  navigation,
+  record,
+}: PageProps & Readonly<{ record: SupplierWire }>): ReactElement => {
+  // Made when the API it calls changes and not on every render: a new client
+  // is a reason for the page to load again.
+  const client = useMemo(
+    () => createCommentClient({ url: `${api.url}/comments`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+  // The suppliers its records point at, asked by a client of their own.
+  const supplierClient = useMemo(
+    () => createSupplierClient({ url: `${api.url}/suppliers`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+
+  return (
+    <section aria-label="Comments">
+      <CommentStream
+        client={client}
+        under={{ supplierId: record.id }}
+        // The other resources its records point at: each record is shown by
+        // what it is called, and linked to where the app can go to it.
+        related={{
+          supplierId: {
+            client: supplierClient,
+            linkTo:
+              navigation === undefined
+                ? undefined
+                : (key) => navigation.linkTo(`/suppliers/${encodeURIComponent(String(key))}`),
+          },
+        }}
+      />
+    </section>
+  );
+};
+
 const SupplierRecordPage = ({ api, viewer, id, navigation }: RecordPageProps): ReactElement => {
   // Made when the API it calls changes and not on every render: a new client
   // is a reason for the page to load again.
@@ -229,13 +272,22 @@ const SupplierRecordPage = ({ api, viewer, id, navigation }: RecordPageProps): R
       // The lists of the records that point at it, each for whoever may list them.
       // By the record's key, so that another record's list is begun anew.
       drawUnder={(record) => (
-        <SupplierPurchasesList
-          key={String(record.id)}
-          api={api}
-          viewer={viewer}
-          navigation={navigation}
-          record={record}
-        />
+        <>
+          <SupplierPurchasesList
+            key={`purchases/${String(record.id)}`}
+            api={api}
+            viewer={viewer}
+            navigation={navigation}
+            record={record}
+          />
+          <SupplierCommentsList
+            key={`comments/${String(record.id)}`}
+            api={api}
+            viewer={viewer}
+            navigation={navigation}
+            record={record}
+          />
+        </>
       )}
     />
   );
@@ -312,6 +364,77 @@ const PurchaseRecordPage = ({ api, id, navigation }: RecordPageProps): ReactElem
   );
 };
 
+const CommentPage = ({ api, navigation }: PageProps): ReactElement => {
+  // Made when the API it calls changes and not on every render: a new client
+  // is a reason for the page to load again.
+  const client = useMemo(
+    () => createCommentClient({ url: `${api.url}/comments`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+  // The suppliers its records point at, asked by a client of their own.
+  const supplierClient = useMemo(
+    () => createSupplierClient({ url: `${api.url}/suppliers`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+
+  return (
+    <CommentListPage
+      client={client}
+      // The other resources its records point at: each record is shown by
+      // what it is called, and linked to where the app can go to it.
+      related={{
+        supplierId: {
+          client: supplierClient,
+          linkTo:
+            navigation === undefined
+              ? undefined
+              : (key) => navigation.linkTo(`/suppliers/${encodeURIComponent(String(key))}`),
+        },
+      }}
+      // Given somewhere to go, View goes to the record's own page, which has
+      // an address. Without, the record is opened over the list.
+      onView={
+        navigation === undefined
+          ? undefined
+          : (record) => navigation.go(`/comments/${encodeURIComponent(String(record.id))}`)
+      }
+    />
+  );
+};
+
+const CommentRecordPage = ({ api, id, navigation }: RecordPageProps): ReactElement => {
+  // Made when the API it calls changes and not on every render: a new client
+  // is a reason for the page to load again.
+  const client = useMemo(
+    () => createCommentClient({ url: `${api.url}/comments`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+  // The suppliers its records point at, asked by a client of their own.
+  const supplierClient = useMemo(
+    () => createSupplierClient({ url: `${api.url}/suppliers`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+
+  return (
+    <CommentDetailsPage
+      client={client}
+      id={id}
+      back={navigation?.linkTo("/comments")}
+      // The other resources its records point at: each record is shown by
+      // what it is called, and linked to where the app can go to it.
+      related={{
+        supplierId: {
+          client: supplierClient,
+          linkTo:
+            navigation === undefined
+              ? undefined
+              : (key) => navigation.linkTo(`/suppliers/${encodeURIComponent(String(key))}`),
+        },
+      }}
+    />
+  );
+};
+
 /** In the order formation.config.json lists its resources, which is the navigation's order. */
 export const pages: readonly AppPage[] = [
   {
@@ -342,6 +465,16 @@ export const pages: readonly AppPage[] = [
     record: {
       shownTo: () => true,
       Page: PurchaseRecordPage,
+    },
+  },
+  {
+    path: "/comments",
+    title: "Comments",
+    shownTo: () => true,
+    Page: CommentPage,
+    record: {
+      shownTo: () => true,
+      Page: CommentRecordPage,
     },
   },
 ];

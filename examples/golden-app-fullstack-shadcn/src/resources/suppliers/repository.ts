@@ -100,7 +100,9 @@ export type SupplierUpdateResult =
  * What can point at a supplier: a resource, and its field that holds the key. While
  * one does, the record is not removed, and the remove ends `referenced`.
  */
-export type SupplierReferrer = Readonly<{ resource: "Purchase"; field: "supplierId" }>;
+export type SupplierReferrer =
+  | Readonly<{ resource: "Purchase"; field: "supplierId" }>
+  | Readonly<{ resource: "Comment"; field: "supplierId" }>;
 
 /**
  * What a revise is handed to decide with: a function from the record as it is

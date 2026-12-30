@@ -357,12 +357,18 @@ describe("a resource's layout, in the config", () => {
   });
 
   it("reads the lists under a record, and writes them back in one order", () => {
-    const layout = { under: [{ by: "taskId", list: "notes" }], given: ["ownerId"] };
+    const layout = {
+      under: [
+        { by: "taskId", list: "notes" },
+        { as: "stream", by: "taskId", list: "talk" },
+      ],
+      given: ["ownerId"],
+    };
     const read = config(laidOut(layout));
 
     expect(read.resources[0]?.layout).toEqual(layout);
     expect(JSON.stringify(JSON.parse(serializeConfig(read)))).toContain(
-      '"layout":{"given":["ownerId"],"under":[{"list":"notes","by":"taskId"}]}',
+      '"layout":{"given":["ownerId"],"under":[{"list":"notes","by":"taskId"},{"list":"talk","by":"taskId","as":"stream"}]}',
     );
   });
 
@@ -378,8 +384,11 @@ describe("a resource's layout, in the config", () => {
       `${AT}.0.list`,
       `${AT}.0.by`,
     ]);
-    expect(problems(laidOut({ under: [{ ...one, as: "stream" }] }))).toEqual([
-      [`${AT}.0.as`, 'Unknown key "as". Known here: list, by.'],
+    expect(problems(laidOut({ under: [{ ...one, as: "chat" }] }))).toEqual([
+      [`${AT}.0.as`, expect.stringMatching(/^"as" .*"list".*"stream"/)],
+    ]);
+    expect(problems(laidOut({ under: [{ ...one, under: "x" }] }))).toEqual([
+      [`${AT}.0.under`, 'Unknown key "under". Known here: list, by, as.'],
     ]);
     expect(problems(laidOut({ under: [one, { list: "notes", by: "otherId" }] }))).toEqual([
       [

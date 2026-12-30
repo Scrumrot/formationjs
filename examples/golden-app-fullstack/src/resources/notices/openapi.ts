@@ -813,6 +813,14 @@ export const noticeOpenApi = (mount = "/notices") => {
                                 },
                                 required: ["resource", "field"],
                               },
+                              {
+                                type: "object",
+                                properties: {
+                                  resource: { const: "Comment" },
+                                  field: { const: "noticeId" },
+                                },
+                                required: ["resource", "field"],
+                              },
                             ],
                           },
                         },

@@ -349,7 +349,9 @@ you add is gone through too, where it has an example to make a record from, and 
 list opened where it has none. One whose form is given a field (`layout.given`) has no New
 button: its record is made at the service, and is read, changed and removed on the page.
 Where a record's page lists what points at it (`layout.under`, from 0.8.2), the run makes
-one there with New, and looks for it on that page and on no other's.
+one there with New, and looks for it on that page and on no other's. Where it draws them as a
+stream (`"as": "stream"`), the run sends one from the form under it, and waits for one that
+is stored elsewhere to come by itself.
 From 0.8.1 the run looks on a record's page for what that page shows: where
 `layout.details` names the fields, the text of those and of no other, and the word of the
 state only where it is one of them. It moves a record only where the resource has
@@ -791,6 +793,42 @@ entry is refused with `project/config-invalid` where `list` is no resource of th
 cannot be listed, where `by` does not point here or is no field a list is narrowed by, and
 where this resource has no page for one record. A resource may be listed under itself, and
 under one record a resource is listed once. `formation add --like` does not copy the key.
+
+**Or it draws them as a stream** (from 0.8.2): the messages of a room, the comments on a
+ticket. `as` is `"list"`, which is what is drawn without it, or `"stream"`:
+
+```json
+{
+  "schema": "schemas/room.json",
+  "layout": { "under": [{ "list": "messages", "by": "roomId", "as": "stream" }] }
+}
+```
+
+The records are then drawn oldest first with the newest at the bottom, in a box of their own
+that scrolls, and each new one is there as it is stored, by whoever, with nothing to press.
+One that is changed is changed where it stands, where its schema says when that was. The page
+begins with the newest twenty, and a button over the box asks for the ones before them.
+Whoever is at the end stays there as more come, and whoever has scrolled up is left where
+they are.
+
+Over each record is who made it (the field with `"x-formation-caller": "creator"`, and "You"
+for whoever is looking) and when. In it is its first field of plain text, with no name beside
+it, and then its other fields by name. What holds nothing is left out, and so are a switch
+that is off by default and off, the record they are all under, a key the service makes and
+when it was last changed. `details` on the other resource chooses the fields and their order.
+
+The form is under the box, always open, where the list would have New: the same form, given
+this record or filled in with it. What is sent is in the stream at once and the form is empty
+again, unless somebody has typed on, with the keyboard left in it for the next one. While
+nothing new can come (signed out, or the service
+cannot be reached) the page says so.
+
+The other resource needs `"follow": true`, and an entry that asks for a stream without it is
+refused. There is no table there, and no filter, Export, Edit or Remove: the page of all the
+messages has those, as before. A record that is removed stays in a stream until the page is
+opened again. A resource can be a list under one record and a stream under another. On a
+screen of your own it is `<MessageStream client={client} under={{ roomId }} me={subject} />`,
+and what it does is `useMessageStream`.
 
 Only a record's top-level fields are placed. A group or a list is one unit: it is placed
 by its name and laid out inside as it always is. A name that is not a field the form has

@@ -110,7 +110,12 @@ export type SupplierReviseReply =
 export type SupplierRemoveReply =
   | Readonly<{ kind: "removed" }>
   | Readonly<{ kind: "not_found" }>
-  | Readonly<{ kind: "referenced"; by: Readonly<{ resource: "Purchase"; field: "supplierId" }> }>
+  | Readonly<{
+      kind: "referenced";
+      by:
+        | Readonly<{ resource: "Purchase"; field: "supplierId" }>
+        | Readonly<{ resource: "Comment"; field: "supplierId" }>;
+    }>
   | Readonly<{ kind: "conflict" }>
   | Readonly<{ kind: "changed" }>
   | SupplierFailure;
@@ -309,12 +314,19 @@ const pageIn = async (response: Response): Promise<OnTheWire<SupplierPage> | typ
  */
 const referrerIn = async (
   response: Response,
-): Promise<Readonly<{ resource: "Purchase"; field: "supplierId" }> | typeof UNDECODED> => {
+): Promise<
+  | Readonly<{ resource: "Purchase"; field: "supplierId" }>
+  | Readonly<{ resource: "Comment"; field: "supplierId" }>
+  | typeof UNDECODED
+> => {
   const value = await decode(response);
   const by = isObject(value) && value["error"] === "referenced" ? value["by"] : undefined;
 
   return isObject(by) && typeof by["resource"] === "string" && typeof by["field"] === "string"
-    ? typed<Readonly<{ resource: "Purchase"; field: "supplierId" }>>(by)
+    ? typed<
+        | Readonly<{ resource: "Purchase"; field: "supplierId" }>
+        | Readonly<{ resource: "Comment"; field: "supplierId" }>
+      >(by)
     : UNDECODED;
 };
 

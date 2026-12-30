@@ -46,7 +46,15 @@ const DRAWN = (name: string): readonly string[] => [
   `${name}DetailsPage.tsx`,
   `${name}ListTable.tsx`,
   `${name}ListPage.tsx`,
+  `${name}Stream.tsx`,
 ];
+
+/**
+ * And those of them any resource can have by itself. A stream is written for one whose
+ * records another's page draws so, which is a project's to say.
+ */
+const DRAWN_ALONE = (name: string): readonly string[] =>
+  DRAWN(name).filter((path) => path !== `${name}Stream.tsx`);
 
 /**
  * What a server loads of a resource: its routes, its handlers, its two
@@ -241,15 +249,53 @@ const configOf = ({ api, state, kit }: Chosen): ProjectConfig => ({
   resources: [{ schema: "schemas/thread.json" }, { schema: "schemas/message.json" }],
 });
 
+const ID: JsonSchema = { type: "string", format: "uuid", readOnly: true };
+
+/** A thread, and messages that point at one. */
+const TALK: Pick<Drawn, "thread" | "message"> = {
+  thread: {
+    title: "Thread",
+    type: "object",
+    required: ["id", "title"],
+    properties: { id: ID, title: { type: "string" } },
+  },
+  message: {
+    title: "Message",
+    type: "object",
+    required: ["id", "threadId", "body", "createdAt"],
+    properties: {
+      id: ID,
+      threadId: { type: "string", format: "uuid", "x-formation-references": "Thread" },
+      body: { type: "string" },
+      createdAt: { type: "string", format: "date-time", readOnly: true },
+    },
+  },
+};
+
+/** The same config, with a thread's messages drawn as a stream under it. */
+const streaming = (config: ProjectConfig): ProjectConfig => ({
+  ...config,
+  resources: [
+    {
+      schema: "schemas/thread.json",
+      layout: { under: [{ list: "messages", by: "threadId", as: "stream" }] },
+    },
+    { schema: "schemas/message.json", follow: true },
+  ],
+});
+
 /** What such a project is generated as, or nothing where a schema cannot be generated from. */
-const generated = async (drawn: Drawn): Promise<readonly GeneratedFile[] | undefined> => {
+const generated = async (
+  drawn: Drawn,
+  config: (config: ProjectConfig) => ProjectConfig = (same) => same,
+): Promise<readonly GeneratedFile[] | undefined> => {
   const root = mkdtempSync(join(directory, "project-"));
 
   mkdirSync(join(root, "schemas"));
   writeFileSync(join(root, "schemas/thread.json"), JSON.stringify(drawn.thread));
   writeFileSync(join(root, "schemas/message.json"), JSON.stringify(drawn.message));
 
-  const outcome = await generateProject(configOf(drawn.chosen), root);
+  const outcome = await generateProject(config(configOf(drawn.chosen)), root);
 
   rmSync(root, { recursive: true, force: true });
 
@@ -268,7 +314,7 @@ const drawnIn = (api: ApiFrameworkId): readonly string[] =>
   );
 
 describe("what only draws a screen", () => {
-  it("is the files of six kinds and no other, each a .tsx, whatever was chosen", async () => {
+  it("is the files of these kinds and no other, each a .tsx, whatever was chosen", async () => {
     await holds(anySchema, async (schema) => {
       const resources = await everyWay(schema);
 
@@ -349,6 +395,26 @@ describe("what only draws a screen", () => {
     });
   }, 240_000);
 
+  it("is what a stream looks like, and not what it does, in every API's project and kit", async () => {
+    const found = await Promise.all(
+      APIS.flatMap((api) => KITS.map((kit) => ({ ...FIRST, api, kit }))).map(async (chosen) => {
+        const files = await generated({ chosen, ...TALK }, streaming);
+
+        return {
+          of: marked(files ?? []).filter((path) => path.includes("Stream")),
+          written: (files ?? []).map(({ path }) => path).filter((path) => path.includes("Stream")),
+          at: `${placesOf(chosen.api).web}/messages`,
+        };
+      }),
+    );
+
+    expect(found).toHaveLength(8);
+    found.forEach(({ of, written, at }) => {
+      expect(of).toEqual([`${at}/MessageStream.tsx`]);
+      expect([...written].sort()).toEqual([`${at}/MessageStream.tsx`, `${at}/useMessageStream.ts`]);
+    });
+  }, 240_000);
+
   it("is held against resources that have every kind, and projects of every API", async () => {
     // A law about marks passes as easily over resources that have none. So
     // what the two above were held against is counted.
@@ -365,7 +431,7 @@ describe("what only draws a screen", () => {
     expect({
       everyKind:
         resources.filter(
-          ({ name, files }) => present(files, DRAWN(name)).length === DRAWN(name).length,
+          ({ name, files }) => present(files, DRAWN(name)).length === DRAWN_ALONE(name).length,
         ).length >= 40,
       everyApi: APIS.filter((api) => !projects.some(({ value }) => value.chosen.api === api)),
       projects: projects.length >= 30,

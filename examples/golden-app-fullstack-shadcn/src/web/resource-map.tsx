@@ -3,12 +3,18 @@
 import { useMemo } from "react";
 import type { ReactElement } from "react";
 
+import type { CommentFormProps } from "../resources/comments/CommentForm";
+import type { CommentWire } from "../resources/comments/client";
 import type { PurchaseFormProps } from "../resources/purchases/PurchaseForm";
 import type { PurchaseWire } from "../resources/purchases/client";
 import type { SupplierFormProps } from "../resources/suppliers/SupplierForm";
 import type { SupplierWire } from "../resources/suppliers/client";
 import type { TaskFormProps } from "../resources/tasks/TaskForm";
 import type { TaskWire } from "../resources/tasks/client";
+import { CommentDetails } from "../resources/comments/CommentDetails";
+import { CommentDetailsPage } from "../resources/comments/CommentDetailsPage";
+import { CommentForm, useCommentForm } from "../resources/comments/CommentForm";
+import { CommentListPage } from "../resources/comments/CommentListPage";
 import { PurchaseDetails } from "../resources/purchases/PurchaseDetails";
 import { PurchaseDetailsPage } from "../resources/purchases/PurchaseDetailsPage";
 import { PurchaseForm, usePurchaseForm } from "../resources/purchases/PurchaseForm";
@@ -21,6 +27,8 @@ import { TaskDetails } from "../resources/tasks/TaskDetails";
 import { TaskDetailsPage } from "../resources/tasks/TaskDetailsPage";
 import { TaskForm, useTaskForm } from "../resources/tasks/TaskForm";
 import { TaskListPage } from "../resources/tasks/TaskListPage";
+import { commentOutcome } from "../resources/comments/outcome";
+import { createCommentClient } from "../resources/comments/client";
 import { createPurchaseClient } from "../resources/purchases/client";
 import { createSupplierClient } from "../resources/suppliers/client";
 import { createTaskClient } from "../resources/tasks/client";
@@ -147,6 +155,37 @@ const PurchaseCreate = ({
   );
 };
 
+const CommentCreate = ({
+  api,
+  onCreated,
+  said,
+  ...form
+}: Creating<CommentFormProps, "comments", Parameters<typeof commentOutcome>[1]>): ReactElement => {
+  const client = useMemo(
+    () => createCommentClient({ url: `${api.url}/comments`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+  const { reset } = useCommentForm();
+
+  return (
+    <CommentForm
+      {...form}
+      onSubmit={async (data, still) => {
+        const reply = await client.create(data);
+
+        if (reply.kind === "created") {
+          // Somebody may have typed on, or be on another thread: what the form
+          // holds by now is only emptied where it is what was just saved.
+          if (still()) reset();
+          onCreated({ resource: "comments", record: reply.record });
+        }
+
+        return commentOutcome(reply, said);
+      }}
+    />
+  );
+};
+
 export const resources = {
   tasks: {
     name: "Task",
@@ -201,18 +240,41 @@ export const resources = {
     ListPage: PurchaseListPage,
     RecordPage: PurchaseDetailsPage,
   },
+  comments: {
+    name: "Comment",
+    title: "Comments",
+    path: "/comments",
+    key: "id",
+    followed: true,
+    given: [],
+    pointsAt: { supplierId: "suppliers" },
+    clientFor: (api: Api) => createCommentClient({ url: `${api.url}/comments`, fetch: api.fetch }),
+    Form: CommentForm,
+    useForm: useCommentForm,
+    outcomeOf: commentOutcome,
+    Create: CommentCreate,
+    Details: CommentDetails,
+    ListPage: CommentListPage,
+    RecordPage: CommentDetailsPage,
+  },
 } as const;
 
 export type ResourceName = keyof typeof resources;
 
 /** In the order formation.config.json lists them. */
-export const resourceNames: readonly ResourceName[] = ["tasks", "suppliers", "purchases"];
+export const resourceNames: readonly ResourceName[] = [
+  "tasks",
+  "suppliers",
+  "purchases",
+  "comments",
+];
 
 /** One record of each resource, as its client hands it back. */
 export type ResourceRecords = Readonly<{
   tasks: TaskWire;
   suppliers: SupplierWire;
   purchases: PurchaseWire;
+  comments: CommentWire;
 }>;
 
 export type RecordOf<Name extends keyof ResourceRecords> = ResourceRecords[Name];
@@ -273,10 +335,11 @@ const DETAILS: {
   tasks: TaskDetails,
   suppliers: SupplierDetails,
   purchases: PurchaseDetails,
+  comments: CommentDetails,
 };
 
 /** The resources a record of which can be drawn. */
-export type DetailedName = "tasks" | "suppliers" | "purchases";
+export type DetailedName = "tasks" | "suppliers" | "purchases" | "comments";
 
 /**
  * A record of whichever resource it is, drawn by that resource's own details.

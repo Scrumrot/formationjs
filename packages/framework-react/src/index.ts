@@ -26,6 +26,8 @@ export type {
 export { emitDetailsPageState } from "./details-page.js";
 export type { FollowBinding, FollowInput } from "./follow.js";
 export { emitFollow, followBinding } from "./follow.js";
+export type { StreamState, StreamStateInput } from "./stream.js";
+export { emitStreamState } from "./stream.js";
 export type { EmittedOutcome, OutcomeInput } from "./outcome.js";
 export { emitOutcome } from "./outcome.js";
 export type { ResourceMapEntry, ResourceMapInput } from "./resource-map.js";

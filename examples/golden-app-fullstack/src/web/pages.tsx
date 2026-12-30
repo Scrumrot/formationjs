@@ -4,6 +4,9 @@ import { useMemo } from "react";
 import type { MouseEvent, ReactElement } from "react";
 
 import type { NoticeWire } from "../resources/notices/client";
+import { CommentDetailsPage } from "../resources/comments/CommentDetailsPage";
+import { CommentListPage } from "../resources/comments/CommentListPage";
+import { CommentStream } from "../resources/comments/CommentStream";
 import { HelpdeskDetailsPage } from "../resources/helpdesks/HelpdeskDetailsPage";
 import { HelpdeskListPage } from "../resources/helpdesks/HelpdeskListPage";
 import { NoticeDetailsPage } from "../resources/notices/NoticeDetailsPage";
@@ -12,6 +15,7 @@ import { ReplyDetailsPage } from "../resources/replies/ReplyDetailsPage";
 import { ReplyListPage } from "../resources/replies/ReplyListPage";
 import { TaskDetailsPage } from "../resources/tasks/TaskDetailsPage";
 import { TaskListPage } from "../resources/tasks/TaskListPage";
+import { createCommentClient } from "../resources/comments/client";
 import { createHelpdeskClient } from "../resources/helpdesks/client";
 import { createNoticeClient } from "../resources/notices/client";
 import { createReplyClient } from "../resources/replies/client";
@@ -216,6 +220,25 @@ const NoticeRepliesList = ({
   );
 };
 
+/** The comments that point at one record of the Notices page, under it on its own page. */
+const NoticeCommentsList = ({
+  api,
+  record,
+}: PageProps & Readonly<{ record: NoticeWire }>): ReactElement => {
+  // Made when the API it calls changes and not on every render: a new client
+  // is a reason for the page to load again.
+  const client = useMemo(
+    () => createCommentClient({ url: `${api.url}/comments`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+
+  return (
+    <section aria-label="Comments">
+      <CommentStream client={client} under={{ noticeId: record.id }} />
+    </section>
+  );
+};
+
 const NoticeRecordPage = ({ api, viewer, id, navigation }: RecordPageProps): ReactElement => {
   // Made when the API it calls changes and not on every render: a new client
   // is a reason for the page to load again.
@@ -232,13 +255,22 @@ const NoticeRecordPage = ({ api, viewer, id, navigation }: RecordPageProps): Rea
       // The lists of the records that point at it, each for whoever may list them.
       // By the record's key, so that another record's list is begun anew.
       drawUnder={(record) => (
-        <NoticeRepliesList
-          key={String(record.id)}
-          api={api}
-          viewer={viewer}
-          navigation={navigation}
-          record={record}
-        />
+        <>
+          <NoticeRepliesList
+            key={`replies/${String(record.id)}`}
+            api={api}
+            viewer={viewer}
+            navigation={navigation}
+            record={record}
+          />
+          <NoticeCommentsList
+            key={`comments/${String(record.id)}`}
+            api={api}
+            viewer={viewer}
+            navigation={navigation}
+            record={record}
+          />
+        </>
       )}
     />
   );
@@ -348,6 +380,77 @@ const HelpdeskRecordPage = ({ api, id, navigation }: RecordPageProps): ReactElem
   return <HelpdeskDetailsPage client={client} id={id} back={navigation?.linkTo("/helpdesks")} />;
 };
 
+const CommentPage = ({ api, navigation }: PageProps): ReactElement => {
+  // Made when the API it calls changes and not on every render: a new client
+  // is a reason for the page to load again.
+  const client = useMemo(
+    () => createCommentClient({ url: `${api.url}/comments`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+  // The notices its records point at, asked by a client of their own.
+  const noticeClient = useMemo(
+    () => createNoticeClient({ url: `${api.url}/notices`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+
+  return (
+    <CommentListPage
+      client={client}
+      // The other resources its records point at: each record is shown by
+      // what it is called, and linked to where the app can go to it.
+      related={{
+        noticeId: {
+          client: noticeClient,
+          linkTo:
+            navigation === undefined
+              ? undefined
+              : (key) => navigation.linkTo(`/notices/${encodeURIComponent(String(key))}`),
+        },
+      }}
+      // Given somewhere to go, View goes to the record's own page, which has
+      // an address. Without, the record is opened over the list.
+      onView={
+        navigation === undefined
+          ? undefined
+          : (record) => navigation.go(`/comments/${encodeURIComponent(String(record.id))}`)
+      }
+    />
+  );
+};
+
+const CommentRecordPage = ({ api, id, navigation }: RecordPageProps): ReactElement => {
+  // Made when the API it calls changes and not on every render: a new client
+  // is a reason for the page to load again.
+  const client = useMemo(
+    () => createCommentClient({ url: `${api.url}/comments`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+  // The notices its records point at, asked by a client of their own.
+  const noticeClient = useMemo(
+    () => createNoticeClient({ url: `${api.url}/notices`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+
+  return (
+    <CommentDetailsPage
+      client={client}
+      id={id}
+      back={navigation?.linkTo("/comments")}
+      // The other resources its records point at: each record is shown by
+      // what it is called, and linked to where the app can go to it.
+      related={{
+        noticeId: {
+          client: noticeClient,
+          linkTo:
+            navigation === undefined
+              ? undefined
+              : (key) => navigation.linkTo(`/notices/${encodeURIComponent(String(key))}`),
+        },
+      }}
+    />
+  );
+};
+
 /** In the order formation.config.json lists its resources, which is the navigation's order. */
 export const pages: readonly AppPage[] = [
   {
@@ -388,6 +491,16 @@ export const pages: readonly AppPage[] = [
     record: {
       shownTo: () => true,
       Page: HelpdeskRecordPage,
+    },
+  },
+  {
+    path: "/comments",
+    title: "Comments",
+    shownTo: () => true,
+    Page: CommentPage,
+    record: {
+      shownTo: () => true,
+      Page: CommentRecordPage,
     },
   },
 ];

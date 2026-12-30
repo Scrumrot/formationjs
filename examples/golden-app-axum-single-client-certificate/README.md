@@ -433,7 +433,8 @@ is given a field (`layout.given` in `formation.config.json`), its page has no Ne
 record is made at the service and then read, changed and removed on the page, and the run
 names making one with New as a test left out. Where a record's page lists the records that
 point at it (`layout.under`), the run makes one there with New and looks for it on that page
-and on no other's.
+and on no other's. Where it draws them as a stream (`"as": "stream"`), the run sends one
+from the form under it, and waits for one that is stored elsewhere to come by itself.
 
 The service publishes its examples and its rules in Rust, which the run cannot import. So
 it asks formation, which reads them out of `formation.config.json` and the schemas, and a

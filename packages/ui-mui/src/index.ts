@@ -1873,6 +1873,201 @@ const detailsPage: UiAdapter["detailsPage"] = ({
     ...(drawn === undefined ? [] : [drawn]),
   ]);
 
+/** The box a stream is in: as tall as it needs up to most of a window, and scrolled from there. */
+const STREAM_BOX = exprProp(
+  "sx",
+  object({
+    maxHeight: lit("60vh"),
+    overflowY: lit("auto"),
+    // The hook keeps the place of whoever is reading, and a browser that kept it as
+    // well would move them twice.
+    overflowAnchor: lit("none"),
+    p: lit(2),
+  }),
+);
+
+/** Text as it was written: its line breaks kept, and a word broken where it must be. */
+const AS_WRITTEN = object({ whiteSpace: lit("pre-wrap"), overflowWrap: lit("anywhere") });
+
+const stream: UiAdapter["stream"] = ({
+  title,
+  standing,
+  problem,
+  reload,
+  earlier,
+  loading,
+  empty,
+  log,
+  records,
+  record,
+  key,
+  mine,
+  who,
+  when: made,
+  lead,
+  body,
+  form: maker,
+}) =>
+  stack([
+    element(
+      "Typography",
+      [staticProp("variant", "h6"), staticProp("component", "h2")],
+      [text(title)],
+    ),
+    when(
+      isDefined(standing.said),
+      element(
+        "Alert",
+        [
+          staticProp("severity", "info"),
+          staticProp("role", "status"),
+          slotProp(
+            "action",
+            when(
+              isDefined(standing.again),
+              element(
+                "Button",
+                [
+                  staticProp("color", "inherit"),
+                  staticProp("size", "small"),
+                  eventProp("click", standing.again),
+                ],
+                [text(standing.label)],
+              ),
+            ),
+          ),
+        ],
+        [exprNode(standing.said)],
+      ),
+    ),
+    problemBanner(problem, reload),
+    when(
+      isDefined(earlier.handler),
+      element(
+        "Button",
+        [
+          staticProp("size", "small"),
+          eventProp("click", earlier.handler),
+          exprProp("sx", object({ alignSelf: lit("center") })),
+        ],
+        [exprNode(earlier.label)],
+      ),
+    ),
+    element(
+      "Paper",
+      [
+        staticProp("variant", "outlined"),
+        staticProp("role", "log"),
+        staticProp("aria-label", title),
+        exprProp("aria-busy", log.busy),
+        // It scrolls, so the keyboard has to be able to come to it.
+        staticProp("tabIndex", 0),
+        exprProp("ref", log.box),
+        eventProp("scroll", log.scrolled),
+        STREAM_BOX,
+      ],
+      [
+        when(loading.shown, quiet(loading.label)),
+        when(empty.shown, quiet(empty.words)),
+        element(
+          "Stack",
+          [
+            staticProp("component", "ul"),
+            staticProp("spacing", 1.5),
+            exprProp("sx", object({ listStyle: lit("none"), m: lit(0), p: lit(0) })),
+          ],
+          [
+            {
+              kind: "each",
+              items: records,
+              item: record,
+              key,
+              body: element(
+                "Stack",
+                [
+                  staticProp("component", "li"),
+                  staticProp("spacing", 0.5),
+                  exprProp(
+                    "sx",
+                    object({
+                      alignItems:
+                        mine === undefined
+                          ? lit("flex-start")
+                          : cond(mine, lit("flex-end"), lit("flex-start")),
+                    }),
+                  ),
+                ],
+                [
+                  element(
+                    "Typography",
+                    [staticProp("variant", "caption"), QUIET],
+                    [
+                      ...(who === undefined ? [] : [exprNode(who), exprNode(lit(" \u00b7 "))]),
+                      element("time", [exprProp("dateTime", made.stored)], [exprNode(made.shown)]),
+                    ],
+                  ),
+                  ...(lead === undefined && body === undefined
+                    ? []
+                    : [
+                        element(
+                          "Paper",
+                          [
+                            staticProp("variant", "outlined"),
+                            exprProp(
+                              "sx",
+                              object({
+                                px: lit(1.5),
+                                py: lit(1),
+                                maxWidth: lit("85%"),
+                                ...(mine === undefined
+                                  ? {}
+                                  : {
+                                      borderColor: cond(mine, lit("primary.main"), lit("divider")),
+                                    }),
+                              }),
+                            ),
+                          ],
+                          [
+                            ...(lead === undefined
+                              ? []
+                              : [lead].map(({ text: words, present }) => {
+                                  const drawn = element(
+                                    "Typography",
+                                    [staticProp("variant", "body2"), exprProp("sx", AS_WRITTEN)],
+                                    [exprNode(words)],
+                                  );
+
+                                  return present === undefined ? drawn : when(present, drawn);
+                                })),
+                            ...(body === undefined ? [] : [body]),
+                          ],
+                        ),
+                      ]),
+                ],
+              ),
+            },
+          ],
+        ),
+      ],
+    ),
+    ...(maker === undefined
+      ? []
+      : [
+          when(
+            maker.given,
+            element(
+              "Box",
+              [
+                staticProp("role", "group"),
+                staticProp("aria-label", maker.label),
+                exprProp("ref", maker.box),
+              ],
+              [maker.body],
+            ),
+          ),
+        ]),
+  ]);
+
 /**
  * `major` is the seam for an API that differs between the majors, and the
  * output is verified per major. Almost everything emitted here (`slotProps`
@@ -1903,5 +2098,6 @@ export const muiAdapter = (major: MuiMajor): UiAdapter => ({
   table,
   details,
   listPage,
+  stream,
   detailsPage,
 });

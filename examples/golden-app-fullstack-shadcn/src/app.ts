@@ -32,6 +32,16 @@ import {
   purchaseRefused,
   purchaseInputSchema,
 } from "./resources/purchases";
+import type { CommentRepository } from "./resources/comments";
+import {
+  createMemoryCommentRepository,
+  createPostgresCommentRepository,
+  createCommentRoutes,
+  commentOpenApi,
+  commentExample,
+  commentRefused,
+  commentInputSchema,
+} from "./resources/comments";
 import type { SqlClient } from "./resources/tasks";
 
 /** One repository per resource: everything the app asks of storage. */
@@ -39,6 +49,7 @@ export type Repositories = Readonly<{
   tasks: TaskRepository;
   suppliers: SupplierRepository;
   purchases: PurchaseRepository;
+  comments: CommentRepository;
 }>;
 
 /** Storage that lives in memory: for tests, and for a first run with no database. */
@@ -51,15 +62,23 @@ export const memoryRepositories = (): Repositories => {
     tasks: ReturnType<typeof createMemoryTaskRepository>;
     suppliers: ReturnType<typeof createMemorySupplierRepository>;
     purchases: ReturnType<typeof createMemoryPurchaseRepository>;
+    comments: ReturnType<typeof createMemoryCommentRepository>;
   }> = {
     tasks: createMemoryTaskRepository(),
     suppliers: createMemorySupplierRepository({
       pointedAt: (key) =>
         held.purchases.pointing("supplierId", key)
           ? { resource: "Purchase", field: "supplierId" }
-          : undefined,
+          : held.comments.pointing("supplierId", key)
+            ? { resource: "Comment", field: "supplierId" }
+            : undefined,
     }),
     purchases: createMemoryPurchaseRepository({
+      holds: {
+        supplierId: (key) => held.suppliers.has(key),
+      },
+    }),
+    comments: createMemoryCommentRepository({
       holds: {
         supplierId: (key) => held.suppliers.has(key),
       },
@@ -74,12 +93,13 @@ export const postgresRepositories = (client: SqlClient): Repositories => ({
   tasks: createPostgresTaskRepository(client),
   suppliers: createPostgresSupplierRepository(client),
   purchases: createPostgresPurchaseRepository(client),
+  comments: createPostgresCommentRepository(client),
 });
 
 export type { SqlClient };
 
 /** The path each resource is mounted under, in the order they are mounted. */
-export const resources = ["tasks", "suppliers", "purchases"] as const;
+export const resources = ["tasks", "suppliers", "purchases", "comments"] as const;
 
 /**
  * The resources that can be listed: a GET at such a resource's own path
@@ -87,7 +107,12 @@ export const resources = ["tasks", "suppliers", "purchases"] as const;
  * like the rest and is not in here, so whatever walks every collection (a
  * test of the whole app, an index page) reads this list, not `resources`.
  */
-export const listable: readonly (typeof resources)[number][] = ["tasks", "suppliers", "purchases"];
+export const listable: readonly (typeof resources)[number][] = [
+  "tasks",
+  "suppliers",
+  "purchases",
+  "comments",
+];
 
 /**
  * The columns of each resource's CSV whose text is written as its JSON, in
@@ -176,6 +201,15 @@ export const linked: readonly (ResourceExample &
     bodies: purchaseExample,
     refused: purchaseRefused,
     accepted: (body) => purchaseInputSchema.parseAsync(body),
+    needs: [{ field: "supplierId", of: "suppliers" }],
+  },
+  {
+    resource: "comments",
+    key: "id",
+    operations: ["list", "read", "create", "update", "delete"],
+    bodies: commentExample,
+    refused: commentRefused,
+    accepted: (body) => commentInputSchema.parseAsync(body),
     needs: [{ field: "supplierId", of: "suppliers" }],
   },
 ];
@@ -417,12 +451,120 @@ const toOutput: Audit = (entry) => {
 };
 
 /**
- * What following a list is given by whoever runs the service. No list here can be
- * followed, so nothing reads it. Once one is (`"follow": true` in
- * formation.config.json), `leaving` is what closes its streams when this process
- * is about to stop.
+ * What following a list is given by whoever runs the service. All of it may be
+ * left out.
+ *
+ * `leaving` is aborted when this process is about to stop: every list being
+ * followed is then closed in order, and whoever followed it asks again and
+ * reaches a process that is staying. Without it a stop waits for them, and cuts
+ * them off when it has waited long enough.
+ *
+ * `wait` and `now` are the time: a pause that ends early when its signal is
+ * aborted, and a clock in milliseconds that never goes back. A test passes its
+ * own, and then no test sleeps.
+ *
+ * `gate` lets a statement through when there is room for one. At most 4 are in
+ * flight at a time in a process, however many are following, so that followers
+ * cannot take every connection the database has. The app makes one and hands it
+ * to every resource; a resource handed none makes its own.
+ *
+ * `room` says how many of the records it sent a connection may remember. It is
+ * told how many the connection remembered and how many it does now, and answers
+ * how many it may: what the others leave of the 200,000 a process remembers
+ * between all who follow. A connection with no room left rests until what it
+ * holds has grown old, so that many followers and one large import cannot take
+ * the memory the process has. `named` is whether the connection is somebody's:
+ * a list that asks who is calling says so of a caller it knows, and nothing is
+ * said for anybody else. The one made here keeps half of the room from those
+ * with no name, so that followers who need no sign-in cannot take what a
+ * signed-in follower is given. One of a deployment's own may leave `named`
+ * unread, and then shares its room first come, first served. The app makes one
+ * and hands it to every resource; a resource handed none makes its own.
+ *
+ * `over` is given with a look made before a turn, for a write this process
+ * answered, and says whether nobody needs the look any more. One that waits goes
+ * after every turn that waits, so that what is written to one list does not put
+ * off the turn of another. One that is over is let go without being asked.
  */
-export type Following = Readonly<{ leaving?: AbortSignal }>;
+export type Following = Readonly<{
+  leaving?: AbortSignal;
+  wait?: (milliseconds: number, signal: AbortSignal) => Promise<void>;
+  now?: () => number;
+  gate?: <T>(ask: () => Promise<T>, over?: () => boolean) => Promise<T>;
+  room?: (was: number, is: number, named?: boolean) => number;
+}>;
+
+/**
+ * Lets `most` through at a time. Of the rest, a turn goes before a look made
+ * before one, which is what is given with an `over`, and each of the two in the
+ * order they came. A look that is over goes before both: it asks nothing, and
+ * left to wait it would stay for as long as turns keep coming. Who is waiting,
+ * and how many are through, change as they come and go: the things here that do.
+ */
+const atMost = (most: number): NonNullable<Following["gate"]> => {
+  const turns = new Set<() => void>();
+  // Each look that waits, with what says whether anybody still needs it.
+  const looks = new Map<() => void, () => boolean>();
+  const through = { count: 0 };
+
+  return async (ask, over) => {
+    if (through.count >= most)
+      await new Promise<void>(
+        (go) => void (over === undefined ? turns.add(go) : looks.set(go, over)),
+      );
+    else through.count += 1;
+
+    try {
+      return await ask();
+    } finally {
+      // A look nobody needs first, so that none is left behind. Then a look only where
+      // no turn waits: what is written to one list must not put off the turn of
+      // another.
+      const gone = [...looks].find(([, past]) => past())?.[0];
+      const [turn] = turns;
+      const [look] = looks.keys();
+      const next = gone ?? turn ?? look;
+
+      // The place is handed on to whoever is next, and only given up where nobody
+      // is: given up first, somebody who has just come would take it before them.
+      if (next === undefined) through.count -= 1;
+      else {
+        turns.delete(next);
+        looks.delete(next);
+        next();
+      }
+    }
+  };
+};
+
+/**
+ * Shares out the `most` sent records a process remembers among its connections. A
+ * connection says how many it remembered and how many it does now, and is told
+ * how many it may: what the others leave. How many are remembered changes as
+ * connections come, read and go: the one thing here that does.
+ *
+ * Connections with no name hold half of it between them at the most, whatever
+ * is free, so that a list anybody may follow cannot take the room of a
+ * signed-in follower. And what they hold counts against the others only up to
+ * that half: a connection may go two pages past its room, and counted in full
+ * those pages would come out of the half that is kept from them. Those with a
+ * name share the rest first come, first served.
+ */
+const roomFor = (most: number): NonNullable<Following["room"]> => {
+  const remembered = { named: 0, nameless: 0 };
+  const half = Math.floor(most / 2);
+
+  return (was, is, named = false) => {
+    remembered[named ? "named" : "nameless"] += is - was;
+
+    return Math.max(
+      named
+        ? most - Math.min(remembered.nameless, half) - (remembered.named - is)
+        : Math.min(most - remembered.named, half) - (remembered.nameless - is),
+      0,
+    );
+  };
+};
 
 type Described = Readonly<{
   tag: Readonly<{ name: string; description?: string }>;
@@ -441,6 +583,7 @@ export const openApi = (info: ApiInfo) => {
     taskOpenApi("/tasks"),
     supplierOpenApi("/suppliers"),
     purchaseOpenApi("/purchases"),
+    commentOpenApi("/comments"),
   ];
 
   return {
@@ -466,9 +609,9 @@ export const openApi = (info: ApiInfo) => {
  * Left out, that is the process's own output, a line of JSON for each. A test
  * hands it somewhere to collect them, or `() => {}` to keep none.
  *
- * No list of it can be followed, so the `following` it is given is not used. It
- * takes one for the same reason: whoever stops this process says so once, and
- * the line is right on the day a list is followed.
+ * And `following`, for the lists that can be followed: a signal that this
+ * process is about to stop, on which each of them is closed in order, and the
+ * time, for a test. All of it may be left out.
  *
  * It also serves its own description at `/openapi.json`, under the name and
  * version it is given here.
@@ -478,7 +621,7 @@ export const createApp = (
   info: ApiInfo = { title: "API", version: "0.0.0" },
   _identify?: Identify,
   audit: Audit = toOutput,
-  _following?: Following,
+  following: Following = {},
 ): Hono => {
   const app = new Hono();
   // Hono answers an error that has a `getResponse` method with what the method
@@ -499,11 +642,17 @@ export const createApp = (
     return c.text("Internal Server Error", 500);
   });
 
+  // One gate for every list followed here, so that all of them together have no
+  // more than so many statements in flight. And one count of the records their
+  // connections remember having sent, so that all of them together remember no
+  // more than the process has room for.
+  const attended: Following = { gate: atMost(4), room: roomFor(200_000), ...following };
   app.get("/health", (c) => c.json({ ok: true }));
   app.get("/openapi.json", (c) => c.json(openApi(info)));
   app.route("/tasks", createTaskRoutes(repositories.tasks, audit));
   app.route("/suppliers", createSupplierRoutes(repositories.suppliers, audit));
   app.route("/purchases", createPurchaseRoutes(repositories.purchases, audit));
+  app.route("/comments", createCommentRoutes(repositories.comments, audit, attended));
 
   return app;
 };

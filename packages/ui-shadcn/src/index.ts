@@ -2316,6 +2316,202 @@ const listPage: UiAdapter["listPage"] = ({
   );
 };
 
+/** What one record of a stream says is in: a line round it, and no wider than leaves a side free. */
+const SAID_IN = "flex max-w-[85%] min-w-0 flex-col gap-1 rounded-md border px-3 py-2";
+
+/**
+ * The records under another as a stream. The box is as tall as it needs up to most of a
+ * window, and scrolled from there. The browser's scroll anchoring is off in it: the hook
+ * keeps the place of whoever is reading, and a browser that kept it as well would move
+ * them twice.
+ */
+const stream: UiAdapter["stream"] = ({
+  title,
+  standing,
+  problem,
+  reload,
+  earlier,
+  loading,
+  empty,
+  log,
+  records,
+  record,
+  key,
+  mine,
+  who,
+  when: made,
+  lead,
+  body,
+  form: maker,
+}) =>
+  element(
+    "div",
+    [staticProp("className", "flex flex-col gap-4")],
+    [
+      element(
+        "h2",
+        [staticProp("className", "text-xl font-semibold tracking-tight")],
+        [text(title)],
+      ),
+      when(
+        isDefined(standing.said),
+        element(
+          "Alert",
+          [staticProp("role", "status")],
+          [
+            element(
+              "AlertDescription",
+              [],
+              [
+                element("p", [], [exprNode(standing.said)]),
+                when(
+                  isDefined(standing.again),
+                  element(
+                    "Button",
+                    [
+                      staticProp("type", "button"),
+                      staticProp("variant", "outline"),
+                      staticProp("size", "sm"),
+                      IN_ALERT,
+                      eventProp("click", standing.again),
+                    ],
+                    [text(standing.label)],
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+      problemBanner(problem, reload),
+      when(
+        isDefined(earlier.handler),
+        element(
+          "Button",
+          [
+            staticProp("type", "button"),
+            staticProp("variant", "outline"),
+            staticProp("size", "sm"),
+            staticProp("className", "self-center"),
+            eventProp("click", earlier.handler),
+          ],
+          [exprNode(earlier.label)],
+        ),
+      ),
+      element(
+        "div",
+        [
+          staticProp(
+            "className",
+            "max-h-[60vh] overflow-y-auto rounded-md border p-4 [overflow-anchor:none]",
+          ),
+          staticProp("role", "log"),
+          staticProp("aria-label", title),
+          exprProp("aria-busy", log.busy),
+          // It scrolls, so the keyboard has to be able to come to it.
+          staticProp("tabIndex", 0),
+          exprProp("ref", log.box),
+          eventProp("scroll", log.scrolled),
+        ],
+        [
+          when(loading.shown, quiet(loading.label)),
+          when(empty.shown, quiet(empty.words)),
+          element(
+            "ul",
+            [staticProp("className", "flex flex-col gap-3")],
+            [
+              {
+                kind: "each",
+                items: records,
+                item: record,
+                key,
+                body: element(
+                  "li",
+                  [
+                    mine === undefined
+                      ? staticProp("className", "flex flex-col items-start gap-1")
+                      : exprProp(
+                          "className",
+                          cond(
+                            mine,
+                            lit("flex flex-col items-end gap-1"),
+                            lit("flex flex-col items-start gap-1"),
+                          ),
+                        ),
+                  ],
+                  [
+                    element(
+                      "p",
+                      [staticProp("className", "text-muted-foreground text-xs")],
+                      [
+                        ...(who === undefined ? [] : [exprNode(who), exprNode(lit(" \u00b7 "))]),
+                        element(
+                          "time",
+                          [exprProp("dateTime", made.stored)],
+                          [exprNode(made.shown)],
+                        ),
+                      ],
+                    ),
+                    ...(lead === undefined && body === undefined
+                      ? []
+                      : [
+                          element(
+                            "div",
+                            [
+                              mine === undefined
+                                ? staticProp("className", SAID_IN)
+                                : exprProp(
+                                    "className",
+                                    cond(mine, lit(`${SAID_IN} border-primary`), lit(SAID_IN)),
+                                  ),
+                            ],
+                            [
+                              ...(lead === undefined
+                                ? []
+                                : [lead].map(({ text: words, present }) => {
+                                    const drawn = element(
+                                      "p",
+                                      [
+                                        staticProp(
+                                          "className",
+                                          "text-sm whitespace-pre-wrap break-words",
+                                        ),
+                                      ],
+                                      [exprNode(words)],
+                                    );
+
+                                    return present === undefined ? drawn : when(present, drawn);
+                                  })),
+                              ...(body === undefined ? [] : [body]),
+                            ],
+                          ),
+                        ]),
+                  ],
+                ),
+              },
+            ],
+          ),
+        ],
+      ),
+      ...(maker === undefined
+        ? []
+        : [
+            when(
+              maker.given,
+              element(
+                "div",
+                [
+                  staticProp("role", "group"),
+                  staticProp("aria-label", maker.label),
+                  exprProp("ref", maker.box),
+                ],
+                [maker.body],
+              ),
+            ),
+          ]),
+    ],
+  );
+
 export const shadcnAdapter = (options: ShadcnOptions = { ui: DEFAULT_UI_ALIAS }): UiAdapter => ({
   imports: importsFor(options.ui),
   controlNames,
@@ -2337,5 +2533,6 @@ export const shadcnAdapter = (options: ShadcnOptions = { ui: DEFAULT_UI_ALIAS })
   table,
   details,
   listPage,
+  stream,
   detailsPage,
 });

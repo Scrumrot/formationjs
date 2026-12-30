@@ -27,11 +27,14 @@ export const written = (path: string): unknown =>
 /** What formation.config.json says, for whoever asks to say what they read of it. */
 export const configured = <Read>(): Read => written(CONFIG_FILE) as Read;
 
+/** What one record's page draws under it: another resource, the field of its records that points here, and how. */
+type Under = Readonly<{ list: string; by: string; as?: "list" | "stream" }>;
+
 /** An entry of the config, as far as where its fields go on a record's own page. */
 type Entry = Readonly<{
   layout?: Readonly<{
     details?: readonly string[];
-    under?: readonly Readonly<{ list: string; by: string }>[];
+    under?: readonly Under[];
   }>;
 }>;
 
@@ -61,10 +64,8 @@ export const detailsOf = (
 ): readonly string[] | undefined => layoutOf(resource, mounted)?.details;
 
 /**
- * The lists drawn under one record of a resource, on its own page ("under", in
- * "layout"): each another resource, and the field of its records that points here.
+ * What is drawn under one record of a resource, on its own page ("under", in
+ * "layout"): each another resource, as its list or as a stream of its records.
  */
-export const underOf = (
-  resource: string,
-  mounted: readonly string[],
-): readonly Readonly<{ list: string; by: string }>[] => layoutOf(resource, mounted)?.under ?? [];
+export const underOf = (resource: string, mounted: readonly string[]): readonly Under[] =>
+  layoutOf(resource, mounted)?.under ?? [];

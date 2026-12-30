@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 
 import type { Config, Project } from "./project-look.test-kit.js";
 import {
+  EXAMPLE,
+  EXAMPLE_SHADCN,
   PAGES,
   SCHEMA,
   complaintsOf,
@@ -77,7 +79,7 @@ const FOLDER = "src/resources/contracts";
 const textsOf = (result: RunResult): Readonly<Record<string, string>> =>
   Object.fromEntries(
     result.files
-      .filter(({ path }) => path.startsWith("src/"))
+      .filter(({ path, status }) => path.startsWith("src/") && status !== "removed")
       .map(({ path, content }) => [path, content ?? ""]),
   );
 
@@ -222,6 +224,16 @@ describe("the lists under a record", () => {
     180_000,
   );
 
+  it("is what it was with the list said to be one", () =>
+    withContracts(async ({ synced }) => {
+      const plain = textsOf(sound(await synced(contracted(UNDER))));
+
+      expect(Object.keys(plain)).toContain(`${FOLDER}/ContractListPage.tsx`);
+      expect(
+        textsOf(sound(await synced(contracted({ under: [{ ...UNDER.under[0], as: "list" }] })))),
+      ).toEqual(plain);
+    }));
+
   it("refuses what cannot be drawn, where it is written", () =>
     withContracts(async ({ synced }) => {
       const refused = async (
@@ -266,5 +278,211 @@ describe("the lists under a record", () => {
           expect.stringContaining('the module that does that is the one "app" under "web" names'),
         ],
       ]);
+      expect(await refused([{ list: "contracts", by: "supplierId", as: "stream" }])).toEqual([
+        [
+          `${AT}.0.as`,
+          expect.stringContaining('Add "follow": true to the resource at "contracts"'),
+        ],
+      ]);
     }));
+});
+
+const SIGNED = { type: "string", format: "date-time", readOnly: true };
+const STREAMED = { under: [{ list: "contracts", by: "supplierId", as: "stream" }] };
+
+/** The contracts beside the supplier, each with when it was made, so that their list can be followed. */
+const withStreams = (
+  body: (project: Project) => Promise<void>,
+  more: Readonly<Record<string, unknown>> = {},
+): Promise<void> =>
+  inProject(async (project) => {
+    await writeFile(
+      join(project.root, CONTRACT_SCHEMA),
+      JSON.stringify({
+        ...CONTRACT,
+        required: [...CONTRACT.required, "createdAt"],
+        properties: { ...CONTRACT.properties, ...more, createdAt: SIGNED },
+      }),
+      "utf8",
+    );
+    await body(project);
+  });
+
+describe("the records under a record as a stream", () => {
+  it("adds two files and changes the page that draws them, and nothing else of the project", () =>
+    withStreams(async ({ synced }) => {
+      const followed = { contract: { follow: true } };
+      const plain = textsOf(sound(await synced(contracted(undefined, followed))));
+      const result = sound(await synced(contracted(STREAMED, followed)));
+      const under = textsOf(result);
+      const pages = written(result, PAGES);
+
+      expect(
+        Object.keys(under)
+          .filter((path) => under[path] !== plain[path])
+          .sort(),
+      ).toEqual([
+        `${FOLDER}/ContractStream.tsx`,
+        `${FOLDER}/useContractStream.ts`,
+        "src/resources/suppliers/SupplierDetailsPage.tsx",
+        PAGES,
+      ]);
+      expect(pages).toContain("const SupplierContractsList = (");
+      expect(pages).toContain("<ContractStream");
+      // Taken out again, every file is what it was, and the two are gone.
+      expect(textsOf(sound(await synced(contracted(undefined, followed))))).toEqual(plain);
+    }));
+
+  it("has the form where a list would have New, and says so of one with no New of its own", () =>
+    withStreams(async ({ synced }) => {
+      const drawnWith = async (given: readonly string[], operations?: readonly string[]) => {
+        const result = sound(
+          await synced(
+            contracted(STREAMED, {
+              contract: {
+                follow: true,
+                layout: { given },
+                ...(operations === undefined ? {} : { operations }),
+              },
+            }),
+          ),
+        );
+
+        return {
+          form: written(result, `${FOLDER}/ContractStream.tsx`).includes("<ContractForm"),
+          notes: said(result, "info")
+            .map(([, , message]) => message)
+            .filter((message) => message.startsWith("ContractListPage was written with no New")),
+        };
+      };
+
+      expect(await drawnWith(["supplierId"])).toEqual({
+        form: true,
+        notes: [expect.stringContaining("The form is there where they are drawn as a stream")],
+      });
+      // Given more than the record, it is for a screen that knows the rest.
+      expect(await drawnWith(["supplierId", "otherId"])).toEqual({
+        form: false,
+        notes: [expect.stringContaining("Draw ContractForm")],
+      });
+    }));
+
+  // The shapes `examples/golden` has none of. Held by either of two fields, with the form
+  // under one of them alone and a state to start; a list under one record and a stream
+  // under another; a record of a resource with a numbered key; one with nothing to say but
+  // when it was made; one nobody can make; and values that are groups, lists and blank.
+  it.each(["mui", "shadcn"])(
+    "compiles in every shape it is written in, with %s",
+    (ui) =>
+      withStreams(
+        async ({ root, synced }) => {
+          const { id, supplierId } = CONTRACT.properties;
+          const schema = (name: string, properties: Readonly<Record<string, unknown>>) =>
+            writeFile(
+              join(root, `schemas/${name.toLowerCase()}.json`),
+              JSON.stringify({
+                title: name,
+                type: "object",
+                required: Object.keys(properties).filter((key) => key !== "maybe"),
+                properties,
+              }),
+              "utf8",
+            );
+          const depotId = { type: "integer", "x-formation-references": "Depot" };
+
+          await schema("Depot", {
+            id: { type: "integer", readOnly: true },
+            name: { type: "string" },
+          });
+          await schema("Mark", { id, supplierId, createdAt: SIGNED });
+          await schema("Visit", {
+            id,
+            depotId,
+            supplierId,
+            maybe: { type: ["string", "null"] },
+            seen: { type: "object", required: ["by"], properties: { by: { type: "string" } } },
+            tags: { type: "array", items: { type: "string" } },
+            loud: { type: "boolean", default: false },
+            on: { type: "string", format: "date" },
+            createdAt: SIGNED,
+          });
+          await schema("Reading", { id, depotId, value: { type: "number" }, createdAt: SIGNED });
+
+          const result = sound(
+            await synced((config) => {
+              const base = contracted(
+                {
+                  under: [
+                    ...STREAMED.under,
+                    { list: "marks", by: "supplierId", as: "stream" },
+                    { list: "visits", by: "supplierId" },
+                  ],
+                },
+                {
+                  web: { ui },
+                  contract: {
+                    follow: true,
+                    layout: {
+                      given: ["supplierId"],
+                      under: [{ list: "contracts", by: "replacesId", as: "stream" }],
+                    },
+                  },
+                },
+              )(config);
+
+              return {
+                ...base,
+                resources: [
+                  ...base.resources,
+                  {
+                    schema: "schemas/depot.json",
+                    layout: {
+                      under: [
+                        { list: "visits", by: "depotId", as: "stream" },
+                        { list: "readings", by: "depotId", as: "stream" },
+                      ],
+                    },
+                  },
+                  { schema: "schemas/mark.json", follow: true },
+                  { schema: "schemas/visit.json", follow: true },
+                  {
+                    schema: "schemas/reading.json",
+                    follow: true,
+                    operations: ["list", "read"],
+                  },
+                ],
+              };
+            }),
+          );
+          const hook = written(result, `${FOLDER}/useContractStream.ts`);
+          const pages = written(result, PAGES);
+
+          expect(hook).toMatch(
+            /ContractStreamUnder =\s*\|? ?Readonly<\{ supplierId: string \}>\s*\|\s*Readonly<\{ replacesId: string \}>/,
+          );
+          expect(hook).toContain('status: "draft"');
+          // The one is drawn both ways, each by its own component.
+          expect(written(result, "src/resources/visits/useVisitStream.ts")).toContain(
+            "Readonly<{ depotId: number }>",
+          );
+          expect(pages).toMatch(/const SupplierVisitsList = [^]*?<VisitListPage/);
+          expect(pages).toMatch(/const DepotVisitsList = [^]*?<VisitStream/);
+          expect(written(result, "src/resources/readings/ReadingStream.tsx")).not.toContain(
+            "<ReadingForm",
+          );
+          expect(complaintsOf(forBrowser(result), ui === "mui" ? EXAMPLE : EXAMPLE_SHADCN)).toEqual(
+            [],
+          );
+        },
+        {
+          status: {
+            type: "string",
+            enum: ["draft", "signed"],
+            default: "draft",
+            "x-formation-moves": { draft: ["signed"] },
+          },
+        },
+      ),
+    240_000,
+  );
 });

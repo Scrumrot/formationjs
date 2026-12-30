@@ -24,6 +24,7 @@ import {
   legible,
   listFilterControl,
   ok,
+  streamFields,
   tsString,
   widestOf,
 } from "@formationjs/core";
@@ -159,10 +160,11 @@ import type {
   FormTarget,
   GeneratedForm,
   GeneratedListPage,
+  GeneratedStream,
   GeneratedListTable,
   ViewTarget,
 } from "./pipeline.js";
-import { formFrom, listPageFrom, listTableFrom } from "./pipeline.js";
+import { formFrom, listPageFrom, listTableFrom, streamFrom } from "./pipeline.js";
 import type { RunResult } from "./run.js";
 import { deliveredRun, failedRun, printRun, printRunJson } from "./run.js";
 import { withChanges } from "./shown.js";
@@ -348,6 +350,12 @@ export type ResourceRequest = Readonly<{
    */
   listedBy?: readonly string[];
   /**
+   * And those another one's page draws it as a stream by, under the record each points
+   * at ("as": "stream"). Its records are then drawn by a component of their own as well,
+   * written beside its page. Read only with `listPage` and `follow`.
+   */
+  streamedBy?: readonly string[];
+  /**
    * Who may do what to it, in a project that identifies its callers: the rules
    * as its config states them, already read, and the scheme a 401 names. The
    * rules are held against the resource's operations here, where those are
@@ -503,6 +511,16 @@ export type GeneratedResource = Readonly<{
       theirs?: NonNullable<AppPageInput["theirs"]>;
       /** Set where the page follows its list, for whatever mounts it. */
       followed?: true;
+      /**
+       * The component its records are drawn as a stream by, where some other resource's
+       * page names them so: what it takes, for whatever mounts it.
+       */
+      stream?: Readonly<{
+        componentName: string;
+        related: readonly string[];
+        create?: true;
+        me?: true;
+      }>;
       /**
        * The page for one record, where one was written: its component, which
        * is among `files`, and the property of a record that is its key. For
@@ -1285,6 +1303,8 @@ const listPageOf = (
   data: ResourceRequest["data"],
   // The fields other resources' pages list this one by.
   listedBy: readonly string[],
+  // And draw it as a stream by, under the record each points at.
+  streamedBy: readonly string[],
   // Whether its own page for one record has lists drawn under the record.
   holds: boolean,
 ): Outcome<GeneratedListPage> => {
@@ -1571,9 +1591,11 @@ const listPageOf = (
             severity: "info" as const,
             code: "emit/capability-unsupported" as const,
             message: `${paged.value.componentName} was written with no New${calls.imported === undefined ? "" : " or Import"} button: ${listed(unknown)} ${unknown.length === 1 ? "is" : "are"} given to ${form.componentName} by the screen that draws it, and a page of the whole list has no value to give. ${
-              givenUnder === undefined
+              givenUnder === undefined && (unknown.length > 1 || !streamedBy.includes(parent ?? ""))
                 ? `Draw ${form.componentName} on a screen that knows ${unknown.length === 1 ? "it" : "them"}.`
-                : "The button is there where the list is drawn under the record it points at."
+                : givenUnder === undefined
+                  ? "The form is there where they are drawn as a stream under the record they point at."
+                  : "The button is there where the list is drawn under the record it points at."
             }`,
           },
         ]
@@ -1588,6 +1610,157 @@ const listPageOf = (
           },
         ]),
   ]);
+};
+
+/**
+ * The records of a resource as a stream, under the record each of `streamedBy` points
+ * at: written beside the page, for the page of that record to draw.
+ *
+ * The form goes under it exactly where a list there would have New: where it is given
+ * nothing but the record they are of and the word a new one starts as, or is given
+ * nothing and asks. One that is given more is for a screen that knows the rest.
+ */
+const streamOf = (
+  resource: Resource,
+  client: Emitted["client"],
+  form: GeneratedForm | undefined,
+  target: ViewTarget,
+  related: readonly ListPageRelated[],
+  given: readonly string[],
+  // The fields a record read on its own shows, where a layout chose them.
+  shown: readonly string[] | undefined,
+  queries: GeneratedListPage["queries"],
+  streamedBy: readonly string[],
+): Readonly<{
+  outcome: Outcome<GeneratedStream>;
+  /** The fields it takes another resource for. */
+  related: readonly string[];
+  creator?: string;
+}> => {
+  const calls = client?.calls;
+  const list = calls?.methods.list;
+  const stamp = ownOrderFields(resource)[0]?.name;
+
+  if (
+    client?.recordType === undefined ||
+    calls?.followed === undefined ||
+    list === undefined ||
+    stamp === undefined
+  ) {
+    // Asked of a list that is followed (`underProblems`), so this is a client adapter
+    // that does not say what its methods answer.
+    return {
+      outcome: failed([
+        {
+          severity: "error",
+          code: "emit/capability-unsupported",
+          message: `${resource.name} cannot be drawn as a stream: its client does not say what it answers a list with, or how one is followed.`,
+        },
+      ]),
+      related: [],
+    };
+  }
+
+  const state =
+    resource.moves !== undefined && given.includes(resource.moves.field)
+      ? { field: resource.moves.field, word: resource.moves.start }
+      : undefined;
+  const others = given.filter((name) => name !== state?.field);
+  const [parent] = others;
+  const makes =
+    form !== undefined &&
+    calls.methods.create !== undefined &&
+    (others.length === 0 ||
+      (others.length === 1 && parent !== undefined && streamedBy.includes(parent)));
+  const asked = inputFields(resource)
+    .map(fieldName)
+    .filter((name) => !given.includes(name));
+  const creator = resource.fields.find((field) => field.caller === "creator");
+  const change = changeField(resource)?.name;
+  const says = streamFields({
+    fields: resource.fields,
+    key: resource.key.name,
+    stamp,
+    ...(change === undefined ? {} : { change }),
+    ...(creator === undefined ? {} : { creator: fieldName(creator) }),
+    by: streamedBy,
+    ...(shown === undefined ? {} : { shown }),
+  });
+  // Asked about only where it is shown, or picked in the form that is there.
+  const pointing = related.filter(({ field, picked }) => says.includes(field) || (makes && picked));
+  const binding = followBinding(resource.name);
+
+  return {
+    related: pointing.map(({ field }) => field),
+    ...(creator === undefined ? {} : { creator: fieldName(creator) }),
+    outcome: streamFrom(
+      {
+        name: resource.name,
+        title: spoken(resource.plural),
+        noun: spoken(resource.name).toLowerCase(),
+        plural: spoken(resource.plural).toLowerCase(),
+        key: resource.key.name,
+        stamp,
+        ...(change === undefined ? {} : { change }),
+        ...(creator === undefined ? {} : { creator: fieldName(creator) }),
+        fields: resource.fields,
+        ...(shown === undefined ? {} : { shown }),
+        client: {
+          from: `./${client.module}`,
+          type: calls.clientType,
+          record: client.recordType,
+          list,
+          follow: calls.followed,
+          ...(makes && calls.methods.create !== undefined ? { create: calls.methods.create } : {}),
+        },
+        followed: {
+          from: `./${binding.module}`,
+          hook: binding.hook,
+          following: binding.following,
+        },
+        by: streamedBy.map((field) => ({
+          field,
+          key:
+            resource.references.find((reference) => reference.field === field)?.to.key.type ===
+            "integer"
+              ? ("number" as const)
+              : ("string" as const),
+          ...(makes && asked.includes(field) ? { asked: true as const } : {}),
+        })),
+        ...(form === undefined || !makes
+          ? {}
+          : {
+              form: {
+                component: form.componentName,
+                from: `./${form.folder}`,
+                hook: form.names.hook,
+                initial: form.names.initial,
+                dataType: form.names.dataType,
+                ...(form.names.given === undefined
+                  ? {}
+                  : {
+                      given: {
+                        type: form.names.given.type,
+                        ...(parent === undefined ? {} : { field: parent }),
+                        ...(state === undefined ? {} : { start: state }),
+                      },
+                    }),
+              },
+            }),
+        ...(pointing.length === 0 ? {} : { related: { fields: pointing, limit: MAX_LIMIT } }),
+        ...(queries?.heard === undefined
+          ? {}
+          : {
+              data: {
+                from: `./${queries.module}`,
+                heard: queries.heard,
+                ...(queries.writes === undefined ? {} : { writes: queries.writes }),
+              },
+            }),
+      },
+      target,
+    ),
+  };
 };
 
 /**
@@ -1776,7 +1949,15 @@ const theirsOf = (
 const viewsOf = (
   request: Pick<
     ResourceRequest,
-    "form" | "listTable" | "listPage" | "data" | "project" | "layout" | "listedBy" | "web"
+    | "form"
+    | "listTable"
+    | "listPage"
+    | "data"
+    | "project"
+    | "layout"
+    | "listedBy"
+    | "streamedBy"
+    | "web"
   >,
   resource: Resource,
   described: FormIR,
@@ -1800,6 +1981,7 @@ const viewsOf = (
   // list is told both.
   const asked = request.layout;
   const listedBy = request.listedBy ?? [];
+  const streamedBy = request.streamedBy ?? [];
   // The field the form is given because a page moves it: the record's state,
   // where the page for one record is written with its buttons. A change of
   // it from the form would be a move made with no button, and a form filled
@@ -1966,6 +2148,7 @@ const viewsOf = (
           byRecord,
           request.data,
           listedBy,
+          streamedBy,
           asked?.under !== undefined,
         );
 
@@ -1983,6 +2166,34 @@ const viewsOf = (
     request.web === true || request.listPage !== undefined
       ? followFor(resource, emitted.client, listPage?.queries)
       : undefined;
+  const streamed =
+    listPage === undefined ||
+    request.listPage === undefined ||
+    streamedBy.length === 0 ||
+    // Refused where the project names it so (`underProblems`), and said there.
+    follow === undefined
+      ? undefined
+      : streamOf(
+          resource,
+          emitted.client,
+          form,
+          request.listPage,
+          related,
+          given,
+          details?.value,
+          listPage.queries,
+          streamedBy,
+        );
+
+  if (streamed?.outcome.kind === "failed") {
+    return failed([...laid, ...streamed.outcome.diagnostics]);
+  }
+
+  const stream = streamed?.outcome.value;
+  // What a kit that is copied in has to have for the two of them, each once.
+  const copied = [
+    ...new Set([...(listPage?.copyIn?.components ?? []), ...(stream?.copyIn?.components ?? [])]),
+  ];
   const outcome = outcomeFor(resource, emitted.client, form, request.project === true);
   const mapped = mappedOf(resource, emitted.client, form, given, outcome, listPage);
 
@@ -1995,6 +2206,7 @@ const viewsOf = (
         ...(listTable === undefined ? [] : [listTable.file]),
         // Beside the table it draws, and for the same reason beside the client.
         ...(listPage?.files ?? []),
+        ...(stream?.files ?? []),
         // In a folder of its own: a form has a `schema` and an `index` too.
         ...(form === undefined
           ? []
@@ -2025,7 +2237,7 @@ const viewsOf = (
           : {
               listPage: {
                 componentName: listPage.componentName,
-                files: listPage.files.map((file) => file.path),
+                files: [...listPage.files, ...(stream?.files ?? [])].map((file) => file.path),
                 title: spoken(resource.plural),
                 can: listPage.can,
                 ...(listPage.createsUnder === undefined
@@ -2041,6 +2253,16 @@ const viewsOf = (
                 },
                 ...(theirs === undefined ? {} : { theirs }),
                 ...(follow === undefined ? {} : { followed: true as const }),
+                ...(stream === undefined || streamed === undefined
+                  ? {}
+                  : {
+                      stream: {
+                        componentName: stream.componentName,
+                        related: streamed.related,
+                        ...(stream.creates ? { create: true as const } : {}),
+                        ...(streamed.creator === undefined ? {} : { me: true as const }),
+                      },
+                    }),
                 ...(listPage.record === undefined
                   ? {}
                   : {
@@ -2052,7 +2274,9 @@ const viewsOf = (
                         ...(asked?.under === undefined ? {} : { under: asked.under }),
                       },
                     }),
-                ...(listPage.copyIn === undefined ? {} : { copyIn: listPage.copyIn }),
+                ...(listPage.copyIn === undefined && stream?.copyIn === undefined
+                  ? {}
+                  : { copyIn: { components: copied } }),
                 related: listPage.related
                   ? related.map(({ field }) => ({
                       field,
@@ -2195,10 +2419,11 @@ const usable = (
   resource: Resource,
 ): Pick<
   ResourceRequest,
-  "form" | "listTable" | "listPage" | "data" | "project" | "layout" | "listedBy"
+  "form" | "listTable" | "listPage" | "data" | "project" | "layout" | "listedBy" | "streamedBy"
 > => ({
   project: true,
   ...(request.listedBy === undefined ? {} : { listedBy: request.listedBy }),
+  ...(request.streamedBy === undefined ? {} : { streamedBy: request.streamedBy }),
   ...(request.layout === undefined ? {} : { layout: request.layout }),
   ...(request.data === undefined ? {} : { data: request.data }),
   ...(request.form === undefined || !(supports(resource, "create") || supports(resource, "update"))
