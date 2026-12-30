@@ -100,6 +100,13 @@ describe.each([7, 9] as const)("a page for one record under MUI %i", (major) => 
     expect(without[without.length - 1]).toEqual(site.body);
   });
 
+  it("draws what is listed under the record last of all, after its moves", () => {
+    const lists = element("Lists", [], []);
+
+    expect(childrenOf(detailsPage({ ...site, under: lists }))).toEqual([...without, lists]);
+    expect(childrenOf(detailsPage({ ...site, moves, under: lists }))).toEqual([...drawn, lists]);
+  });
+
   it("draws three things under the record, each only while there is something to draw", () => {
     expect(drawn).toHaveLength(without.length + 3);
     expect(drawnWhen(made).test).toBe("page.moved !== undefined");

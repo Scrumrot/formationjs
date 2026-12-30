@@ -16,7 +16,14 @@ import type {
   SERVER_KEYS,
   WEB_KEYS,
 } from "@formationjs/project";
-import { CONFIG_FILE, DEFAULT_OUT, DETAILS_BLANK, NO_AUTH, WAKES } from "@formationjs/project";
+import {
+  CONFIG_FILE,
+  DEFAULT_OUT,
+  DETAILS_BLANK,
+  NO_AUTH,
+  UNDER_KEYS,
+  WAKES,
+} from "@formationjs/project";
 import {
   agentSurfaceIds,
   agentSurfaces,
@@ -356,6 +363,15 @@ const FORM_SECTION: Readonly<Record<(typeof FORM_SECTION_KEYS)[number], ConfigSc
   wide: fieldNames("Those of the section's fields that take a whole row of it."),
 };
 
+const UNDER: Readonly<Record<(typeof UNDER_KEYS)[number], ConfigSchema>> = {
+  list: text("The path of the resource whose records are listed, as its address spells it.", {
+    examples: ["replies"],
+  }),
+  by: text("The top-level field of those records that points at this one.", {
+    examples: ["noticeId"],
+  }),
+};
+
 const LAYOUT: Readonly<Record<(typeof LAYOUT_KEYS)[number], ConfigSchema>> = {
   form: {
     description:
@@ -385,6 +401,19 @@ const LAYOUT: Readonly<Record<(typeof LAYOUT_KEYS)[number], ConfigSchema>> = {
       'Whether one record read on its own shows a field that holds nothing: "show" says it is not set, and "hide" leaves the field out, its name with it. It is for the whole record. Left out, it is "show".',
     type: "string",
     enum: DETAILS_BLANK,
+  },
+  under: {
+    description:
+      'The lists drawn under one record on its own page, in order: each of another resource\'s records that point at it, held to those. New is offered there and gives the record to what it makes. A resource is listed once. It needs "app" under "web".',
+    type: "array",
+    minItems: 1,
+    items: {
+      type: "object",
+      additionalProperties: false,
+      properties: UNDER,
+      required: UNDER_KEYS,
+    },
+    examples: [[{ list: "replies", by: "noticeId" }]],
   },
 };
 
@@ -459,7 +488,7 @@ const RESOURCE: Readonly<Record<(typeof RESOURCE_KEYS)[number], ConfigSchema>> =
   ),
   layout: {
     description:
-      'Where the resource\'s fields go: the sections of its form, the fields the form is given and does not ask for, the columns of its table, and what one record read on its own shows. Top-level fields only, by name. It needs a "web" section that writes what it lays out.',
+      'Where the resource\'s fields go: the sections of its form, the fields the form is given and does not ask for, the columns of its table, what one record read on its own shows, and the lists drawn under it. Top-level fields only, by name. It needs a "web" section that writes what it lays out.',
     type: "object",
     additionalProperties: false,
     properties: LAYOUT,

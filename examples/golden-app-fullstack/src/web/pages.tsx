@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import type { MouseEvent, ReactElement } from "react";
 
+import type { NoticeWire } from "../resources/notices/client";
 import { HelpdeskDetailsPage } from "../resources/helpdesks/HelpdeskDetailsPage";
 import { HelpdeskListPage } from "../resources/helpdesks/HelpdeskListPage";
 import { NoticeDetailsPage } from "../resources/notices/NoticeDetailsPage";
@@ -169,7 +170,53 @@ const NoticePage = ({ api, navigation }: PageProps): ReactElement => {
   );
 };
 
-const NoticeRecordPage = ({ api, id, navigation }: RecordPageProps): ReactElement => {
+/** The replies that point at one record of the Notices page, under it on its own page. */
+const NoticeRepliesList = ({
+  api,
+  navigation,
+  record,
+}: PageProps & Readonly<{ record: NoticeWire }>): ReactElement => {
+  // Made when the API it calls changes and not on every render: a new client
+  // is a reason for the page to load again.
+  const client = useMemo(
+    () => createReplyClient({ url: `${api.url}/replies`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+  // The notices its records point at, asked by a client of their own.
+  const noticeClient = useMemo(
+    () => createNoticeClient({ url: `${api.url}/notices`, fetch: api.fetch }),
+    [api.url, api.fetch],
+  );
+
+  return (
+    <section aria-label="Replies">
+      <ReplyListPage
+        client={client}
+        under={{ noticeId: record.id }}
+        // The other resources its records point at: each record is shown by
+        // what it is called, and linked to where the app can go to it.
+        related={{
+          noticeId: {
+            client: noticeClient,
+            linkTo:
+              navigation === undefined
+                ? undefined
+                : (key) => navigation.linkTo(`/notices/${encodeURIComponent(String(key))}`),
+          },
+        }}
+        // Given somewhere to go, View goes to the record's own page, which has
+        // an address. Without, the record is opened over the list.
+        onView={
+          navigation === undefined
+            ? undefined
+            : (record) => navigation.go(`/replies/${encodeURIComponent(String(record.id))}`)
+        }
+      />
+    </section>
+  );
+};
+
+const NoticeRecordPage = ({ api, viewer, id, navigation }: RecordPageProps): ReactElement => {
   // Made when the API it calls changes and not on every render: a new client
   // is a reason for the page to load again.
   const client = useMemo(
@@ -177,7 +224,24 @@ const NoticeRecordPage = ({ api, id, navigation }: RecordPageProps): ReactElemen
     [api.url, api.fetch],
   );
 
-  return <NoticeDetailsPage client={client} id={id} back={navigation?.linkTo("/notices")} />;
+  return (
+    <NoticeDetailsPage
+      client={client}
+      id={id}
+      back={navigation?.linkTo("/notices")}
+      // The lists of the records that point at it, each for whoever may list them.
+      // By the record's key, so that another record's list is begun anew.
+      drawUnder={(record) => (
+        <NoticeRepliesList
+          key={String(record.id)}
+          api={api}
+          viewer={viewer}
+          navigation={navigation}
+          record={record}
+        />
+      )}
+    />
+  );
 };
 
 const ReplyPage = ({ api, navigation }: PageProps): ReactElement => {

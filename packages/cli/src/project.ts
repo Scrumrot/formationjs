@@ -165,6 +165,7 @@ import {
 } from "./generate.js";
 import type { IngestedSchema } from "./ingest.js";
 import { ingestSchema, schemasInDocument } from "./ingest.js";
+import { underProblems } from "./layout.js";
 import { withHeader } from "./header.js";
 import { LOCK_FILE, exclusively } from "./lock.js";
 import type { Copied, Known as KnownEntry } from "./like.js";
@@ -1220,6 +1221,7 @@ const pagesOf = (
           from: `${folder}/${page.componentName}`,
           component: page.componentName,
           can: page.can,
+          ...(page.createsUnder === undefined ? {} : { createsUnder: page.createsUnder }),
         },
         ...(page.record === undefined
           ? {}
@@ -1234,6 +1236,7 @@ const pagesOf = (
                 ...(page.record.moves === undefined
                   ? {}
                   : { moves: { grants: resource.mount?.moves?.may ?? [] } }),
+                ...(page.record.under === undefined ? {} : { under: page.record.under }),
               },
             }),
         ...(page.related.length === 0 ? {} : { related: page.related }),
@@ -1956,10 +1959,53 @@ const settleProject = async (
     read.request.kind === "failed" || read.ingested === undefined
       ? []
       : pointingFrom(read.request.value, read.ingested, others);
+  /** What is wrong with the lists each entry's layout draws under a record, by the entry. */
+  const underRefused = (
+    read: readonly Asked[],
+    resources: readonly (Resource | undefined)[],
+  ): readonly (readonly Diagnostic[])[] => {
+    const found = resources.flatMap((resource) => (resource === undefined ? [] : [resource]));
+
+    return read.map((one, index) => {
+      const own = resources[index];
+      const layout = one.request.kind === "failed" ? undefined : one.request.value.layout;
+
+      // A schema that reads as no resource is refused for that.
+      return own === undefined || layout?.under === undefined
+        ? []
+        : underProblems(
+            layout.under,
+            own,
+            found,
+            {
+              app: web.value?.app !== undefined,
+              ownRoutes: resolution.server.api !== undefined,
+              whole: found.length === resources.length,
+            },
+            [...layout.at, "under"],
+          );
+    });
+  };
+  /** The fields of one resource the others' pages list it by, each once, in the order the config has them. */
+  const listedBy = (slug: string | undefined, read: readonly Asked[]): readonly string[] => [
+    ...new Set(
+      read.flatMap(({ request }) =>
+        request.kind === "failed"
+          ? []
+          : (request.value.layout?.under ?? []).flatMap(({ list, by }) =>
+              list === slug ? [by] : [],
+            ),
+      ),
+    ),
+  ];
   const generated = async (
     read: Asked,
     others: Known,
     pointed: ReturnType<typeof pointing>,
+    under: Readonly<{ refused: readonly Diagnostic[]; listedBy: readonly string[] }> = {
+      refused: [],
+      listedBy: [],
+    },
   ): Promise<Outcome<GeneratedResource>> => {
     if (read.request.kind === "failed") return failed<never>(read.request.diagnostics);
 
@@ -1986,10 +2032,11 @@ const settleProject = async (
         ? undefined
         : settleMoves(own.resource, read.moves, request.guard?.rules, read.path);
 
-    if (records?.kind === "refused" || moves?.kind === "refused") {
+    if (records?.kind === "refused" || moves?.kind === "refused" || under.refused.length > 0) {
       return failed<never>([
         ...(records?.kind === "refused" ? records.diagnostics : []),
         ...(moves?.kind === "refused" ? moves.diagnostics : []),
+        ...under.refused,
       ]);
     }
 
@@ -2009,6 +2056,7 @@ const settleProject = async (
               ...(moves === undefined ? {} : { moves: moves.moves }),
             },
           }),
+      ...(under.listedBy.length === 0 ? {} : { listedBy: under.listedBy }),
       others: others.targets,
       referrers: pointed.filter((one) => one.to === self?.name).map((one) => one.referrer),
     });
@@ -2036,7 +2084,17 @@ const settleProject = async (
         const others = knownOf(read);
         const pointed = read.flatMap((one) => pointing(one, others.targets));
 
-        return Promise.all(read.map((one) => generated(one, others, pointed)));
+        const resources = read.map((one) => statedOf(one, others.targets)[0]?.resource);
+        const refused = underRefused(read, resources);
+
+        return Promise.all(
+          read.map((one, index) =>
+            generated(one, others, pointed, {
+              refused: refused[index] ?? [],
+              listedBy: listedBy(resources[index]?.slug, read),
+            }),
+          ),
+        );
       },
       known: async (entries) => knownOf(await Promise.all(entries.map(asked))),
       readAs: async (entries) => {

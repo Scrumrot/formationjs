@@ -1148,7 +1148,21 @@ const columnHeading = (column: TableColumn): ElementNode =>
         plainHeading(column),
       );
 
-const table: UiAdapter["table"] = ({ label, columns, rows, row, key, actions, withheld, empty }) =>
+/** One of a column's elements, drawn where the column is: always, but for one that may be left out. */
+const ofColumn = (column: TableColumn, drawn: ElementNode): ElementNode =>
+  column.shown === undefined ? drawn : when(column.shown, drawn);
+
+const table: UiAdapter["table"] = ({
+  label,
+  columns,
+  rows,
+  row,
+  key,
+  actions,
+  withheld,
+  empty,
+  span,
+}) =>
   element(
     "Table",
     [staticProp("aria-label", label)],
@@ -1161,7 +1175,7 @@ const table: UiAdapter["table"] = ({ label, columns, rows, row, key, actions, wi
             "TableRow",
             [],
             [
-              ...columns.map(columnHeading),
+              ...columns.map((column) => ofColumn(column, columnHeading(column))),
               ...actionCells(actions, (present) =>
                 when(present, element("TableHead", [HELD_HEADING], [text("Actions")])),
               ),
@@ -1184,7 +1198,9 @@ const table: UiAdapter["table"] = ({ label, columns, rows, row, key, actions, wi
                 element(
                   "TableCell",
                   [
-                    staticProp("colSpan", columns.length + (actions.length === 0 ? 0 : 1)),
+                    span === undefined
+                      ? staticProp("colSpan", columns.length + (actions.length === 0 ? 0 : 1))
+                      : exprProp("colSpan", span),
                     // Quieter than a record would be, with room round it. At
                     // the start of the line and not in the middle, where the
                     // kit's own data table has it: the middle of a table that
@@ -1207,10 +1223,13 @@ const table: UiAdapter["table"] = ({ label, columns, rows, row, key, actions, wi
               actions.length === 0 ? [] : [staticProp("className", "group/row")],
               [
                 ...columns.map((column) =>
-                  element(
-                    "TableCell",
-                    [column.numeric ? END : column.prose === true ? PROSE : WORDS],
-                    [column.content ?? exprNode(column.cell)],
+                  ofColumn(
+                    column,
+                    element(
+                      "TableCell",
+                      [column.numeric ? END : column.prose === true ? PROSE : WORDS],
+                      [column.content ?? exprNode(column.cell)],
+                    ),
                   ),
                 ),
                 ...actionCells(actions, (present) =>
@@ -1658,7 +1677,11 @@ const filterBar = (page: string, filters: ListFilters): ElementNode =>
       eventProp("submit", filters.apply),
     ],
     [
-      ...filters.fields.map((field) => filterField(page, field)),
+      ...filters.fields.map((field) =>
+        field.shown === undefined
+          ? filterField(page, field)
+          : when(field.shown, filterField(page, field)),
+      ),
       ...filters.ranges.map((range, place) => rangeGroup(page, range, place)),
       element(
         "div",
@@ -1850,6 +1873,7 @@ const detailsPage: UiAdapter["detailsPage"] = ({
   reload,
   body,
   moves,
+  under,
 }) =>
   element(
     "div",
@@ -1889,6 +1913,7 @@ const detailsPage: UiAdapter["detailsPage"] = ({
       ),
       body,
       ...(moves === undefined ? [] : movesOf(moves)),
+      ...(under === undefined ? [] : [under]),
     ],
   );
 
@@ -2034,8 +2059,12 @@ const newsLine = (site: NonNullable<ListPageSite["news"]>): ElementNode =>
     ],
   );
 
+const pageHeading = (title: string): ElementNode =>
+  element("h1", [staticProp("className", "text-2xl font-semibold tracking-tight")], [text(title)]);
+
 const listPage: UiAdapter["listPage"] = ({
   title,
+  held,
   id,
   problem,
   reload,
@@ -2094,11 +2123,19 @@ const listPage: UiAdapter["listPage"] = ({
         // pushes the page sideways. At a desk's width nothing wraps.
         [staticProp("className", "flex flex-wrap items-center justify-between gap-4")],
         [
-          element(
-            "h1",
-            [staticProp("className", "text-2xl font-semibold tracking-tight")],
-            [text(title)],
-          ),
+          // Under another record's page, whose own heading is the `h1`: a level
+          // further in, and smaller than it.
+          held === undefined
+            ? pageHeading(title)
+            : when(
+                held,
+                element(
+                  "h2",
+                  [staticProp("className", "text-xl font-semibold tracking-tight")],
+                  [text(title)],
+                ),
+                pageHeading(title),
+              ),
           // The files beside the new record, and quieter: they change nothing.
           // One group, so that the heading keeps the other side of the row to
           // itself.
@@ -2113,7 +2150,13 @@ const listPage: UiAdapter["listPage"] = ({
               ]),
         ],
       ),
-      ...(filters === undefined ? [] : [filterBar(id, filters)]),
+      ...(filters === undefined
+        ? []
+        : [
+            filters.shown === undefined
+              ? filterBar(id, filters)
+              : when(filters.shown, filterBar(id, filters)),
+          ]),
       problemBanner(problem, reload),
       ...(taken === undefined ? [] : [importOutcome(taken)]),
       ...(news === undefined ? [] : [newsLine(news)]),

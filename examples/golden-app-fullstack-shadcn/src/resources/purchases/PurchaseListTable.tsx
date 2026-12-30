@@ -66,6 +66,8 @@ export type PurchaseListTableProps = Readonly<{
   onEdit?: ((record: PurchaseWire) => void) | undefined;
   /** Given, each row has a Remove button that calls this with the row's record. Leave it out for someone who may not remove. */
   onRemove?: ((record: PurchaseWire) => void) | undefined;
+  /** The field whose column is left out: for rows drawn under the one record it points at, which are all of that record. Left out, every column is drawn. */
+  without?: "supplierId" | undefined;
 }>;
 
 /** Purchases, one to a row. It draws what it is handed and calls back when a button is pressed: loading the rows, paging them, putting them in order and deciding who may edit are the page's. */
@@ -78,6 +80,7 @@ export const PurchaseListTable = ({
   onView,
   onEdit,
   onRemove,
+  without,
 }: PurchaseListTableProps) => {
   const writtenDayFormat = Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
   const sortedBy = sort !== undefined ? sort.by : undefined;
@@ -106,24 +109,28 @@ export const PurchaseListTable = ({
           ) : (
             <TableHead>Item</TableHead>
           )}
-          {onSort !== undefined ? (
-            <TableHead aria-sort={sortedBy === "supplierId" ? sortedDirection : "none"}>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="-ml-3"
-                onClick={() => onSort("supplierId")}
-              >
-                Supplier
-                <span aria-hidden="true">
-                  {sortedBy === "supplierId" ? (sortedDescending ? "↓" : "↑") : "↕"}
-                </span>
-              </Button>
-            </TableHead>
-          ) : (
-            <TableHead>Supplier</TableHead>
-          )}
+          {without !== "supplierId" ? (
+            <>
+              {onSort !== undefined ? (
+                <TableHead aria-sort={sortedBy === "supplierId" ? sortedDirection : "none"}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="-ml-3"
+                    onClick={() => onSort("supplierId")}
+                  >
+                    Supplier
+                    <span aria-hidden="true">
+                      {sortedBy === "supplierId" ? (sortedDescending ? "↓" : "↑") : "↕"}
+                    </span>
+                  </Button>
+                </TableHead>
+              ) : (
+                <TableHead>Supplier</TableHead>
+              )}
+            </>
+          ) : null}
           {onSort !== undefined ? (
             <TableHead
               className="text-right"
@@ -243,7 +250,10 @@ export const PurchaseListTable = ({
       <TableBody>
         {rows.length === 0 ? (
           <TableRow>
-            <TableCell colSpan={9} className="py-6 text-muted-foreground">
+            <TableCell
+              colSpan={without !== "supplierId" ? 9 : 8}
+              className="py-6 text-muted-foreground"
+            >
               {emptyLabel}
             </TableCell>
           </TableRow>
@@ -251,13 +261,15 @@ export const PurchaseListTable = ({
         {rows.map((row) => (
           <TableRow key={row.id} className="group/row">
             <TableCell className="whitespace-normal">{row.item}</TableCell>
-            <TableCell className="whitespace-normal">
-              {related.supplierId !== undefined ? (
-                <PurchaseListTableRelated shown={related.supplierId(row.supplierId)} />
-              ) : (
-                <>{row.supplierId}</>
-              )}
-            </TableCell>
+            {without !== "supplierId" ? (
+              <TableCell className="whitespace-normal">
+                {related.supplierId !== undefined ? (
+                  <PurchaseListTableRelated shown={related.supplierId(row.supplierId)} />
+                ) : (
+                  <>{row.supplierId}</>
+                )}
+              </TableCell>
+            ) : null}
             <TableCell className="text-right">{row.quantity}</TableCell>
             <TableCell className="whitespace-normal">
               {row.category === undefined

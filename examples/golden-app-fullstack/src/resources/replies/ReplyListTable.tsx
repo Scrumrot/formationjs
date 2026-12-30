@@ -64,6 +64,8 @@ export type ReplyListTableProps = Readonly<{
   onEdit?: ((record: ReplyWire) => void) | undefined;
   /** Given, each row has a Remove button that calls this with the row's record. Leave it out for someone who may not remove. */
   onRemove?: ((record: ReplyWire) => void) | undefined;
+  /** The field whose column is left out: for rows drawn under the one record it points at, which are all of that record. Left out, every column is drawn. */
+  without?: "noticeId" | undefined;
 }>;
 
 /** Replies, one to a row. It draws what it is handed and calls back when a button is pressed: loading the rows, paging them, putting them in order and deciding who may edit are the page's. */
@@ -76,6 +78,7 @@ export const ReplyListTable = ({
   onView,
   onEdit,
   onRemove,
+  without,
 }: ReplyListTableProps) => {
   const momentFormat = Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
   const sortedBy = sort !== undefined ? sort.by : undefined;
@@ -87,23 +90,27 @@ export const ReplyListTable = ({
       <Table size="small" aria-label="Replies">
         <TableHead>
           <TableRow>
-            {onSort !== undefined ? (
-              <TableCell
-                sx={{ whiteSpace: "nowrap" }}
-                sortDirection={sortedBy === "noticeId" && (sortedDescending ? "desc" : "asc")}
-                aria-sort={sortedBy === "noticeId" ? sortedDirection : "none"}
-              >
-                <TableSortLabel
-                  active={sortedBy === "noticeId"}
-                  direction={sortedBy === "noticeId" && sortedDescending ? "desc" : "asc"}
-                  onClick={() => onSort("noticeId")}
-                >
-                  Notice
-                </TableSortLabel>
-              </TableCell>
-            ) : (
-              <TableCell sx={{ whiteSpace: "nowrap" }}>Notice</TableCell>
-            )}
+            {without !== "noticeId" ? (
+              <>
+                {onSort !== undefined ? (
+                  <TableCell
+                    sx={{ whiteSpace: "nowrap" }}
+                    sortDirection={sortedBy === "noticeId" && (sortedDescending ? "desc" : "asc")}
+                    aria-sort={sortedBy === "noticeId" ? sortedDirection : "none"}
+                  >
+                    <TableSortLabel
+                      active={sortedBy === "noticeId"}
+                      direction={sortedBy === "noticeId" && sortedDescending ? "desc" : "asc"}
+                      onClick={() => onSort("noticeId")}
+                    >
+                      Notice
+                    </TableSortLabel>
+                  </TableCell>
+                ) : (
+                  <TableCell sx={{ whiteSpace: "nowrap" }}>Notice</TableCell>
+                )}
+              </>
+            ) : null}
             {onSort !== undefined ? (
               <TableCell
                 sx={{ whiteSpace: "nowrap" }}
@@ -156,18 +163,20 @@ export const ReplyListTable = ({
         <TableBody>
           {rows.length === 0 ? (
             <TableRow>
-              <TableCell colSpan={4}>{emptyLabel}</TableCell>
+              <TableCell colSpan={without !== "noticeId" ? 4 : 3}>{emptyLabel}</TableCell>
             </TableRow>
           ) : null}
           {rows.map((row) => (
             <TableRow key={row.id}>
-              <TableCell>
-                {related.noticeId !== undefined ? (
-                  <ReplyListTableRelated shown={related.noticeId(row.noticeId)} />
-                ) : (
-                  <>{row.noticeId}</>
-                )}
-              </TableCell>
+              {without !== "noticeId" ? (
+                <TableCell>
+                  {related.noticeId !== undefined ? (
+                    <ReplyListTableRelated shown={related.noticeId(row.noticeId)} />
+                  ) : (
+                    <>{row.noticeId}</>
+                  )}
+                </TableCell>
+              ) : null}
               <TableCell sx={{ minWidth: 192 }}>{row.body}</TableCell>
               <TableCell>
                 {Number.isNaN(Date.parse(row.createdAt))

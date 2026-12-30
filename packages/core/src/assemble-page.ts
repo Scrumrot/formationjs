@@ -172,8 +172,18 @@ export type ListPageInput = Readonly<{
    * `held` is `true` for a table that takes `held`, which is one written
    * for a project whose pages read through a cache. It is handed the page's
    * own where the state has one (`state.held`), and nothing otherwise.
+   *
+   * `without` is `true` for a table that takes `without`: one with a column for
+   * a field the page may be held by (`state.under`), which is then the field the page
+   * is held by.
    */
-  table: Readonly<{ component: string; from: string; related?: false; held?: true }>;
+  table: Readonly<{
+    component: string;
+    from: string;
+    related?: false;
+    held?: true;
+    without?: true;
+  }>;
   /**
    * The resource's form: its component and its folder. Absent where nothing
    * on the page opens one, which `state.can` already says. `columns` is the
@@ -304,6 +314,18 @@ export const assembleListPage = (input: ListPageInput, ui: UiAdapter): Assembled
   const pickName = `${input.name}ListPick`;
   const picked = filters.some((filter) => filter.pick !== undefined);
 
+  const under = input.state.under;
+  // Whether the page is held by one field: what it leaves out then is that field's.
+  const notHeldBy = (field: string): Expr => binary("!==", handle("heldBy"), lit(field));
+  const holds = (name: string): boolean => under?.fields.includes(name) === true;
+  const [first] = filters;
+  // One control and no other: with it goes the group it is in, which would be two
+  // buttons over a list and nothing to press them about.
+  const only =
+    filters.length === 1 && ranges.length === 0 && first !== undefined && holds(first.name)
+      ? first.name
+      : undefined;
+
   const related = input.state.related;
   // What the state says of the records the rows point at, handed on as it is.
   const relatedTo: readonly PropBinding[] =
@@ -348,6 +370,9 @@ export const assembleListPage = (input: ListPageInput, ui: UiAdapter): Assembled
     // that takes no such prop is handed none.
     ...(input.state.held === true && input.table.held === true
       ? [exprProp("held", handle("held"))]
+      : []),
+    ...(under !== undefined && input.table.without === true
+      ? [exprProp("without", handle("heldBy"))]
       : []),
     ...(input.table.related === false ? [] : relatedTo),
   ]);
@@ -402,6 +427,18 @@ export const assembleListPage = (input: ListPageInput, ui: UiAdapter): Assembled
               doc: `For each field whose value is another record's key, that resource's client (and, where there is one, how to link to one of its records): the table and the record in view then show each record by what it is called, and the form${picked ? " and the controls over the list offer" : " offers"} what there is to pick. Left out, every key is shown and typed as it is.`,
             },
           ]),
+      ...(under === undefined
+        ? []
+        : [
+            {
+              name: "under",
+              // `| undefined` spelled out, for the reason `onView` gives.
+              type: `${under.type} | undefined`,
+              uses: [under.type],
+              optional: true,
+              doc: `Given, the page is one of the ${plural} that point at this one record, for that record's own page to draw under it: the list is always asked for so, whatever its controls hold, and the field is given to a new ${input.noun}. The field has no control and no column then, the heading is a level further in, and a file of records is not taken in: its rows say for themselves what they point at. Give the page a \`key\` of the record's, so that another record's list starts anew. Left out, the page is of all of them.`,
+            },
+          ]),
       ...(mayType === undefined
         ? []
         : [
@@ -424,12 +461,14 @@ export const assembleListPage = (input: ListPageInput, ui: UiAdapter): Assembled
             pageSize: ref("pageSize"),
             ...(mayType === undefined ? {} : { may: ref("may") }),
             ...(related === undefined ? {} : { related: ref("related") }),
+            ...(under === undefined ? {} : { under: ref("under") }),
           }),
         ]),
       },
     ],
     root: ui.listPage({
       title: input.title,
+      ...(under === undefined ? {} : { held: isDefined(handle("heldBy")) }),
       id: componentName.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase(),
       problem: handle("problem"),
       reload: handle("reload"),
@@ -498,8 +537,12 @@ export const assembleListPage = (input: ListPageInput, ui: UiAdapter): Assembled
                           typed: filter.pick.typed,
                         },
                       }),
+                  ...(holds(filter.name) && only === undefined
+                    ? { shown: notHeldBy(filter.name) }
+                    : {}),
                 };
               }),
+              ...(only === undefined ? {} : { shown: notHeldBy(only) }),
               ranges: ranges.map((range): ListRangeSite => ({
                 label: range.label,
                 control: listRangeControl(range.kind),
@@ -601,6 +644,9 @@ export const assembleListPage = (input: ListPageInput, ui: UiAdapter): Assembled
       ...(related === undefined
         ? {}
         : { [related.type]: { from: `./${input.state.module}`, typeOnly: true } }),
+      ...(under === undefined
+        ? {}
+        : { [under.type]: { from: `./${input.state.module}`, typeOnly: true } }),
     },
   };
 };

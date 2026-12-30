@@ -618,8 +618,13 @@ const purchase = `${JSON.stringify(
   2,
 )}\n`;
 
-/** Adds the two, the one that is pointed at first, as a person adds a resource. */
-const addPurchases = (directory, formation) =>
+/**
+ * Adds the two, the one that is pointed at first, as a person adds a resource. Then
+ * each supplier's page lists its purchases: a list whose form asks for the supplier
+ * itself, so that New there opens with it filled in, where the reply of the other
+ * kit's app is handed its notice and asks for none.
+ */
+const addPurchases = (directory, formation) => {
   [
     ["supplier", supplier],
     ["purchase", purchase],
@@ -636,6 +641,17 @@ const addPurchases = (directory, formation) =>
       join(directory, "formation.config.json"),
     ]);
   });
+  rewriteJson(join(directory, "formation.config.json"), (config) => ({
+    ...config,
+    resources: config.resources.map((resource) =>
+      resource.schema === "schemas/supplier.json"
+        ? { ...resource, layout: { under: [{ list: "purchases", by: "supplierId" }] } }
+        : resource,
+    ),
+  }));
+  execFileSync(process.execPath, [prettier, "--write", join(directory, "formation.config.json")]);
+  formation("sync");
+};
 
 /** The folders of what those two apps are given after their create, which a create over them would find in its way. */
 const ADDED = {
@@ -2501,13 +2517,43 @@ const browserFaults = [
   {
     // The replies, whose form is handed the notice they are to: a page with no New
     // button, that the run has to go through by a record the service made. Nothing
-    // else opens a form there. Saved, and the form left standing over the list.
+    // else opens a form there. Saved, and the form left standing over the list. Only
+    // after a change: one made under a notice has its form shut, as it should be, or the
+    // run would stop at the notice's page.
     name: "a change saved on a page with no New, and its form not shut",
     file: "src/resources/replies/useReplyListPage.ts",
     from: "held.editing.opening === opening ? { ...held.editing, open: false } : held.editing,\n        asked",
-    to: "held.editing.opening === opening ? { ...held.editing, open: true } : held.editing,\n        asked",
+    to: "held.editing.opening === opening ? { ...held.editing, open: record !== undefined } : held.editing,\n        asked",
     look: "light",
     said: "reads a record the service made, changes it and removes it",
+  },
+  {
+    // Every reply there is, on the page of every notice. Each is drawn as it should
+    // be, and nothing on the page says whose it is: its column is left out there.
+    name: "a list under a record that is not held to it",
+    file: "src/resources/replies/useReplyListPage.ts",
+    from: "    ...filterOf(narrowing),\n    ...under,\n",
+    to: "    ...filterOf(narrowing),\n",
+    look: "light",
+    said: "whose records the list under a record is asked for",
+  },
+  {
+    // Made, and to some other notice: a uuid as good as any to the schema.
+    name: "a record made under another that does not point at it",
+    file: "src/resources/replies/useReplyListPage.ts",
+    from: "        given: { noticeId: under.noticeId },\n",
+    to: '        given: { noticeId: "00000000-0000-4000-8000-000000000000" },\n',
+    look: "light",
+    said: "what is made under a record points at it",
+  },
+  {
+    // The list is right, and the file of it is of every reply there is.
+    name: "a file exported from under a record that holds every other's too",
+    file: "src/resources/replies/useReplyListPage.ts",
+    from: "        filter: asksFor(now.narrowed),\n",
+    to: "        filter: filterOf(now.narrowed),\n",
+    look: "light",
+    said: "whose records the file of the list under a record is asked for",
   },
 ];
 
@@ -2570,6 +2616,15 @@ const kitFaults = [
     to: '["flex-col [&>*]:w-full [&_div]:w-full',
     look: "light",
     said: "stands aside of its box",
+  },
+  {
+    // The form asks for the supplier, and somebody on that supplier's page is asked it.
+    name: "a form opened under a record that does not have it filled in",
+    file: "src/resources/purchases/usePurchaseListPage.ts",
+    from: "{ ...purchaseInitialValues, supplierId: under.supplierId }",
+    to: "{ ...purchaseInitialValues }",
+    look: "light",
+    said: "the record it is under is filled in",
   },
 ];
 
@@ -2829,7 +2884,11 @@ const SIGNED_AND_MOVED = [
  * and these projects have: left out here, it would be holding nothing.
  */
 const HAS_TO_ASK = {
-  "examples/golden-app-fullstack": ["reads a record the service made, changes it and removes it"],
+  "examples/golden-app-fullstack": [
+    "reads a record the service made, changes it and removes it",
+    "lists its replies under it, and makes one there",
+  ],
+  "examples/golden-app-fullstack-shadcn": ["lists its purchases under it, and makes one there"],
   "examples/golden-app-fullstack-oidc": SIGNED_AND_MOVED,
   "examples/golden-app-fullstack-express": SIGNED_AND_MOVED,
   "examples/golden-app-fullstack-shadcn-oidc": [

@@ -21,6 +21,7 @@ import { ReplyListTable } from "./ReplyListTable";
 import {
   type ReplyListPageMay,
   type ReplyListPageRelated,
+  type ReplyListPageUnder,
   useReplyListPage,
 } from "./useReplyListPage";
 
@@ -33,19 +34,22 @@ export type ReplyListPageProps = Readonly<{
   onView?: ((record: ReplyWire) => void) | undefined;
   /** For each field whose value is another record's key, that resource's client (and, where there is one, how to link to one of its records): the table and the record in view then show each record by what it is called, and the form and the controls over the list offer what there is to pick. Left out, every key is shown and typed as it is. */
   related?: ReplyListPageRelated;
+  /** Given, the page is one of the replies that point at this one record, for that record's own page to draw under it: the list is always asked for so, whatever its controls hold, and the field is given to a new reply. The field has no control and no column then, the heading is a level further in, and a file of records is not taken in: its rows say for themselves what they point at. Give the page a `key` of the record's, so that another record's list starts anew. Left out, the page is of all of them. */
+  under?: ReplyListPageUnder | undefined;
   /** What whoever is looking may do. Each is allowed unless it says `false`, and a button for something not allowed is not drawn. */
   may?: ReplyListPageMay;
 }>;
 
-/** Replies, as a page: the list, a page of it at a time, narrowed by the controls over it, put in order by a press of a column's heading, one record opened to be read on its own, the form in a dialog to change one, and a question before one is removed. Everything it does is in `useReplyListPage`; this is what it looks like. `may` decides which buttons are drawn and is not what keeps anyone out: the routes' own rules do that, and someone they refuse is told so here. */
+/** Replies, as a page: the list, a page of it at a time, narrowed by the controls over it, put in order by a press of a column's heading, one record opened to be read on its own, the form in a dialog to add one and to change one, and a question before one is removed. Everything it does is in `useReplyListPage`; this is what it looks like. `may` decides which buttons are drawn and is not what keeps anyone out: the routes' own rules do that, and someone they refuse is told so here. */
 export const ReplyListPage = ({
   client,
   pageSize = 25,
   onView,
   related,
+  under,
   may = {},
 }: ReplyListPageProps) => {
-  const page = useReplyListPage({ client, pageSize, may, related });
+  const page = useReplyListPage({ client, pageSize, may, related, under });
 
   return (
     <Stack spacing={2}>
@@ -55,7 +59,10 @@ export const ReplyListPage = ({
         useFlexGap
         sx={{ alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }}
       >
-        <Typography variant="h5" component="h1">
+        <Typography
+          variant={page.heldBy !== undefined ? "h6" : "h5"}
+          component={page.heldBy !== undefined ? "h2" : "h1"}
+        >
           Replies
         </Typography>
         <Stack
@@ -67,6 +74,11 @@ export const ReplyListPage = ({
           <Button variant="outlined" onClick={page.exportList}>
             Export
           </Button>
+          {page.create !== undefined ? (
+            <Button variant="contained" onClick={page.create}>
+              New reply
+            </Button>
+          ) : null}
         </Stack>
       </Stack>
       <Stack
@@ -79,13 +91,17 @@ export const ReplyListPage = ({
         sx={{ alignItems: "flex-start", flexWrap: "wrap" }}
         onSubmit={page.narrow}
       >
-        {page.narrowing.noticeId.from !== undefined ? (
-          <ReplyListPick
-            label="Notice"
-            held={page.narrowing.noticeId}
-            from={page.narrowing.noticeId.from}
-            noun="notice"
-          />
+        {page.heldBy !== "noticeId" ? (
+          <>
+            {page.narrowing.noticeId.from !== undefined ? (
+              <ReplyListPick
+                label="Notice"
+                held={page.narrowing.noticeId}
+                from={page.narrowing.noticeId.from}
+                noun="notice"
+              />
+            ) : null}
+          </>
         ) : null}
         <Stack
           role="group"
@@ -162,6 +178,7 @@ export const ReplyListPage = ({
         onView={onView ?? page.view}
         onEdit={page.edit}
         onRemove={page.remove}
+        without={page.heldBy}
         related={page.related}
       />
       <Stack direction="row" spacing={2} sx={{ alignItems: "center", justifyContent: "flex-end" }}>
@@ -200,13 +217,15 @@ export const ReplyListPage = ({
         maxWidth="sm"
         aria-labelledby="reply-list-page-editor-title"
       >
-        <DialogTitle id="reply-list-page-editor-title">{"Edit reply"}</DialogTitle>
+        <DialogTitle id="reply-list-page-editor-title">
+          {page.editing.record !== undefined ? "Edit reply" : "New reply"}
+        </DialogTitle>
         <DialogContent>
           <Box sx={{ pt: 1 }}>
             <ReplyForm
               onSubmit={page.save}
               given={page.editing.given}
-              submitLabel="Save"
+              submitLabel={page.editing.record !== undefined ? "Save" : "Create"}
               onCancel={page.close}
             />
           </Box>

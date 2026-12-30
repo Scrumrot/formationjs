@@ -324,7 +324,9 @@ app publishes an example to make its record from. One with none has its list ope
 more, and the run names it as a test left out. Where a form
 is given a field (`layout.given` in `formation.config.json`), its page has no New button: the
 record is made at the service and then read, changed and removed on the page, and the run
-names making one with New as a test left out.
+names making one with New as a test left out. Where a record's page lists the records that
+point at it (`layout.under`), the run makes one there with New and looks for it on that page
+and on no other's.
 
 There is no certificate in the run, and nothing in it checks one. It starts something that
 stands where the proxy would (`test/browser/proxy.ts`), listening on this machine alone. It

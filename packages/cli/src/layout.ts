@@ -1,6 +1,8 @@
 import type { Diagnostic, FieldNode, FormLayout, Outcome } from "@formationjs/core";
 import { columnFields, detailFields, failed, laidOut, ok } from "@formationjs/core";
-import type { FormSectionConfig, ResourceLayout } from "@formationjs/project";
+import type { FormSectionConfig, ResourceLayout, UnderConfig } from "@formationjs/project";
+import type { Resource } from "@formationjs/resource";
+import { filterFields, supports } from "@formationjs/resource";
 
 /**
  * A resource's layout, held against the resource: the one part of reading a
@@ -281,11 +283,108 @@ export const detailsShownOf = (
       );
 };
 
+/**
+ * What is wrong with the lists a record is to have under it, held against every
+ * resource of the project: each named at the place in the config it was written.
+ *
+ * A resource may be listed under itself, the cards a card is split into: its page
+ * for one record draws no form of its own, so there is nothing for the list's to
+ * be in the way of.
+ *
+ * `resources` are those that read as one. An entry whose schema did not is said by
+ * its own refusal, and `whole` is then `false`: a list that names it is not told
+ * that there is no such resource, since there may be.
+ */
+export const underProblems = (
+  under: readonly UnderConfig[],
+  parent: Resource,
+  resources: readonly Resource[],
+  project: Readonly<{ app: boolean; ownRoutes: boolean; whole: boolean }>,
+  at: readonly string[],
+): readonly Diagnostic[] => {
+  // Said once, of the key: no change to one of the lists would mend it.
+  const cannot = !project.app
+    ? `"under" draws the page of one resource inside the page of another, and the module that does that is the one "app" under "web" names. This project has none. Set it (such as "src/web/pages.tsx", with "list" as "page"), or leave "under" out.`
+    : !project.ownRoutes
+      ? `"under" asks a list for the records that point at one, and this project calls routes that are somebody else's: which of their parameters narrows a list, and how, their description does not say. Leave "under" out.`
+      : !(supports(parent, "list") && supports(parent, "read"))
+        ? `${parent.name} has no page for one record, so there is nowhere to draw a list under one: that page takes the operations "list" and "read". Add ${[
+            ...(supports(parent, "list") ? [] : ['"list"']),
+            ...(supports(parent, "read") ? [] : ['"read"']),
+          ].join(" and ")} to its operations, or leave "under" out.`
+        : undefined;
+
+  if (cannot !== undefined) return [invalid(cannot, at)];
+
+  return under.flatMap(({ list, by }, place) => {
+    const here = [...at, String(place)];
+    const child = resources.find(({ slug }) => slug === list);
+
+    if (child === undefined) {
+      return project.whole
+        ? [
+            invalid(
+              `"${list}" is the path of no resource in this config, so there is nothing to list. A resource is named here as its address is spelled. The resources: ${listed(resources.map(({ slug }) => slug))}.`,
+              [...here, "list"],
+            ),
+          ]
+        : [];
+    }
+    if (!supports(child, "list")) {
+      return [
+        invalid(
+          `${child.name} cannot be listed, so there is no list of its records to draw under a ${parent.name}. Add "list" to its operations, or leave this out.`,
+          [...here, "list"],
+        ),
+      ];
+    }
+
+    const pointing = child.references.filter(({ to }) => to.name === parent.name);
+
+    if (!pointing.some(({ field }) => field === by)) {
+      return [
+        invalid(
+          `"${by}" is not a field of ${child.name} that points at a ${parent.name}. ${
+            child.references.some(({ field }) => field === by)
+              ? "It points at another resource."
+              : whyNot(
+                  by,
+                  child.fields,
+                  `It is a field, and its schema does not say whose key it holds: "x-formation-references": "${parent.name}" says so.`,
+                  child.name,
+                  "Only a top-level field points at a record.",
+                )
+          } The fields that do: ${listed(pointing.map(({ field }) => field))}.`,
+          [...here, "by"],
+        ),
+      ];
+    }
+
+    const narrowing = filterFields(child).map(({ name }) => name);
+
+    return narrowing.includes(by)
+      ? []
+      : [
+          invalid(
+            `The list of ${child.name} cannot be narrowed by "${by}", so it cannot be held to one ${parent.name}. A list is narrowed by a field a client sends, and not by one the server fills in or one named as something else the list is asked by. The fields that can be: ${listed(pointing.map(({ field }) => field).filter((field) => narrowing.includes(field)))}.`,
+            [...here, "by"],
+          ),
+        ];
+  });
+};
+
 const FORM_NEEDS =
   'no form was written for it: that takes "state" under "web", and a resource that can be created or updated. The layout does nothing.';
 
+/**
+ * The parts that lay out a thing and do nothing where it is not written. Not
+ * `under`, which names another resource: where it cannot be drawn it is refused,
+ * as any name that leads nowhere is (`underProblems`).
+ */
+type LayoutPart = Exclude<keyof ResourceLayout, "under">;
+
 /** What is said of each part, of a resource by its name. A record, so that a new part has to say. */
-const UNUSED: Readonly<Record<keyof ResourceLayout, (resource: string) => string>> = {
+const UNUSED: Readonly<Record<LayoutPart, (resource: string) => string>> = {
   form: (resource) => `"layout" lays out ${resource}'s form, and ${FORM_NEEDS}`,
   given: (resource) => `"layout" names what ${resource}'s form is given, and ${FORM_NEEDS}`,
   list: (resource) =>
@@ -304,7 +403,7 @@ const UNUSED: Readonly<Record<keyof ResourceLayout, (resource: string) => string
  * wrong with what was generated.
  */
 export const layoutUnused = (
-  part: keyof ResourceLayout,
+  part: LayoutPart,
   resource: string,
   at: readonly string[],
 ): Diagnostic => ({

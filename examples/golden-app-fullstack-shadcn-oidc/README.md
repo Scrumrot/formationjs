@@ -349,7 +349,9 @@ app publishes an example to make its record from. One with none has its list ope
 more, and the run names it as a test left out. Where a form
 is given a field (`layout.given` in `formation.config.json`), its page has no New button: the
 record is made at the service and then read, changed and removed on the page, and the run
-names making one with New as a test left out.
+names making one with New as a test left out. Where a record's page lists the records that
+point at it (`layout.under`), the run makes one there with New and looks for it on that page
+and on no other's.
 
 The run signs somebody in, so it starts the development provider too, on a port of its own.
 Every test presses the app's own Sign in button and answers the provider's page, as

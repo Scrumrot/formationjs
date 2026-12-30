@@ -1,6 +1,17 @@
 import type { DetailsPageBinding, UiAdapter } from "./adapters.js";
 import type { ComponentIR, ComponentModule, Expr, ImportMap } from "./component-ir.js";
-import { call, element, exprProp, isDefined, member, object, ref, when } from "./component-ir.js";
+import {
+  binary,
+  call,
+  element,
+  exprNode,
+  exprProp,
+  isDefined,
+  member,
+  object,
+  ref,
+  when,
+} from "./component-ir.js";
 
 /**
  * A page for one record, at an address of its own: `/orders/42`.
@@ -30,6 +41,14 @@ export type DetailsPageInput = Readonly<{
   client: Readonly<{ type: string; from: string }>;
   /** The component that draws one record: its name and its module. */
   details: Readonly<{ component: string; from: string }>;
+  /**
+   * Given for a page that may have something drawn under its record: the exported
+   * type of that record, as the client's module has it. The page then takes
+   * `drawUnder`, a function of the record. It is handed what draws a list and does
+   * not import it: the list is another resource's, and the page knows of none.
+   * Absent, it takes no such prop.
+   */
+  under?: Readonly<{ record: string }>;
   state: DetailsPageBinding;
 }>;
 
@@ -44,6 +63,8 @@ const PAGE = "page";
 
 const BACK = "back";
 
+const DRAW_UNDER = "drawUnder";
+
 /** What the group of a record's moves is called: each button under it is a word to move the record to. */
 const MOVES_LABEL = "Move to";
 
@@ -57,6 +78,7 @@ export const assembleDetailsPage = (
   const record = handle("record");
   const related = input.state.related;
   const moves = input.state.moves;
+  const under = input.under;
 
   const root: ComponentIR = {
     name: componentName,
@@ -112,6 +134,17 @@ export const assembleDetailsPage = (
               doc: `Which moves whoever is looking may make: a button is left out for one they may not. It decides which buttons are drawn and nothing else. The routes hold the rules, and a move they refuse is said on this page whatever this says. Left out, every move the ${input.noun}'s state allows is offered.`,
             },
           ]),
+      ...(under === undefined
+        ? []
+        : [
+            {
+              name: DRAW_UNDER,
+              type: `((record: ${under.record}) => ReactNode) | undefined`,
+              uses: [under.record, "ReactNode"],
+              optional: true,
+              doc: `What is drawn under the ${input.noun}, called with it once it has arrived: the lists of the records that point at it. Left out, or where the ${input.noun} did not arrive, nothing is.`,
+            },
+          ]),
     ],
     setup: [
       {
@@ -159,6 +192,14 @@ export const assembleDetailsPage = (
               said: handle("said"),
             },
           }),
+      ...(under === undefined
+        ? {}
+        : {
+            under: when(
+              binary("&&", isDefined(record), isDefined(ref(DRAW_UNDER))),
+              exprNode(call(ref(DRAW_UNDER), [record])),
+            ),
+          }),
     }),
   };
 
@@ -177,6 +218,12 @@ export const assembleDetailsPage = (
       ...(moves === undefined
         ? {}
         : { [moves.mayType]: { from: `./${input.state.module}`, typeOnly: true } }),
+      ...(under === undefined
+        ? {}
+        : {
+            [under.record]: { from: input.client.from, typeOnly: true },
+            ReactNode: { from: "react", typeOnly: true },
+          }),
     },
   };
 };

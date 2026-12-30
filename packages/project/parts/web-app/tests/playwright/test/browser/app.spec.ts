@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect } from "@playwright/test";
 
 import { pages } from "../../src/web/pages";
@@ -15,7 +15,7 @@ import {
   wordsOf,
 } from "./form";
 import { buttonsInSight, isBare, lightness, looksRight } from "./look";
-import { configured, detailsOf } from "./project";
+import { configured, detailsOf, underOf } from "./project";
 // All that is published, beside the names below: `moves` is there only
 // where a schema says which words a record's state may go between.
 import * as published from "./published";
@@ -35,6 +35,9 @@ import { opens, test } from "./session";
 // to hand it, and the resource's own page has no New button. A record of such
 // a resource is then made by the service, what can be done with it on its page
 // is done, and what only that button starts is passed over, by name.
+//
+// A record's page may list the records that point at it ("under", in "layout").
+// There the list does know the record, and one is made in it with New.
 //
 // What is looked for on a page is what that page draws, and the config says
 // what that is. A record's page that is told which fields to show ("details",
@@ -101,6 +104,10 @@ const isFollowed = (path: string): boolean =>
   Object.values<Readonly<{ path: string; followed: boolean }>>(resources).some(
     (resource) => resource.path === path && resource.followed,
   );
+
+/** What a record's page says of itself, and not what a list drawn under it says ("under", in formation.config.json). */
+const saidBy = (page: Page): Locator =>
+  page.getByRole("main").getByRole("status").and(page.locator(":not(section *)"));
 
 /** The fields the form of the resource at a path is handed, and has no control for. */
 const handedAt = (path: string): readonly string[] =>
@@ -336,6 +343,9 @@ paged.forEach(({ page: { path, title, record }, example, stated }) => {
               expect(opened.getByText(word, { exact: true }).first()).toBeVisible(),
             ),
         );
+        // Off where View was, which on this page may be a button of a list under the
+        // record: a kit tints one the pointer is over (see `measure`).
+        await page.mouse.move(0, 0);
         await looksRight(page, `${path}, one record`);
       };
 
@@ -380,7 +390,7 @@ paged.forEach(({ page: { path, title, record }, example, stated }) => {
                 const answer = await moved();
 
                 expect(answer).toMatchObject({ status: 200, body: { [stated.field]: to } });
-                await expect(main.getByRole("status")).toContainText(/\S/);
+                await expect(saidBy(page)).toContainText(/\S/);
                 await looksRight(page, `${path}, one record moved`);
                 return;
               }
@@ -405,7 +415,7 @@ paged.forEach(({ page: { path, title, record }, example, stated }) => {
               const answer = await moved();
 
               expect(answer).toMatchObject({ status: 200, body: { [stated.field]: to } });
-              await expect(main.getByRole("status")).toContainText(/\S/);
+              await expect(saidBy(page)).toContainText(/\S/);
               await expect(word).not.toHaveText(before);
               await looksRight(page, `${path}, one record moved`);
             });
@@ -542,6 +552,135 @@ paged.forEach(({ page: { path, title, record }, example, stated }) => {
           await expect(box).toHaveValue("");
         });
       });
+
+    // Each list drawn under a record, on its own page: of what points at that one
+    // record and of nothing else, and what is made there points at it too.
+    (record === undefined ? [] : underOf(resource, mounted)).forEach(({ list, by }) => {
+      const child = paged.find((one) => one.page.path === `/${list}`);
+      const its = child?.example;
+
+      if (child === undefined || its === undefined) {
+        test.skip(`lists its ${list} under it: the service publishes no example to make one from`, () => {});
+        return;
+      }
+
+      test(`lists its ${list} under it, and makes one there`, async ({ page, service }) => {
+        test.skip(
+          its.key in (its.bodies.create as Body),
+          "its example can be made once, and this takes two",
+        );
+
+        // Two, each pointing at a record of its own. The second is the one that must
+        // not be seen on the page of the first's.
+        const one = (await ready(service, its)).create;
+        const other = (await ready(service, its)).create;
+
+        test.skip(one[by] === other[by], "there is one record to point at, and no two");
+
+        const theirs = await service.ask("POST", list, other);
+
+        expect(theirs.status, "a record that points at another one").toBe(201);
+
+        const main = page.getByRole("main");
+        const dialog = page.getByRole("dialog");
+        const under = main.getByRole("region", { name: child.page.title, exact: true });
+        const rowOf = (id: unknown) =>
+          under.getByRole("row").filter({
+            has: page.getByRole("button", { name: new RegExp(` ${escaped(String(id))}$`) }),
+          });
+        /** What the list's next request asks for, by the field that points here, once `act` has made it ask. */
+        const askedBy = async (act: () => Promise<void>): Promise<string | null> => {
+          const [request] = await Promise.all([
+            page.waitForRequest(
+              (sent) => sent.method() === "GET" && new URL(sent.url()).pathname === `/api/${list}`,
+              { timeout: 10_000 },
+            ),
+            act(),
+          ]);
+
+          return new URL(request.url()).searchParams.get(by);
+        };
+        const opensOne = async (id: unknown): Promise<void> => {
+          expect(
+            await askedBy(() => opens(page, `${path}/${encodeURIComponent(String(id))}`)),
+            "whose records the list under a record is asked for",
+          ).toBe(String(id));
+          await expect(under.getByText(/^Loading\b/)).toHaveCount(0);
+          await expect(main.getByRole("alert")).toHaveCount(0);
+        };
+
+        await opensOne(one[by]);
+        // Under the record's own heading, which is the page's one.
+        await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+        await expect(under.getByRole("heading", { level: 2 })).toHaveText(child.page.title);
+        await expect(rowOf(theirs.body[its.key])).toHaveCount(0);
+        await looksRight(page, `${path}, one record with its ${list} under it`);
+
+        const state = child.stated?.field;
+        const handedOthers = handedAt(child.page.path).filter(
+          (field) => field !== state && field !== by,
+        );
+
+        // A form that is handed more than the record it is under is for a screen that
+        // knows the rest: no New there either.
+        if (handedOthers.length > 0) return;
+
+        const made = await test.step("makes one there", async () => {
+          await under.getByRole("button", { name: /^new\b/i }).click();
+          await expect(dialog).toBeVisible();
+
+          // A form that asks for the field has it filled in, and no other does ask.
+          const box = await pickedOver(dialog, by, one);
+
+          if (box !== undefined) {
+            await expect(box, "the record it is under is filled in").toHaveValue(/\S/);
+          }
+
+          const asked = typed(one, [state, by]);
+
+          await fillForm(page, dialog, list, asked);
+          await looksRight(page, `${path}, the form of one of its ${list}`);
+
+          const answer = await answerTo(page, list, ["POST"], () =>
+            dialog.getByRole("button", { name: /^create$/i }).click(),
+          );
+          const others = (linked.find(({ resource: named }) => named === list)?.needs ?? []).map(
+            ({ field }) => field,
+          );
+          const left = LEFT_OUT.flatMap((named) =>
+            named.startsWith(`${list}.`) ? [named.slice(list.length + 1)] : [],
+          );
+
+          expect(answer, "what is made under a record points at it").toMatchObject({
+            status: 201,
+            body: { ...(kept(typed(asked, [...others, ...left])) as Body), [by]: one[by] },
+          });
+          await expect(dialog).toBeHidden();
+          await expect(rowOf(answer.body[its.key])).toBeVisible();
+          await expect(rowOf(theirs.body[its.key])).toHaveCount(0);
+          // Off the button that was pressed, as after Apply above.
+          await page.mouse.move(0, 0);
+          await looksRight(page, `${path}, one record with one of its ${list}`);
+
+          return answer.body[its.key];
+        });
+
+        const exporting = under.getByRole("button", { name: "Export", exact: true });
+
+        if ((await exporting.count()) === 1) {
+          expect(
+            await askedBy(() => exporting.click()),
+            "whose records the file of the list under a record is asked for",
+          ).toBe(String(one[by]));
+        }
+
+        await test.step("and lists it under no other", async () => {
+          await opensOne(other[by]);
+          await expect(rowOf(theirs.body[its.key])).toBeVisible();
+          await expect(rowOf(made)).toHaveCount(0);
+        });
+      });
+    });
 
     if (isFollowed(path)) {
       test("says when somebody else stores a record, and shows it when it is told to", async ({

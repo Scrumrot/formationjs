@@ -53,19 +53,24 @@ const COPIED: Readonly<Record<keyof ResourceEntry, boolean>> = {
   layout: true,
 };
 
-const LAYOUT: Readonly<Record<keyof ResourceLayout, true>> = {
+const LAYOUT: Readonly<Record<keyof ResourceLayout, boolean>> = {
   form: true,
   given: true,
   list: true,
   details: true,
   // Names no field of the other schema, so there is nothing of it to check.
   detailsBlank: true,
+  // Names the resources whose records point at the other one. None of them
+  // points at the new one, so copied it would be refused every time.
+  under: false,
 };
 
 const copiedKeys = (Object.keys(COPIED) as readonly (keyof ResourceEntry)[]).filter(
   (key) => COPIED[key],
 );
-const layoutKeys = Object.keys(LAYOUT) as readonly (keyof ResourceLayout)[];
+const layoutKeys = (Object.keys(LAYOUT) as readonly (keyof ResourceLayout)[]).filter(
+  (key) => LAYOUT[key],
+);
 
 /** Every part `--without` can name: a key, or one part of the layout. */
 export const likeParts: readonly string[] = [
@@ -135,7 +140,12 @@ export const entryLike = (asked: string, known: readonly Known[]): Outcome<Known
 
 /** The parts an entry states, as `--without` names them. */
 const statedIn = (entry: ResourceEntry): readonly string[] => [
-  ...copiedKeys.filter((key) => entry[key] !== undefined),
+  // A layout of nothing but what is not copied is none to copy.
+  ...copiedKeys.filter(
+    (key) =>
+      entry[key] !== undefined &&
+      (key !== "layout" || layoutKeys.some((part) => entry.layout?.[part] !== undefined)),
+  ),
   ...layoutKeys
     .filter((part) => entry.layout?.[part] !== undefined)
     .map((part) => `layout.${part}`),
@@ -175,7 +185,13 @@ export const copyFrom = (
   }
 
   const layout = Object.fromEntries(
-    Object.entries(from.entry.layout ?? {}).filter(([part]) => !without.includes(`layout.${part}`)),
+    layoutKeys
+      .filter((part) => !without.includes(`layout.${part}`))
+      .flatMap((part) => {
+        const held = from.entry.layout?.[part];
+
+        return held === undefined ? [] : [[part, held] as const];
+      }),
   ) as ResourceLayout;
   const parts = copiedKeys.filter(
     (key) =>

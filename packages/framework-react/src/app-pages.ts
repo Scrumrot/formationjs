@@ -62,6 +62,12 @@ export type AppPageInput = Readonly<{
     component: string;
     /** The buttons the page can draw, which are the ones `may` can withhold. */
     can: Readonly<{ create: boolean; edit: boolean; remove: boolean }>;
+    /**
+     * Set where it creates only while it is drawn under another record (`under` of
+     * that record's page). The page of the whole list then has no such button, and is
+     * told nothing of who may.
+     */
+    createsUnder?: true;
   }>;
   /**
    * The page for one record, where the resource has one: its module and its
@@ -90,6 +96,14 @@ export type AppPageInput = Readonly<{
      * In one that does not, it is told nothing and offers every move.
      */
     moves?: Readonly<{ grants: readonly Readonly<{ to: string; grant: PageGrant }>[] }>;
+    /**
+     * The lists drawn under the record, in order: each another entry's page, named by
+     * its `slug`, held to the records whose field `by` is this record's key. The page
+     * for one record then takes `drawUnder`, and each page named takes `under`. Each is
+     * drawn by a component declared here, `<Name><Others>List`, since this is the one
+     * module that may know of both. One that names no page here is left out.
+     */
+    under?: readonly Readonly<{ list: string; by: string }>[];
   }>;
   /**
    * The fields of its records that point at another resource's records, each
@@ -182,7 +196,12 @@ type PageNames = Readonly<{
 }>;
 
 /** A page with what is declared for it named: what the rest of this file writes from. */
-type NamedPage = AppPageInput & Readonly<{ names: PageNames }>;
+type NamedPage = AppPageInput &
+  Readonly<{
+    names: PageNames;
+    /** The components that draw a list under one of its records, one for each of `record.under`. */
+    lists: readonly string[];
+  }>;
 
 /** What the module says itself, whatever its pages are. */
 const OWN_NAMES: readonly string[] = [
@@ -254,6 +273,36 @@ const namedRound = (
     [],
   );
 
+/** `Purchase orders` as a part of a component's name: `PurchaseOrders`. */
+const inPascal = (title: string): string =>
+  title
+    .split(/[^A-Za-z0-9]+/)
+    .map((word) => `${word.charAt(0).toUpperCase()}${word.slice(1)}`)
+    .join("");
+
+/** The names of the lists under each page's record, each round what is in scope and those before it. */
+const listsNamed = (
+  pages: readonly AppPageInput[],
+  taken: readonly string[],
+): readonly (readonly string[])[] =>
+  pages.reduce<readonly (readonly string[])[]>(
+    (named, page) => [
+      ...named,
+      (page.record?.under ?? []).reduce<readonly string[]>(
+        (names, { list }) => [
+          ...names,
+          unusedName(
+            `${page.name}${inPascal(pages.find(({ slug }) => slug === list)?.title ?? "")}List`,
+            [...taken, ...named.flat(), ...names],
+            (name) => name.replace(/List$/, "UnderList"),
+          ),
+        ],
+        [],
+      ),
+    ],
+    [],
+  );
+
 /**
  * Every page with the names of what is declared for it, none of which is said
  * by anything else in the module.
@@ -287,6 +336,7 @@ const withNames = (
   const theirs = namedRound("theirs", pages, scope);
   const moves = namedRound("moves", pages, scope);
   const client = namedRound("client", pages, scope);
+  const lists = listsNamed(pages, [...scope, ...page, ...record]);
 
   return pages.map((one, index) => ({
     ...one,
@@ -298,6 +348,7 @@ const withNames = (
       moves: moves[index] ?? "",
       client: client[index] ?? "",
     },
+    lists: lists[index] ?? [],
   }));
 };
 
@@ -467,6 +518,53 @@ const provided = (data: AppPagesData | undefined, drawn: readonly string[]): rea
         `    </${data.provider}>`,
       ];
 
+/** One list under a record: the component that draws it, whose records it is of, and the field that points here. */
+type UnderList = Readonly<{ component: string; of: NamedPage; by: string }>;
+
+const underOf = (page: NamedPage, pages: readonly NamedPage[]): readonly UnderList[] =>
+  (page.record?.under ?? []).flatMap(({ list, by }, index) => {
+    const of = pages.find(({ slug }) => slug === list);
+    const component = page.lists[index];
+
+    return of === undefined || component === undefined ? [] : [{ component, of, by }];
+  });
+
+/** What the page for one record is handed to draw under it, or nothing where it takes nothing. */
+const drawnUnder = (page: NamedPage, pages: readonly NamedPage[]): readonly string[] => {
+  const lists = underOf(page, pages);
+  const whose = `String(${at("record", page.record?.key ?? "")})`;
+  const drawn = lists.map(({ component, of }) => {
+    // Alone, the record's key. Beside another list, what it is a list of as well:
+    // two drawn side by side with one key are what React warns it may draw twice or
+    // leave out. A resource is listed once under a record, so its path tells them apart.
+    const key = lists.length === 1 ? whose : `\`${of.slug}/\${${whose}}\``;
+    const element = `<${component} key={${key}} api={api} viewer={viewer} navigation={navigation} record={record} />`;
+
+    return of.access?.list === undefined
+      ? { element, test: undefined }
+      : { element, test: `allows(viewer, ${of.names.rules}.list)` };
+  });
+  const [only] = drawn;
+
+  return only === undefined
+    ? []
+    : [
+        "      // The lists of the records that point at it, each for whoever may list them.",
+        "      // By the record's key, so that another record's list is begun anew.",
+        "      drawUnder={(record) => (",
+        ...(drawn.length === 1
+          ? [only.test === undefined ? only.element : `${only.test} ? ${only.element} : null`]
+          : [
+              "<>",
+              ...drawn.map(({ element, test }) =>
+                test === undefined ? element : `{${test} ? ${element} : null}`,
+              ),
+              "</>",
+            ]),
+        "      )}",
+      ];
+};
+
 /** The component drawn at one record's address: the resource's own page for one, handed the key and the way back. */
 const recordOf = (
   page: NamedPage,
@@ -477,7 +575,7 @@ const recordOf = (
     ? []
     : [
         // Who is looking is whose the cache is, and who may make a move.
-        `const ${page.names.record} = ({ api, ${data === undefined && !hintsMoves(page) ? "" : "viewer, "}id, navigation }: RecordPageProps): ReactElement => {`,
+        `const ${page.names.record} = ({ api, ${data === undefined && !hintsMoves(page) && underOf(page, pages).length === 0 ? "" : "viewer, "}id, navigation }: RecordPageProps): ReactElement => {`,
         ...clientOf(ofRecord(page), pages, data),
         "  return (",
         ...provided(data, [
@@ -487,6 +585,7 @@ const recordOf = (
           `      back={navigation?.linkTo(${quoted(`/${page.slug}`)})}`,
           ...relatedProp(ofRecord(page), pages, data),
           ...mayMove(page),
+          ...drawnUnder(page, pages),
           "    />",
         ]),
         "  );",
@@ -494,9 +593,16 @@ const recordOf = (
         "",
       ];
 
-const buttonsOf = (page: NamedPage): readonly (keyof typeof BUTTONS)[] =>
+const buttonsOf = (
+  page: NamedPage,
+  // Whether it is drawn under another record, where it may have one button more.
+  under = false,
+): readonly (keyof typeof BUTTONS)[] =>
   (Object.keys(BUTTONS) as readonly (keyof typeof BUTTONS)[]).filter(
-    (button) => page.page.can[button] && page.access?.[BUTTONS[button]] !== undefined,
+    (button) =>
+      page.page.can[button] &&
+      page.access?.[BUTTONS[button]] !== undefined &&
+      (button !== "create" || under || page.page.createsUnder === undefined),
   );
 
 /** What the record is asked for a button, or nothing where every record answers alike. */
@@ -616,12 +722,21 @@ const rulesOf = (page: NamedPage): readonly string[] => {
 /** Whether a page is drawn anew when somebody else is looking (`AppPageInput.followed`). */
 const perViewer = (page: NamedPage): boolean => page.followed === true && page.access !== undefined;
 
-const componentOf = (
+/**
+ * A component that draws a resource's list page: `name`, and with `holder` the one
+ * that draws it under one of the holder's records and is handed that record. That one
+ * is drawn inside the holder's own page, and so under the cache's provider already.
+ */
+const listDrawnBy = (
+  name: string,
   page: NamedPage,
   pages: readonly NamedPage[],
   data: AppPagesData | undefined,
+  holder?: Readonly<{ page: NamedPage; by: string }>,
 ): readonly string[] => {
-  const buttons = buttonsOf(page);
+  // The provider the page is drawn under, where nothing over it has one.
+  const around = holder === undefined ? data : undefined;
+  const buttons = buttonsOf(page, holder !== undefined);
   const rules = page.names.rules;
 
   const related = relatedProp(page, pages, data);
@@ -629,20 +744,34 @@ const componentOf = (
     "api",
     // Who is looking is whose the cache is, so a page under one takes the
     // viewer whether or not it has a button to withhold.
-    ...(buttons.length > 0 || data !== undefined || perViewer(page) ? ["viewer"] : []),
+    ...(buttons.length > 0 || around !== undefined || perViewer(page) ? ["viewer"] : []),
     ...(page.record === undefined && !linksOut(page, pages) ? [] : ["navigation"]),
+    ...(holder === undefined ? [] : ["record"]),
   ];
   // A page that is handed its client and nothing else: one line with no
   // cache, and an element under the provider with one.
-  const bare = buttons.length === 0 && page.record === undefined && related.length === 0;
+  const bare =
+    buttons.length === 0 &&
+    page.record === undefined &&
+    related.length === 0 &&
+    holder === undefined;
+  // Under a record, a part of that record's page with a name of its own, so that its
+  // controls and what it says are told from the record's and from another list's.
+  const region = (lines: readonly string[]): readonly string[] =>
+    holder === undefined
+      ? lines
+      : [
+          `    <section aria-label=${/["&\\]/.test(page.title) ? `{${quoted(page.title)}}` : quoted(page.title)}>`,
+          ...lines,
+          "    </section>",
+        ];
 
   const key = perViewer(page) ? " key={whose(viewer)}" : "";
 
   return [
-    ...rulesOf(page),
-    ...theirsOf(page),
-    ...movesOf(page),
-    `const ${page.names.page} = ({ ${taken.join(", ")} }: PageProps): ReactElement => {`,
+    `const ${name} = ({ ${taken.join(", ")} }: PageProps${
+      holder === undefined ? "" : ` & Readonly<{ record: ${holder.page.client.record ?? ""} }>`
+    }): ReactElement => {`,
     ...clientOf(page, pages, data),
     ...(bare && data === undefined
       ? [`  return <${page.page.component}${key} client={client} />;`]
@@ -654,48 +783,70 @@ const componentOf = (
           ]
         : [
             "  return (",
-            ...provided(data, [
-              `    <${page.page.component}${key}`,
-              "      client={client}",
-              ...related,
-              ...(buttons.length === 0
-                ? []
-                : [
-                    "      // Which buttons are drawn, and no more than that: the routes hold the",
-                    "      // same rules, and are what keeps anyone out.",
-                    "      may={{",
-                    ...buttons.map((button) => {
-                      const asked = askedOf(page, button);
+            ...region(
+              provided(around, [
+                `    <${page.page.component}${key}`,
+                "      client={client}",
+                ...(holder === undefined
+                  ? []
+                  : [
+                      `      under={{ ${/^[A-Za-z_$][\w$]*$/.test(holder.by) ? holder.by : quoted(holder.by)}: ${at("record", holder.page.record?.key ?? "")} }}`,
+                    ]),
+                ...related,
+                ...(buttons.length === 0
+                  ? []
+                  : [
+                      "      // Which buttons are drawn, and no more than that: the routes hold the",
+                      "      // same rules, and are what keeps anyone out.",
+                      "      may={{",
+                      ...buttons.map((button) => {
+                        const asked = askedOf(page, button);
 
-                      return `        ${button}: allows(viewer, ${rules}.${BUTTONS[button]})${
-                        asked === undefined
-                          ? ""
-                          : ` && theirs(viewer, ${page.names.theirs}.${asked})`
-                      },`;
-                    }),
-                    "      }}",
-                  ]),
-              ...(page.record === undefined
-                ? []
-                : [
-                    "      // Given somewhere to go, View goes to the record's own page, which has",
-                    "      // an address. Without, the record is opened over the list.",
-                    "      onView={",
-                    "        navigation === undefined",
-                    "          ? undefined",
-                    "          : (record) =>",
-                    `              navigation.go(\`/${page.slug}/\${encodeURIComponent(String(${at("record", page.record.key)}))}\`)`,
-                    "      }",
-                  ]),
-              "    />",
-            ]),
+                        return `        ${button}: allows(viewer, ${rules}.${BUTTONS[button]})${
+                          asked === undefined
+                            ? ""
+                            : ` && theirs(viewer, ${page.names.theirs}.${asked})`
+                        },`;
+                      }),
+                      "      }}",
+                    ]),
+                ...(page.record === undefined
+                  ? []
+                  : [
+                      "      // Given somewhere to go, View goes to the record's own page, which has",
+                      "      // an address. Without, the record is opened over the list.",
+                      "      onView={",
+                      "        navigation === undefined",
+                      "          ? undefined",
+                      "          : (record) =>",
+                      `              navigation.go(\`/${page.slug}/\${encodeURIComponent(String(${at("record", page.record.key)}))}\`)`,
+                      "      }",
+                    ]),
+                "    />",
+              ]),
+            ),
             "  );",
           ]),
     "};",
     "",
-    ...recordOf(page, pages, data),
   ];
 };
+
+const componentOf = (
+  page: NamedPage,
+  pages: readonly NamedPage[],
+  data: AppPagesData | undefined,
+): readonly string[] => [
+  ...rulesOf(page),
+  ...theirsOf(page),
+  ...movesOf(page),
+  ...listDrawnBy(page.names.page, page, pages, data),
+  ...underOf(page, pages).flatMap(({ component, of, by }) => [
+    `/** The ${of.title.toLowerCase()} that point at one record of the ${page.title} page, under it on its own page. */`,
+    ...listDrawnBy(component, of, pages, data, { page, by }),
+  ]),
+  ...recordOf(page, pages, data),
+];
 
 const entryOf = (page: NamedPage): readonly string[] => [
   "  {",
@@ -742,7 +893,7 @@ export const emitAppPages = (input: AppPagesInput): string => {
         : []),
       `import { ${page.page.component} } from ${quoted(page.page.from)};`,
       `import { ${page.client.factory} } from ${quoted(page.client.from)};`,
-      ...(asksRecords(page)
+      ...(asksRecords(page) || underOf(page, drawn).length > 0
         ? [`import type { ${page.client.record ?? ""} } from ${quoted(page.client.from)};`]
         : []),
       ...(page.record === undefined

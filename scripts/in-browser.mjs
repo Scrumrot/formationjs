@@ -45,7 +45,7 @@ export const withNoticesFollowed = (config) => ({
 
 /**
  * A resource whose form is handed a field, as a thread's message is: it is
- * written on a screen of the app's own, and its own page has no New button. The
+ * written under what it answers, and its own page has no New button. The
  * run in a browser has to go through it all the same, by a record the service
  * makes, and pass over what only that button starts. It once pressed the
  * button that was not there, and waited out a minute for each of six tests.
@@ -61,13 +61,21 @@ export const REPLY = {
   },
 };
 
-/** A project's config, with the form of those handed the notice they are to. */
+/**
+ * A project's config, with the form of those handed the notice they are to, and with
+ * each notice's own page listing them: the one place that has their New button.
+ */
 export const withRepliesHanded = (config) => ({
   ...config,
-  resources: config.resources.map((resource) =>
-    resource.schema === "schemas/reply.json"
-      ? { ...resource, layout: { given: ["noticeId"] } }
-      : resource,
+  resources: config.resources.map(
+    (resource) =>
+      ({
+        "schemas/reply.json": { ...resource, layout: { given: ["noticeId"] } },
+        "schemas/notice.json": {
+          ...resource,
+          layout: { under: [{ list: "replies", by: "noticeId" }] },
+        },
+      })[resource.schema] ?? resource,
   ),
 });
 

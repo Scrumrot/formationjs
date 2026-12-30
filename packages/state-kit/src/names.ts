@@ -151,6 +151,7 @@ export const bindingOf = (
     form: names.form,
     dataType: names.dataType,
     valuesFrom: names.valuesFrom,
+    initialValues: names.initialValues,
     outcomeType: SUBMIT_OUTCOME_TYPE,
     optionType: names.optionType,
     ...(given ? { given: { type: names.givenType, from: names.givenFrom } } : {}),

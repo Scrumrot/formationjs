@@ -194,7 +194,16 @@ export type ListPageStateInput = Readonly<{
       type: string;
       from: string;
       start?: Readonly<{ field: string; word: string }>;
+      /**
+       * Set where the record the page may be drawn under is the one value a page of
+       * the whole list lacks: the field of `under` that is given, with the record's
+       * state beside it where the form is given that too. The page then creates while
+       * it is held by that field, and at no other time.
+       */
+      under?: Readonly<{ field: string; start?: Readonly<{ field: string; word: string }> }>;
     }>;
+    /** The form's values when it is blank, as its folder exports them. Needed where a field of `under` has `asked`. */
+    initial?: string;
   }>;
   /**
    * What the client's list can be narrowed by: `list` takes a `filter`
@@ -351,6 +360,15 @@ export type ListPageStateInput = Readonly<{
    * can tell of that: the page counts those too, beside the new ones.
    */
   followed?: Readonly<{ from: string; hook: string; following: string; change?: string }>;
+  /**
+   * The fields the list may be held by, where another resource's page for one record
+   * draws this page under that record: each points at one of those, and is a member of
+   * the client's filter by its own name. Given and not empty, the page takes `under`,
+   * the value of one of them, and asks for no list, no file and no news but of the
+   * records that hold it, whatever the controls over the list say. `asked` is set for a
+   * field the form has a control for: a new record's form is then opened with it filled in.
+   */
+  under?: readonly Readonly<{ field: string; key: RelatedKey; asked?: true }>[];
 }>;
 
 export type ListPageState = Readonly<{
@@ -996,6 +1014,14 @@ export const emitListPageState = (input: ListPageStateInput): ListPageState => {
   const mayType = `${input.name}ListPageMay`;
   const optionsType = `${input.name}ListPageOptions`;
   const relatedType = `${input.name}ListPageRelated`;
+  const underType = `${input.name}ListPageUnder`;
+  const underBy = input.under ?? [];
+  const nested = underBy.length > 0;
+  /** An expression that holds while `under` is not of this field: with one, that there is none. */
+  const notUnder = (field: string): string =>
+    underBy.length === 1
+      ? "under === undefined"
+      : `under === undefined || !(${quoted(field)} in under)`;
   const { calls, record, type: clientType } = input.client;
   const { form, noun } = input;
   // A page can only do what the client has a method for, and can only create
@@ -1004,8 +1030,12 @@ export const emitListPageState = (input: ListPageStateInput): ListPageState => {
   // What a new record is given, where the page can say: the word its state
   // starts as.
   const start = given?.start;
+  // Or what it can say only while it is under the record: that record's key.
+  const givenUnder = start === undefined ? given?.under : undefined;
   const create =
-    form === undefined || (given !== undefined && start === undefined) ? undefined : calls.create;
+    form === undefined || (given !== undefined && start === undefined && givenUnder === undefined)
+      ? undefined
+      : calls.create;
   // What the form is given while it is open on no record.
   const givenAfresh =
     given === undefined ? "" : start === undefined ? `${given.from}({})` : "NEW_GIVEN";
@@ -1015,7 +1045,9 @@ export const emitListPageState = (input: ListPageStateInput): ListPageState => {
   const exported = input.exported;
   // A file of records is records created: only where the page creates, and
   // withheld from whoever may not.
-  const imported = create === undefined ? undefined : input.imported;
+  // Nor where it creates only under another record: a file's rows say for
+  // themselves what they point at, and cannot be given it.
+  const imported = create === undefined || givenUnder !== undefined ? undefined : input.imported;
   const can = {
     create: create !== undefined,
     edit: update !== undefined,
@@ -1605,8 +1637,12 @@ const importedFrom = (reply: ImportReply): Imported => {
 };
 
 `;
+  // What the list is narrowed to, of the controls as `held` has them. A page that
+  // may be under another record adds that, last: nothing a control says is over it.
+  const filterFor = (held: string): string =>
+    !nested ? `filterOf(${held})` : narrows ? `asksFor(${held})` : "under ?? {}";
   // What a page of the list is asked for, as the client's list takes it.
-  const question = `{ limit: pageSize, offset: asked.offset${when(narrows, ", filter: filterOf(asked.narrowed)")}${when(
+  const question = `{ limit: pageSize, offset: asked.offset${when(narrows || nested, `, filter: ${filterFor("asked.narrowed")}`)}${when(
     sorts,
     // Left out, and not sent as `undefined`: under
     // `exactOptionalPropertyTypes` the client takes a sort or no `sort`.
@@ -1701,13 +1737,13 @@ const importedFrom = (reply: ImportReply): Imported => {
     `
   // What the count is of. Narrowed another way it is another list, and what was
   // told of the last one is no news of this.
-  const about = ${narrows ? "JSON.stringify(asked.narrowed)" : '""'};
+  const about = ${nested ? `JSON.stringify(${filterFor("asked.narrowed")})` : narrows ? "JSON.stringify(asked.narrowed)" : '""'};
   const [news, setNews] = useState<News>(NO_NEWS);
   // Before the list is asked for, so that this finds out what there is no later
   // than the list does: what is stored between the two is then said to be new
   // where it is also in the rows, and never left out of both.
   const following = ${followed?.hook ?? ""}({
-    client,${when(narrows, "\n    filter: filterOf(asked.narrowed),")}
+    client,${when(narrows || nested, `\n    filter: ${filterFor("asked.narrowed")},`)}
     turn: news.turn,
 ${
   followed?.change === undefined
@@ -1746,7 +1782,7 @@ ${when(follows, `    // What has been told by now is in the answer to this.\n${b
   }
 
     return () => question.abort();
-  }, [client, pageSize, asked]);
+  }, [client, pageSize, asked${when(nested, ", heldAt")}]);
 `;
   // The page reading through the app's cache. What it is asked for and what
   // an answer comes to are the two texts above. What differs is who asks, and
@@ -1834,6 +1870,38 @@ ${when(
     // for it is not taken for the answer.
   }, [listed.reply, listed.asking]);
 `;
+  // The fields a new record's form opens with filled in, while the page is under
+  // the record they point at: those it has a control for. The control stays, so
+  // what is sent is what is shown. None where it creates only under the record it is
+  // given: held by any other field, it has no form to open.
+  const filled =
+    create === undefined || givenUnder !== undefined
+      ? []
+      : underBy.filter((field) => field.asked === true);
+  const prefills = filled.length > 0;
+  const [firstUnder] = underBy;
+  const filledIn = filled.map(({ field }) =>
+    underBy.length === 1
+      ? `${keyed(field)}: ${at("under", field)}`
+      : `...(${quoted(field)} in under ? { ${keyed(field)}: ${at("under", field)} } : {})`,
+  );
+  const blankForm = !prefills
+    ? `    // Blank, whatever the form was last open on.
+    form.reset();`
+    : `    // Blank, whatever the form was last open on, but for the record the list is
+    // under. That is filled in where the form asks for it, for whoever looks to see.
+    form.reset(
+      under === undefined ? undefined : { ...${form?.initial ?? ""}, ${filledIn.join(", ")} },
+    );`;
+  // What a new record is given that no control asks for.
+  const newGiven =
+    givenUnder === undefined
+      ? when(start !== undefined, ", given: NEW_GIVEN")
+      : `, given: { ${keyed(givenUnder.field)}: ${at("under", givenUnder.field)}${
+          givenUnder.start === undefined
+            ? ""
+            : `, ${owned(givenUnder.start.field)}: ${quoted(givenUnder.start.word)}`
+        } }`;
   // React's own types, where the page has a handler typed by one.
   const reactTypes = [...(can.import ? ["ChangeEvent"] : []), ...(relates ? ["MouseEvent"] : [])];
 
@@ -1845,7 +1913,7 @@ ${when(reactTypes.length > 0, `import type { ${reactTypes.join(", ")} } from "re
   }${when(follows, `\nimport { ${followed?.hook ?? ""} } from ${quoted(followed?.from ?? "")};\nimport type { ${followed?.following ?? ""} } from ${quoted(followed?.from ?? "")};`)}
 ${when(
   form !== undefined && edits,
-  `import { type ${form?.dataType ?? ""}, ${given === undefined ? "" : `type ${given.type}, ${given.from}, `}${can.edit ? `${form?.valuesFrom ?? ""}, ` : ""}${form?.hook ?? ""} } from ${quoted(form?.from ?? "")};`,
+  `import { type ${form?.dataType ?? ""}, ${given === undefined ? "" : `type ${given.type}, ${given.from}, `}${prefills ? `${form?.initial ?? ""}, ` : ""}${can.edit ? `${form?.valuesFrom ?? ""}, ` : ""}${form?.hook ?? ""} } from ${quoted(form?.from ?? "")};`,
 )}
 
 // What the ${noun} page does. What it looks like is ${input.name}ListPage's, which calls
@@ -1886,17 +1954,36 @@ ${when(guarded, `  may: ${mayType};\n`)}${when(
    */
   related?: ${relatedType} | undefined;
 `,
+  )}${when(
+    nested,
+    `  /**
+   * The one record this list is under, on that record's own page. Given, the list
+   * is always of the ${input.exported?.plural ?? "records"} that point at it. The controls narrow that further
+   * and never widen it. Left out, the list is of all there are.
+   */
+  under?: ${underType} | undefined;
+`,
   )}}>;
 ${when(
-  follows,
-  followed?.change === undefined
-    ? newsHelpers(noun, followed?.following ?? "", can.create)
-    : changedNewsHelpers(noun, followed.following, edits, {
-        record,
-        key: input.key,
-        change: followed.change,
-      }),
-)}${when(relates, `${RELATED_TYPES}\n${relatedOptionsType(relatedType, noun, pointing)}${useRelatedText(input.related?.limit ?? 0, over.length > 0)}`)}
+  nested,
+  `
+/**
+ * The record a list is under, by the field of a ${noun} that holds its key${when(underBy.length > 1, ":\n * one of these, and not several")}.
+ */
+export type ${underType} = ${underBy
+    .map(({ field, key }) => `Readonly<{ ${keyed(field)}: ${key} }>`)
+    .join(" | ")};
+`,
+)}${when(
+    follows,
+    followed?.change === undefined
+      ? newsHelpers(noun, followed?.following ?? "", can.create)
+      : changedNewsHelpers(noun, followed.following, edits, {
+          record,
+          key: input.key,
+          change: followed.change,
+        }),
+  )}${when(relates, `${RELATED_TYPES}\n${relatedOptionsType(relatedType, noun, pointing)}${useRelatedText(input.related?.limit ?? 0, over.length > 0)}`)}
 /** Every way a call made here can end other than with what it was made for. */
 type Refused = ${refused.map(quoted).join(" | ")};
 
@@ -2078,7 +2165,7 @@ ${when(
    * the dialog was opened again shuts nothing.${when(kept, "\n   *\n   * `version` is which version of the record the form was filled from, once\n   * the record's own answer has said: a save names it, and is refused where\n   * the record is no longer that one. Until then, and where the answer never\n   * comes, a save names none and writes over whatever is there.\n   *\n   * `answered` is that answer, from when it arrives until it has been acted\n   * on. `sent` is whether a save has been made from this opening. `behind`\n   * holds where the answer said the row was out of date and the form was\n   * somebody's by then: they had typed in it, or pressed Save on it. What it\n   * holds is kept, and nothing more is sent from it.")}${when(
      given !== undefined,
      "\n   *\n   * `given` is the values of the fields the form has no control for, read off\n   * the same record the form was filled from.",
-   )}${when(start !== undefined, " For a new one it is `NEW_GIVEN`.")}
+   )}${when(start !== undefined, " For a new one it is `NEW_GIVEN`.")}${when(givenUnder !== undefined, "\n   * For a new one, the record the list is under.")}
    */
   editing: Readonly<{ open: boolean; record: ${record} | undefined; opening: number${given === undefined ? "" : `; given: ${given.type}`}${when(kept, `; version: string | undefined; behind: boolean; answered: Readonly<{ record: ${record}; version: string | undefined }> | undefined; sent: boolean`)} }>;
 `,
@@ -2153,9 +2240,39 @@ const lastOffset = (total: number, pageSize: number): number =>
 const shown = (view: View): Asked =>
   view.loading ? view.asked : (view.answered ?? view.asked);
 
-export const ${hook} = ({ client, pageSize${when(guarded, ", may")}${when(relates, ", related = {}")} }: ${optionsType}) => {
+export const ${hook} = ({ client, pageSize${when(guarded, ", may")}${when(relates, ", related = {}")}${when(nested, ", under")} }: ${optionsType}) => {
 ${when(edits, `  const form = ${form?.hook ?? ""}();\n`)}  const [view, setView] = useState<View>(START);
   const { asked } = view;${when(
+    nested,
+    `
+  // The field this list is held by, while it is under another record.
+  const heldBy = ${
+    underBy.length === 1
+      ? `under === undefined ? undefined : (${quoted(firstUnder?.field ?? "")} as const)`
+      : `under === undefined ? undefined : ${underBy
+          .map(({ field }, index) =>
+            index === underBy.length - 1
+              ? `(${quoted(field)} as const)`
+              : `${quoted(field)} in under ? (${quoted(field)} as const) : `,
+          )
+          .join("")}`
+  };${when(
+    narrows,
+    `
+  // What the list is asked for: what the controls hold, and over all of it the
+  // record it is under. Put in here and not among what the controls hold, so that
+  // nothing that empties or changes those can let the list go.
+  const asksFor = (narrowing: Narrowing): ${filter?.type ?? ""} => ({
+    ...filterOf(narrowing),
+    ...under,
+  });`,
+  )}${when(
+    data === undefined,
+    `
+  // As text: \`under\` is most often made on every render, and is the same one.
+  const heldAt = JSON.stringify(under ?? {});`,
+  )}`,
+  )}${when(
     data !== undefined,
     `
   // The rows on screen, with where they start and how many there are in
@@ -2354,11 +2471,17 @@ ${
     can.create,
     `
   const create = (): void => {
-    // Blank, whatever the form was last open on.
-    form.reset();
+${when(
+  givenUnder !== undefined,
+  `    // Offered only under the record the form is given, so there is one. Said for
+    // the compiler.
+    if (${notUnder(givenUnder?.field ?? "")}) return;
+
+`,
+)}${blankForm}
     setView((held) => ({
       ...held,
-      editing: { open: true, record: undefined${OPENED_AGAIN}${when(start !== undefined, ", given: NEW_GIVEN")}${when(kept, AFRESH)} },
+      editing: { open: true, record: undefined${OPENED_AGAIN}${newGiven}${when(kept, AFRESH)} },
     }));
   };
 `,
@@ -2497,8 +2620,8 @@ ${when(
     const now = shown(view);
 
     void client.${exported?.call.name ?? ""}(${when(
-      narrows || sorts,
-      `{${when(narrows, " filter: filterOf(now.narrowed)")}${when(narrows && sorts, ",")}${when(
+      narrows || nested || sorts,
+      `{${when(narrows || nested, ` filter: ${filterFor("now.narrowed")}`)}${when((narrows || nested) && sorts, ",")}${when(
         sorts,
         // Left out, and not sent as `undefined`, as with the list itself.
         " ...(now.sorted === undefined ? {} : { sort: now.sorted })",
@@ -2753,9 +2876,9 @@ ${when(
     `    /**
      * Opens the browser's file picker, for a file of records to take in.
      * \`undefined\` for someone who may not create: a file of records is
-     * records created.
+     * records created.${when(nested, "\n     * And under another record: each of a file's rows says for itself what it\n     * points at, and the list there would not show what pointed elsewhere.")}
      */
-    importFile: may.create === false ? undefined : importFile,
+    importFile: ${when(nested, "heldBy !== undefined || ")}may.create === false ? undefined : importFile,
     /** For the file input the picker is, which is never drawn. */
     picker,
     /** What that input calls with its change event: sends the file picked. */
@@ -2770,7 +2893,16 @@ ${when(
     guarded,
     `    // \`undefined\` for someone who may not, which is how a button is left out.
 `,
-  )}${when(can.create, "    create: may.create === false ? undefined : create,\n")}${when(can.edit, "    edit: may.edit === false ? undefined : edit,\n")}${when(asksEdit, "    mayEdit,\n")}${when(can.remove, "    remove: may.remove === false ? undefined : remove,\n")}${when(asksRemove, "    mayRemove,\n")}${when(edits, "    editing: view.editing,\n    close,\n    save,\n")}${when(can.remove, "    removing: view.removing,\n    keep,\n    confirmRemove,\n")}  };
+  )}${when(can.create, `    create: ${when(givenUnder !== undefined, `heldBy !== ${quoted(givenUnder?.field ?? "")} || `)}may.create === false ? undefined : create,\n`)}${when(can.edit, "    edit: may.edit === false ? undefined : edit,\n")}${when(asksEdit, "    mayEdit,\n")}${when(can.remove, "    remove: may.remove === false ? undefined : remove,\n")}${when(asksRemove, "    mayRemove,\n")}${when(edits, "    editing: view.editing,\n    close,\n    save,\n")}${when(can.remove, "    removing: view.removing,\n    keep,\n    confirmRemove,\n")}${when(
+    nested,
+    `    /**
+     * The field the list is held by, while it is under the record that field points
+     * at, and \`undefined\` otherwise. It is the same on every row, so the page then
+     * draws no column and no control for it.
+     */
+    heldBy,
+`,
+  )}  };
 };
 `;
 
@@ -2795,6 +2927,8 @@ ${when(
       ...(data === undefined ? {} : { held: true as const }),
       ...(follows ? { news: true as const } : {}),
       ...(relates ? { related: { type: relatedType, choices: picks.length > 0 } } : {}),
+      ...(nested ? { under: { type: underType, fields: underBy.map(({ field }) => field) } } : {}),
+      ...(givenUnder === undefined ? {} : { createsUnder: true as const }),
     },
     file: { path: `${hook}.ts`, content },
   };

@@ -348,6 +348,8 @@ have a name. Text over a picture is one thing it cannot measure, and
 you add is gone through too, where it has an example to make a record from, and has its
 list opened where it has none. One whose form is given a field (`layout.given`) has no New
 button: its record is made at the service, and is read, changed and removed on the page.
+Where a record's page lists what points at it (`layout.under`, from 0.8.2), the run makes
+one there with New, and looks for it on that page and on no other's.
 From 0.8.1 the run looks on a record's page for what that page shows: where
 `layout.details` names the fields, the text of those and of no other, and the word of the
 state only where it is one of them. It moves a record only where the resource has
@@ -700,6 +702,8 @@ position: sections, columns and order, and no coordinates.
 - `detailsBlank` is what a record read on its own does with a field that holds nothing:
   `"show"` says it is not set, which is also what it is left out, and `"hide"` leaves the
   field out, its name with it. See below.
+- `under` is the lists drawn under one record on its own page: the replies to a notice, the
+  purchases from a supplier (from 0.8.2). See below.
 
 A field the form's layout does not name is never dropped. It is drawn after the sections,
 in the schema's order, and the run says which fields those are (`project/layout-unplaced`,
@@ -754,6 +758,39 @@ and are shown. A section or a group with nothing left in it goes with its title,
 record with nothing to show says so in one line. It is one choice for the whole record: if
 it were made field by field, nobody reading a record could tell a field that is blank from
 one that was never going to be shown.
+
+**A record's page lists the records that point at it** where its `layout` says which (from
+0.8.2). With `noticeId` a field of a reply that points at a notice
+(`x-formation-references`):
+
+```json
+{
+  "schema": "schemas/notice.json",
+  "layout": { "under": [{ "list": "replies", "by": "noticeId" }] }
+}
+```
+
+`list` is the other resource by its path, and `by` is the field of its records that holds
+this record's key. The page of one notice then has the replies' own list page under the
+notice, held to that notice. Its controls narrow the list further and never widen it, and
+`noticeId` has no control and no column there. Export is of these replies, and a list that is
+followed tells only of these. It is drawn for whoever `access` lets list the replies, and
+for nobody else.
+
+New is there, and what it makes points at this notice. A form that is given the field
+(`"given": ["noticeId"]`) is given it by the page. A form that asks for it opens with it
+filled in, and the person can pick another. A form that is given anything else besides has no
+New here either, since the page knows nothing of the rest. There is no Import: each row of a
+file says for itself what it points at. The page that lists every reply stays as it was.
+
+It needs `app` under `web`, because the module of pages is where one resource's page is
+drawn inside another's: `NoticeRepliesList` is written there, and the page of a notice takes
+it as `drawUnder`. On a screen of your own, hand `ReplyListPage` the record yourself:
+`under={{ noticeId }}`. It takes that prop only where some `layout` lists the replies. An
+entry is refused with `project/config-invalid` where `list` is no resource of the config or
+cannot be listed, where `by` does not point here or is no field a list is narrowed by, and
+where this resource has no page for one record. A resource may be listed under itself, and
+under one record a resource is listed once. `formation add --like` does not copy the key.
 
 Only a record's top-level fields are placed. A group or a list is one unit: it is placed
 by its name and laid out inside as it always is. A name that is not a field the form has

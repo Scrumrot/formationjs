@@ -117,6 +117,8 @@ export type GeneratedForm = Readonly<{
   names: Readonly<{
     hook: string;
     valuesFrom: string;
+    /** The form's values when it is blank. */
+    initial: string;
     dataType: string;
     /**
      * Where the form is given the values of fields it has no control for: the
@@ -215,6 +217,11 @@ export type GeneratedListTable = Readonly<{
    * hands it `related` where this holds and not otherwise.
    */
   related: boolean;
+  /**
+   * Whether it takes `without`, the field whose column is to be left out: only
+   * where one of its columns is of a field the page may be held by.
+   */
+  without: boolean;
   /** As `GeneratedForm.copyIn`: what a copy-in UI kit still has to add. */
   copyIn?: Readonly<{ components: readonly string[] }>;
 }>;
@@ -280,6 +287,8 @@ export type GeneratedListPage = Readonly<{
    * were there to be read by nobody the compiler would let.
    */
   can: ListPageBinding["can"];
+  /** Set where `can.create` holds only while the page is drawn under another record. */
+  createsUnder?: true;
   /**
    * Whether the page, and its page for one record, take the other resources
    * its records point at (`related`). Whoever mounts them hands those in.
@@ -293,7 +302,7 @@ export type GeneratedListPage = Readonly<{
  * and the markup cannot be told different things.
  */
 export type ListPageSource = Pick<ListPageInput, "name" | "title" | "noun" | "table"> &
-  Pick<ListPageStateInput, "key" | "client" | "uncounted" | "exported" | "imported"> &
+  Pick<ListPageStateInput, "key" | "client" | "uncounted" | "exported" | "imported" | "under"> &
   Readonly<{
     /**
      * Where the resource's list is followed: the hook that follows it, which
@@ -374,6 +383,11 @@ export type ListPageSource = Pick<ListPageInput, "name" | "title" | "noun" | "ta
        * one written before there were moves.
        */
       moves?: NonNullable<DetailsPageStateInput["moves"]>;
+      /**
+       * Whether that page takes what is drawn under its record: the lists of the
+       * records that point at it, which whoever mounts the page hands in.
+       */
+      under?: true;
     }>;
     /**
      * What the pages keep answers in, where the project keeps them in one
@@ -542,6 +556,7 @@ export const listTableFrom = (
       file,
       sorts: assembled.sorts,
       related: assembled.related,
+      without: assembled.without,
       ...(copyIn === undefined ? {} : { copyIn }),
     },
     assembled.omitted.map((entry): Diagnostic => ({
@@ -595,6 +610,7 @@ const detailsPageOf = (
       listTitle: source.title,
       client: { type: source.client.type, from: source.client.from },
       details: { component: details, from: `./${details}` },
+      ...(record.under === undefined ? {} : { under: { record: source.client.record } }),
       state: state.binding,
     },
     ui,
@@ -731,6 +747,7 @@ export const listPageFrom = (
     ...(source.byRecord === undefined ? {} : { byRecord: source.byRecord }),
     details: detailed !== undefined,
     ...(source.related === undefined ? {} : { related: source.related }),
+    ...(source.under === undefined ? {} : { under: source.under }),
   });
   const assembled = assembleListPage(
     {
@@ -842,6 +859,9 @@ export const listPageFrom = (
             },
           }),
       can: state.binding.can,
+      ...(state.binding.createsUnder === undefined
+        ? {}
+        : { createsUnder: state.binding.createsUnder }),
       related: state.binding.related !== undefined,
     },
     // Said for the reason a table says what it has no column for: a record
@@ -987,6 +1007,7 @@ export const formFrom = (
       names: {
         hook: stateOutput.binding.form,
         valuesFrom: stateOutput.binding.valuesFrom,
+        initial: stateOutput.binding.initialValues,
         dataType: stateOutput.binding.dataType,
         ...(stateOutput.binding.given === undefined ? {} : { given: stateOutput.binding.given }),
       },

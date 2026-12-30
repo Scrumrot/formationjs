@@ -72,6 +72,111 @@ describe("a page for one record beside a resource of that name", () => {
   });
 });
 
+describe("the lists under a record", () => {
+  const supplier = page({
+    name: "Supplier",
+    title: "Suppliers",
+    slug: "suppliers",
+    client: {
+      from: "../resources/suppliers/client",
+      factory: "createSupplierClient",
+      record: "SupplierWire",
+    },
+    record: {
+      from: "../resources/suppliers/SupplierDetailsPage",
+      component: "SupplierDetailsPage",
+      key: "id",
+      under: [{ list: "purchase-orders", by: "supplierId" }],
+    },
+  });
+  const declaredIn = (source: string): readonly string[] =>
+    [...source.matchAll(/^const (\w+) = \(/gm)].map((found) => found[1] ?? "");
+
+  it("are each a component named after both, held to the record and begun anew for another", () => {
+    const source = emitAppPages({ pages: [supplier, page()] });
+
+    expect(declaredIn(source)).toContain("SupplierPurchaseOrdersList");
+    expect(source).toContain("under={{ supplierId: record.id }}");
+    expect(source).toContain("<SupplierPurchaseOrdersList key={String(record.id)}");
+    expect(source).toContain('import type { SupplierWire } from "../resources/suppliers/client";');
+    // The page of the whole list is held to nothing.
+    expect(source.split("under={{")).toHaveLength(2);
+  });
+
+  // Two beside each other with one key are told off by React, which says it may
+  // then draw one twice or leave one out. Seen in a browser, which is where it shows.
+  it("are each told from the other, where a record has two", () => {
+    const contract = page({
+      name: "Contract",
+      title: "Contracts",
+      slug: "contracts",
+      client: { from: "../resources/contracts/client", factory: "createContractClient" },
+      page: {
+        from: "../resources/contracts/ContractListPage",
+        component: "ContractListPage",
+        can: { create: true, edit: true, remove: true },
+      },
+    });
+    const source = emitAppPages({
+      pages: [
+        {
+          ...supplier,
+          record: {
+            ...supplier.record,
+            under: [
+              { list: "purchase-orders", by: "supplierId" },
+              { list: "contracts", by: "supplierId" },
+            ],
+          },
+        } as AppPageInput,
+        page(),
+        contract,
+      ],
+    });
+    const keys = [...source.matchAll(/<Supplier\w+List\s+key=\{([^}]+\}?[^}]*)\}/g)].map(
+      (found) => found[1] ?? "",
+    );
+
+    expect(keys).toHaveLength(2);
+    expect(new Set(keys).size).toBe(2);
+    expect(keys.every((key) => key.includes("record.id"))).toBe(true);
+  });
+
+  it("take no name that something else on the page has", () => {
+    const source = emitAppPages({
+      pages: [
+        supplier,
+        page(),
+        page({
+          name: "SupplierPurchaseOrders",
+          slug: "supplier-purchase-orders",
+          page: {
+            from: "../resources/supplier-purchase-orders/SupplierPurchaseOrdersList",
+            component: "SupplierPurchaseOrdersList",
+            can: { create: true, edit: true, remove: true },
+          },
+        }),
+      ],
+    });
+
+    expect(declaredIn(source)).toContain("SupplierPurchaseOrdersUnderList");
+    expect(declaredIn(source)).not.toContain("SupplierPurchaseOrdersList");
+  });
+
+  it("are drawn for whoever may list them, and their New for whoever may create", () => {
+    const made = { ...guarded, page: { ...guarded.page, createsUnder: true as const } };
+    const source = emitAppPages({
+      pages: [{ ...supplier, access: { list: { kind: "signed-in" } } }, made],
+    } as Parameters<typeof emitAppPages>[0]);
+    const [before = "", after = ""] = source.split("const SupplierPurchaseOrdersList");
+
+    expect(after).toMatch(/drawUnder=\{\(record\) => \(\s*allows\(viewer, \w+\.list\) \?/);
+    expect(after.slice(0, after.indexOf("\n};"))).toContain("create: allows(");
+    // It creates only there, so the page of the whole list is told nothing of it.
+    expect(`${before}${after.slice(after.indexOf("\n};"))}`).not.toContain("create: allows(");
+  });
+});
+
 describe("a page for one record that shows fewer of the fields that point at others", () => {
   const pointing = (related?: readonly string[]): string => {
     const supplier = page({
