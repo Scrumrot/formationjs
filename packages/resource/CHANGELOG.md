@@ -1,5 +1,17 @@
 # @formationjs/resource
 
+## 0.6.2
+
+### Patch Changes
+
+- Updated dependencies [aa36c8f]
+- Updated dependencies [9fb9ced]
+- Updated dependencies [2d6f05a]
+- Updated dependencies [0bb932b]
+- Updated dependencies [f51710b]
+- Updated dependencies [72814b8]
+  - @formationjs/core@0.7.2
+
 ## 0.6.1
 
 ### Patch Changes

@@ -1,5 +1,78 @@
 # @formationjs/core
 
+## 0.7.2
+
+### Patch Changes
+
+- aa36c8f: A generated list has no column for a key the service makes. A UUID that no client sends (`readOnly`, `"format": "uuid"`) was the first column of every list and the widest, and on a phone it was all a row showed. It is left out where nobody chose the columns and the record has something else to show. A row is still keyed by it and its buttons are still named by it, the record's own page still shows it, and the table's comment says how to have the column: name the key in the resource's `layout`, under `list`. A key a client writes, a number, and a key that is no UUID keep their column.
+
+  Under MUI a column of long text keeps a width of its own, as it already did under shadcn. In a table too wide for a phone it was the column that gave way, and a message came out two words to a line.
+
+- 9fb9ced: A record's page draws a field that may have one of several shapes. The form could fill one in and `<Name>Details` left it out, so a person could write a value that no page showed them back. What the form can fill in, the page now shows, in the schema's order and with the schema's labels.
+
+  - **Shapes told apart by a property** (`oneOf` with a `discriminator`, `z.discriminatedUnion`): under the field's name, which shape the value has, in the words of the form's picker, and then that shape's fields and no other's.
+  - **A word or a list:** the word beside the field's name, or the list under it.
+  - **A list of either** is drawn item by item.
+
+  One that may be absent or null, and is, is said to be not set, or is left out with its name under `"detailsBlank": "hide"`. `layout.details` may name such a field, and the run says so where it does not.
+
+  A field whose shapes nothing tells apart has no picker in the form. It is still left out of the page, and the component's comment says why. A table still has no column for any of these.
+
+  **In a project you have,** the next `sync` writes `<Name>Details.tsx` again where a schema has such a field. A view of it that you wrote beside the component now shows it a second time.
+
+  The browser's run of a new project looks on a record's page for what it typed in such a field. A project that already has the run keeps the one it was created with.
+
+- 2d6f05a: What points at a record can be drawn on its page as a stream: the messages of a room, the comments on a ticket. An app with such a screen had to write it by hand, on the hook that follows the list.
+
+  ```json
+  {
+    "schema": "schemas/room.json",
+    "layout": { "under": [{ "list": "messages", "by": "roomId", "as": "stream" }] }
+  }
+  ```
+
+  - **As they come.** Oldest first and the newest at the bottom. A record that somebody else stores is there with no click, and one that is changed is changed where it stands. The page begins with the newest twenty, and a button asks for the ones before them.
+  - **Who and when** is over each one, and the viewer's own are set apart, where the schema says who made it (`"x-formation-caller": "creator"`).
+  - **The form is under it**, always open, where a list there would have New. What is sent is in the stream at once, the form is empty again, and the keyboard is left in it for the next one.
+  - **Whoever is reading is left alone.** The box stays at the end for whoever is there, and does not pull down whoever has scrolled up.
+
+  The other resource needs `"follow": true`, and is refused without it. `"as": "list"` is what `under` drew before and draws with `as` left out. With no stream in a config every generated file is as it was.
+
+  The browser's run of a new project goes through each stream its config has. A project that already has the run keeps the one it was created with.
+
+- 0bb932b: A record's page lists the records that point at it. A list page shows every record of its resource and knows no one parent, so a reply's had no New button and a notice's page said nothing of its replies. An app with a thread and its messages had to write that screen by hand.
+
+  ```json
+  {
+    "schema": "schemas/notice.json",
+    "layout": { "under": [{ "list": "replies", "by": "noticeId" }] }
+  }
+  ```
+
+  - **The list is held to the record.** It is the other resource's own list page, always narrowed to this record, whatever its controls hold. The field has no column and no control there, Export is of these records, and a followed list tells only of these.
+  - **New is there.** A form that is given the field is given this record. A form that asks for it opens with it filled in. There is no Import there, since each row of a file says for itself what it points at.
+  - **Who sees it** is whoever `access` lets list the other resource.
+
+  `under` needs `app` under `web`, which is where one resource's page is drawn inside another's. An entry that cannot be drawn is refused at its place in the config, with the reason. With no `under` every file is written as it was.
+
+  The browser's run of a new project makes a record under another where the config lists one, and looks for it on that page and on no other's. A project that already has the run keeps the one it was created with.
+
+- f51710b: A list page keeps its filters to one row, with the rest behind "More filters", and a long text field gets a contains filter.
+
+  **The row.** A field's control counts as one box and a range as two. The first four boxes' worth stay over the table with Apply and Clear, and the rest are folded away behind a third button, More filters. It draws them under the row and folds them away again. Folded away they still narrow the list, and the button says how many of them hold something: "More filters (2)". Where Apply is refused for one of them, they are drawn. Before, every control was drawn: a resource with a few fields and the two stamps' ranges began its list halfway down the window, and under MUI Clear could be left on a line by itself. Apply and Clear now wrap together. Under MUI every box over a list is one width, where a text box was drawn wider than a pick: four of them and the buttons were wider than the page.
+
+  **A long text.** A field of prose (`"format": "multiline"`, or room for a paragraph) had no control over a list, since nobody types a paragraph to the letter. It has a box now, which asks for the records whose text contains what was typed (`body.contains`), as a short text's box does. A secret still has none.
+
+  `npm run sync` brings both to a project that exists. Its browser tests (`test/browser/app.spec.ts`) open the fold before they look for a control in it, and look at the page with it open: `formation upgrade` brings that file.
+
+- 72814b8: A schema file called by all it holds gives a resource that is one of them. `formation create --resources users.json`, for a schema with no `title`, called the resource `Users` and made that plural a second time: the table was `userses` and the project answered at `/userses`. It is now a `User`, at `/users`, and the run says the name is the file's in the singular. A schema with a `title` is named by it as before, and so is a file called by one thing (`status.json`, `delivery-address.json`).
+
+  **What one of a list is called is right for more words.** A list field called `expenses` had the button "Add expens", and its items were an `Expens` in Rust and in GraphQL. The same went for `cases`, `purchases`, `responses`, `databases` and `sizes`: the "e" is the word's own, and was taken with the "s". `movies` gave a "Movy" and `ties` a "Ty". Words that are one thing and end in s are left as they are: an alias, a canvas, a lens, the news, a series.
+
+  **In a project you have,** the next `sync` writes those names again where a list field has one of them: a label in a form, and the name of a nested type in a Rust service or a GraphQL schema. Code of your own that names such a type (`Expens`) has to follow. `formation dump` reads a table called `expenses` as an `Expense`.
+
+  The `create_project` tool for an agent now says how a resource is named, and that the result says so under `project/resource-named`.
+
 ## 0.7.1
 
 ### Patch Changes
