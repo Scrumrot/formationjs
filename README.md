@@ -352,11 +352,11 @@ From 0.8.1 the run looks on a record's page for what that page shows: where
 `layout.details` names the fields, the text of those and of no other, and the word of the
 state only where it is one of them. It moves a record only where the resource has
 `update`, which is where the page has the buttons. And it fills in a field that may have
-one of several shapes (`oneOf`), where the run of 0.8.0 stopped. No record's page shows
-one, so it is held to what the service answered. The run needs `@playwright/test` and a
-browser, which is a download made once (`npx playwright install chromium`). That is why a
-project that does not ask has none of this. `service` and `rust-service` have no app, and
-refuse it.
+one of several shapes (`oneOf`), where the run of 0.8.0 stopped. From 0.8.2 a record's page
+shows one, and the run looks there for what it typed in it. The run needs
+`@playwright/test` and a browser, which is a download made once
+(`npx playwright install chromium`). That is why a project that does not ask has none of
+this. `service` and `rust-service` have no app, and refuse it.
 
 In a Rust project the run is in `web/`, and the service it starts is the program
 `cargo build` left, so build that first: the run compiles nothing, and one that finds no
@@ -3348,7 +3348,9 @@ import { OrderListTable } from "./server/orders/OrderListTable";
 
 With `--list page` the folder gets that table and the page around it: `<Name>ListPage.tsx`
 and `use<Name>ListPage.ts`, and `<Name>Details.tsx`, which draws one record and is what
-the page opens a row in. Where the resource can be read one at a time it also gets a page
+the page opens a row in. A value that may have one of several shapes is drawn there as the
+one it has, wherever the form can fill it in: which shape it is, then that shape's fields,
+or the word, or the list. Where the resource can be read one at a time it also gets a page
 for one record, `<Name>DetailsPage.tsx` and `use<Name>DetailsPage.ts`, for an address
 of its own. Add `--state` and the list's page opens the resource's form too.
 

@@ -1,0 +1,110 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Bulletin",
+  "description": "A message somebody posts, with fields that may have one of several shapes: told apart by a property, or a word or a list.",
+  "type": "object",
+  "required": ["id", "body", "card", "readers"],
+  "properties": {
+    "id": { "type": "string", "format": "uuid", "readOnly": true },
+    "body": { "type": "string", "minLength": 1 },
+    "card": {
+      "oneOf": [
+        { "$ref": "#/$defs/Poll" },
+        { "$ref": "#/$defs/Handoff" },
+        { "$ref": "#/$defs/Done" }
+      ],
+      "discriminator": { "propertyName": "kind" }
+    },
+    "reply": {
+      "oneOf": [{ "$ref": "#/$defs/Handoff" }, { "$ref": "#/$defs/Done" }],
+      "discriminator": { "propertyName": "kind" }
+    },
+    "pinned": {
+      "anyOf": [
+        {
+          "oneOf": [{ "$ref": "#/$defs/Handoff" }, { "$ref": "#/$defs/Done" }],
+          "discriminator": { "propertyName": "kind" }
+        },
+        { "type": "null" }
+      ]
+    },
+    "links": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["via", "url"],
+            "properties": {
+              "via": { "const": "web", "title": "Kept as" },
+              "url": { "type": "string", "format": "uri", "title": "Address" }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["via", "shelf"],
+            "properties": {
+              "via": { "const": "paper", "title": "Kept as" },
+              "shelf": { "type": "integer" }
+            }
+          }
+        ],
+        "discriminator": { "propertyName": "via" }
+      }
+    },
+    "readers": {
+      "title": "Who may read",
+      "anyOf": [
+        { "enum": ["anyone", "signed-in"] },
+        {
+          "type": "array",
+          "title": "Named roles",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      ]
+    },
+    "writers": {
+      "title": "Who may answer",
+      "anyOf": [
+        { "enum": ["anyone", "signed-in"] },
+        { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      ]
+    },
+    "shifts": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          { "enum": ["day", "night"] },
+          { "type": "array", "title": "Hours", "items": { "type": "integer" } }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "Poll": {
+      "type": "object",
+      "required": ["kind", "question", "options"],
+      "properties": {
+        "kind": { "const": "poll" },
+        "question": { "type": "string", "minLength": 1 },
+        "closes": { "type": "string", "format": "date-time" },
+        "options": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "Handoff": {
+      "type": "object",
+      "required": ["kind", "to"],
+      "properties": {
+        "kind": { "const": "handoff" },
+        "to": { "type": "string", "minLength": 1 },
+        "note": { "type": "string" },
+        "place": { "type": "object", "properties": { "room": { "type": "string" } } }
+      }
+    },
+    "Done": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": { "kind": { "const": "done" } }
+    }
+  }
+}

@@ -20,6 +20,7 @@ pnpm test            # render and drive every form, once per target
 | `schemas/consent.json`  | JSON Schema | a form with one control kind, so unused runtime must not be emitted                                    |
 | `schemas/delivery.json` | JSON Schema | a section and a list the schema lets be left out, which a blank form has to leave out                  |
 | `schemas/sharing.json`  | JSON Schema | a value that is one of some words or a list (`anyOf` with nothing to tell the two apart but the value) |
+| `schemas/bulletin.json` | JSON Schema | a record's page for values of one of several shapes: required, optional, null, in lists                |
 | `schemas/booking.ts`    | Zod module  | a refinement that names no field, so the error belongs to the form as a whole                          |
 
 ## Targets

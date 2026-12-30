@@ -412,9 +412,13 @@ describe("a browser's run that fills in a form", () => {
       readers: "Named readers",
       "readers.0": "first reader",
     });
-    // And none of it is handed on to be looked for: a record's page leaves out
-    // a field that may have one of several shapes.
-    expect(words).toEqual([{ field: "title", word: "first title" }]);
+    // And what was typed in it is handed on to be looked for, as its field's: a
+    // record's page draws the shape a value has.
+    expect(words).toEqual([
+      { field: "title", word: "first title" },
+      { field: "contact", word: "first street" },
+      { field: "readers", word: "first reader" },
+    ]);
   });
 
   it("picks the word that stands in place of a list, and another shape", async () => {
@@ -431,7 +435,10 @@ describe("a browser's run that fills in a form", () => {
         "contact.number": "first number",
         readers: "Anyone",
       },
-      words: [{ field: "title", word: "first title" }],
+      words: [
+        { field: "title", word: "first title" },
+        { field: "contact", word: "first number" },
+      ],
     });
   });
 

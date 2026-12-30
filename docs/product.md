@@ -443,8 +443,9 @@ Each one ends with something a golden project checks.
   by the client's own sort. A table with no such column is written as it was, and its page
   holds no order. And it
   opens a row in `<Name>Details.tsx`, a third kind of component: one record, each name
-  beside its value, with the groups and lists a table has no column for. The table and the
-  record read a value through one function, so the two cannot write it differently. Where
+  beside its value, with the groups and lists a table has no column for, and a value of one
+  of several shapes as the one it has, wherever the form can fill it in (0.8.2). The table
+  and the record read a value through one function, so the two cannot write it differently. Where
   the resource can be read one at a time there is a second page, `<Name>DetailsPage.tsx`
   with its own hook, which is handed a key as text and asks for that record: the page an
   address leads to. It imports no router. Whatever routes the app hands it the key and a

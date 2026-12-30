@@ -94,8 +94,8 @@ targets.forEach(({ state, ui }) =>
 // and whose details were chosen, and one whose details leave out what is
 // blank. That is said by a `layout`, which only a
 // project's config holds, so each target has a config of its own and is
-// synced. `given-form.test.tsx` and
-// `blank-details.test.tsx` render what comes of it.
+// synced. `given-form.test.tsx`, `blank-details.test.tsx` and
+// `shape-details.test.tsx` render what comes of it.
 targets.forEach(({ state, ui }) => {
   const folder = `src/generated/${state}-${ui.replace("@", "")}/given`;
   const config = {
@@ -118,6 +118,16 @@ targets.forEach(({ state, ui }) => {
           details: ["summary", "count", "paid", "seenAt", "tags", "place", "steps"],
           detailsBlank: "hide",
         },
+      },
+      // Fields that may have one of several shapes, in every way a schema
+      // lets one be there or not, and the same record with its blanks left
+      // out. Each shape is read on a test of its own, and only a compiler
+      // says whether that test tells it which shape it is.
+      { schema: "../../../../schemas/bulletin.json" },
+      {
+        schema: "../../../../schemas/bulletin.json",
+        name: "BriefBulletin",
+        layout: { detailsBlank: "hide" },
       },
     ],
   };

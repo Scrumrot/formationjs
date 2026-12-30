@@ -35,12 +35,12 @@
     "packages/project/TEMPLATES.md#The manifest": "196dc75013b75bbd"
   },
   "guides/resources-in-the-browser.md": {
-    "README.md#The server side": "174521bcfe4aac68",
-    "skills/formation/reference/server.md#Generate an entity's server side": "5ffd48a9e7acc1e3"
+    "README.md#The server side": "4c67ce205e6673a7",
+    "skills/formation/reference/server.md#Generate an entity's server side": "ae91e628ad99d7e8"
   },
   "guides/resources.md": {
-    "README.md#The server side": "174521bcfe4aac68",
-    "skills/formation/reference/server.md#Generate an entity's server side": "5ffd48a9e7acc1e3"
+    "README.md#The server side": "4c67ce205e6673a7",
+    "skills/formation/reference/server.md#Generate an entity's server side": "ae91e628ad99d7e8"
   },
   "guides/schemas.md": {
     "skills/formation/reference/schema.md#Shape the schema, not the output": "d969544fd2046c9d",

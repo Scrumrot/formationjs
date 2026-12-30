@@ -31,6 +31,16 @@
         "details": ["summary", "count", "paid", "seenAt", "tags", "place", "steps"],
         "detailsBlank": "hide"
       }
+    },
+    {
+      "schema": "../../../../schemas/bulletin.json"
+    },
+    {
+      "schema": "../../../../schemas/bulletin.json",
+      "name": "BriefBulletin",
+      "layout": {
+        "detailsBlank": "hide"
+      }
     }
   ]
 }

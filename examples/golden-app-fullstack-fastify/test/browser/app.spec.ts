@@ -39,12 +39,11 @@ import { opens, test } from "./session";
 // What is looked for on a page is what that page draws, and the config says
 // what that is. A record's page that is told which fields to show ("details",
 // under "layout") is asked for the text of those and of no other, and for the
-// word of its state only where the state is one of them. Two kinds of field are
+// word of its state only where the state is one of them. One kind of field is
 // not looked for by what was typed: one that points at another record, which
-// is there by what that one is called, and one that may have one of several
-// shapes, which no page shows. A record is moved along only where its page has
-// the buttons: where the resource can be updated, since a move is a change to
-// it.
+// is there by what that one is called. A record is moved along only where its
+// page has the buttons: where the resource can be updated, since a move is a
+// change to it.
 //
 // Each test runs in light, in dark and at a phone's width (`projects`, in
 // `playwright.config.ts`), and every page it stops at is measured
