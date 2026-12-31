@@ -653,7 +653,10 @@ export const emitRoutes = (input: ApiAdapterInput): string => {
     ...(follows(resource) ? followNote : []),
     " */",
     `export const ${factory} = (${[`repository: ${server.names.repositoryType}`, ...(guarded ? [`identify: ${IDENTIFY_TYPE}`] : []), ...(recorded ? [`audit?: ${AUDIT_TYPE}`] : []), ...(follows(resource) ? [`following?: ${FOLLOWING_TYPE}`] : [])].join(", ")}): Router => {`,
-    "const router = Router();",
+    "// A route's own words as they are written, and no slash after a key: left to",
+    "// itself a router takes `/A1/Close/` for `/a1/close`. See `alone` in the app",
+    "// module for the one spelling this cannot refuse.",
+    "const router = Router({ caseSensitive: true, strict: true });",
     `const handlers = ${server.names.handlersFactory}(repository${recorded ? ", audit" : ""}${followArgument(resource)});`,
     ...(guarded
       ? [

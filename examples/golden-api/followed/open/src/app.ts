@@ -515,6 +515,27 @@ const decodable = (path: string): string =>
   });
 
 /**
+ * Whether a path writes the fixed words of the route it was matched to as the
+ * route writes them.
+ *
+ * Fastify decodes a path before it looks for a route, so `/%6Frders` is matched
+ * to `/orders`: an address with a second spelling, which a rule in front of this
+ * service that goes by the path was never shown. A part of the route that is a
+ * parameter is not a fixed word, and a key may be sent encoded.
+ *
+ * The path is what the router took for it: without the scheme and host a
+ * request line may give first (RFC 9112, 3.2.2), and without what follows a
+ * `?` or a `#`. Read some other way than the router reads it, a path is one
+ * whose words are not the route's, and nothing is at it.
+ */
+const asWritten = (route: string | undefined, url: string): boolean => {
+  const [path = ""] = url.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, "").split(/[?#]/);
+  const parts = path.split("/");
+
+  return (route ?? path).split("/").every((word, at) => /[:*(]/.test(word) || word === parts[at]);
+};
+
+/**
  * Everything the app answers, as a plugin: for an app of your own to register,
  * under whatever path it likes (`app.register(appRoutes(repositories), { prefix:
  * "/api" })`). `createApp` registers it on an instance made for it.
@@ -536,6 +557,13 @@ export const appRoutes =
     following: Following = {},
   ): FastifyPluginCallback =>
   (app, _options, done) => {
+    // An address is spelled one way: see `asWritten`. Asked once a route is found,
+    // and of every route registered here, and answered as a path nothing is at.
+    app.addHook("onRequest", (request, reply, next) => {
+      if (asWritten(request.routeOptions.url, request.url)) next();
+      else reply.callNotFound();
+    });
+
     // One gate for every list followed here, so that all of them together have no
     // more than so many statements in flight. And one count of the records their
     // connections remember having sent, so that all of them together remember no

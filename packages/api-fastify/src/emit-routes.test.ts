@@ -66,7 +66,10 @@ describe("the operations decide what is emitted", () => {
     // The URL as it was sent: the handlers read the query, and Fastify's
     // own reading of it is not asked for.
     expect(readOnly).toContain(
-      ['app.get("/", (request, reply) =>', "contained(async () => {"].join("\n"),
+      [
+        'app.get("/", { prefixTrailingSlash: "no-slash" }, (request, reply) =>',
+        "contained(async () => {",
+      ].join("\n"),
     );
     expect(readOnly).toContain("await handlers.list(request.url, request.headers.accept)");
     // A list answers JSON or CSV by `Accept`, so every answer says it varies by it.

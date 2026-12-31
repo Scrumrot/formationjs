@@ -605,7 +605,10 @@ export const createReceiptRoutes =
       },
     );
 
-    app.get("/", (request, reply) =>
+    // At the path these routes are registered under, and not at that path with a
+    // slash after it, which Fastify adds for a route at a prefix's own path unless
+    // told not to: `/orders/` would be a second spelling of `/orders`.
+    app.get("/", { prefixTrailingSlash: "no-slash" }, (request, reply) =>
       contained(async () => {
         // One address with two answers, JSON and CSV, chosen by `Accept`: whatever
         // keeps answers must keep them apart by it. Added to what the answer varies
@@ -643,7 +646,8 @@ export const createReceiptRoutes =
         ),
       ),
     );
-    app.post("/", (request, reply) =>
+    // As the list is: at this path, and not with a slash after it.
+    app.post("/", { prefixTrailingSlash: "no-slash" }, (request, reply) =>
       contained(async () =>
         send(
           request,

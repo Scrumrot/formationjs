@@ -141,7 +141,7 @@ describe("a project that answers GraphQL", () => {
     },
     {
       api: "express",
-      mounted: (handed: string) => `app.use("/graphql", createGraphRoutes(${handed}));`,
+      mounted: (handed: string) => `app.use("/graphql", alone(createGraphRoutes(${handed})));`,
       made: 'import { Router } from "express";',
       answers: 'router.post("/", (request, response) =>\n    contained(async () => {',
     },

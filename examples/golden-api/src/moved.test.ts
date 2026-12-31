@@ -752,6 +752,107 @@ describe.each(WORLDS)("a record's state $name", (world) => {
   });
 });
 
+// An address is spelled one way. Each framework, left to itself, takes some
+// other spelling for it: Hono and Fastify decode a path before they look for a
+// route (`/%63laims`), Express takes any case and a slash after a path, and
+// Fastify adds a slash after the path routes are registered under. None of
+// those gets past a rule of formation's, which the handlers decide. They get
+// past a rule made in front of the service by the path: a proxy that keeps
+// `/claims` to one network is never shown `/CLAIMS`.
+describe.each(WORLDS)("an address spelled another way, $name", (world) => {
+  const CLAIM = { title: "Taxi", status: "draft" };
+
+  /** What a path is answered with, and no more: what a 404 says is the framework's. */
+  const statusOf = async (ask: Ask, as: string, method: string, path: string, body?: unknown) =>
+    (
+      await ask(path, {
+        method,
+        headers: {
+          authorization: as,
+          ...(body === undefined ? {} : { "content-type": "application/json" }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      })
+    ).status;
+
+  const OTHERWISE = [
+    "/%63laims",
+    "/%63%6C%61%69%6D%73",
+    "/CLAIMS",
+    "/Claims",
+    "/claims/",
+    "/claims//",
+  ] as const;
+
+  it.each(OTHERWISE)("has no list and takes no record at %s", async (path) => {
+    const { ask } = await world.started();
+    const send = sending(ask);
+
+    expect(await statusOf(ask, "owen", "GET", path)).toBe(404);
+    expect(await statusOf(ask, "owen", "POST", path, CLAIM)).toBe(404);
+    // And as it is written it has both, so the 404s above were about the spelling.
+    expect((await send("owen", "POST", "/claims", CLAIM)).status).toBe(201);
+    expect((await send("boss", "GET", "/claims")).body).toMatchObject({ total: 1 });
+  });
+
+  it("has no record at a record's address spelled another way, and removes none", async () => {
+    const { ask } = await world.started();
+    const send = sending(ask);
+    const made = await send("owen", "POST", "/claims", CLAIM);
+    const { id } = made.body as { id: string };
+    const others = [`/CLAIMS/${id}`, `/%63laims/${id}`, `/claims/${id}/`, `/claims//${id}`];
+
+    expect(made.status).toBe(201);
+    expect(
+      await Promise.all(others.map(async (path) => statusOf(ask, "boss", "GET", path))),
+    ).toEqual([404, 404, 404, 404]);
+    expect(
+      await Promise.all(others.map(async (path) => statusOf(ask, "boss", "DELETE", path))),
+    ).toEqual([404, 404, 404, 404]);
+    expect((await send("boss", "GET", `/claims/${id}`)).status).toBe(200);
+  });
+
+  it.each(["/%6Fpenapi.json", "/OPENAPI.JSON", "/openapi.json/", "/HEALTH", "/health/"])(
+    "publishes nothing at %s",
+    async (path) => {
+      const { ask } = await world.started();
+
+      expect(await statusOf(ask, "boss", "GET", path)).toBe(404);
+      expect(
+        await statusOf(
+          ask,
+          "boss",
+          "GET",
+          path.toLowerCase().replace(/\/$/, "").replace("%6f", "o"),
+        ),
+      ).toBe(200);
+    },
+  );
+
+  it.each(["/GRAPHQL", "/graphql/", "/%67raphql"])("answers no query at %s", async (path) => {
+    const { ask } = await world.started();
+    const query = { query: "{ __typename }" };
+
+    expect(await statusOf(ask, "boss", "POST", path, query)).toBe(404);
+    expect(await statusOf(ask, "boss", "POST", "/graphql", query)).toBe(200);
+  });
+
+  // A key is not a word of the route. A client may encode more of it than it has
+  // to, and it is the same key.
+  it("reads a key that is sent encoded as the key it is", async () => {
+    const { ask } = await world.started();
+    const send = sending(ask);
+
+    expect((await send("carl", "POST", "/permits", { code: "AB-123", holder: "Ada" })).status).toBe(
+      201,
+    );
+    expect((await send("boss", "GET", "/permits/%41B%2D123")).body).toMatchObject({
+      code: "AB-123",
+    });
+    expect(await statusOf(ask, "boss", "GET", "/permits/ab-123")).toBe(404);
+  });
+});
+
 describe("a word the schema does not know, held by a record", () => {
   // Written by SQL, or from before the schema changed. Such a word has no
   // move out of it: nothing lists one.

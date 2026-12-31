@@ -1052,6 +1052,26 @@ describe("the app", () => {
     },
   );
 
+  // An address is spelled one way. Left to itself each web framework takes some
+  // other spelling for it: a letter written as its code, any case, a slash after
+  // the path. None of those gets past a rule of this project's, which the
+  // handlers decide. They get past a rule made in front of it by the path: a
+  // proxy that keeps a path to one network is never shown its other spellings.
+  it("answers at a path as it is written, and at no other spelling of it", async () => {
+    const ask = await serving(memoryRepositories());
+    const written = ["/health", ...listable.map((resource) => `/${resource}`)];
+    const others = written.flatMap((path) => [
+      `/%${path.charCodeAt(1).toString(16)}${path.slice(2)}`,
+      path.toUpperCase(),
+      `${path}/`,
+    ]);
+    const statuses = (paths: readonly string[]): Promise<readonly number[]> =>
+      Promise.all(paths.map(async (path) => (await ask(path)).status));
+
+    expect(await statuses(written)).toEqual(written.map(() => 200));
+    expect(await statuses(others)).toEqual(others.map(() => 404));
+  });
+
   // One case per resource that has an example, and none for one that has not:
   // the run that generated such a resource said why, and what to add to its
   // schema so that it has one.

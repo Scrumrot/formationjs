@@ -45,14 +45,42 @@ describe("a graph beside a resource called Graph, on Express", () => {
     expect(app).toContain(
       'import { createGraphRoutes as createRoutesForGraph } from "./graphql/routes";',
     );
-    expect(app).toContain('app.use("/graphs", createGraphRoutes(repositories.graphs, audit));');
-    expect(app).toContain('app.use("/graphql", createRoutesForGraph(repositories));');
+    expect(app).toContain(
+      'app.use("/graphs", alone(createGraphRoutes(repositories.graphs, audit)));',
+    );
+    expect(app).toContain('app.use("/graphql", alone(createRoutesForGraph(repositories)));');
   });
 
   it("is imported by its own name beside any other resource", () => {
     const app = composeApp([called("Task", "tasks")], { graph });
 
     expect(app).toContain('import { createGraphRoutes } from "./graphql/routes";');
-    expect(app).toContain('app.use("/graphql", createGraphRoutes(repositories));');
+    expect(app).toContain('app.use("/graphql", alone(createGraphRoutes(repositories)));');
+  });
+});
+
+describe("the wrapper every mount goes through, on Express", () => {
+  it("is declared where something is mounted, and by no import of its own", () => {
+    const app = composeApp([called("Task", "tasks")], {});
+
+    expect(app).toContain("const alone =");
+    expect(app).toContain('app.use("/tasks", alone(createTaskRoutes(repositories.tasks, audit)));');
+    expect(importedBy(app)).not.toContain("RequestHandler");
+  });
+
+  // A project may have no resource yet, and one that drops its last has none
+  // again. A function nothing calls does not compile there (`noUnusedLocals`).
+  it("is left out of an app that mounts nothing", () => {
+    const app = composeApp([], {});
+
+    expect(app).toContain("const app = express();");
+    expect(app).not.toContain("alone");
+  });
+
+  it("is there for a graph alone", () => {
+    const app = composeApp([], { graph });
+
+    expect(app).toContain("const alone =");
+    expect(app).toContain('app.use("/graphql", alone(createGraphRoutes(repositories)));');
   });
 });

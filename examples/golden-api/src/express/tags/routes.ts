@@ -569,7 +569,10 @@ const arrival = (request: Request, response: Response): Arrived => {
  * nothing is, which is for a test and not for a server.
  */
 export const createTagRoutes = (repository: TagRepository, audit?: Audit): Router => {
-  const router = Router();
+  // A route's own words as they are written, and no slash after a key: left to
+  // itself a router takes `/A1/Close/` for `/a1/close`. See `alone` in the app
+  // module for the one spelling this cannot refuse.
+  const router = Router({ caseSensitive: true, strict: true });
   const handlers = createTagHandlers(repository, audit);
 
   // Before any route is matched: see `decodable`. The query is not a route's to

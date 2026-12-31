@@ -133,6 +133,14 @@ export type AppBinding = Readonly<{
   /** The statement that mounts one resource's routes under a path. */
   mount: (path: string, routes: string) => string;
   /**
+   * What the statement `mount` writes leans on, declared once at the top level
+   * of the module. Apart from `declarations` for the reason `callerDeclarations`
+   * is: an app with no resource, no graph and no tools mounts nothing, and in it
+   * this would be a function nothing calls, which does not compile. For a
+   * framework that needs none, left out.
+   */
+  mountDeclarations?: readonly string[];
+  /**
    * For a framework whose app cannot be mounted in another app: what can be.
    * The routes are then written as a function of their own, `appRoutes`, which
    * `createApp` mounts in the app it makes and a project with an app of its own
@@ -1113,6 +1121,10 @@ export const composeAppWith =
         : unfollowedType),
       ...(described === undefined ? [] : description(mounted, options.auth?.securityScheme, asks)),
       ...(binding.declarations ?? []),
+      // Only where something is mounted: a project may have no resource yet.
+      ...(mounted.length > 0 || graph !== undefined || tools !== undefined
+        ? (binding.mountDeclarations ?? [])
+        : []),
       // Only where `/whoami` is: it is the one route here that reads a header.
       ...(asks ? [...sentOnce, ...(binding.callerDeclarations ?? [])] : []),
       ...(binding.apart === undefined
