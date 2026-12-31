@@ -4055,6 +4055,20 @@ answered 422 at create.
   cannot decode (`/orders/%zz`) itself, with a 400, where the others hand the key to a
   handler (404); a project created on Fastify does not differ there, because the app
   module generated for it has the instance rewrite such a path first.
+- **An address is spelled one way** (from 0.9.0). Left to itself each framework takes some
+  other spelling of a path for it. Hono and Fastify decode a path before they look for a
+  route, so `/%6Frders` was `/orders`. Express takes any case and a slash after a path
+  (`/ORDERS`, `/orders/`), and Fastify the slash. What serves a Hono app works out a
+  step that goes nowhere, so `/a/../orders` arrived as `/orders`. No rule of formation's is
+  passed that way: who may call is decided in the handlers. A rule made in front of the
+  service by the path is: a proxy that keeps `/orders` to one network was never shown
+  `/ORDERS`. So the app
+  module of a created project answers each of those as a path nothing is at (404), on all
+  three. A key is not a word of the route: `/tags/50%25` is still the tag `50%`, and a
+  key sent with more of it encoded than has to be is the same key. On Hono this is the
+  app's to say (`new Hono({ getPath })`), so an app of your own that mounts `createApp`'s
+  is made with it too; routes mounted by hand, on any of the three, answer as the framework
+  does.
 - **A record to try it with.** `example.ts` holds a body that creates a record and a body
   that replaces it, both made from the schema's own rules and typed as what the validator
   is given, so an example that has gone stale does not compile. A created project's tests

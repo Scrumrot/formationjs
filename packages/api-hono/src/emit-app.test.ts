@@ -50,7 +50,7 @@ describe("mounting", () => {
   // this app and not on a resource's, so it answers a failure itself too.
   it("answers what a route of its own fails with, straight after the app is made", () => {
     expect(composeApp([tasks, tickets])).toContain(
-      ["const app = new Hono();", ...answeredOnHono].join("\n"),
+      ["const app = new Hono({ getPath: sent });", ...answeredOnHono].join("\n"),
     );
   });
 

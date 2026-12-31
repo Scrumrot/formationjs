@@ -446,6 +446,38 @@ const toOutput: Audit = (entry) => {
 export type Following = Readonly<{ leaving?: AbortSignal }>;
 
 /**
+ * The path of a request as it was sent, which is what a route is looked for by.
+ *
+ * Left to itself Hono decodes the path first, and `/%6Frders` is then `/orders`:
+ * an address with a second spelling, which a rule in front of this service that
+ * goes by the path was never shown. Looked for as it was sent, a route's own
+ * words match only as they are written. A key is decoded where it is read
+ * (`c.req.param`), so `/tags/50%25` is still the tag `50%`.
+ *
+ * And it is read from the request as Node took it in, which `@hono/node-server`
+ * passes along as `env.incoming`. What serves a Hono app hands it a URL, and a
+ * URL has its steps that go nowhere taken out: `/a/../orders` arrived as
+ * `/orders`, one spelling more. A request line may give the address whole,
+ * scheme and host first (RFC 9112, 3.2.2), and the path is then what follows
+ * them. Asked any other way (`app.request(...)` in a test, a runtime that is
+ * not Node), there is only the URL to go by.
+ *
+ * It is the app that is asked which says this. Mounted in an app of your own
+ * (`yours.route("/", createApp(...))`), these routes are looked for as yours
+ * looks: make it with `getPath` too.
+ */
+const sent = (request: Request, options?: { env?: unknown }): string => {
+  const target: unknown = (options?.env as { incoming?: { url?: unknown } } | undefined)?.incoming
+    ?.url;
+
+  if (typeof target !== "string") return new URL(request.url).pathname;
+
+  const [path = ""] = target.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, "").split(/[?#]/);
+
+  return path === "" ? "/" : path;
+};
+
+/**
  * How many header lines a request may arrive with before nothing in it is
  * believed about who sent it.
  *
@@ -573,7 +605,7 @@ export const createApp = (
   audit: Audit = toOutput,
   _following?: Following,
 ): Hono => {
-  const app = new Hono();
+  const app = new Hono({ getPath: sent });
   // Hono answers an error that has a `getResponse` method with what the method
   // returns. Its own `HTTPException` has one, and so may an error from anything
   // built on Hono: a failure of storage, of finding out who is calling or of

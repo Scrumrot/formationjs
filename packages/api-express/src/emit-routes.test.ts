@@ -341,7 +341,7 @@ describe("the app that mounts a project", () => {
     expect(app).toContain(
       "export const createApp = (repositories: Repositories, _info?: ApiInfo, _identify?: Identify, audit: Audit = toOutput, _following?: Following): Express => {",
     );
-    expect(app).toContain('app.use("/tasks", createTaskRoutes(repositories.tasks, audit));');
+    expect(app).toContain('app.use("/tasks", alone(createTaskRoutes(repositories.tasks, audit)));');
     expect(app).toContain('app.get("/health"');
   });
 

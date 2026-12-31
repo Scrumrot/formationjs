@@ -995,6 +995,17 @@ const REQUESTS: readonly Case[] = [
     "/graphql%",
     "/graphql%00",
     "/graphql.",
+    // Another spelling of the one address. Left to itself Hono and Fastify
+    // read `%67` as the `g` it is before they look for a route, and what
+    // serves a Hono app hands it a URL, with the steps that go nowhere taken
+    // out. The app module answers by the path as it was sent.
+    "/%67raphql",
+    "/%67%72%61%70%68%71%6C",
+    "/./graphql",
+    "/a/../graphql",
+    "/graphql/.",
+    "http://elsewhere.example/%67raphql",
+    "http://elsewhere.example/a/../graphql",
   ].map((path): Case => ({
     name: `a POST to ${path}`,
     asked: { ...whole(query(TOTAL)), path },
@@ -1232,45 +1243,6 @@ describe("where the three still differ", () => {
       message: "Internal Server Error",
     });
   });
-
-  it("in an address with a letter written as an escape, which Express does not take for the address", async () => {
-    // Hono and Fastify read `%67` as the `g` it is before they look for a
-    // route. Express looks for a router by the path as it was sent, so the
-    // request is refused there: the safe way round.
-    const {
-      hono,
-      express: onExpress,
-      fastify,
-    } = await asking({
-      ...whole(query(TOTAL)),
-      path: "/%67raphql",
-    });
-
-    expect(hono?.status).toBe(200);
-    expect(fastify?.status).toBe(200);
-    expect(onExpress?.status).toBe(404);
-  });
-
-  it.each(["/./graphql", "/a/../graphql"])(
-    "in an address with a step that goes nowhere (%s), which only what serves Hono works out",
-    async (path) => {
-      // What serves a Hono app reads the address as a URL, and a URL has such
-      // steps taken out of it: the app is asked for `/graphql`. Express and
-      // Fastify look for the path as it was sent, and nothing is at it.
-      const {
-        hono,
-        express: onExpress,
-        fastify,
-      } = await asking({
-        ...whole(query(TOTAL)),
-        path,
-      });
-
-      expect(hono?.status).toBe(200);
-      expect(onExpress?.status).toBe(404);
-      expect(fastify?.status).toBe(404);
-    },
-  );
 });
 
 // ---- Express, in an app of somebody's own -----------------------------------------

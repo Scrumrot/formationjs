@@ -2221,8 +2221,8 @@ UI kit (C#, Python, USWDS) is started until the list is done.
    Spring takes what follows a semicolon for a parameter, so `/orders;x=1` would have
    been answered as `/orders`, and an access rule would have been shown another address
    than the route. Encoded (`%3B`), a semicolon is a character of a key.
-   A letter of a route written as its code (`/%6Frders`) is refused for the same reason.
-   Hono serves that one as `/orders`, which is not changed here.
+   A letter of a route written as its code (`/%6Frders`) is refused for the same reason,
+   as the TypeScript service refuses it (section 10, "An address is spelled one way").
 
    Access rules, record rules and audit entries are built (2026-12-31), with the
    answers the TypeScript service gives. Each handler method states its own operation, and
@@ -2635,6 +2635,14 @@ decision that has not been made.
   registered by hand answer a path that cannot be decoded with Fastify's own 400, where a
   handler would say 404; a created project does not, because its app module has the
   instance rewrite such a path first. What a handler is asked, all three answer alike.
+- **An address is spelled one way.** A created project's app answers `/%6Frders`,
+  `/ORDERS` and `/orders/` as a path nothing is at, on Hono, Express and Fastify: each of
+  the three took one or two of those for `/orders`, which a rule made in front of the
+  service by the path never saw. So is a path with a step that goes nowhere
+  (`/a/../orders`), which what serves a Hono app worked out before the app was asked: the
+  Hono app now looks for a route by the path Node took in. A key may still be sent encoded.
+  Java refuses the same spellings in its valve. Not held to this table yet: Rust, where the
+  router matches a path as it was sent.
 - **A created service still differs from its twin below the handlers.** Each of these is
   what the HTTP library underneath does by itself, is known, and is not fixed. They are
   as the committed examples answer today.

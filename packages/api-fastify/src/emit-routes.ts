@@ -372,7 +372,10 @@ const routes = (
 
   return {
     list: [
-      `app.get("/", (request, reply) =>`,
+      "// At the path these routes are registered under, and not at that path with a",
+      "// slash after it, which Fastify adds for a route at a prefix's own path unless",
+      "// told not to: `/orders/` would be a second spelling of `/orders`.",
+      `app.get("/", { prefixTrailingSlash: "no-slash" }, (request, reply) =>`,
       `${CONTAINED}(async () => {`,
       "// One address with two answers, JSON and CSV, chosen by `Accept`: whatever",
       "// keeps answers must keep them apart by it. Added to what the answer varies",
@@ -399,7 +402,8 @@ const routes = (
       ");",
     ],
     create: [
-      `app.post("/", (request, reply) =>`,
+      "// As the list is: at this path, and not with a slash after it.",
+      `app.post("/", { prefixTrailingSlash: "no-slash" }, (request, reply) =>`,
       `${CONTAINED}(async () =>`,
       // A body is handed over as a way of reading it. The handlers call it once
       // they know the caller may, so one who may not is refused with it unread.

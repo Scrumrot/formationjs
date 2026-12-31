@@ -611,7 +611,10 @@ export const createRemarkRoutes = (
   audit?: Audit,
   following?: Following,
 ): Router => {
-  const router = Router();
+  // A route's own words as they are written, and no slash after a key: left to
+  // itself a router takes `/A1/Close/` for `/a1/close`. See `alone` in the app
+  // module for the one spelling this cannot refuse.
+  const router = Router({ caseSensitive: true, strict: true });
   const handlers = createRemarkHandlers(repository, audit, following);
   // Who sent a request: the app's `identify`, handed a way of reading a header
   // in which one sent twice is one not sent. Read from the request as Node took

@@ -79,7 +79,7 @@
     "vite.config.ts": "f41a0ce080752bd9604cb15bc33135c2f0a96e0e01f461007a0fcd14289e7a08",
     "vitest.config.ts": "dda676ca0da646b4b1dfd643e0bf24fdb9d88b775504cfba3612f85cbdd962be",
     "formation.config.json": "84a157baa482ea93d4b0a925fe23cc902a2f25984578882037cf42507997a6b3",
-    "src/app.ts": "6efa3f2f152b18592d1002542b437bfd431b0c948b92a18b117d6a7722ec3c7e",
+    "src/app.ts": "d4342dc4eba26ba795b56bba357dba9846d62520e711fed93e805b16a4d2eea0",
     "src/web/pages.tsx": "121ba65beae72a31d1750231e05c3fd7abff9d24a61cad579594ae1898708fd4",
     "src/web/theme.ts": "018d457db5ce3bf20f6fdbc4d3dad352503b8a915142e81d619bce30f2022b3b",
     "migrations/0001_create_tasks.sql": "9e5e955d5367e6fa1233b53dc7914aabb18e33b72b8c197462dcf99f4306647f",

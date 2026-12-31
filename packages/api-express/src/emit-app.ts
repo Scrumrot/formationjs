@@ -4,7 +4,7 @@ import { CONTAINED, composeAppWith, contained } from "@formationjs/server-kit";
  * The module that mounts a project's resources on one Express app. Everything
  * about it that is not Express (the repositories, their factories, the list of
  * paths, its description of itself) is the kit's `composeAppWith`; these are the
- * six things that are.
+ * seven things that are.
  *
  * The app is made to answer a failure as Express does in production, wherever
  * it runs. Left to `NODE_ENV`, which the Dockerfile sets and `node
@@ -23,9 +23,37 @@ import { CONTAINED, composeAppWith, contained } from "@formationjs/server-kit";
 export const composeApp = composeAppWith({
   imports: [`import express from "express";`, `import type { Express } from "express";`],
   appType: "Express",
+  mountDeclarations: [
+    "/**",
+    " * A resource's routes, answering at the path they are mounted at and not at that",
+    " * path with a slash after it.",
+    " *",
+    " * Express mounts routes under a prefix, and what is left of `/orders/` and of",
+    " * `/orders` once the prefix is taken off is the same `/`: no setting of a router",
+    " * tells them apart. So `/orders/` was a second spelling of `/orders`, which a rule",
+    " * in front of this service that goes by the path was never shown. Asked here by",
+    " * the address as it was sent, it is handed on, to whatever else the app has and",
+    " * then to Express's own answer for a path nothing is at.",
+    " */",
+    "const alone =",
+    "(routes: express.RequestHandler): express.RequestHandler =>",
+    "(request, response, next) => {",
+    `const [path] = request.originalUrl.split("?");`,
+    "",
+    "if (path === `${request.baseUrl}/`) next();",
+    "else routes(request, response, next);",
+    "};",
+    "",
+  ],
   create: [
     "const app = express();",
     "",
+    "// An address is spelled one way. Left to itself Express takes `/ORDERS` and",
+    "// `/health/` for `/orders` and `/health`, and a rule in front of this service",
+    "// that goes by the path is never shown those. Set before anything is mounted:",
+    "// the app reads both when it first looks for a route.",
+    `app.enable("case sensitive routing");`,
+    `app.enable("strict routing");`,
     "// Express names itself in a header on every response unless told not to.",
     `app.disable("x-powered-by");`,
     "// What a caller is told of a failure here: that there was one. Left to",
@@ -53,5 +81,5 @@ export const composeApp = composeAppWith({
     ");",
   ],
   callerDeclarations: contained("Express"),
-  mount: (path, routes) => `app.use(${JSON.stringify(path)}, ${routes});`,
+  mount: (path, routes) => `app.use(${JSON.stringify(path)}, alone(${routes}));`,
 });

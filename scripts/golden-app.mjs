@@ -3252,7 +3252,7 @@ const GRAPH_BINDINGS = {
     untold: "",
   },
   "examples/golden-app-express": {
-    mounted: (address, handed) => `  app.use("${address}", createGraphRoutes(${handed}));\n`,
+    mounted: (address, handed) => `  app.use("${address}", alone(createGraphRoutes(${handed})));\n`,
     asked: "sendsJson(contentTypeOf(payload.rawHeaders))",
     told: '  response.set("X-Request-Id", arrived.request);\n',
     untold: "  void response;\n",
