@@ -23,8 +23,11 @@ final class NoteStatements {
               "site" text,
               "extra" jsonb,
               "tags" text[],
+              "parent" text,
               "created_at" timestamptz not null default now()
             );
+            alter table "notes" add constraint "notes_parent_fkey"
+              foreign key ("parent") references "notes" ("slug") on delete restrict;
             """;
 
     static final Statements STATEMENTS =
@@ -43,6 +46,7 @@ final class NoteStatements {
                       'site', "site",
                       'extra', "extra",
                       'tags', "tags",
+                      'parent', "parent",
                       'createdAt', to_char("created_at" at time zone 'UTC',
                         'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
                     )
@@ -55,6 +59,7 @@ final class NoteStatements {
                     and (:colour::text is null or "colour" = :colour)
                     and (:about::text is null or "about" = :about)
                     and (:site::text is null or "site" = :site)
+                    and (:parent::text is null or "parent" = :parent)
                     and (:count.from::bigint is null or "count" >= :count.from::bigint)
                     and (:count.to::bigint is null or "count" <= :count.to::bigint)
                     and (:score.from::double precision is null or "score" >= :score.from::double
@@ -82,6 +87,10 @@ final class NoteStatements {
                     and (:site.contains::text is null or strpos(translate("site",
                       'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'),
                       translate(:site.contains::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
+                      'abcdefghijklmnopqrstuvwxyz')) > 0)
+                    and (:parent.contains::text is null or strpos(translate("parent",
+                      'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'),
+                      translate(:parent.contains::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
                       'abcdefghijklmnopqrstuvwxyz')) > 0)
                     """,
                     new Statements.Ordered(
@@ -342,6 +351,34 @@ final class NoteStatements {
                                       "C" > (:after::jsonb->>'slug')::text collate "C")))
                                     """),
                             new Statements.Ordered(
+                                    "parent", false,
+                                    """
+                                    "parent" collate "C" nulls last, "slug" collate "C"
+                                    """,
+                                    """
+                                    (:after::jsonb is null or ("parent" collate "C" >
+                                      (:after::jsonb->>'parent')::text collate "C" or ("parent"
+                                      collate "C" is null and (:after::jsonb->>'parent')::text
+                                      collate "C" is not null) or ("parent" collate "C" is not
+                                      distinct from (:after::jsonb->>'parent')::text collate "C" and
+                                      "slug" collate "C" > (:after::jsonb->>'slug')::text collate
+                                      "C")))
+                                    """),
+                            new Statements.Ordered(
+                                    "parent", true,
+                                    """
+                                    "parent" collate "C" desc nulls last, "slug" collate "C"
+                                    """,
+                                    """
+                                    (:after::jsonb is null or ("parent" collate "C" <
+                                      (:after::jsonb->>'parent')::text collate "C" or ("parent"
+                                      collate "C" is null and (:after::jsonb->>'parent')::text
+                                      collate "C" is not null) or ("parent" collate "C" is not
+                                      distinct from (:after::jsonb->>'parent')::text collate "C" and
+                                      "slug" collate "C" > (:after::jsonb->>'slug')::text collate
+                                      "C")))
+                                    """),
+                            new Statements.Ordered(
                                     "createdAt", false,
                                     """
                                     date_trunc('milliseconds', "created_at"), "slug" collate "C"
@@ -374,7 +411,7 @@ final class NoteStatements {
                     with ":sent" as (select :sent::jsonb as "value"),
                     "row" as (
                       insert into "notes" ("slug", "count", "score", "done", "at", "on", "size",
-                        "colour", "about", "site", "extra", "tags")
+                        "colour", "about", "site", "extra", "tags", "parent")
                       select
                         (":sent"."value"->>'slug')::text,
                         (":sent"."value"->>'count')::bigint,
@@ -389,7 +426,8 @@ final class NoteStatements {
                         nullif(":sent"."value"->'extra', 'null'::jsonb),
                         case when jsonb_typeof(":sent"."value"->'tags') = 'array' then array(select
                           "item" from jsonb_array_elements_text(":sent"."value"->'tags') with
-                          ordinality as "items"("item", "at") order by "at")::text[] end
+                          ordinality as "items"("item", "at") order by "at")::text[] end,
+                        (":sent"."value"->>'parent')::text
                       from ":sent"
                       on conflict ("slug") do nothing
                       returning *
@@ -413,7 +451,8 @@ final class NoteStatements {
                         "tags" = case when jsonb_typeof(":sent"."value"->'tags') = 'array' then
                           array(select "item" from
                           jsonb_array_elements_text(":sent"."value"->'tags') with ordinality as
-                          "items"("item", "at") order by "at")::text[] end
+                          "items"("item", "at") order by "at")::text[] end,
+                        "parent" = (":sent"."value"->>'parent')::text
                       from ":sent"
                       where "notes"."slug" = :key
                       returning "notes".*

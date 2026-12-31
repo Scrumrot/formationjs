@@ -2167,10 +2167,10 @@ UI kit (C#, Python, USWDS) is started until the list is done.
      GraphQL, which takes a schema document as text.
 
    Built (2026-12-30): `packages/api-spring`, not yet published, and
-   `examples/golden-java`, which the emitter is called for directly. One resource, in
-   memory or in PostgreSQL, with every REST route it has: a list with filters, ranges,
-   sort and cursor, read, create, replace, revise and remove, with version tags and
-   `If-Match`. The
+   `examples/golden-java`, which the emitter is called for directly. Every resource the
+   Rust example has, and the four that point at each other, in memory or in PostgreSQL,
+   with every REST route: a list with filters, ranges, sort and cursor, read, create,
+   replace, revise and remove, with version tags and `If-Match`. The
    registry lists `spring` as planned, so `--api spring` is refused as on the roadmap
    and not as an unknown word. The Java program answers the cases the Rust program is
    held to (`examples/golden-rust/spec/agreement.ts`, shared by both), with each
@@ -2178,8 +2178,9 @@ UI kit (C#, Python, USWDS) is started until the list is done.
 
    In PostgreSQL the repository is plain SQL through `JdbcClient`, with every value a
    bound parameter. For the same requests its table holds the rows the TypeScript
-   service's holds. A write locks the row from the read to the update
-   (`select ... for update`), as the Rust service does. Liquibase 5.0.5 runs
+   service's holds. A write locks the row from the read to the update, as the Rust
+   service does. A revise takes the weaker lock (`for no key update`), so two that point at
+   each other's records do not wait for one another. Liquibase 5.0.5 runs
    formation's own migrations, one changeset to a file, and a later migration adds a
    file and changes none. The same jar migrates under the Spring profile `migrate` and
    serves without it. The service does not start on a database that is behind, or that
@@ -2192,11 +2193,29 @@ UI kit (C#, Python, USWDS) is started until the list is done.
    read, and a service with no `DATABASE_URL` does not start, where they keep records in
    memory. Both wait for the template.
 
-   Not built, and each refused by name with no file written: CSV, audit, access rules, a
-   followed list, OpenAPI, references between records, GraphQL, and the templates.
+   A field that holds another record's key is checked on every write, and a record that
+   another points at is not removed (`on delete restrict`). In PostgreSQL the foreign
+   keys of the migration do both, and the service reads which of them refused. The
+   service serves its OpenAPI 3.1 document at `/openapi.json`, written with the routes
+   and kept in the jar as a file. It is the document the other two services give, less
+   what this one does not do: CSV, and a write that loses a race.
 
-   One difference to settle before access rules: Spring reads `;x=1` in an address as a
-   path parameter, so `/orders;x=1` is answered as `/orders`.
+   An address with a semicolon in it is refused with a 404 before the service reads it.
+   Spring takes what follows a semicolon for a parameter, so `/orders;x=1` would have
+   been answered as `/orders`, and an access rule would have been shown another address
+   than the route. Encoded (`%3B`), a semicolon is a character of a key.
+   A letter of a route written as its code (`/%6Frders`) is refused for the same reason.
+   Hono serves that one as `/orders`, which is not changed here.
+
+   Known and not closed, and the same in all three languages: a key, or a field that
+   holds another record's, of more than about 2,700 bytes is a 500 in PostgreSQL, which
+   takes no longer entry in a B-tree index (SQLSTATE 54000).
+   Two removes at once of records that point at each other deadlock in PostgreSQL, which
+   ends one of them. That one is run again, so both answer 409 and both records stay.
+
+   Not built, and each refused by name with no file written: CSV, audit, access rules,
+   record rules, a followed list, state moves, a field only the app can fill. Not built,
+   and with nothing to ask for them by: sign-in, tools, GraphQL, and the templates.
 
 3. **Constraints in the data model.** A unique constraint on one column or on several
    together, an exact decimal (`numeric`) where a schema holds money, and a choice of

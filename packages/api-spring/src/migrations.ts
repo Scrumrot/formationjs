@@ -3,6 +3,8 @@ import { planMigration, tableDefinition } from "@formationjs/db-postgres";
 import type { Resource } from "@formationjs/resource";
 import type { MigrationInput } from "@formationjs/server-kit";
 
+import { folderClashes } from "./model.js";
+
 /**
  * A resource's tables as a Liquibase changelog.
  *
@@ -157,11 +159,14 @@ export const emitSpringMigrations = ({
 }: SpringMigrationsInput): SpringMigrationsOutput => {
   const planned = planMigration({ previous, existing, tables: resources.map(tableDefinition) });
   const { sql, refused } = unread(planned.migration?.content ?? "");
-  const refusals = refused.map((text): Diagnostic => ({
-    severity: "error",
-    code: "emit/capability-unsupported",
-    message: `The spring target cannot write this into a migration, because Liquibase would read a line of it as an instruction: ${JSON.stringify(text)}.`,
-  }));
+  const refusals = [
+    ...folderClashes(resources),
+    ...refused.map((text): Diagnostic => ({
+      severity: "error",
+      code: "emit/capability-unsupported",
+      message: `The spring target cannot write this into a migration, because Liquibase would read a line of it as an instruction: ${JSON.stringify(text)}.`,
+    })),
+  ];
   const { migration, snapshot } = planned;
 
   return refusals.length > 0 || snapshot === undefined

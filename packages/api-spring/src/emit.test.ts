@@ -16,8 +16,12 @@ import {
   KIT_CLASSES,
   emitSpringBuild,
   emitSpringKit,
+  emitSpringMigrations,
+  emitSpringOpenApi,
   emitSpringResource,
 } from "./index.js";
+import { componentName, isKeyword, uniquely } from "./java.js";
+import { isTakenTypeName } from "./model.js";
 
 // The branches of the emitter, as text. That the text compiles and answers as
 // it should is asked where there is a JDK: `examples/golden-java`.
@@ -30,7 +34,10 @@ const field = (
 
 const text: FieldShape = { kind: "string" };
 const whole: FieldShape = { kind: "number", integer: true };
+const OPEN: FieldShape = { kind: "unsupported", reason: "no type" };
 const moment: FieldShape = { kind: "date", time: true, encoding: "iso-string" };
+
+const object = (...fields: readonly FieldNode[]): FieldShape => ({ kind: "object", fields });
 
 const options = (...values: readonly (string | number)[]): FieldShape => ({
   kind: "enum",
@@ -179,6 +186,180 @@ describe("what is written", () => {
     expect(rules).toMatch(/defaulted\(\s*"state",[^;]*?"a", "b"\),\s*"b"\)/);
   });
 
+  it("fills in what the server's own field starts as, once, and as Java holds it", () => {
+    const memory = fileOf(
+      emit([
+        field("note", text),
+        field("state", options("new", "seen"), {
+          readOnly: true,
+          optional: true,
+          defaultValue: "seen",
+        }),
+        field("tries", whole, { readOnly: true, optional: true, defaultValue: 3 }),
+        field("audit", text, { readOnly: true, optional: true }),
+      ]),
+      "OrderMemoryRepository.java",
+    );
+
+    expect(memory).toContain("before == null ? OrderState.SEEN : before.state()");
+    expect(memory).toContain("before == null ? 3L : before.tries()");
+    // Nothing fills this one, and it is not told that anything did.
+    expect(memory).toMatch(/before\.tries\(\),\s+null\);/);
+  });
+
+  it("tells null from nothing inside a document, and nowhere else", () => {
+    const both = { optional: true, nullable: true };
+    const output = emit([
+      field("own", text, both),
+      field("line", object(field("note", text, both), field("open", OPEN, { optional: true }))),
+    ]);
+
+    expect(errorsOf(output)).toEqual([]);
+    expect(fileOf(output, "OrderLine.java")).toContain(
+      "record OrderLine(Maybe<String> note, Maybe<Object> open)",
+    );
+    expect(fileOf(output, "Order.java")).toContain("String own");
+    expect(fileOf(output, "OrderResource.java")).toContain('maybe("note", text())');
+    expect(fileOf(output, "OrderResource.java")).toContain('blank("own", text())');
+  });
+
+  it("keeps a uuid in lower case where a column holds it, and as it was sent in a document", () => {
+    const uuid: FieldShape = { kind: "string", format: "uuid" };
+    const rules = fileOf(
+      emit([
+        field("own", uuid),
+        field("many", { kind: "array", of: uuid }),
+        field("line", object(field("inside", uuid))),
+        field("standing", uuid, {
+          optional: true,
+          defaultValue: "ABCDEF12-1111-4111-8111-00000000000A",
+        }),
+      ]),
+      "OrderResource.java",
+    );
+
+    expect(rules.match(/\.lowered\(\)/g)).toHaveLength(3);
+    expect(rules).toMatch(/"inside",\s+text\(\)\.format\(Format\.UUID, "[^"]*"\)\)/);
+    // A default is filled in without being read.
+    expect(rules).toContain('"abcdef12-1111-4111-8111-00000000000a"');
+  });
+
+  it("gives a type to each place that asks for one, where two ask for one name", () => {
+    // They were once one: the first was written as the second, and what it
+    // held was dropped without a word.
+    const output = emit([
+      field("class", object(field("a", text))),
+      field("Class", object(field("b", text))),
+      field("x", object(field("y", object(field("c", text))))),
+      field("x.y", object(field("d", text))),
+    ]);
+
+    expect(errorsOf(output)).toEqual([]);
+    expect(fileOf(output, "Order.java")).toMatch(/OrderClass classValue,.*OrderClass2 class/s);
+    expect(fileOf(output, "OrderClass.java")).toContain("OrderClass(String a)");
+    expect(fileOf(output, "OrderClass2.java")).toContain("OrderClass2(String b)");
+    expect(fileOf(output, "OrderXY.java")).toContain("OrderXY(String c)");
+    expect(fileOf(output, "OrderXY2.java")).toContain("OrderXY2(String d)");
+  });
+
+  it("says what a record points at and what points at it, each with its foreign key", () => {
+    const linked = emit([
+      field("note", text),
+      field(
+        "parentId",
+        { kind: "string", format: "uuid" },
+        {
+          nullable: true,
+          references: { resource: "Order" },
+        },
+      ),
+    ]);
+
+    expect(errorsOf(linked)).toEqual([]);
+    expect(fileOf(linked, "OrderResource.java").replace(/\s+/g, "")).toContain(
+      'newLinks.To("parentId","Order","order","orders_parent_id_fkey")',
+    );
+    expect(fileOf(linked, "OrderResource.java").replace(/\s+/g, "")).toContain(
+      'newLinks.From("Order","parentId",List.of("orders_parent_id_fkey",',
+    );
+    expect(JSON.parse(fileOf(linked, "example.json"))).toMatchObject({
+      astray: [{ field: "parentId", message: "There is no order with this key" }],
+    });
+    expect(fileOf(emit([field("note", text)]), "OrderResource.java")).toContain("Links.NONE");
+  });
+
+  it("keeps every name a file of its imports for the import, whatever a resource is called", () => {
+    const { files } = emit(
+      [
+        field("id", { kind: "string", format: "uuid" }, { readOnly: true }),
+        field("day", { kind: "date", time: false, encoding: "iso-string" }),
+        field("state", options("a"), { nullable: true }),
+        field("tags", { kind: "array", of: text }),
+        field("line", object(field("note", text, { optional: true, nullable: true }))),
+        field(
+          "parent",
+          { kind: "string", format: "uuid" },
+          { optional: true, references: { resource: "Order" } },
+        ),
+        field(
+          "createdOn",
+          { kind: "date", time: false, encoding: "iso-string" },
+          {
+            readOnly: true,
+          },
+        ),
+        field("updatedAt", moment, { readOnly: true }),
+      ],
+      {},
+      { database: "postgres" },
+    );
+    const imported = files.flatMap(({ content }) =>
+      [...content.matchAll(/^import (?!static).*?(\w+);$/gm)].map(([, name]) => name ?? ""),
+    );
+
+    expect(new Set(imported).size).toBeGreaterThan(20);
+    expect(imported.filter((name) => !isTakenTypeName(name))).toEqual([]);
+  });
+
+  it.each([
+    ["Line-Items", "lineitems"],
+    ["LineItems", "lineitems"],
+    ["Line Items", "lineitems"],
+    ["caf\u00e9s", "cafs"],
+    ["Kit", "kits"],
+  ])("is in a package Java can have, for the plural %s", (plural, folder) => {
+    const { files, diagnostics } = emit(
+      [field("note", text)],
+      { plural },
+      { database: "postgres" },
+    );
+
+    expect(diagnostics).toEqual([]);
+    expect(files.length).toBeGreaterThan(8);
+    files.forEach(({ path, content }) => {
+      expect(path).toMatch(
+        new RegExp(`^src/(?:main|test)/(?:java/com/example/shop|resources)/${folder}/\\w+\\.`),
+      );
+      if (path.endsWith(".java")) {
+        expect(content).toMatch(new RegExp(`^package com\\.example\\.shop\\.${folder};\n`));
+      }
+    });
+  });
+
+  it("puts nothing of a plural where a compiler reads it", () => {
+    const { files } = emit(
+      [field("note", text)],
+      { plural: "A*/ \\u000a <b> @see B" },
+      { database: "postgres" },
+    );
+    const java = files.filter(({ path }) => path.endsWith(".java")).map(({ content }) => content);
+    const memory = java.find((content) => content.includes("class OrderMemoryRepository"));
+
+    expect(memory).toContain("* A*&#47; &#92;u000a &lt;b&gt; &#64;see B in memory: ");
+    // Outside a literal, which has an escape of its own for each of them.
+    java.forEach((content) => expect(content).not.toMatch(/A\*\/ |^[^"]*\\u000a|@see/m));
+  });
+
   it("puts nothing of a schema's prose where a compiler reads it", () => {
     const record = fileOf(
       emit([field("note", text, { description: "ends */ here, \\u000a and <b> or @see x" })]),
@@ -193,27 +374,13 @@ describe("what is written", () => {
 
 describe("what is refused, by name and with no file written", () => {
   const plain = [field("note", text)];
-  const object = (...fields: readonly FieldNode[]): FieldShape => ({ kind: "object", fields });
-
   it.each<readonly [string, () => SpringOutput]>([
     ["authored Zod schema", () => emit(plain, {}, { schemaOrigin: "authored" })],
     ["as CSV", () => emit(plain, {}, { csv: true })],
-    ["(--openapi)", () => emit(plain, {}, { openapi: true })],
     ["an audit", () => emit(plain, {}, { audit: {} })],
     ["access rules", () => emit(plain, {}, { access: {} })],
     ['("records")', () => emit(plain, {}, { records: {} })],
     ['("follow")', () => emit([field("createdAt", moment, { readOnly: true })], { follow: true })],
-    [
-      '"parent", "x-formation-references"',
-      () =>
-        emit([
-          field(
-            "parent",
-            { kind: "string", format: "uuid" },
-            { references: { resource: "Order" } },
-          ),
-        ]),
-    ],
     [
       '"state", "x-formation-moves"',
       () =>
@@ -226,22 +393,10 @@ describe("what is refused, by name and with no file written", () => {
         ]),
     ],
     ['app can fill ("owner")', () => emit([...plain, field("owner", text, { readOnly: true })])],
-    [
-      'with a default ("state")',
-      () =>
-        emit([
-          ...plain,
-          field("state", text, { readOnly: true, optional: true, defaultValue: "a" }),
-        ]),
-    ],
     ["(a union)", () => emit([field("either", { kind: "union", variants: [text, whole] })])],
     [
       "items may be null",
       () => emit([field("tags", { kind: "array", of: text, nullableItems: true })]),
-    ],
-    [
-      '"line.note", which inside a document may be left out and may be null',
-      () => emit([field("line", object(field("note", text, { optional: true, nullable: true })))]),
     ],
     [
       'the pattern of "code" ((a)\\1)',
@@ -251,6 +406,9 @@ describe("what is refused, by name and with no file written", () => {
     ['a class named "Instant"', () => emit(plain, {}, {}, "Instant")],
     ['a class named "Handlers"', () => emit(plain, {}, {}, "Handlers")],
     ["cannot be a Java package", () => emit(plain, {}, { basePackage: "com.class" })],
+    ['the folder "native"', () => emit(plain, { plural: "Native" })],
+    ['the folder "native"', () => emit(plain, { plural: "Nat-Ive" })],
+    ['the folder "2fas"', () => emit(plain, { plural: "2FAs" })],
   ])("%s", (named, output) => {
     const { files } = output();
 
@@ -263,6 +421,141 @@ describe("what is refused, by name and with no file written", () => {
 
     expect(errorsOf(output)[0]).toContain('"Com.example" cannot be a Java package');
     expect(output.files).toEqual([]);
+  });
+});
+
+describe("a name in Java", () => {
+  it.each([
+    ["class", "classValue"],
+    ["int", "intValue"],
+    ["default", "defaultValue"],
+    ["_", "field"],
+    ["null", "nullValue"],
+    ["getClass", "getClassValue"],
+    ["hash-code", "hashCodeValue"],
+    // Kept in places and not here: a component may have them.
+    ["record", "record"],
+    ["var", "var"],
+    ["yield", "yield"],
+    ["first-name", "firstName"],
+    ["2nd", "field2nd"],
+    ["", "field"],
+    ["\u540d\u524d", "field"],
+    ['a"b\\c\n', "aBC"],
+    ["$ref", "ref"],
+  ])("%j is %s", (name, ident) => {
+    expect(componentName(name)).toBe(ident);
+    expect(ident).toMatch(/^[a-z][A-Za-z0-9]*$/);
+    expect(isKeyword(ident)).toBe(false);
+  });
+
+  it("is told from one that differs from it in case, or in what Java cannot have", () => {
+    expect(uniquely(["name", "Name", "name", "name2"].map(componentName))).toEqual([
+      "name",
+      "name2",
+      "name3",
+      "name22",
+    ]);
+  });
+});
+
+describe("the description of the routes", () => {
+  const resourceOf = (name: string) => {
+    const outcome = resourceFromForm({ name, fields: [field("note", text)], diagnostics: [] });
+
+    if (outcome.kind === "failed") throw new Error("resource did not derive");
+    return outcome.value;
+  };
+  const described = (...names: readonly string[]) =>
+    emitSpringOpenApi({
+      resources: names.map(resourceOf),
+      name: 'The "shop"',
+      version: "1.2.3",
+      basePackage: "com.example.shop",
+      path: "/api/openapi.json",
+    });
+
+  it("is one document of every resource, with the class that serves it and its test", () => {
+    const { files, diagnostics } = described("Order", "Member");
+    const document = JSON.parse(files[0]?.content ?? "") as {
+      info: unknown;
+      paths: Record<string, unknown>;
+    };
+
+    expect(diagnostics).toEqual([]);
+    expect(files.map(({ path }) => path)).toEqual([
+      "src/main/resources/openapi.json",
+      "src/main/java/com/example/shop/kit/OpenApi.java",
+      "src/test/java/com/example/shop/kit/OpenApiTest.java",
+    ]);
+    expect(document.info).toEqual({ title: 'The "shop"', version: "1.2.3" });
+    expect(Object.keys(document.paths)).toEqual([
+      "/orders",
+      "/orders/{orderKey}",
+      "/members",
+      "/members/{memberKey}",
+    ]);
+    expect(files[1]?.content).toContain('PATH = "/api/openapi.json";');
+    files.forEach(({ content }) => expect(content).not.toMatch(/%[A-Z]+%/));
+  });
+
+  it("says nothing of files of records, which the service neither gives nor takes", () => {
+    expect(described("Order").files[0]?.content).not.toMatch(/csv|a file|RowIssue/i);
+  });
+
+  it("is refused where two resources would each file a schema under one name", () => {
+    const { files, diagnostics } = described("Order", "OrderInput");
+
+    expect(diagnostics.map(({ severity }) => severity)).toContain("error");
+    expect(diagnostics[0]?.message).toContain(
+      '"Order" and "OrderInput" each describe a schema named "OrderInput"',
+    );
+    expect(files).toEqual([]);
+  });
+});
+
+describe("two resources in one folder", () => {
+  const resourceOf = (name: string, plural?: string) => {
+    const outcome = resourceFromForm(
+      { name, fields: [field("note", text)], diagnostics: [] },
+      plural === undefined ? {} : { plural },
+    );
+
+    if (outcome.kind === "failed") throw new Error("resource did not derive");
+    return outcome.value;
+  };
+  const emitted = (...resources: readonly ReturnType<typeof resourceOf>[]) => [
+    emitSpringOpenApi({
+      resources,
+      name: "shop",
+      version: "1",
+      basePackage: "com.example.shop",
+    }),
+    emitSpringMigrations({ resources, previous: undefined, existing: [] }),
+  ];
+
+  it.each([
+    [resourceOf("OrderLine"), resourceOf("Orderline"), "orderlines"],
+    [resourceOf("Kit"), resourceOf("Tool", "KITS"), "kits"],
+  ])("are refused wherever both are known, case and hyphens set aside", (one, other, folder) => {
+    emitted(one, other).forEach(({ files, diagnostics }) => {
+      expect(diagnostics.map(({ severity, message }) => [severity, message])).toContainEqual([
+        "error",
+        expect.stringContaining(
+          `"${one.name}" and "${other.name}" would both be written into the folder "${folder}"`,
+        ),
+      ]);
+      expect(files).toEqual([]);
+    });
+  });
+
+  it("are let be where each has its own", () => {
+    emitted(resourceOf("OrderLine"), resourceOf("Orderline", "Lines")).forEach(
+      ({ files, diagnostics }) => {
+        expect(diagnostics).toEqual([]);
+        expect(files.length).toBeGreaterThan(0);
+      },
+    );
   });
 });
 
@@ -342,6 +635,21 @@ describe("the build", () => {
     });
   });
 
+  it.each([undefined, "postgres" as const])(
+    "serves no file out of the jar, database %s",
+    (database) => {
+      const { files } = emitSpringBuild({
+        name: "shop",
+        basePackage: "com.example.shop",
+        ...(database === undefined ? {} : { database }),
+      });
+
+      expect(
+        files.find(({ path }) => path === "src/main/resources/application.properties")?.content,
+      ).toMatch(/^spring\.web\.resources\.add-mappings=false$/m);
+    },
+  );
+
   it.each([8, 11, 16, 18, 24, 26, 17.5, Number.NaN])("refuses Java %s by name", (release) => {
     expect(build(release).files).toEqual([]);
     expect(errorsOf(build(release))[0]).toContain(
@@ -360,7 +668,11 @@ describe("the build", () => {
     expect(source).toContain("dependencyLocking {\n    lockAllConfigurations()\n}");
     expect(source).toContain("./gradlew dependencies --write-locks");
     // The files are Gradle's: one written here would be somebody's guess.
-    expect(build().files.map((file) => file.path)).toEqual(["build.gradle", "settings.gradle"]);
+    expect(build().files.map((file) => file.path)).toEqual([
+      "build.gradle",
+      "settings.gradle",
+      "src/main/resources/application.properties",
+    ]);
   });
 
   it("holds the build script's commons-lang3 past the advisory Boot's plugin brings", () => {

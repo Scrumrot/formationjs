@@ -59,31 +59,13 @@ public final class OrderPostgresRepository
                       translate(:reference.contains::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
                       'abcdefghijklmnopqrstuvwxyz')) > 0)
                     """,
-                    new Statements.Ordered(
-                            null, false,
-                            """
-                            "id"
-                            """,
-                            """
-                            (:after::jsonb is null or "id" > (:after::jsonb->>'id')::uuid)
-                            """),
+                    Statements.Ordered.ofKey(
+                            null, false, "\"id\"", "(:after::jsonb->>'id')::uuid"),
                     List.of(
-                            new Statements.Ordered(
-                                    "id", false,
-                                    """
-                                    "id"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or "id" > (:after::jsonb->>'id')::uuid)
-                                    """),
-                            new Statements.Ordered(
-                                    "id", true,
-                                    """
-                                    "id" desc
-                                    """,
-                                    """
-                                    (:after::jsonb is null or "id" < (:after::jsonb->>'id')::uuid)
-                                    """),
+                            Statements.Ordered.ofKey(
+                                    "id", false, "\"id\"", "(:after::jsonb->>'id')::uuid"),
+                            Statements.Ordered.ofKey(
+                                    "id", true, "\"id\"", "(:after::jsonb->>'id')::uuid"),
                             new Statements.Ordered(
                                     "currency", false,
                                     """

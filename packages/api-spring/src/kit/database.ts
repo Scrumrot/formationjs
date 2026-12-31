@@ -49,7 +49,25 @@ public record Statements(
      * @param by what follows {@code order by}
      * @param after the test for the rows that follow a place, or every row where there is none
      */
-    public record Ordered(String name, boolean descending, String by, String after) {}
+    public record Ordered(String name, boolean descending, String by, String after) {
+        /**
+         * The order of the key, which no two rows share and which so needs nothing after it.
+         *
+         * @param column the key's column, quoted
+         * @param held the key in a place, as the column's own type
+         */
+        public static Ordered ofKey(String name, boolean descending, String column, String held) {
+            return new Ordered(
+                    name,
+                    descending,
+                    column + (descending ? " desc\n" : "\n"),
+                    "(:after::jsonb is null or "
+                            + column
+                            + (descending ? " < " : " > ")
+                            + held
+                            + ")\n");
+        }
+    }
 
     String list(ListOrder<?> order, String keyName) {
         Ordered asked = ordered(order, keyName);
@@ -98,6 +116,39 @@ public record Statements(
 `,
   },
   {
+    name: "ForeignKeys",
+    source: java`package %KIT%;
+
+import org.postgresql.util.PSQLException;
+import org.postgresql.util.ServerErrorMessage;
+import org.springframework.core.NestedExceptionUtils;
+
+/** Which foreign key refused a statement, read off what the driver threw. */
+final class ForeignKeys {
+    private ForeignKeys() {}
+
+    /**
+     * The name of the key, or null where something else refused. By its name as the database sends
+     * it, apart from the message: the message is in whatever language the server speaks.
+     */
+    static String refusing(Throwable thrown) {
+        Throwable cause = NestedExceptionUtils.getMostSpecificCause(thrown);
+
+        if (!(cause instanceof PSQLException said)) {
+            return null;
+        }
+
+        // 23503 is a key that no row has. A row that is still pointed at is 23001 from Postgres 18
+        // on, and 23503 before it.
+        boolean refused = "23503".equals(said.getSQLState()) || "23001".equals(said.getSQLState());
+        ServerErrorMessage message = said.getServerErrorMessage();
+
+        return refused && message != null ? message.getConstraint() : null;
+    }
+}
+`,
+  },
+  {
     name: "PostgresRepository",
     source: java`package %KIT%;
 
@@ -111,7 +162,11 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
 
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.core.simple.JdbcClient.StatementSpec;
 import org.springframework.transaction.support.TransactionOperations;
@@ -122,9 +177,14 @@ import %KIT%.Condition.Test;
  * Records in Postgres, in the table the migrations make.
  *
  * <p>It keeps nothing itself: a record is whatever the table says it is. An error of the
- * database's is passed on as it came, and is a 500 with nothing of it in the answer.
+ * database's is passed on as it came, and is a 500 with nothing of it in the answer. The one that
+ * is read is a foreign key's: whether a record points at one there is is asked by the statement
+ * that writes it, so nothing can go between the asking and the writing.
  */
 public abstract class PostgresRepository<K, R, I> implements Repository<K, R, I> {
+    /** How often a write the database ended is run again before its fault is passed on. */
+    private static final int AGAIN = 2;
+
     private final Resource<K, R, I> resource;
     private final Class<R> type;
     private final Statements statements;
@@ -169,36 +229,76 @@ public abstract class PostgresRepository<K, R, I> implements Repository<K, R, I>
         // One statement, and still in a transaction: a pool that a project has told not to
         // commit by itself (spring.datasource.hikari.auto-commit=false) would answer that
         // the record was made and then take it back as the connection is returned.
-        return transactions.execute(
-                status -> sent(client.sql(statements.written(statements.create())), input));
+        return linked(
+                () -> sent(client.sql(statements.written(statements.create())), input),
+                resource.links()::astrayBy);
     }
 
     /**
      * One transaction, and the row locked in it from the read to the write: what the function is
      * shown is what is written over. A revise of the same record that arrives meanwhile waits
      * here, and is shown what this one wrote.
+     *
+     * <p>Locked for all but its key, which a revise does not change. So another record may be
+     * pointed at this one meanwhile: with the whole row locked, two revises that point at each
+     * other's records would each wait for the other, and the database would end one of them.
      */
     @Override
     public Optional<R> revise(K key, Function<R, I> change) {
-        return transactions.execute(
-                status -> held(key).flatMap(current -> write(key, change.apply(current), current)));
+        return linked(
+                () ->
+                        held(key, "for no key update")
+                                .flatMap(current -> write(key, change.apply(current), current)),
+                resource.links()::astrayBy);
     }
 
-    /** The same, from the read to the delete. */
+    /** The same, from the read to the delete, with the key locked too: it is about to go. */
     @Override
     public boolean remove(K key, Consumer<R> check) {
-        return transactions.execute(
-                status -> {
-                    held(key).ifPresent(check);
+        return linked(
+                () -> {
+                    held(key, "for update").ifPresent(check);
                     return keyed(statements.remove(), key)
                             .query(Integer.class)
                             .optional()
                             .isPresent();
-                });
+                },
+                resource.links()::heldBy);
     }
 
-    private Optional<R> held(K key) {
-        return keyed(statements.read() + "\nfor update", key).query(this::record).optional();
+    /**
+     * Runs a write in a transaction, and answers for the foreign key that refused it.
+     *
+     * <p>Two writes can each hold a row the other waits for: two removes of records that point at
+     * each other do, each asking whether anything points at its own. The database ends one of
+     * them (a deadlock, SQLSTATE 40P01) and keeps nothing of it. That one is run again from its
+     * read, so it is answered as if it had come second, and not with a fault for having come at
+     * the same moment.
+     */
+    private <T> T linked(Supplier<T> write, Function<String, Stream<Refused>> why) {
+        return tried(write, why, AGAIN);
+    }
+
+    private <T> T tried(Supplier<T> write, Function<String, Stream<Refused>> why, int again) {
+        try {
+            return transactions.execute(status -> write.get());
+        } catch (PessimisticLockingFailureException ended) {
+            if (again == 0) {
+                throw ended;
+            }
+            return tried(write, why, again - 1);
+        } catch (DataIntegrityViolationException thrown) {
+            // The transaction is given up by now, and nothing of it was kept.
+            throw Stream.ofNullable(ForeignKeys.refusing(thrown))
+                    .flatMap(why)
+                    .map(RuntimeException.class::cast)
+                    .findFirst()
+                    .orElse(thrown);
+        }
+    }
+
+    private Optional<R> held(K key, String lock) {
+        return keyed(statements.read() + "\n" + lock, key).query(this::record).optional();
     }
 
     private Optional<R> write(K key, I input, R current) {
@@ -721,6 +821,7 @@ public class DatabaseConfiguration {
     test: true,
     source: java`package %KIT%;
 
+import java.util.Map;
 import java.util.UUID;
 
 import com.zaxxer.hikari.HikariDataSource;
@@ -742,10 +843,15 @@ import org.springframework.transaction.support.TransactionTemplate;
  * A schema of a test's own in the database {@code TEST_DATABASE_URL} names, with every migration
  * applied: emptied before each test, and dropped after the last. Nothing else there is touched.
  */
-public final class TestDatabase implements BeforeAllCallback, BeforeEachCallback, AfterAllCallback {
+public final class TestDatabase
+        implements Neighbours, BeforeAllCallback, BeforeEachCallback, AfterAllCallback {
     public static final String NAMED_BY = "TEST_DATABASE_URL";
 
     static final String CHANGELOG = "classpath:/db/changelog/db.changelog-master.yaml";
+
+    /** Finds a foreign key by its name, among those of the schema. */
+    private static final String LINK =
+            "conname = :link and connamespace = :schema::regnamespace";
 
     private final String schema = "test_" + UUID.randomUUID().toString().replace("-", "");
     private HikariDataSource source;
@@ -761,17 +867,78 @@ public final class TestDatabase implements BeforeAllCallback, BeforeEachCallback
 
     @Override
     public void beforeEach(ExtensionContext context) {
+        // All in one statement: a table that another points at is not emptied without it.
+        run(
+                """
+                select 'truncate ' || string_agg(format('%I.%I', schemaname, tablename), ', ')
+                from pg_tables
+                where schemaname = :schema and tablename not like 'databasechangelog%'
+                having count(*) > 0
+                """,
+                Map.of("schema", schema));
+    }
+
+    /** Runs each statement another one writes: the names in them are quoted by the database. */
+    private void run(String writing, Map<String, ?> named) {
         client()
-                .sql(
-                        """
-                        select format('truncate %I.%I', schemaname, tablename)
-                        from pg_tables
-                        where schemaname = :schema and tablename not like 'databasechangelog%'
-                        """)
-                .param("schema", schema)
+                .sql(writing)
+                .params(named)
                 .query(String.class)
                 .list()
-                .forEach(empty -> client().sql(empty).update());
+                .forEach(written -> client().sql(written).update());
+    }
+
+    /**
+     * Puts a record in the table a foreign key leads to, with its key and nothing else, so that a
+     * test of what points at it has something there. What else the table asks for it is told not
+     * to: that table is some other test's subject.
+     */
+    @Override
+    public void pointedAt(Links.To link, String key) {
+        allowBlanks("confrelid", link.foreignKey());
+        run(
+                "select format('insert into %s (%I) overriding system value values (%L)"
+                        + " on conflict do nothing', confrelid::regclass, attname, :key)"
+                        + " from pg_constraint join pg_attribute"
+                        + " on attrelid = confrelid and attnum = confkey[1] where "
+                        + LINK,
+                Map.of("link", link.foreignKey(), "schema", schema, "key", key));
+    }
+
+    /** Puts a record in the table a foreign key is on, which points at a key and says no more. */
+    @Override
+    public void pointingAt(Links.From link, String key) {
+        // One of the names is the key's, and the others are nobody's.
+        link.foreignKeys().forEach(each -> pointingAt(each, key));
+    }
+
+    private void pointingAt(String foreignKey, String key) {
+        allowBlanks("conrelid", foreignKey);
+        run(
+                "select format('insert into %s (%I, %I) overriding system value values (%L, %L)',"
+                        + " conrelid::regclass, own.attname, field.attname,"
+                        + " case own.atttypid when 'uuid'::regtype"
+                        + " then '0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b' else '1' end, :key)"
+                        + " from pg_constraint link"
+                        + " join pg_index on indrelid = conrelid and indisprimary"
+                        + " join pg_attribute own on own.attrelid = conrelid"
+                        + " and own.attnum = indkey[0]"
+                        + " join pg_attribute field on field.attrelid = conrelid"
+                        + " and field.attnum = conkey[1] where "
+                        + LINK,
+                Map.of("link", foreignKey, "schema", schema, "key", key));
+    }
+
+    private void allowBlanks(String table, String foreignKey) {
+        run(
+                "select format('alter table %s alter column %I drop not null', attrelid::regclass,"
+                        + " attname) from pg_constraint join pg_attribute on attrelid = "
+                        + table
+                        + " left join pg_index on indrelid = attrelid and indisprimary"
+                        + " where attnum > 0 and attnotnull and not attisdropped"
+                        + " and attnum <> all (coalesce(indkey, '')::int2[]) and "
+                        + LINK,
+                Map.of("link", foreignKey, "schema", schema));
     }
 
     @Override
@@ -827,6 +994,7 @@ public final class TestDatabase implements BeforeAllCallback, BeforeEachCallback
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -834,6 +1002,9 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.BeforeAll;
@@ -843,6 +1014,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.dao.DataIntegrityViolationException;
 
 import %KIT%.Notes.Input;
 import %KIT%.Notes.Note;
@@ -938,6 +1110,25 @@ class PostgresRepositoryTest extends ListsTest {
         assertTrue(notes.read("a").isEmpty());
     }
 
+    /** A write that breaks another rule of the table's is a fault, and no link's. */
+    @Test
+    void readsNoOtherFaultAsALink() {
+        DATABASE.client().sql("alter table notes add constraint few check (count < 50)").update();
+        try {
+            assertThrows(
+                    DataIntegrityViolationException.class, () -> notes.create(input("e", 99)));
+            assertNull(ForeignKeys.refusing(new IllegalStateException()));
+            // And a key of a table that no schema here knows of.
+            DATABASE.client().sql("create table pins (slug text references notes (slug))").update();
+            DATABASE.client().sql("insert into pins values ('a')").update();
+            assertThrows(
+                    DataIntegrityViolationException.class, () -> notes.remove("a", held -> {}));
+        } finally {
+            DATABASE.client().sql("alter table notes drop constraint few").update();
+            DATABASE.client().sql("drop table if exists pins").update();
+        }
+    }
+
     @Test
     void losesNoneOfTheRevisesThatArriveTogether() {
         List<CompletableFuture<Void>> each =
@@ -957,6 +1148,77 @@ class PostgresRepositoryTest extends ListsTest {
 
         each.forEach(CompletableFuture::join);
         assertEquals(43, notes.read("a").orElseThrow().count());
+    }
+
+    /**
+     * Each holds its own note when it is told to point at the other's. A lock that kept a note
+     * from being pointed at would have each wait for the other, until the database gave one up.
+     */
+    @Test
+    void letsTwoNotesBePointedAtEachOtherAtOnce() {
+        CyclicBarrier bothHeld = new CyclicBarrier(2);
+        List<CompletableFuture<Boolean>> each =
+                List.of(List.of("a", "b"), List.of("b", "a")).stream()
+                        .map(
+                                pair ->
+                                        CompletableFuture.supplyAsync(
+                                                () -> pointed(pair.get(0), pair.get(1), bothHeld)))
+                        .toList();
+
+        each.forEach(done -> assertTrue(done.join()));
+        assertEquals("b", notes.read("a").orElseThrow().parent());
+        assertEquals("a", notes.read("b").orElseThrow().parent());
+    }
+
+    private boolean pointed(String slug, String parent, CyclicBarrier bothHeld) {
+        return notes.revise(
+                        slug,
+                        held -> {
+                            try {
+                                bothHeld.await(20, TimeUnit.SECONDS);
+                            } catch (Exception thrown) {
+                                throw new IllegalStateException(thrown);
+                            }
+                            return under(slug, parent);
+                        })
+                .isPresent();
+    }
+
+    /**
+     * Each holds its own note when it asks whether anything points at it, and what points at it
+     * is the note the other holds. The database ends one of the two, and that one is asked again:
+     * both are told that a note points at theirs, neither is told of a fault, and both notes stay.
+     */
+    @Test
+    void tellsTwoRemovesOfNotesThatPointAtEachOtherTheSame() {
+        assertTrue(notes.revise("a", held -> under("a", "b")).isPresent());
+        assertTrue(notes.revise("b", held -> under("b", "a")).isPresent());
+        CountDownLatch bothHeld = new CountDownLatch(2);
+        List<CompletableFuture<String>> each =
+                List.of("a", "b").stream()
+                        .map(
+                                slug ->
+                                        CompletableFuture.supplyAsync(
+                                                () -> refusedWith(() -> removed(slug, bothHeld))))
+                        .toList();
+
+        each.forEach(told -> assertTrue(told.join().contains("\"referenced\"")));
+        assertEquals("b", notes.read("a").orElseThrow().parent());
+        assertEquals("a", notes.read("b").orElseThrow().parent());
+    }
+
+    /** Waits the first time for the other to hold its note too, and not when it is asked again. */
+    private boolean removed(String slug, CountDownLatch bothHeld) {
+        return notes.remove(
+                slug,
+                held -> {
+                    bothHeld.countDown();
+                    try {
+                        assertTrue(bothHeld.await(20, TimeUnit.SECONDS));
+                    } catch (InterruptedException thrown) {
+                        throw new IllegalStateException(thrown);
+                    }
+                });
     }
 
     /** Each would end the text it stands in, if a statement were put together from it. */
@@ -985,6 +1247,9 @@ class PostgresRepositoryTest extends ListsTest {
         assertTrue(notes.read(text).isEmpty());
         assertFalse(notes.remove(text, held -> {}));
         assertTrue(notes.revise(text, held -> input("a", 9)).isEmpty());
+        // And as the key of the note it hangs under, which is looked up and is not there.
+        assertTrue(refusedWith(() -> notes.create(under("e", text))).contains("There is no note"));
+        assertEquals(0, notes.list(lists.read("parent=" + asked)).total());
         assertEquals(text, notes.create(input(text, 7)).orElseThrow().slug());
         assertEquals(
                 List.of("a3", "b1", "c2", "D2"),

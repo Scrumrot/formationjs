@@ -196,11 +196,13 @@ const RULES = [
   },
   {
     // The cases the Rust service is asked, and how each is sent, are asked of
-    // the Java one too: its spec imports both files. They import the servers
+    // the Java one too: its spec imports these files. They import the servers
     // in `typescript/` in turn, so a change that breaks one of those stops the
-    // Java spec from loading. The rest of the project is Rust's alone.
-    why: "what the Rust service is asked, which the Java one is asked too",
-    under: /^examples\/golden-rust\/(spec\/(agreement|serving)\.ts$|typescript\/)/,
+    // Java spec from loading. And two of its resources are made from schemas
+    // that are kept there. The rest of the project is Rust's alone.
+    why: "what the Rust service is made from and asked, which the Java one is too",
+    under:
+      /^examples\/golden-rust\/(spec\/(agreement|descriptions|journeys|serving)\.ts$|typescript\/|(linked\/)?schemas\/)/,
     jobs: [...RUST_EXAMPLES, ...JAVA_EXAMPLE],
   },
   {

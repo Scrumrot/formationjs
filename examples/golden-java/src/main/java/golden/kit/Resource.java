@@ -11,6 +11,7 @@ import golden.kit.Column.Use;
 /**
  * Everything the kit has to know of one kind of record.
  *
+ * @param name what a record of this kind is called, which is how others name it
  * @param keyName the field a record is addressed by
  * @param key reads it out of a record
  * @param keyIsSent whether a client says a new record's key, and not the server
@@ -21,8 +22,10 @@ import golden.kit.Column.Use;
  * @param dates the fields of a body that hold a date or a point in time
  * @param ownOrder what a list is in order of when none is asked for, before the key
  * @param columns the fields a list goes by, the key among them
+ * @param links what records of this kind point at, and what points at them
  */
 public record Resource<K, R, I>(
+        String name,
         KeyType<K> keyType,
         String keyName,
         Function<R, K> key,
@@ -33,7 +36,8 @@ public record Resource<K, R, I>(
         Set<String> nullable,
         List<String> dates,
         List<Column<R>> ownOrder,
-        List<Column<R>> columns) {
+        List<Column<R>> columns,
+        Links links) {
     /** Whether a cursor has room for the key, without which no order has a cursor. */
     boolean keyIsPlaced() {
         return columns.stream()

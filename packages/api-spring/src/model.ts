@@ -1,4 +1,4 @@
-import type { FieldNode, FieldShape } from "@formationjs/core";
+import type { Diagnostic, FieldNode, FieldShape } from "@formationjs/core";
 import { singularize } from "@formationjs/core";
 import {
   fieldName,
@@ -7,6 +7,7 @@ import {
   isInstant,
   requiredInRecord,
   statedDefault,
+  defaultedFields,
 } from "@formationjs/resource";
 import type { Resource } from "@formationjs/resource";
 import {
@@ -76,6 +77,8 @@ type Reading = Readonly<{
   rule: Expression;
   /** The schema's default as the tree holds it. */
   literal: (value: string | number | boolean) => string;
+  /** The same as a record holds it, where that is another thing: an enum's constant. */
+  held?: (value: string | number | boolean) => string;
   declarations: readonly Declaration[];
   unsupported: readonly string[];
 }>;
@@ -83,13 +86,24 @@ type Reading = Readonly<{
 type Place = Readonly<{
   /** The path in words, for a message: `lines.sku`. */
   path: string;
+  /**
+   * The same as data, a list's items among the steps, which no other place has:
+   * `a.b` may be a property of that name, and `b` in a document called `a`.
+   */
+  at: string;
   /** What a type declared here is called, before it is told from the others. */
   type: string;
   /** Whether this is one of the record's own fields. */
   top: boolean;
+  /**
+   * Whether a value here is a column's, or an item of a column that is a list
+   * of them. A database spells such a value its own way (a uuid in lower
+   * case), where one deeper down is text inside a document and is kept.
+   */
+  column: boolean;
 }>;
 
-/** What each type a resource declares is called, by the name asked for at its place. */
+/** What each type a resource declares is called, by where it is (`Place.at`). */
 type TypeNames = ReadonlyMap<string, string>;
 
 /**
@@ -100,6 +114,7 @@ const TAKEN_TYPES: readonly string[] = [
   "Boolean",
   "Clock",
   "Double",
+  "EnabledIfEnvironmentVariable",
   "Instant",
   "JdbcClient",
   "JsonInclude",
@@ -110,12 +125,17 @@ const TAKEN_TYPES: readonly string[] = [
   "Object",
   "Override",
   "Record",
+  "RegisterExtension",
   "RequestMapping",
   "RestController",
+  "RoutesContract",
   "Set",
   "String",
+  "TestDatabase",
   "TransactionOperations",
   "UUID",
+  "Use",
+  "ZoneOffset",
   ...KIT_CLASSES,
 ];
 
@@ -156,6 +176,7 @@ const textReading = (shape: Extract<FieldShape, { kind: "string" }>, place: Plac
       ...(format === undefined || message === undefined
         ? []
         : [bound("format", `Format.${format}`, message)]),
+      ...(shape.format === "uuid" && place.column ? ["lowered()"] : []),
       // A minimum of nothing is no rule, which is how the validator is emitted too.
       ...(shape.min === undefined || shape.min.value <= 0
         ? []
@@ -233,7 +254,7 @@ const enumReading = (
     javaString(shape.message?.text ?? optionsMessage(values)),
     ...values.map(literal),
   ]);
-  const name = names.get(place.type) ?? place.type;
+  const name = names.get(place.at) ?? place.type;
   const constants = uniquely(texts.map(constantName));
 
   // No `Choice` for options that are not all text: a number is what it is,
@@ -244,6 +265,7 @@ const enumReading = (
         boxed: name,
         rule,
         literal,
+        held: (value) => `${name}.${constants[texts.findIndex((text) => text === value)] ?? ""}`,
         declarations: [
           {
             kind: "enum",
@@ -328,7 +350,7 @@ const shapeReading = (shape: FieldShape, place: Place, names: TypeNames): Readin
       };
     }
     case "object": {
-      const name = names.get(place.type) ?? place.type;
+      const name = names.get(place.at) ?? place.type;
       const fields = fieldPlans(shape.fields, place, names);
 
       return {
@@ -372,15 +394,19 @@ export type FieldPlan = Readonly<{
   component: Component;
   /** The property and its rule: `required("sku", text())`. */
   rule: Expression;
+  /** A value of the schema's as the component is given it. */
+  held: (value: string | number | boolean) => string;
   declarations: readonly Declaration[];
   unsupported: readonly string[];
 }>;
 
 const itemPlace = (place: Place): Place => ({
   ...place,
+  at: `${place.at}[]`,
   // An item of a list called `lines` is a `Line`, and one of `news` is a `NewsItem`.
   type: itemType(place.type),
   top: false,
+  column: place.top,
 });
 
 const itemType = (type: string): string => {
@@ -391,8 +417,10 @@ const itemType = (type: string): string => {
 
 const placeOf = (field: FieldNode, parent: Place): Place => ({
   path: parent.path === "" ? fieldName(field) : `${parent.path}.${fieldName(field)}`,
+  at: `${parent.at}${JSON.stringify(fieldName(field))}`,
   type: `${parent.type}${typeName(fieldName(field))}`,
   top: parent.path === "",
+  column: parent.path === "",
 });
 
 const fieldPlans = (
@@ -412,16 +440,26 @@ const fieldPlans = (
     const place = placeOf(field, parent);
     const reading = shapeReading(field.shape, place, names);
     const open = untyped(field.shape);
-    const stated = place.top && field.optional ? statedDefault(field) : undefined;
+    const uuid = field.shape.kind === "string" && field.shape.format === "uuid";
+    const said = place.top && field.optional ? statedDefault(field) : undefined;
+    // Filled in without being read, so in the spelling a read one is kept in.
+    const stated = uuid && typeof said === "string" ? said.toLowerCase() : said;
     const property = (kind: string, ...rest: readonly string[]): Expression =>
       call(kind, [javaString(name), reading.rule, ...rest]);
     const here = !field.optional;
+    // A document is kept as it was sent, so there null and left out are two
+    // things, and a component's null can stand for only one of them.
+    const both = !place.top && field.optional && (field.nullable || open);
 
     return {
       component: {
         name,
         ident: idents[at] ?? name,
-        type: here && !field.nullable ? reading.type : reading.boxed,
+        type: both
+          ? `Maybe<${reading.boxed}>`
+          : here && !field.nullable
+            ? reading.type
+            : reading.boxed,
         ...(field.description === undefined ? {} : { description: field.description }),
         writesNull: here && (field.nullable || open),
       },
@@ -430,33 +468,28 @@ const fieldPlans = (
           ? property(field.nullable ? "blankOrDefaulted" : "defaulted", reading.literal(stated))
           : here
             ? property(field.nullable && !open ? "nullable" : "required")
-            : // Null in an open value of a record's own is that value left blank,
-              // as storage has one blank and not two.
-              property(field.nullable || open ? "blank" : "optional"),
+            : both
+              ? property("maybe")
+              : // Null in an open value of a record's own is that value left blank,
+                // as storage has one blank and not two.
+                property(field.nullable || open ? "blank" : "optional"),
+      held: reading.held ?? reading.literal,
       declarations: reading.declarations,
-      unsupported: [
-        ...reading.unsupported,
-        // A Java record holds null for both, and would send back the one for the other.
-        ...(!place.top && field.optional && (field.nullable || open)
-          ? [
-              `"${place.path}", which inside a document may be left out and may be null, and the two are told apart`,
-            ]
-          : []),
-      ],
+      unsupported: reading.unsupported,
     };
   });
 };
 
-/** Every type a set of fields asks to declare, by the name its place gives it. */
-const typesAsked = (shape: FieldShape, place: Place): readonly string[] => {
+/** The place of every type a shape asks to declare, each with the name its place gives it. */
+const typesAsked = (shape: FieldShape, place: Place): readonly Place[] => {
   switch (shape.kind) {
     case "enum":
-      return shape.options.every((option) => typeof option.value === "string") ? [place.type] : [];
+      return shape.options.every((option) => typeof option.value === "string") ? [place] : [];
     case "array":
       return typesAsked(shape.of, itemPlace(place));
     case "object":
       return [
-        place.type,
+        place,
         ...shape.fields.flatMap((field) => typesAsked(field.shape, placeOf(field, place))),
       ];
     // Only the kinds that declare a type, or hold one that does.
@@ -479,8 +512,14 @@ export type Names = Readonly<{
   postgresTest: string;
 }>;
 
+/**
+ * The name for a resource's folder and the last part of its package. Out of
+ * its slug, which is words of `a-z` and `0-9` with hyphens between whatever
+ * the plural is written in, and is never empty. What is left for a caller to
+ * refuse is a word Java keeps (`native`) and one that begins with a digit.
+ */
 export const namesFor = (resource: Resource): Names => {
-  const folder = resource.plural.toLowerCase();
+  const folder = resource.slug.replaceAll("-", "");
 
   return {
     // Beside the kit, and never in its place.
@@ -496,6 +535,33 @@ export const namesFor = (resource: Resource): Names => {
     postgresTest: `${resource.name}PostgresTest`,
   };
 };
+
+/**
+ * Each two resources that would be written into one folder, over each other.
+ * `OrderLine` and `Orderline` would be on any disk, since a package is in
+ * small letters.
+ *
+ * Asked by the emitters that are given every resource (`emitSpringOpenApi`,
+ * `emitSpringMigrations`). `emitSpringResource` is given one and cannot know,
+ * so whoever calls it for each of a project's resources has to ask this first.
+ * Of the CLI that is its reading of a project's config, before a file is
+ * written.
+ */
+export const folderClashes = (resources: readonly Resource[]): readonly Diagnostic[] =>
+  resources.flatMap((resource, at) => {
+    const { folder } = namesFor(resource);
+    const before = resources.slice(0, at).find((other) => namesFor(other).folder === folder);
+
+    return before === undefined
+      ? []
+      : [
+          {
+            severity: "error" as const,
+            code: "emit/capability-unsupported" as const,
+            message: `"${before.name}" and "${resource.name}" would both be written into the folder "${folder}", one over the other. Give one of them another plural with --plural (or "plural" in a project's config).`,
+          },
+        ];
+  });
 
 const KEY_TYPES = {
   uuid: { type: "UUID", reads: "KeyType.ID" },
@@ -515,15 +581,24 @@ export type ModelPlan = Readonly<{
   keyType: string;
   /** Which of the kit's key types reads it. */
   keyReads: string;
+  /** What a create puts in a field of the server's own that its schema gives a value, by its name. */
+  filled: ReadonlyMap<string, string>;
   declarations: readonly Declaration[];
   unsupported: readonly string[];
 }>;
 
 export const planModel = (resource: Resource, names: Names): ModelPlan => {
-  const root: Place = { path: "", type: resource.name, top: false };
+  const root: Place = { path: "", at: "", type: resource.name, top: false, column: false };
   const asked = resource.fields.flatMap((field) => typesAsked(field.shape, placeOf(field, root)));
-  const told = uniquely(asked, [...Object.values(names), ...TAKEN_TYPES], true);
-  const types: TypeNames = new Map(asked.map((name, at) => [name, told[at] ?? name]));
+  // Two places may ask for one name (`class` and `Class`), and are two types.
+  const told = uniquely(
+    asked.map((place) => place.type),
+    [...Object.values(names), ...TAKEN_TYPES],
+    true,
+  );
+  const types: TypeNames = new Map(
+    asked.map((place, at) => [place.at, told[at] ?? place.type] as const),
+  );
   const key = KEY_TYPES[resource.key.type];
   const added: Component = {
     name: resource.key.name,
@@ -564,6 +639,14 @@ export const planModel = (resource: Resource, names: Names): ModelPlan => {
     key: record.find((component) => component.name === resource.key.name) ?? added,
     keyType: key.type === "long" ? "Long" : key.type,
     keyReads: key.reads,
+    filled: new Map(
+      defaultedFields(resource).map(({ name, value }) => [
+        name,
+        value === null
+          ? "null"
+          : (planned.find((plan) => plan.component.name === name)?.held(value) ?? "null"),
+      ]),
+    ),
     declarations: planned.flatMap((plan) => plan.declarations),
     unsupported: planned.flatMap((plan) => plan.unsupported),
   };

@@ -142,6 +142,12 @@ export type Storage = Readonly<{
   name: string;
   /** The Rust service over storage with nothing in it. */
   service: () => Promise<Ask>;
+  /**
+   * Last segments of an address that the service's own HTTP server refuses to
+   * read, and so answers for before the service is asked. The shared cases
+   * leave them out, and the spec that names them here pins what is answered.
+   */
+  unread?: readonly string[];
 }>;
 
 export const DATABASE_URL = process.env["GOLDEN_DATABASE_URL"];

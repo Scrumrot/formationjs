@@ -1,7 +1,588 @@
 {
   "version": 1,
-  "migrations": ["0001_create_orders.sql"],
+  "migrations": ["0001_create_tables.sql"],
   "tables": [
+    {
+      "name": "badges",
+      "columns": [
+        {
+          "name": "code",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": true,
+          "identity": false,
+          "checks": [
+            {
+              "name": "badges_code_min_length",
+              "expression": "char_length(\"code\") >= 1"
+            }
+          ]
+        },
+        {
+          "name": "colour",
+          "type": "text",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ]
+    },
+    {
+      "name": "books",
+      "columns": [
+        {
+          "name": "id",
+          "type": "bigint",
+          "nullable": false,
+          "primaryKey": true,
+          "identity": true,
+          "checks": []
+        },
+        {
+          "name": "title",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "books_title_min_length",
+              "expression": "char_length(\"title\") >= 1"
+            }
+          ]
+        },
+        {
+          "name": "isbn",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "pages",
+          "type": "bigint",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "books_pages_min",
+              "expression": "\"pages\" >= 1"
+            }
+          ]
+        },
+        {
+          "name": "shelf",
+          "type": "jsonb",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ]
+    },
+    {
+      "name": "desks",
+      "columns": [
+        {
+          "name": "number",
+          "type": "bigint",
+          "nullable": false,
+          "primaryKey": true,
+          "identity": false,
+          "checks": [
+            {
+              "name": "desks_number_min",
+              "expression": "\"number\" >= 1"
+            }
+          ]
+        },
+        {
+          "name": "floor",
+          "type": "bigint",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ]
+    },
+    {
+      "name": "devices",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": true,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "devices_name_min_length",
+              "expression": "char_length(\"name\") >= 1"
+            }
+          ]
+        },
+        {
+          "name": "reading",
+          "type": "jsonb",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "frequency",
+          "type": "bigint",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "devices_frequency_in",
+              "expression": "\"frequency\" in (868000000, 2400000000)"
+            }
+          ]
+        },
+        {
+          "name": "interval",
+          "type": "bigint",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "devices_interval_min",
+              "expression": "\"interval\" >= 5"
+            }
+          ]
+        },
+        {
+          "name": "paired_with",
+          "type": "uuid",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "seen_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ]
+    },
+    {
+      "name": "members",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "gen_random_uuid()",
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "members_name_min_length",
+              "expression": "char_length(\"name\") >= 1"
+            }
+          ]
+        },
+        {
+          "name": "team_id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "mentor_id",
+          "type": "uuid",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "badge_code",
+          "type": "text",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "desk_number",
+          "type": "bigint",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "members_team_id_fkey",
+          "column": "team_id",
+          "table": "teams",
+          "key": "id"
+        },
+        {
+          "name": "members_mentor_id_fkey",
+          "column": "mentor_id",
+          "table": "members",
+          "key": "id"
+        },
+        {
+          "name": "members_badge_code_fkey",
+          "column": "badge_code",
+          "table": "badges",
+          "key": "code"
+        },
+        {
+          "name": "members_desk_number_fkey",
+          "column": "desk_number",
+          "table": "desks",
+          "key": "number"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "members_team_id_idx",
+          "column": "team_id"
+        },
+        {
+          "name": "members_mentor_id_idx",
+          "column": "mentor_id"
+        },
+        {
+          "name": "members_badge_code_idx",
+          "column": "badge_code"
+        },
+        {
+          "name": "members_desk_number_idx",
+          "column": "desk_number"
+        }
+      ]
+    },
+    {
+      "name": "oddities",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "gen_random_uuid()",
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "type",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "oddities_type_in",
+              "expression": "\"type\" in ('in-progress', 'in_progress', 'done')"
+            }
+          ]
+        },
+        {
+          "name": "path",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "oddities_path_max_length",
+              "expression": "char_length(\"path\") <= 5"
+            }
+          ]
+        },
+        {
+          "name": "value",
+          "type": "bigint",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "pair",
+          "type": "text",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "issues",
+          "type": "text[]",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "fields",
+          "type": "jsonb",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "ratio",
+          "type": "double precision",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "oddities_ratio_min",
+              "expression": "\"ratio\" > 0"
+            },
+            {
+              "name": "oddities_ratio_max",
+              "expression": "\"ratio\" < 1"
+            }
+          ]
+        },
+        {
+          "name": "level",
+          "type": "double precision",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "oddities_level_in",
+              "expression": "\"level\" in (0.5, 1, 1.5)"
+            }
+          ]
+        },
+        {
+          "name": "mixed",
+          "type": "jsonb",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "codes",
+          "type": "text[]",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "oddities_codes_max_items",
+              "expression": "cardinality(\"codes\") <= 3"
+            }
+          ]
+        },
+        {
+          "name": "matrix",
+          "type": "jsonb",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "maybe",
+          "type": "uuid",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "others",
+          "type": "uuid[]",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "flag",
+          "type": "boolean",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "rank",
+          "type": "bigint",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "mode",
+          "type": "text",
+          "nullable": true,
+          "default": "'fast'",
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "oddities_mode_in",
+              "expression": "\"mode\" in ('fast', 'slow')"
+            }
+          ]
+        },
+        {
+          "name": "retries",
+          "type": "bigint",
+          "nullable": true,
+          "default": "3",
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "label",
+          "type": "text",
+          "nullable": true,
+          "default": "'none'",
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "weight",
+          "type": "double precision",
+          "nullable": true,
+          "default": "1.5",
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "nullable": true,
+          "default": "true",
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "status",
+          "type": "text",
+          "nullable": true,
+          "default": "'new'",
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "oddities_status_in",
+              "expression": "\"status\" in ('new', 'seen')"
+            }
+          ]
+        },
+        {
+          "name": "audit",
+          "type": "text",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "created_on",
+          "type": "date",
+          "nullable": true,
+          "default": "(now() at time zone 'UTC')::date",
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "modified_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "default": "now()",
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "value_from",
+          "type": "jsonb",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "wish",
+          "type": "text",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "oddities_wish_in",
+              "expression": "\"wish\" in (E'می\\u200Cخواهم', E'रक्\\u200Dत', '대기', E'co\\u00ADoperate')"
+            }
+          ]
+        },
+        {
+          "name": "sign",
+          "type": "text",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "oddities_sign_in",
+              "expression": "\"sign\" in (E'می\\u200Cخواهم', E'रक्\\u200Dत', '대기', E'co\\u00ADoperate', E'❤\\uFE0F', '\t')"
+            }
+          ]
+        },
+        {
+          "name": "letters",
+          "type": "text",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ]
+    },
     {
       "name": "orders",
       "columns": [
@@ -134,6 +715,259 @@
           "name": "metadata",
           "type": "jsonb",
           "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ]
+    },
+    {
+      "name": "products",
+      "columns": [
+        {
+          "name": "sku",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": true,
+          "identity": false,
+          "checks": [
+            {
+              "name": "products_sku_min_length",
+              "expression": "char_length(\"sku\") >= 3"
+            },
+            {
+              "name": "products_sku_max_length",
+              "expression": "char_length(\"sku\") <= 32"
+            }
+          ]
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "products_name_min_length",
+              "expression": "char_length(\"name\") >= 1"
+            },
+            {
+              "name": "products_name_max_length",
+              "expression": "char_length(\"name\") <= 120"
+            }
+          ]
+        },
+        {
+          "name": "price",
+          "type": "double precision",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "products_price_min",
+              "expression": "\"price\" >= 0"
+            }
+          ]
+        },
+        {
+          "name": "stock",
+          "type": "integer",
+          "nullable": true,
+          "default": "0",
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "products_stock_min",
+              "expression": "\"stock\" >= 0"
+            },
+            {
+              "name": "products_stock_max",
+              "expression": "\"stock\" <= 100000"
+            }
+          ]
+        },
+        {
+          "name": "status",
+          "type": "text",
+          "nullable": false,
+          "default": "'draft'",
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "products_status_in",
+              "expression": "\"status\" in ('draft', 'live', 'retired')"
+            }
+          ]
+        },
+        {
+          "name": "tags",
+          "type": "text[]",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "products_tags_max_items",
+              "expression": "cardinality(\"tags\") <= 5"
+            }
+          ]
+        },
+        {
+          "name": "released_on",
+          "type": "date",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "default": "now()",
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "default": "now()",
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ]
+    },
+    {
+      "name": "seats",
+      "columns": [
+        {
+          "name": "number",
+          "type": "bigint",
+          "nullable": false,
+          "primaryKey": true,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "label",
+          "type": "text",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ]
+    },
+    {
+      "name": "tags",
+      "columns": [
+        {
+          "name": "slug",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": true,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "名前",
+          "type": "text",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "display_name_d0016656",
+          "type": "text",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "display_name_81564add",
+          "type": "text",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ]
+    },
+    {
+      "name": "teams",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "gen_random_uuid()",
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "teams_name_min_length",
+              "expression": "char_length(\"name\") >= 1"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "tokens",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "gen_random_uuid()",
+          "identity": false,
+          "checks": []
+        }
+      ]
+    },
+    {
+      "name": "visits",
+      "columns": [
+        {
+          "name": "id",
+          "type": "bigint",
+          "nullable": false,
+          "primaryKey": true,
+          "identity": true,
+          "checks": []
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "default": "now()",
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "default": "now()",
           "primaryKey": false,
           "identity": false,
           "checks": []

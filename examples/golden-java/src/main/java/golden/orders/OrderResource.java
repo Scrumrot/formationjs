@@ -23,6 +23,7 @@ import golden.kit.Column.Use;
 import golden.kit.Format;
 import golden.kit.KeyType;
 import golden.kit.Kind;
+import golden.kit.Links;
 import golden.kit.Resource;
 import golden.kit.Rule;
 import golden.kit.TextPattern;
@@ -133,6 +134,7 @@ public final class OrderResource {
 
     public static final Resource<UUID, Order, OrderInput> RESOURCE =
             new Resource<>(
+                    "Order",
                     KeyType.ID,
                     "id",
                     Order::id,
@@ -143,7 +145,8 @@ public final class OrderResource {
                     Set.of(),
                     List.of("placedAt", "deliverBy"),
                     List.of(),
-                    COLUMNS);
+                    COLUMNS,
+                    Links.NONE);
 
     private OrderResource() {}
 }

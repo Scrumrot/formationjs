@@ -28,9 +28,11 @@ const FILES: readonly KitFile[] = [
  * them for a project without one too: it may have one tomorrow, and a
  * resource's name should not stop being allowed on that day.
  */
-export const KIT_CLASSES: readonly string[] = [...FILES, ...DATABASE_FILES]
-  .filter((file) => file.test !== true)
-  .map((file) => file.name);
+export const KIT_CLASSES: readonly string[] = [
+  ...[...FILES, ...DATABASE_FILES].filter((file) => file.test !== true).map((file) => file.name),
+  // Written with the description of the routes (`openapi.ts`), and here for the same reason.
+  "OpenApi",
+];
 
 /** One of the validator's own patterns, as the inside of a Java literal. */
 const formatText = (pattern: string): string => {

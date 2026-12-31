@@ -19,20 +19,25 @@ public interface Repository<K, R, I> {
 
     Optional<R> read(K key);
 
-    /** Stores a new record. Empty where its key is taken, which is an ordinary answer. */
+    /**
+     * Stores a new record. Empty where its key is taken, which is an ordinary answer. Throws
+     * {@link Refused}, and stores nothing, where a field of it holds the key of no record.
+     */
     Optional<R> create(I input);
 
     /**
      * Replaces a record with what a function makes of it as it is held. Empty where there is none.
      *
      * <p>Two at the same moment are applied one after the other, each to what the other left.
-     * What the function throws is thrown from here, and then nothing was written.
+     * What the function throws is thrown from here, and then nothing was written. So it is where
+     * the record would point at one there is not, as a new one is refused.
      */
     Optional<R> revise(K key, Function<R, I> change);
 
     /**
      * Removes a record, and says whether there was one. The check is shown it first, as it is
-     * held: what the check throws is thrown from here, and then the record is still there.
+     * held: what the check throws is thrown from here, and then the record is still there. So it
+     * is where another record points at this one. Its own field pointing at it holds it to nothing.
      */
     boolean remove(K key, Consumer<R> check);
 }

@@ -125,8 +125,10 @@ describe("the names a description files its schemas under", () => {
     expect(
       every.map(({ resource }) =>
         Object.keys(
-          describeResource(resource, serverNames(resource), undefined, { reviseConflicts: false })
-            .schemas,
+          describeResource(resource, serverNames(resource), undefined, {
+            reviseConflicts: false,
+            files: true,
+          }).schemas,
         ),
       ),
     ).toEqual(every.map(({ operations, fields }) => written(moduleOf(fields, { operations }))));
@@ -308,6 +310,7 @@ describe("a filter, described", () => {
     ]);
     const { collection } = describeResource(resource, serverNames(resource), undefined, {
       reviseConflicts: false,
+      files: true,
     });
     const { get } = JSON.parse(JSON.stringify(collection)) as Readonly<{
       get: Readonly<{ parameters: readonly Readonly<{ name: string; schema: unknown }>[] }>;

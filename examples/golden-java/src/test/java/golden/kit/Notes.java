@@ -73,6 +73,7 @@ final class Notes {
             String site,
             Object extra,
             List<String> tags,
+            String parent,
             Instant createdAt) {}
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -88,7 +89,8 @@ final class Notes {
             @JsonInclude String about,
             String site,
             Object extra,
-            List<String> tags) {}
+            List<String> tags,
+            String parent) {}
 
     static final Rule RULES =
             object(
@@ -105,13 +107,21 @@ final class Notes {
                             text().pattern(TextPattern.byUnit("^[a-z]+\\z"), "Not small letters")),
                     blank("site", text().format(Format.URL, "Not a URL")),
                     blank("extra", anything()),
-                    optional("tags", list(text()).min(1, "None").max(2, "Too many")));
+                    optional("tags", list(text()).min(1, "None").max(2, "Too many")),
+                    blank("parent", text()));
+
+    /** A note may hang under another, and is then what keeps that one there. */
+    private static final Links LINKS =
+            new Links(
+                    List.of(new Links.To("parent", "Note", "note", "notes_parent_fkey")),
+                    List.of(new Links.From("Note", "parent", List.of("notes_parent_fkey"))));
 
     private static final Column<Note> MADE =
             Column.of("createdAt", Kind.INSTANT, Note::createdAt, Use.RANGE, Use.SORT, Use.CURSOR);
 
     static final Resource<String, Note, Input> NOTE =
             new Resource<>(
+                    "Note",
                     KeyType.TEXT,
                     "slug",
                     Note::slug,
@@ -170,14 +180,22 @@ final class Notes {
                                     Use.SORT),
                             Column.of("at", Kind.INSTANT, Note::at, Use.RANGE),
                             Column.of("site", Kind.TEXT, Note::site, Use.EQUALS, Use.CONTAINS),
-                            MADE));
+                            Column.of(
+                                    "parent",
+                                    Kind.TEXT,
+                                    Note::parent,
+                                    Use.EQUALS,
+                                    Use.CONTAINS,
+                                    Use.SORT),
+                            MADE),
+                    LINKS);
 
     private Notes() {}
 
     /** Notes in memory, all of them made at one moment. */
     static final class Memory extends MemoryRepository<String, Note, Input> {
         Memory() {
-            super(NOTE, Clock.fixed(NOW, ZoneOffset.UTC));
+            super(NOTE, new golden.kit.Memory(Clock.fixed(NOW, ZoneOffset.UTC)));
         }
 
         @Override
@@ -200,6 +218,7 @@ final class Notes {
                     input.site(),
                     input.extra(),
                     input.tags(),
+                    input.parent(),
                     before == null ? now : before.createdAt());
         }
     }

@@ -568,6 +568,66 @@ final class Moments {
 `,
   },
   {
+    name: "Maybe",
+    source: java`package %KIT%;
+
+import com.fasterxml.jackson.annotation.JsonValue;
+
+import tools.jackson.core.JsonParser;
+import tools.jackson.databind.BeanProperty;
+import tools.jackson.databind.DeserializationContext;
+import tools.jackson.databind.JavaType;
+import tools.jackson.databind.ValueDeserializer;
+import tools.jackson.databind.annotation.JsonDeserialize;
+import tools.jackson.databind.deser.std.StdDeserializer;
+
+/**
+ * A value inside a document that may be left out and may also be null, which are told apart
+ * there: a document is kept as it was sent. The component that holds one is null where nothing
+ * was said, and holds one with a null in it where null was.
+ *
+ * <p>A record's own fields have no use for it. A column has one blank.
+ */
+@JsonDeserialize(using = Maybe.Reader.class)
+public record Maybe<T>(@JsonValue T value) {
+    /** Reads one, of whatever type the component that holds it names. */
+    static final class Reader extends StdDeserializer<Maybe<?>> {
+        private final transient JavaType held;
+
+        Reader() {
+            this(null);
+        }
+
+        private Reader(JavaType held) {
+            super(Maybe.class);
+            this.held = held;
+        }
+
+        @Override
+        public ValueDeserializer<?> createContextual(
+                DeserializationContext context, BeanProperty property) {
+            return new Reader(context.getContextualType().containedType(0));
+        }
+
+        @Override
+        public Maybe<?> deserialize(JsonParser in, DeserializationContext context) {
+            return new Maybe<>(context.readValue(in, held));
+        }
+
+        @Override
+        public Object getNullValue(DeserializationContext context) {
+            return new Maybe<>(null);
+        }
+
+        @Override
+        public Object getAbsentValue(DeserializationContext context) {
+            return null;
+        }
+    }
+}
+`,
+  },
+  {
     name: "Choice",
     source: java`package %KIT%;
 

@@ -73,6 +73,27 @@ class RulesTest {
     }
 
     @Test
+    void keepsNullOnlyWhereItIsSomethingElseThanNothing() {
+        Rule rule =
+                Rules.object(
+                        Rules.maybe("inside", Rules.bool()),
+                        Rules.blank("own", Rules.bool()),
+                        Rules.optional("open", Rules.anything()),
+                        Rules.optional("id", Rules.text().format(Format.UUID, "No").lowered()));
+        List<Issue> none = new ArrayList<>();
+        Object body =
+                Json.parse(
+                        "{\"inside\":null,\"own\":null,\"open\":null,"
+                                + "\"id\":\"ABCDEF12-1111-4111-8111-00000000000A\"}");
+
+        assertEquals(
+                "{\"inside\":null,\"open\":null,\"id\":\"abcdef12-1111-4111-8111-00000000000a\"}",
+                Json.text(rule.read(body, "", none)));
+        assertEquals("{}", Json.text(rule.read(Map.of(), "", none)));
+        assertEquals(List.of(), none);
+    }
+
+    @Test
     void refusesWhatNoStorageCouldKeep() {
         Map<String, Object> body = body();
 

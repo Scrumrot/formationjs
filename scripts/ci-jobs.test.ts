@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { posix } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -446,20 +446,33 @@ describe("what a change reaches", () => {
           /from "(\.[^"]+)"/g,
         ),
       ].map(([, from]) => posix.join(posix.dirname(path), from ?? ""));
-    const direct = ["agreement.test.ts", "duplication.test.ts", "postgres.test.ts", "service.ts"]
+    const direct = readdirSync(new URL("../examples/golden-java/spec", import.meta.url))
       .flatMap((name) => importsOf(`examples/golden-java/spec/${name}`))
-      .filter((path) => path.startsWith("examples/golden-rust/"))
+      .filter((path) => path.startsWith("examples/golden-rust/spec/"))
       .map((path) => `${path}.ts`);
     const further = direct
       .flatMap(importsOf)
       .filter((path) => path.startsWith("examples/golden-rust/typescript/"))
       .map((path) => `${path}/routes.ts`);
 
-    expect(new Set(direct).size).toBe(2);
+    expect(new Set(direct).size).toBe(4);
     expect(further.length).toBeGreaterThan(2);
     [...direct, ...further].forEach((path) =>
       expect(jobsFor([path]), path).toEqual([...RUST, ...JAVA]),
     );
+  });
+
+  // And each schema of the Rust project's that it is generated from.
+  it("is the Java golden project too, for a schema of the Rust one it is made from", () => {
+    const read = [
+      ...readFileSync(
+        new URL("../examples/golden-java/generate.mjs", import.meta.url),
+        "utf8",
+      ).matchAll(/"\.\.\/(golden-rust\/[^"]+\.json)"/g),
+    ].map(([, path]) => `examples/${path}`);
+
+    expect(read.length).toBe(2);
+    read.forEach((path) => expect(jobsFor([path]), path).toEqual([...RUST, ...JAVA]));
   });
 
   it("is every journey and no example, for what the journeys share", () => {

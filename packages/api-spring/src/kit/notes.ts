@@ -1,5 +1,10 @@
 import type { FieldNode, FieldShape } from "@formationjs/core";
-import { createTableSql, tableDefinition } from "@formationjs/db-postgres";
+import {
+  createTableSql,
+  foreignKeySql,
+  foreignKeysOf,
+  tableDefinition,
+} from "@formationjs/db-postgres";
 import type { Resource } from "@formationjs/resource";
 import { resourceFromForm } from "@formationjs/resource";
 
@@ -17,7 +22,7 @@ import { javaTextBlock } from "../java.js";
 const field = (
   name: string,
   shape: FieldShape,
-  extra: Partial<Pick<FieldNode, "optional" | "nullable" | "readOnly">> = {},
+  extra: Partial<Pick<FieldNode, "optional" | "nullable" | "readOnly" | "references">> = {},
 ): FieldNode => ({ path: [name], label: name, optional: false, nullable: false, ...extra, shape });
 
 const options = (...values: readonly (string | number)[]): FieldShape => ({
@@ -43,12 +48,22 @@ const NOTE = resourceFromForm(
       field("site", { kind: "string", format: "url" }, BLANK),
       field("extra", { kind: "unsupported", reason: "no type" }, BLANK),
       field("tags", { kind: "array", of: { kind: "string" } }, BLANK),
+      field("parent", { kind: "string" }, { ...BLANK, references: { resource: "Note" } }),
       field("createdAt", { kind: "date", time: true, encoding: "iso-string" }, { readOnly: true }),
     ],
     diagnostics: [],
   },
   { key: "slug" },
 );
+
+/** The table, and after it the key that ties one note to another, as a migration has them. */
+const tableOf = (table: ReturnType<typeof tableDefinition>): string =>
+  [
+    createTableSql(table),
+    ...foreignKeysOf(table).map((key) =>
+      foreignKeySql(table.name, key).replace(" foreign key ", "\n  foreign key "),
+    ),
+  ].join("\n");
 
 const sourceOf = (kit: string, resource: Resource): string =>
   [
@@ -59,8 +74,8 @@ const sourceOf = (kit: string, resource: Resource): string =>
     "/** The table of {@link Notes}, and what its repository says: made as every resource's are. */",
     "final class NoteStatements {",
     "    static final String TABLE =",
-    ...javaTextBlock(createTableSql(tableDefinition(resource)), "            ").map(
-      (line, at, all) => (at === all.length - 1 ? `${line};` : line),
+    ...javaTextBlock(tableOf(tableDefinition(resource)), "            ").map((line, at, all) =>
+      at === all.length - 1 ? `${line};` : line,
     ),
     "",
     "    static final Statements STATEMENTS =",

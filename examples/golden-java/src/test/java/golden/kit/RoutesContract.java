@@ -12,6 +12,7 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -29,6 +30,9 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
  * What every resource's routes are held to, on the example made from its schema: a record is
  * created, read, listed, replaced, revised and removed, and each time the storage is asked what it
  * holds. A test of one resource is this class with the resource in it.
+ *
+ * <p>The records it points at, and those that point at it, are {@link Neighbours}: keys that are
+ * said to be there, so that no test has to know another resource's rules.
  */
 public abstract class RoutesContract<K, R, I> {
     private static final ListOrder<?> UNSORTED = new ListOrder<>(null, List.of(), false, true);
@@ -39,26 +43,67 @@ public abstract class RoutesContract<K, R, I> {
     private final Routes routes;
     private final MockMvc server;
     private final Map<String, Object> example;
+    private final Neighbours neighbours;
+
+    /** For records in memory, in one of its own for each test. */
+    protected <T extends Repository<K, R, I>> RoutesContract(
+            Resource<K, R, I> resource,
+            String path,
+            String example,
+            Function<Memory, T> repository,
+            Function<T, Routes> routes) {
+        this(resource, path, example, new Memory(Clock.systemUTC()), repository, routes);
+    }
+
+    private <T extends Repository<K, R, I>> RoutesContract(
+            Resource<K, R, I> resource,
+            String path,
+            String example,
+            Memory memory,
+            Function<Memory, T> repository,
+            Function<T, Routes> routes) {
+        this(
+                resource,
+                path,
+                example,
+                new Neighbours.InMemory(resource, memory),
+                repository.apply(memory),
+                routes);
+    }
 
     protected <T extends Repository<K, R, I>> RoutesContract(
             Resource<K, R, I> resource,
             String path,
             String example,
+            Neighbours neighbours,
             T repository,
             Function<T, Routes> routes) {
         this.resource = resource;
         this.path = path;
+        this.neighbours = neighbours;
         this.repository = repository;
         this.routes = routes.apply(repository);
         this.server = MockMvcBuilders.standaloneSetup(this.routes).build();
         this.example = object(Json.parse(read(example)));
     }
 
+    /** One of the example's bodies, with every record it points at there. */
+    private Map<String, Object> body(String name) {
+        Map<String, Object> body = object(example.get(name));
+
+        for (Links.To link : resource.links().to()) {
+            if (body.get(link.field()) != null) {
+                neighbours.pointedAt(link, Json.text(body.get(link.field())).replace("\"", ""));
+            }
+        }
+        return body;
+    }
+
     @Test
     void storesWhatItIsSentAndSaysWhereItIs() throws Exception {
         assumeTrue(routes instanceof Routes.Created);
 
-        MockHttpServletResponse answer = send("POST", path, example.get("create"), null);
+        MockHttpServletResponse answer = send("POST", path, body("create"), null);
         R stored = only();
 
         assertEquals(201, answer.getStatus());
@@ -68,16 +113,69 @@ public abstract class RoutesContract<K, R, I> {
         assertEquals(input(object(example.get("create"))), input(sentOf(stored)));
     }
 
+    /** Each field that holds another record's key, in turn, where that one record is not there. */
+    @Test
+    void storesNothingThatPointsAtNoRecord() throws Exception {
+        List<?> cases = (List<?>) example.get("astray");
+
+        assumeTrue(cases != null, "No field a client writes holds another record's key");
+        assertFalse(cases.isEmpty());
+        for (Object each : cases) {
+            Map<String, Object> astray = object(each);
+            Map<String, Object> body = Json.tree(body("create"));
+
+            body.put(astray.get("field").toString(), astray.get("key"));
+
+            MockHttpServletResponse answer = send("POST", path, body, null);
+
+            assertEquals(422, answer.getStatus(), answer.getContentAsString());
+            assertEquals(
+                    "{\"error\":\"invalid\",\"issues\":[{\"path\":"
+                            + Json.text(astray.get("field"))
+                            + ",\"message\":"
+                            + Json.text(astray.get("message"))
+                            + "}]}",
+                    answer.getContentAsString());
+        }
+        assertEquals(0, all().total());
+    }
+
+    /** And each field of another kind of record that holds this one's key. */
+    @Test
+    void keepsARecordThatAnotherPointsAt() throws Exception {
+        List<Links.From> others =
+                resource.links().from().stream()
+                        .filter(link -> !link.kind().equals(resource.name()))
+                        .toList();
+
+        assumeTrue(routes instanceof Routes.Deleted && !others.isEmpty());
+
+        R stored = stored();
+        String key = resource.key().apply(stored).toString();
+
+        for (Links.From link : others) {
+            neighbours.pointingAt(link, key);
+
+            MockHttpServletResponse answer = send("DELETE", address(stored), null, null);
+
+            assertEquals(409, answer.getStatus());
+            // The first of them to be found, which here is one that was put there.
+            assertTrue(answer.getContentAsString().startsWith("{\"error\":\"referenced\",\"by\":"));
+            assertEquals(stored, only());
+        }
+    }
+
     @Test
     void storesNothingThatBreaksARule() throws Exception {
         assumeTrue(routes instanceof Routes.Created);
 
         List<?> cases = (List<?>) example.get("refused");
 
+        assumeTrue(cases != null, "No rule of a body to break");
         assertFalse(cases.isEmpty());
         for (Object each : cases) {
             Map<String, Object> broken = object(each);
-            Map<String, Object> body = Json.tree(example.get("create"));
+            Map<String, Object> body = Json.tree(body("create"));
             String field = broken.get("field").toString();
 
             body.remove(field);
@@ -148,7 +246,7 @@ public abstract class RoutesContract<K, R, I> {
         assumeTrue(routes instanceof Routes.Updated);
 
         R before = stored();
-        Map<String, Object> sent = object(example.get("replace"));
+        Map<String, Object> sent = body("replace");
 
         assertEquals(200, send("PUT", address(before), sent, null).getStatus());
 
@@ -168,7 +266,7 @@ public abstract class RoutesContract<K, R, I> {
         String version = Versions.of(Json.tree(stored));
 
         if (routes instanceof Routes.Updated) {
-            Object sent = example.get("replace");
+            Object sent = body("replace");
 
             assertEquals(412, send("PUT", address(stored), sent, "\"0\"").getStatus());
             assertEquals(412, send("PATCH", address(stored), Map.of(), "\"0\"").getStatus());
@@ -184,7 +282,7 @@ public abstract class RoutesContract<K, R, I> {
     }
 
     private R stored() {
-        Map<String, Object> body = input(object(example.get("create")));
+        Map<String, Object> body = input(body("create"));
 
         return repository.create(Json.as(body, resource.inputType())).orElseThrow();
     }

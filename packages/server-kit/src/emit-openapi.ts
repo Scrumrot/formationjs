@@ -525,7 +525,10 @@ const requestBody = (names: ServerNames): Json => ({
  * by `Content-Type` alone. OpenAPI ties no answer to the type of the request,
  * so each status a create answers says what it is for either.
  */
-const createBody = (resource: Resource, names: ServerNames): Json => ({
+const createBody = (resource: Resource, names: ServerNames, files: boolean): Json =>
+  files ? recordOrFile(resource, names) : requestBody(names);
+
+const recordOrFile = (resource: Resource, names: ServerNames): Json => ({
   required: true,
   description: `${startingWithArticle(nounOf(resource))} as JSON; or, sent as \`${CSV_MEDIA_TYPE}\`, a file of them to take in: every one, or none. The file is UTF-8, with or without a byte order mark. Its first row names the columns, each a field a create takes, once; a field with no column is left out. Each row after it is a record, read as the list's CSV writes one, with the \`'\` that list puts before a formula taken off. An empty cell leaves its field out, or is null where the field cannot be left out. Up to ${MAX_CSV_BYTES} bytes, and ${CSV_LIMIT} records.`,
   content: {
@@ -808,6 +811,8 @@ const operation = (
   const noun = nounOf(resource);
   const tags = [resource.slug];
   const followed = followedNotes(resource, names, guard);
+  const { files } = described;
+  const unsent = files ? " Not sent for a file." : "";
 
   return {
     list: {
@@ -821,20 +826,26 @@ const operation = (
         // same records as a file. The file's headers are described with it,
         // since the total is in one of them and nowhere in the file.
         "200": {
-          description: `A page of ${pluralNoun(resource)}, or, where \`Accept\` names \`${CSV_MEDIA_TYPE}\`, the same list as CSV: up to ${CSV_LIMIT} of them, and that many where \`limit\` is not given. The file starts with a byte order mark and a row of the fields' names, and its rows end with CR LF. Text that would start a formula in a spreadsheet (\`=\`, \`+\`, \`-\`, \`@\`, a tab or a carriage return) has a \`'\` put before it.${followed.answer}`,
-          headers: {
-            "X-Total-Count": {
-              description: `How many ${pluralNoun(resource)} the list has as it was narrowed. Sent with CSV.`,
-              schema: { type: "integer", minimum: 0 },
-            },
-            Vary: {
-              description: "`Accept`: the answer depends on it.",
-              schema: { type: "string" },
-            },
-          },
+          description: !files
+            ? `A page of ${pluralNoun(resource)}.${followed.answer}`
+            : `A page of ${pluralNoun(resource)}, or, where \`Accept\` names \`${CSV_MEDIA_TYPE}\`, the same list as CSV: up to ${CSV_LIMIT} of them, and that many where \`limit\` is not given. The file starts with a byte order mark and a row of the fields' names, and its rows end with CR LF. Text that would start a formula in a spreadsheet (\`=\`, \`+\`, \`-\`, \`@\`, a tab or a carriage return) has a \`'\` put before it.${followed.answer}`,
+          ...(!files
+            ? {}
+            : {
+                headers: {
+                  "X-Total-Count": {
+                    description: `How many ${pluralNoun(resource)} the list has as it was narrowed. Sent with CSV.`,
+                    schema: { type: "integer", minimum: 0 },
+                  },
+                  Vary: {
+                    description: "`Accept`: the answer depends on it.",
+                    schema: { type: "string" },
+                  },
+                },
+              }),
           content: {
             "application/json": { schema: ref(names.pageType) },
-            [CSV_MEDIA_TYPE]: { schema: { type: "string" } },
+            ...(files ? { [CSV_MEDIA_TYPE]: { schema: { type: "string" } } } : {}),
             ...followed.content,
           },
         },
@@ -856,55 +867,58 @@ const operation = (
     },
     create: {
       operationId: `create${resource.name}`,
-      summary: `Create ${article(noun)} ${noun}, or take in a file of them`,
+      summary: `Create ${article(noun)} ${noun}${files ? ", or take in a file of them" : ""}`,
       tags,
-      requestBody: createBody(resource, names),
+      requestBody: createBody(resource, names, files),
       ...secured(guard, "create"),
       responses: {
         ...refusals(resource, guard, "create"),
         "201": {
-          description: `The ${noun}, as stored; or, for a file, how many were stored, with no Location and no ETag.`,
+          description: `The ${noun}, as stored${files ? "; or, for a file, how many were stored, with no Location and no ETag" : ""}.`,
           headers: {
             Location: {
-              description: "Where it now lives. Not sent for a file.",
+              description: `Where it now lives.${unsent}`,
               schema: { type: "string" },
             },
             ETag: {
-              description:
-                "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other. Not sent for a file.",
+              description: `The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other.${unsent}`,
               schema: { type: "string" },
             },
           },
           content: {
             "application/json": {
-              schema: {
-                oneOf: [
-                  ref(names.recordType),
-                  {
-                    type: "object",
-                    properties: { created: { type: "integer", minimum: 0 } },
-                    required: ["created"],
+              schema: !files
+                ? ref(names.recordType)
+                : {
+                    oneOf: [
+                      ref(names.recordType),
+                      {
+                        type: "object",
+                        properties: { created: { type: "integer", minimum: 0 } },
+                        required: ["created"],
+                      },
+                    ],
                   },
-                ],
-              },
             },
           },
         },
-        "400": body(
-          "The body was not JSON; or the file was not CSV, or not UTF-8, from `row` on. Nothing was stored.",
-          {
-            type: "object",
-            properties: {
-              error: { const: "malformed" },
-              row: {
-                type: "integer",
-                minimum: 1,
-                description: "For a file: the row where it stopped being one.",
+        "400": !files
+          ? malformed
+          : body(
+              "The body was not JSON; or the file was not CSV, or not UTF-8, from `row` on. Nothing was stored.",
+              {
+                type: "object",
+                properties: {
+                  error: { const: "malformed" },
+                  row: {
+                    type: "integer",
+                    minimum: 1,
+                    description: "For a file: the row where it stopped being one.",
+                  },
+                },
+                required: ["error"],
               },
-            },
-            required: ["error"],
-          },
-        ),
+            ),
         ...(canConflict(resource)
           ? {
               "409": problem(
@@ -913,35 +927,39 @@ const operation = (
               ),
             }
           : {}),
-        "413": problem(
-          `The body was over ${MAX_BODY_BYTES} bytes, or the file over ${MAX_CSV_BYTES}, and was not read.`,
-          "too_large",
-        ),
-        "415": unsupported(true),
-        "422": body(
-          `The body was rejected, and each issue names the value at fault by its dotted path. Or the file was: nothing in it was stored, each issue says the row it is on, and there are at most ${CSV_ISSUES_SHOWN} of them, with how many in all in \`total\`.`,
-          {
-            oneOf: [
+        "413": !files
+          ? tooLarge
+          : problem(
+              `The body was over ${MAX_BODY_BYTES} bytes, or the file over ${MAX_CSV_BYTES}, and was not read.`,
+              "too_large",
+            ),
+        "415": unsupported(files),
+        "422": !files
+          ? invalid(names)
+          : body(
+              `The body was rejected, and each issue names the value at fault by its dotted path. Or the file was: nothing in it was stored, each issue says the row it is on, and there are at most ${CSV_ISSUES_SHOWN} of them, with how many in all in \`total\`.`,
               {
-                type: "object",
-                properties: {
-                  error: { const: "invalid" },
-                  issues: { type: "array", items: ref(names.issueType) },
-                },
-                required: ["error", "issues"],
+                oneOf: [
+                  {
+                    type: "object",
+                    properties: {
+                      error: { const: "invalid" },
+                      issues: { type: "array", items: ref(names.issueType) },
+                    },
+                    required: ["error", "issues"],
+                  },
+                  {
+                    type: "object",
+                    properties: {
+                      error: { const: "invalid" },
+                      issues: { type: "array", items: ref(names.rowIssueType) },
+                      total: { type: "integer", minimum: 1 },
+                    },
+                    required: ["error", "issues", "total"],
+                  },
+                ],
               },
-              {
-                type: "object",
-                properties: {
-                  error: { const: "invalid" },
-                  issues: { type: "array", items: ref(names.rowIssueType) },
-                  total: { type: "integer", minimum: 1 },
-                },
-                required: ["error", "issues", "total"],
-              },
-            ],
-          },
-        ),
+            ),
       },
     },
     update: {
@@ -1005,10 +1023,16 @@ export type Described = Readonly<{
    * not left in a description to be handled.
    */
   reviseConflicts: boolean;
+  /**
+   * Whether a list is also a file of its records and a create also takes one
+   * in, as CSV. The Java service has neither, and answers a list with one kind
+   * of body whatever is asked for.
+   */
+  files: boolean;
 }>;
 
 /** What every server answered until one differed, and what a caller that says nothing gets. */
-const AS_TYPESCRIPT: Described = { reviseConflicts: true };
+const AS_TYPESCRIPT: Described = { reviseConflicts: true, files: true };
 
 /**
  * A revise, which is the second thing an update is: the same record, by
@@ -1105,7 +1129,11 @@ export const pathItems = (
 };
 
 /** The schemas that are the same for every resource of this shape, and so are written out. */
-const fixedSchemas = (resource: Resource, names: ServerNames): PathItem => ({
+const fixedSchemas = (
+  resource: Resource,
+  names: ServerNames,
+  files: boolean = AS_TYPESCRIPT.files,
+): PathItem => ({
   ...(supports(resource, "list")
     ? {
         [names.pageType]: {
@@ -1146,7 +1174,7 @@ const fixedSchemas = (resource: Resource, names: ServerNames): PathItem => ({
         },
       }
     : {}),
-  ...(supports(resource, "create") ? { [names.rowIssueType]: rowIssueSchema } : {}),
+  ...(files && supports(resource, "create") ? { [names.rowIssueType]: rowIssueSchema } : {}),
 });
 
 /** Whether any operation answers with, or lists, a record. */
@@ -1503,7 +1531,7 @@ export const describeResource = (
           : { [names.recordType]: record }),
       ...(readsBody(resource) ? { [names.inputType]: input } : {}),
       ...(supports(resource, "update") ? { [names.patchType]: revisableSchema(input) } : {}),
-      ...fixedSchemas(resource, names),
+      ...fixedSchemas(resource, names, described.files),
     },
   };
 };

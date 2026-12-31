@@ -104,9 +104,13 @@ const started = async (url?: string): Promise<Heard> => {
 /** Where the Java service keeps its records, and a way to be told how it was sent a request. */
 export type JavaStorage = Storage & Readonly<{ heard: () => Promise<Heard> }>;
 
+/** Addresses that spell no text: Tomcat answers for these, before any of the service is asked. */
+export const UNREAD: readonly string[] = ["%zz", "%", "%C3%28"];
+
 const storage = (name: string, heard: () => Promise<Heard>): JavaStorage => ({
   name,
   heard,
+  unread: UNREAD,
   service: async () => (await heard()).ask,
 });
 
@@ -141,14 +145,14 @@ export const schemaIn = async (url: string): Promise<Readonly<{ name: string; ur
 
 /** Drops every schema a case was given. For the end of a spec file. */
 export const dropSchemas = (url: string): Promise<void> =>
-  queried(url, async (client) => {
-    await client.query(
-      schemas
-        .splice(0)
-        .map((name) => `drop schema if exists "${name}" cascade;`)
-        .join("\n"),
-    );
-  });
+  queried(url, (client) =>
+    // One at a time. In one statement they are one transaction, which locks
+    // every table of every schema until its end: more than a server has room for.
+    schemas.splice(0).reduce<Promise<void>>(async (before, name) => {
+      await before;
+      await client.query(`drop schema if exists "${name}" cascade`);
+    }, Promise.resolve()),
+  );
 
 /** In Postgres, in a schema of its own that the `migrate` profile made the tables of. */
 export const inPostgres = (url: string): JavaStorage =>

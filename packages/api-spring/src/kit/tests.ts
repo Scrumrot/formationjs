@@ -25,6 +25,7 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -42,6 +43,9 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
  * What every resource's routes are held to, on the example made from its schema: a record is
  * created, read, listed, replaced, revised and removed, and each time the storage is asked what it
  * holds. A test of one resource is this class with the resource in it.
+ *
+ * <p>The records it points at, and those that point at it, are {@link Neighbours}: keys that are
+ * said to be there, so that no test has to know another resource's rules.
  */
 public abstract class RoutesContract<K, R, I> {
     private static final ListOrder<?> UNSORTED = new ListOrder<>(null, List.of(), false, true);
@@ -52,26 +56,67 @@ public abstract class RoutesContract<K, R, I> {
     private final Routes routes;
     private final MockMvc server;
     private final Map<String, Object> example;
+    private final Neighbours neighbours;
+
+    /** For records in memory, in one of its own for each test. */
+    protected <T extends Repository<K, R, I>> RoutesContract(
+            Resource<K, R, I> resource,
+            String path,
+            String example,
+            Function<Memory, T> repository,
+            Function<T, Routes> routes) {
+        this(resource, path, example, new Memory(Clock.systemUTC()), repository, routes);
+    }
+
+    private <T extends Repository<K, R, I>> RoutesContract(
+            Resource<K, R, I> resource,
+            String path,
+            String example,
+            Memory memory,
+            Function<Memory, T> repository,
+            Function<T, Routes> routes) {
+        this(
+                resource,
+                path,
+                example,
+                new Neighbours.InMemory(resource, memory),
+                repository.apply(memory),
+                routes);
+    }
 
     protected <T extends Repository<K, R, I>> RoutesContract(
             Resource<K, R, I> resource,
             String path,
             String example,
+            Neighbours neighbours,
             T repository,
             Function<T, Routes> routes) {
         this.resource = resource;
         this.path = path;
+        this.neighbours = neighbours;
         this.repository = repository;
         this.routes = routes.apply(repository);
         this.server = MockMvcBuilders.standaloneSetup(this.routes).build();
         this.example = object(Json.parse(read(example)));
     }
 
+    /** One of the example's bodies, with every record it points at there. */
+    private Map<String, Object> body(String name) {
+        Map<String, Object> body = object(example.get(name));
+
+        for (Links.To link : resource.links().to()) {
+            if (body.get(link.field()) != null) {
+                neighbours.pointedAt(link, Json.text(body.get(link.field())).replace("\"", ""));
+            }
+        }
+        return body;
+    }
+
     @Test
     void storesWhatItIsSentAndSaysWhereItIs() throws Exception {
         assumeTrue(routes instanceof Routes.Created);
 
-        MockHttpServletResponse answer = send("POST", path, example.get("create"), null);
+        MockHttpServletResponse answer = send("POST", path, body("create"), null);
         R stored = only();
 
         assertEquals(201, answer.getStatus());
@@ -81,16 +126,69 @@ public abstract class RoutesContract<K, R, I> {
         assertEquals(input(object(example.get("create"))), input(sentOf(stored)));
     }
 
+    /** Each field that holds another record's key, in turn, where that one record is not there. */
+    @Test
+    void storesNothingThatPointsAtNoRecord() throws Exception {
+        List<?> cases = (List<?>) example.get("astray");
+
+        assumeTrue(cases != null, "No field a client writes holds another record's key");
+        assertFalse(cases.isEmpty());
+        for (Object each : cases) {
+            Map<String, Object> astray = object(each);
+            Map<String, Object> body = Json.tree(body("create"));
+
+            body.put(astray.get("field").toString(), astray.get("key"));
+
+            MockHttpServletResponse answer = send("POST", path, body, null);
+
+            assertEquals(422, answer.getStatus(), answer.getContentAsString());
+            assertEquals(
+                    "{\"error\":\"invalid\",\"issues\":[{\"path\":"
+                            + Json.text(astray.get("field"))
+                            + ",\"message\":"
+                            + Json.text(astray.get("message"))
+                            + "}]}",
+                    answer.getContentAsString());
+        }
+        assertEquals(0, all().total());
+    }
+
+    /** And each field of another kind of record that holds this one's key. */
+    @Test
+    void keepsARecordThatAnotherPointsAt() throws Exception {
+        List<Links.From> others =
+                resource.links().from().stream()
+                        .filter(link -> !link.kind().equals(resource.name()))
+                        .toList();
+
+        assumeTrue(routes instanceof Routes.Deleted && !others.isEmpty());
+
+        R stored = stored();
+        String key = resource.key().apply(stored).toString();
+
+        for (Links.From link : others) {
+            neighbours.pointingAt(link, key);
+
+            MockHttpServletResponse answer = send("DELETE", address(stored), null, null);
+
+            assertEquals(409, answer.getStatus());
+            // The first of them to be found, which here is one that was put there.
+            assertTrue(answer.getContentAsString().startsWith("{\"error\":\"referenced\",\"by\":"));
+            assertEquals(stored, only());
+        }
+    }
+
     @Test
     void storesNothingThatBreaksARule() throws Exception {
         assumeTrue(routes instanceof Routes.Created);
 
         List<?> cases = (List<?>) example.get("refused");
 
+        assumeTrue(cases != null, "No rule of a body to break");
         assertFalse(cases.isEmpty());
         for (Object each : cases) {
             Map<String, Object> broken = object(each);
-            Map<String, Object> body = Json.tree(example.get("create"));
+            Map<String, Object> body = Json.tree(body("create"));
             String field = broken.get("field").toString();
 
             body.remove(field);
@@ -161,7 +259,7 @@ public abstract class RoutesContract<K, R, I> {
         assumeTrue(routes instanceof Routes.Updated);
 
         R before = stored();
-        Map<String, Object> sent = object(example.get("replace"));
+        Map<String, Object> sent = body("replace");
 
         assertEquals(200, send("PUT", address(before), sent, null).getStatus());
 
@@ -181,7 +279,7 @@ public abstract class RoutesContract<K, R, I> {
         String version = Versions.of(Json.tree(stored));
 
         if (routes instanceof Routes.Updated) {
-            Object sent = example.get("replace");
+            Object sent = body("replace");
 
             assertEquals(412, send("PUT", address(stored), sent, "\"0\"").getStatus());
             assertEquals(412, send("PATCH", address(stored), Map.of(), "\"0\"").getStatus());
@@ -197,7 +295,7 @@ public abstract class RoutesContract<K, R, I> {
     }
 
     private R stored() {
-        Map<String, Object> body = input(object(example.get("create")));
+        Map<String, Object> body = input(body("create"));
 
         return repository.create(Json.as(body, resource.inputType())).orElseThrow();
     }
@@ -264,6 +362,67 @@ public abstract class RoutesContract<K, R, I> {
             return new String(file.readAllBytes(), StandardCharsets.UTF_8);
         } catch (IOException unread) {
             throw new UncheckedIOException(unread);
+        }
+    }
+}
+`,
+  },
+  {
+    name: "Neighbours",
+    test: true,
+    source: java`package %KIT%;
+
+import java.util.HashSet;
+import java.util.Set;
+import java.util.stream.Stream;
+
+/** Records of other kinds beside the one a test is about, as far as a link to or from it goes. */
+public interface Neighbours {
+    /** Has a record there that a field of the tested one may point at. */
+    void pointedAt(Links.To link, String key);
+
+    /** Has a record there that points at the tested one. */
+    void pointingAt(Links.From link, String key);
+
+    /** In the memory the tested repository is made with, in place of the other repositories. */
+    final class InMemory implements Neighbours {
+        private final Set<String> there = new HashSet<>();
+
+        InMemory(Resource<?, ?, ?> resource, Memory memory) {
+            Stream.concat(
+                            resource.links().to().stream().map(Links.To::kind),
+                            resource.links().from().stream().map(Links.From::kind))
+                    .forEach(kind -> memory.keep(kind, new Kind(kind)));
+        }
+
+        @Override
+        public void pointedAt(Links.To link, String key) {
+            there.add(link.kind() + " " + key);
+        }
+
+        @Override
+        public void pointingAt(Links.From link, String key) {
+            there.add(link.kind() + "." + link.field() + " " + key);
+        }
+
+        private final class Kind implements Memory.Kind {
+            private final String name;
+
+            Kind(String name) {
+                this.name = name;
+            }
+
+            @Override
+            public boolean has(String key) {
+                return there.contains(name + " " + key);
+            }
+
+            @Override
+            public Stream<String> holding(String field, String key) {
+                return there.contains(name + "." + field + " " + key)
+                        ? Stream.of("another")
+                        : Stream.empty();
+            }
         }
     }
 }
@@ -345,6 +504,7 @@ final class Notes {
             String site,
             Object extra,
             List<String> tags,
+            String parent,
             Instant createdAt) {}
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -360,7 +520,8 @@ final class Notes {
             @JsonInclude String about,
             String site,
             Object extra,
-            List<String> tags) {}
+            List<String> tags,
+            String parent) {}
 
     static final Rule RULES =
             object(
@@ -377,13 +538,21 @@ final class Notes {
                             text().pattern(TextPattern.byUnit("^[a-z]+\\z"), "Not small letters")),
                     blank("site", text().format(Format.URL, "Not a URL")),
                     blank("extra", anything()),
-                    optional("tags", list(text()).min(1, "None").max(2, "Too many")));
+                    optional("tags", list(text()).min(1, "None").max(2, "Too many")),
+                    blank("parent", text()));
+
+    /** A note may hang under another, and is then what keeps that one there. */
+    private static final Links LINKS =
+            new Links(
+                    List.of(new Links.To("parent", "Note", "note", "notes_parent_fkey")),
+                    List.of(new Links.From("Note", "parent", List.of("notes_parent_fkey"))));
 
     private static final Column<Note> MADE =
             Column.of("createdAt", Kind.INSTANT, Note::createdAt, Use.RANGE, Use.SORT, Use.CURSOR);
 
     static final Resource<String, Note, Input> NOTE =
             new Resource<>(
+                    "Note",
                     KeyType.TEXT,
                     "slug",
                     Note::slug,
@@ -442,14 +611,22 @@ final class Notes {
                                     Use.SORT),
                             Column.of("at", Kind.INSTANT, Note::at, Use.RANGE),
                             Column.of("site", Kind.TEXT, Note::site, Use.EQUALS, Use.CONTAINS),
-                            MADE));
+                            Column.of(
+                                    "parent",
+                                    Kind.TEXT,
+                                    Note::parent,
+                                    Use.EQUALS,
+                                    Use.CONTAINS,
+                                    Use.SORT),
+                            MADE),
+                    LINKS);
 
     private Notes() {}
 
     /** Notes in memory, all of them made at one moment. */
     static final class Memory extends MemoryRepository<String, Note, Input> {
         Memory() {
-            super(NOTE, Clock.fixed(NOW, ZoneOffset.UTC));
+            super(NOTE, new %KIT%.Memory(Clock.fixed(NOW, ZoneOffset.UTC)));
         }
 
         @Override
@@ -472,6 +649,7 @@ final class Notes {
                     input.site(),
                     input.extra(),
                     input.tags(),
+                    input.parent(),
                     before == null ? now : before.createdAt());
         }
     }
@@ -511,6 +689,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -568,6 +748,25 @@ class ValuesTest {
     @ValueSource(strings = {"", "{", "[1,]", "1 2", "NaN", "{\"a\"}", "'a'"})
     void takesNothingElseForJson(String text) {
         assertThrows(IllegalArgumentException.class, () -> Json.parse(text));
+    }
+
+    /** What a document holds: a value, null, or nothing at all. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record Held(Maybe<Double> size, Maybe<Object> any, Maybe<List<Long>> many) {}
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "{}",
+                "{\"size\":null}",
+                "{\"size\":1.5,\"any\":null}",
+                "{\"any\":{\"a\":[null]},\"many\":[1,2]}"
+            })
+    void tellsNullFromNothingInsideADocument(String text) {
+        Held held = Json.read(text, Held.class);
+
+        assertEquals(text.contains("size"), held.size() != null);
+        assertEquals(text, Json.text(Json.tree(held)));
     }
 
     @Test
@@ -747,6 +946,27 @@ class RulesTest {
     }
 
     @Test
+    void keepsNullOnlyWhereItIsSomethingElseThanNothing() {
+        Rule rule =
+                Rules.object(
+                        Rules.maybe("inside", Rules.bool()),
+                        Rules.blank("own", Rules.bool()),
+                        Rules.optional("open", Rules.anything()),
+                        Rules.optional("id", Rules.text().format(Format.UUID, "No").lowered()));
+        List<Issue> none = new ArrayList<>();
+        Object body =
+                Json.parse(
+                        "{\"inside\":null,\"own\":null,\"open\":null,"
+                                + "\"id\":\"ABCDEF12-1111-4111-8111-00000000000A\"}");
+
+        assertEquals(
+                "{\"inside\":null,\"open\":null,\"id\":\"abcdef12-1111-4111-8111-00000000000a\"}",
+                Json.text(rule.read(body, "", none)));
+        assertEquals("{}", Json.text(rule.read(Map.of(), "", none)));
+        assertEquals(List.of(), none);
+    }
+
+    @Test
     void refusesWhatNoStorageCouldKeep() {
         Map<String, Object> body = body();
 
@@ -797,6 +1017,7 @@ class RulesTest {
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -805,6 +1026,7 @@ import java.util.Map;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -894,6 +1116,41 @@ class ListsTest {
     }
 
     @Test
+    void holdsANoteToTheOnesThereAre() {
+        String astray = "There is no note with this key";
+
+        assertTrue(refusedWith(() -> notes.create(under("e", "none"))).contains(astray));
+        assertTrue(
+                refusedWith(() -> notes.revise("a", held -> under("a", "none"))).contains(astray));
+        assertEquals(4, notes.list(lists.read("")).total());
+        assertTrue(notes.create(under("e", "a")).isPresent());
+        assertEquals(1, notes.list(lists.read("parent=a")).total());
+        // The key is taken, which is said before what the new one points at.
+        assertTrue(notes.create(under("e", "none")).isEmpty());
+        assertEquals(
+                "{\"error\":\"referenced\",\"by\":{\"resource\":\"Note\",\"field\":\"parent\"}}",
+                refusedWith(() -> notes.remove("a", held -> {})));
+        // Under itself, a note holds nothing there but itself.
+        assertTrue(notes.revise("e", held -> under("e", "e")).isPresent());
+        assertTrue(notes.remove("a", held -> {}));
+        assertTrue(notes.remove("e", held -> {}));
+        assertTrue(notes.create(under("f", "f")).isPresent());
+        assertEquals(4, notes.list(lists.read("")).total());
+    }
+
+    static String refusedWith(Executable write) {
+        return Json.text(assertThrows(Refused.class, write).answer().body());
+    }
+
+    static Input under(String slug, String parent) {
+        return Json.read(
+                Notes.BODY
+                        .replace("\"slug\":\"a\"", "\"slug\":" + Json.text(slug))
+                        .replace("\"count\":3", "\"count\":3,\"parent\":" + Json.text(parent)),
+                Input.class);
+    }
+
+    @Test
     void refusesTextLongerThanAnybodyLooksFor() {
         String text = "x".repeat(200);
 
@@ -953,7 +1210,75 @@ class ListsTest {
                         about,
                         null,
                         null,
+                        null,
                         null));
+    }
+}
+`,
+  },
+  {
+    name: "HandlersTest",
+    test: true,
+    source: java`package %KIT%;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.util.List;
+import java.util.Set;
+
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.http.ResponseEntity;
+import org.springframework.mock.web.MockHttpServletRequest;
+
+import %KIT%.Notes.Input;
+import %KIT%.Notes.Note;
+
+/** A key the client sends is one its record's address can name, or there is no record. */
+class HandlersTest {
+    /** With no repository: what is refused here is refused before one is asked. */
+    private static <K> String created(KeyType<K> type, String name, Rule rule, String key) {
+        Resource<K, Note, Input> resource =
+                new Resource<>(
+                        "Note",
+                        type,
+                        name,
+                        note -> null,
+                        true,
+                        Input.class,
+                        Rules.object(Rules.required(name, rule)),
+                        Set.of(),
+                        Set.of(),
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        Links.NONE);
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/notes");
+
+        request.addHeader("Content-Type", "application/json");
+        request.setContent(("{\"" + name + "\":" + key + "}").getBytes());
+
+        ResponseEntity<byte[]> answer = new Handlers<>(resource, null).create(request);
+
+        return answer.getStatusCode().value() + " " + new String(answer.getBody());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "count, -1, Must not be negative",
+        "count, -9007199254740991, Must not be negative",
+        "slug, '\"\"', Cannot be the last part of a URL",
+        "slug, '\".\"', Cannot be the last part of a URL",
+        "slug, '\"..\"', Cannot be the last part of a URL"
+    })
+    void refusesAKeyNoAddressNames(String name, String key, String said) {
+        String issue = "{\"path\":\"" + name + "\",\"message\":\"" + said + "\"}";
+
+        assertEquals(
+                "422 {\"error\":\"invalid\",\"issues\":[" + issue + "]}",
+                name.equals("count")
+                        ? created(KeyType.WHOLE, name, Rules.number("No").whole("No"), key)
+                        : created(KeyType.TEXT, name, Rules.text(), key));
     }
 }
 `,
@@ -968,18 +1293,30 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.boot.web.server.context.WebServerApplicationContext;
+import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.env.Environment;
 import org.springframework.test.context.ActiveProfiles;
 
 /** The kit in the server it runs in, asked over a connection in the very bytes a client sends. */
@@ -989,6 +1326,8 @@ class ServerTest {
     private static final String JSON = "Content-Type: application/json\r\n";
 
     @Autowired private Notes.Memory notes;
+
+    @Autowired private Environment environment;
 
     @LocalServerPort private int port;
 
@@ -1055,6 +1394,132 @@ class ServerTest {
         assertTrue(ask("GET /nowhere", "", "").endsWith("{\"error\":\"not_found\"}"));
         assertTrue(ask("GET /notes/%zz", "", "").contains("{\"error\":\"not_found\"}"));
         assertTrue(ask("PUT /notes", JSON, "{}").contains("{\"error\":\"method_not_allowed\"}"));
+        // Whatever is done there: nothing is at it, and so no method is allowed or not.
+        for (String method : List.of("POST", "PUT", "DELETE", "OPTIONS")) {
+            String answer = ask(method + " /nowhere", "", "");
+
+            assertStatus(404, answer);
+            assertTrue(answer.endsWith("{\"error\":\"not_found\"}"), answer);
+        }
+    }
+
+    /** One left in the jar would be served at its name, with nobody asked who may read it. */
+    @Test
+    void servesNoFile(@TempDir Path folder) throws IOException {
+        Files.writeString(folder.resolve("left.txt"), "left behind");
+        try (ConfigurableApplicationContext app =
+                started("--spring.web.resources.static-locations=" + folder.toUri())) {
+            String answer = ask(portOf(app), "GET /left.txt", "", "");
+
+            assertStatus(404, answer);
+            assertTrue(answer.endsWith("{\"error\":\"not_found\"}"), answer);
+        }
+    }
+
+    /**
+     * What follows a semicolon is a parameter to the server, which would look for a route without
+     * it. Encoded, it is a character of a key. And a letter written as its code is that letter to
+     * the server: a route has one address, in the letters it was given.
+     */
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "/notes;x=1",
+                "/notes;",
+                "/;x=1/notes",
+                "/notes/a;x=1",
+                "/notes/a;",
+                "/notes/..;/notes/a",
+                "/notes/a;x=1?limit=1",
+                "http://localhost/notes;x=1",
+                "/notes%3Bx=1",
+                "/notes%3bx=1",
+                "/%6Eotes",
+                "/%6eotes?limit=1",
+                "//%6Eotes",
+                "/%6Eotes/",
+                "/%6Eotes/a",
+                "/note%73/a",
+                "/notes/%61/x",
+                "/%65rror",
+                "http://localhost/%6Eotes"
+            })
+    void findsNothingAtAnAddressThatIsOnlyReadAsARoutes(String address) throws IOException {
+        notes.create(Json.as(Json.tree(Json.parse(body("a"))), Notes.Input.class));
+
+        for (String method : List.of("GET", "DELETE", "OPTIONS")) {
+            String answer = ask(method + " " + address, "", "");
+
+            assertStatus(404, answer);
+            assertTrue(answer.endsWith("{\"error\":\"not_found\"}"), answer);
+        }
+        assertTrue(notes.read("a").isPresent());
+        assertStatus(404, ask("POST " + address, JSON, body("b")));
+        assertTrue(notes.read("b").isEmpty());
+        // A letter of the key itself is the key's, however it is written.
+        assertStatus(200, ask("GET /notes/%61", "", ""));
+    }
+
+    /** Below an address of its own, the app is held to the same. */
+    @Test
+    void readsAnAddressFromWhereTheAppStarts() throws IOException {
+        try (ConfigurableApplicationContext app = started("--server.servlet.context-path=/shop")) {
+            int at = portOf(app);
+
+            assertStatus(200, ask(at, "GET /shop/notes", "", ""));
+            assertTrue(ask(at, "GET /shop/notes/%61", "", "").endsWith("\"not_found\"}"));
+            assertStatus(201, ask(at, "POST /shop/notes", JSON, body("a")));
+            assertStatus(200, ask(at, "GET /shop/notes/%61", "", ""));
+
+            List<String> others =
+                    Stream.of(
+                                    "/shop/%6Eotes",
+                                    "/shop/%6Eotes/a",
+                                    "/%73hop/notes",
+                                    "/%73hop/notes/a",
+                                    "/x/../shop/notes",
+                                    "/x/../shop/%6Eotes",
+                                    "//shop/notes",
+                                    "/shop;x=1/notes",
+                                    "/notes")
+                            .filter(address -> !none(at, address))
+                            .toList();
+
+            assertEquals(List.of(), others);
+        }
+    }
+
+    private boolean none(int at, String address) {
+        try {
+            String answer = ask(at, "GET " + address, "", "");
+
+            return answer.startsWith("HTTP/1.1 404")
+                    && answer.endsWith("{\"error\":\"not_found\"}");
+        } catch (IOException thrown) {
+            throw new UncheckedIOException(thrown);
+        }
+    }
+
+    /** The same app on a port of its own, started with settings a project might give it. */
+    private ConfigurableApplicationContext started(String setting) {
+        return new SpringApplicationBuilder(App.class)
+                .registerShutdownHook(false)
+                .profiles(environment.getActiveProfiles())
+                .run("--server.port=0", setting);
+    }
+
+    private static int portOf(ConfigurableApplicationContext app) {
+        return ((WebServerApplicationContext) app).getWebServer().getPort();
+    }
+
+    @Test
+    void findsARecordByAKeyWithASemicolonInIt() throws IOException {
+        assertTrue(ask("POST /notes", JSON, body("a;b")).contains("Location: /notes/a%3Bb\r\n"));
+        assertStatus(200, ask("GET /notes/a%3Bb", "", ""));
+        assertStatus(200, ask("GET /notes/a%3bb", "", ""));
+        assertStatus(404, ask("GET /notes/a%3Bc", "", ""));
+        assertStatus(404, ask("GET /notes/a;b", "", ""));
+        assertStatus(204, ask("DELETE /notes/a%3bb", "", ""));
     }
 
     private static String body(String slug) {
@@ -1067,6 +1532,11 @@ class ServerTest {
 
     /** Sends a request as it is given: a client library would tidy its address and its headers. */
     private String ask(String line, String headers, String body) throws IOException {
+        return ask(port, line, headers, body);
+    }
+
+    private static String ask(int port, String line, String headers, String body)
+            throws IOException {
         byte[] sent = body.getBytes(StandardCharsets.UTF_8);
         String head =
                 line

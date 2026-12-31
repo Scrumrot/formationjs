@@ -383,7 +383,7 @@ export const emitAxumResource = ({
         guards(access)
           ? { access: grantsOf(resource, access), challenge: access.challenge }
           : undefined,
-        { reviseConflicts: false },
+        { reviseConflicts: false, files: true },
       );
   const depth = part === undefined ? 0 : jsonDepth([part.collection, part.one, part.schemas]) - 1;
 

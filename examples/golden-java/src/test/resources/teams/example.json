@@ -1,0 +1,29 @@
+{
+  "create": {
+    "name": "first name"
+  },
+  "replace": {
+    "name": "second name"
+  },
+  "refused": [
+    {
+      "field": "name",
+      "that": "left out"
+    },
+    {
+      "field": "name",
+      "that": "null",
+      "value": null
+    },
+    {
+      "field": "name",
+      "that": "not a text",
+      "value": 7
+    },
+    {
+      "field": "name",
+      "that": "shorter than 1",
+      "value": ""
+    }
+  ]
+}

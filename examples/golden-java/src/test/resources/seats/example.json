@@ -1,0 +1,36 @@
+{
+  "create": {
+    "number": 1,
+    "label": "first label"
+  },
+  "replace": {
+    "number": 1,
+    "label": "second label"
+  },
+  "refused": [
+    {
+      "field": "number",
+      "that": "left out"
+    },
+    {
+      "field": "number",
+      "that": "null",
+      "value": null
+    },
+    {
+      "field": "number",
+      "that": "not a number",
+      "value": "none of these"
+    },
+    {
+      "field": "number",
+      "that": "not a whole number",
+      "value": 1.5
+    },
+    {
+      "field": "label",
+      "that": "not a text",
+      "value": 7
+    }
+  ]
+}

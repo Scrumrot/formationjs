@@ -1,0 +1,187 @@
+import type { Diagnostic, GeneratedFile } from "@formationjs/core";
+import type { Resource } from "@formationjs/resource";
+import { componentNames, describeResource, serverNames } from "@formationjs/server-kit";
+
+import { javaString } from "./java.js";
+import { java } from "./kit/file.js";
+import { KIT_FOLDER } from "./kit/index.js";
+import { folderClashes } from "./model.js";
+
+/**
+ * The project's routes as one OpenAPI 3.1 document, and the route that serves
+ * it.
+ *
+ * Worked out here and not by the service as it runs, as the Rust target does
+ * it and by the same function: each resource's part is `describeResource`'s,
+ * put together as those apps put theirs together. So a client generated from
+ * one service's document fits the others. What differs is what differs: no
+ * files of records as CSV, and no write that loses a race.
+ *
+ * In the jar it is laid out in lines, for whoever reviews a change to it. It
+ * is sent on one line, as the others send theirs.
+ */
+
+const DOCUMENT = "openapi.json";
+
+export type SpringOpenApiInput = Readonly<{
+  /** Every resource of the project, in the order they are to be described. */
+  resources: readonly Resource[];
+  /** What the document calls the service, and which version of it. */
+  name: string;
+  version: string;
+  basePackage: string;
+  /** Where it is served. */
+  path?: string;
+}>;
+
+export type SpringOpenApiOutput = Readonly<{
+  files: readonly GeneratedFile[];
+  diagnostics: readonly Diagnostic[];
+}>;
+
+/** The document, as data. */
+const documentOf = ({ resources, name, version }: SpringOpenApiInput): unknown => {
+  const parts = resources.map((resource) => ({
+    slug: resource.slug,
+    // A write holds its record while it decides, and so never loses a race.
+    part: describeResource(resource, serverNames(resource), undefined, {
+      reviseConflicts: false,
+      files: false,
+    }),
+  }));
+
+  return {
+    openapi: "3.1.0",
+    info: { title: name, version },
+    tags: parts.map(({ part }) => part.tag),
+    paths: Object.fromEntries(
+      parts.flatMap(({ slug, part }) => [
+        ...(part.collection === undefined ? [] : [[`/${slug}`, part.collection] as const]),
+        ...(part.one === undefined ? [] : [[`/${slug}/{${part.keyParameter}}`, part.one] as const]),
+      ]),
+    ),
+    components: {
+      schemas: Object.fromEntries(parts.flatMap(({ part }) => Object.entries(part.schemas))),
+    },
+  };
+};
+
+const ROUTE = java`package %KIT%;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * The description of every route, as an OpenAPI 3.1 document. It was written with the routes, and
+ * is a file of the jar: nothing is worked out as the service runs.
+ */
+@RestController
+public class OpenApi {
+    static final String PATH = %PATH%;
+
+    private final byte[] document;
+
+    public OpenApi() throws IOException {
+        try (InputStream file = OpenApi.class.getResourceAsStream("/${DOCUMENT}")) {
+            String read = new String(file.readAllBytes(), StandardCharsets.UTF_8);
+
+            // Laid out in lines in the file, to be read there, and on one line to be sent.
+            document = Json.text(Json.parse(read)).getBytes(StandardCharsets.UTF_8);
+        }
+    }
+
+    @GetMapping(PATH)
+    ResponseEntity<byte[]> document() {
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(document);
+    }
+}
+`;
+
+const ROUTE_TEST = java`package %KIT%;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.Map;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+
+/** The document is served where it is said to be, whole and on one line. */
+class OpenApiTest {
+    @Test
+    void servesTheDocument() throws Exception {
+        MockHttpServletResponse answer =
+                MockMvcBuilders.standaloneSetup(new OpenApi())
+                        .build()
+                        .perform(MockMvcRequestBuilders.get(OpenApi.PATH))
+                        .andReturn()
+                        .getResponse();
+
+        answer.setCharacterEncoding("UTF-8");
+
+        String sent = answer.getContentAsString();
+        Map<?, ?> document = (Map<?, ?>) Json.parse(sent);
+
+        assertEquals(200, answer.getStatus());
+        assertTrue(answer.getContentType().startsWith("application/json"));
+        assertEquals("3.1.0", document.get("openapi"));
+        assertFalse(((Map<?, ?>) document.get("paths")).isEmpty());
+        assertFalse(sent.contains("\n"));
+    }
+}
+`;
+
+/** Each name that two resources would both file a schema under, of which one would be lost. */
+const clashes = (resources: readonly Resource[]): readonly Diagnostic[] => {
+  const filed = resources.flatMap((resource) =>
+    componentNames(resource, serverNames(resource)).map((name) => ({ name, by: resource.name })),
+  );
+
+  return filed.flatMap(({ name, by }, at) => {
+    const before = filed.slice(0, at).find((other) => other.name === name);
+
+    return before === undefined
+      ? []
+      : [
+          {
+            severity: "error" as const,
+            code: "emit/capability-unsupported" as const,
+            message: `"${before.by}" and "${by}" each describe a schema named "${name}", and an OpenAPI document has one schema to a name. Rename one of the two.`,
+          },
+        ];
+  });
+};
+
+export const emitSpringOpenApi = (input: SpringOpenApiInput): SpringOpenApiOutput => {
+  const { resources, basePackage, path = `/${DOCUMENT}` } = input;
+  const diagnostics = [...folderClashes(resources), ...clashes(resources)];
+  const kit = `${basePackage}.${KIT_FOLDER}`;
+  const at = (source: "main" | "test", name: string): string =>
+    `src/${source}/java/${kit.replaceAll(".", "/")}/${name}.java`;
+  const filled = (source: string): string =>
+    source.replace("%KIT%", kit).replace("%PATH%", () => javaString(path));
+
+  return diagnostics.length > 0
+    ? { files: [], diagnostics }
+    : {
+        files: [
+          {
+            path: `src/main/resources/${DOCUMENT}`,
+            content: `${JSON.stringify(documentOf(input), null, 2)}\n`,
+          },
+          { path: at("main", "OpenApi"), content: filled(ROUTE) },
+          { path: at("test", "OpenApiTest"), content: filled(ROUTE_TEST) },
+        ],
+        diagnostics,
+      };
+};

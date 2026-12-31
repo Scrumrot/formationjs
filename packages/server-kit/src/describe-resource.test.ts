@@ -29,8 +29,8 @@ const resourceOf = (fields: readonly FieldNode[], options: ResourceOptions = {})
   return outcome.value;
 };
 
-const AS_RUST = { reviseConflicts: false };
-const AS_TYPESCRIPT = { reviseConflicts: true };
+const AS_RUST = { reviseConflicts: false, files: true };
+const AS_TYPESCRIPT = { reviseConflicts: true, files: true };
 
 const described = (
   fields: readonly FieldNode[],
@@ -69,6 +69,20 @@ describe("the paths", () => {
     expect(part.one).toEqual(items.one);
     expect(part.keyParameter).toBe("orderKey");
     expect(part.tag).toEqual({ name: "orders" });
+  });
+
+  it("say nothing of files of records, for a server that neither gives nor takes them", () => {
+    const fields = [field("total", whole)];
+    const without = described(fields, {}, { reviseConflicts: false, files: false });
+
+    expect(JSON.stringify(described(fields))).toMatch(/text\/csv/);
+    expect(JSON.stringify(without)).not.toMatch(/csv|a file|RowIssue/i);
+    // The same statuses, each about one record.
+    expect(statuses(without.collection, "post")).toEqual(
+      statuses(described(fields).collection, "post"),
+    );
+    expect(Object.keys(without.schemas)).not.toContain("OrderRowIssue");
+    expect(Object.keys(described(fields).schemas)).toContain("OrderRowIssue");
   });
 
   it("leave out the answer of a revise that lost a race, for a server whose revises wait", () => {

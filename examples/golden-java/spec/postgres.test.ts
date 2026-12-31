@@ -3,17 +3,38 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 
-import { Pool } from "pg";
+import { Client, Pool } from "pg";
 import { afterAll, describe, expect, it, onTestFinished } from "vitest";
 
+import {
+  createBookRoutes,
+  createPostgresBookRepository,
+} from "../../golden-api/src/generated/books";
+import {
+  createDeviceRoutes,
+  createPostgresDeviceRepository,
+} from "../../golden-api/src/generated/devices";
 import {
   createOrderRoutes,
   createPostgresOrderRepository,
 } from "../../golden-api/src/generated/orders";
+import {
+  createPostgresProductRepository,
+  createProductRoutes,
+} from "../../golden-api/src/generated/products";
+import {
+  createPostgresSeatRepository,
+  createSeatRoutes,
+} from "../../golden-api/src/generated/seats";
+import { createPostgresTagRepository, createTagRoutes } from "../../golden-api/src/generated/tags";
 import type { Json } from "../../golden-rust/spec/agreement";
 import { RESOURCES, bodiesFor, sentAs } from "../../golden-rust/spec/agreement";
 import type { Ask } from "../../golden-rust/spec/serving";
 import { DATABASE_URL, inHono, send } from "../../golden-rust/spec/serving";
+import {
+  createOddityRoutes,
+  createPostgresOddityRepository,
+} from "../../golden-rust/typescript/oddities";
 import { JAR, JAVA, dropSchemas, javaServiceOn, queried, schemaIn } from "./service";
 
 // What the Java service leaves in Postgres, looked at there and not through
@@ -42,18 +63,40 @@ const rowsIn = async (url: string): Promise<ReadonlyMap<string, unknown>> => {
 
 const idAt = (location: string | null): string => location?.split("/").at(-1) ?? "";
 
+const GOLDEN = "../../golden-api/src/generated";
+const RUST = "../../golden-rust/typescript";
+
+/** Where the TypeScript projects say what each table is: one at a time, and the four that are tied together at once. */
+const TABLES: readonly string[] = [
+  ...["orders", "products", "books", "devices", "seats", "tags"].map(
+    (slug) => `${GOLDEN}/${slug}/table.sql`,
+  ),
+  ...["oddities", "visits", "tokens"].map((slug) => `${RUST}/${slug}/table.sql`),
+  "../../golden-api/linked/migrations/0001_create_tables.sql",
+];
+
+const tablesOf = (path: string): string => readFileSync(new URL(path, import.meta.url), "utf8");
+
+/** Each resource a client writes a field of, as the TypeScript service serves it from Postgres. */
+const SERVED = {
+  orders: (pool: Pool) => createOrderRoutes(createPostgresOrderRepository(pool)),
+  products: (pool: Pool) => createProductRoutes(createPostgresProductRepository(pool)),
+  books: (pool: Pool) => createBookRoutes(createPostgresBookRepository(pool)),
+  devices: (pool: Pool) => createDeviceRoutes(createPostgresDeviceRepository(pool)),
+  seats: (pool: Pool) => createSeatRoutes(createPostgresSeatRepository(pool)),
+  tags: (pool: Pool) => createTagRoutes(createPostgresTagRepository(pool)),
+  oddities: (pool: Pool) => createOddityRoutes(createPostgresOddityRepository(pool)),
+} as const;
+
+type Served = keyof typeof SERVED;
+
 /** The TypeScript service over a schema of its own, in the table its own project makes. */
-const typescriptOn = async (url: string): Promise<Ask> => {
+const typescriptOn = async (url: string, slug: Served = "orders"): Promise<Ask> => {
   const pool = new Pool({ connectionString: url });
 
   onTestFinished(() => pool.end());
-  await pool.query(
-    readFileSync(
-      new URL("../../golden-api/src/generated/orders/table.sql", import.meta.url),
-      "utf8",
-    ),
-  );
-  return inHono("/orders", createOrderRoutes(createPostgresOrderRepository(pool)));
+  await pool.query(tablesOf(TABLES.find((path) => path.includes(`/${slug}/`)) ?? ""));
+  return inHono(`/${slug}`, SERVED[slug](pool));
 };
 
 const inTurn = <T, R>(items: readonly T[], run: (item: T) => Promise<R>): Promise<readonly R[]> =>
@@ -93,34 +136,178 @@ describe.skipIf(DATABASE_URL === undefined)("in Postgres, the Java service", () 
 
   afterAll(() => dropSchemas(server));
 
-  it("makes the table the TypeScript project makes, column for column and rule for rule", async () => {
+  it("makes the tables the TypeScript projects make, column for column and rule for rule", async () => {
     const [java, typescript] = [await schemaIn(server), await schemaIn(server)];
     const shape = (url: string): Promise<unknown> =>
       queried(url, async (client) => ({
         columns: (
           await client.query(
-            `select column_name, data_type, is_nullable, column_default
+            `select table_name, column_name, data_type, is_nullable, column_default,
+                    is_identity, identity_generation
              from information_schema.columns
-             where table_schema = current_schema() and table_name = 'orders'
-             order by ordinal_position`,
+             where table_schema = current_schema() and table_name not like 'databasechangelog%'
+             order by table_name collate "C", ordinal_position`,
           )
         ).rows,
         rules: (
           await client.query(
-            `select conname, pg_get_constraintdef(oid) as "rule" from pg_constraint
-             where conrelid = 'orders'::regclass order by conname`,
+            `select conrelid::regclass::text as "table", conname,
+                    replace(pg_get_constraintdef(oid), current_schema() || '.', '') as "rule"
+             from pg_constraint
+             where connamespace = current_schema()::regnamespace
+               and conrelid::regclass::text not like 'databasechangelog%'
+             order by 1, conname collate "C"`,
+          )
+        ).rows,
+        indexes: (
+          await client.query(
+            `select tablename, indexname, replace(indexdef, current_schema() || '.', '') as "index"
+             from pg_indexes
+             where schemaname = current_schema() and tablename not like 'databasechangelog%'
+             order by tablename collate "C", indexname collate "C"`,
           )
         ).rows,
       }));
 
     await javaServiceOn(java.url);
-    await typescriptOn(typescript.url);
+    await queried(typescript.url, (client) =>
+      inTurn(TABLES, (path) => client.query(tablesOf(path))),
+    );
 
-    const made = (await shape(java.url)) as Readonly<{ columns: unknown[]; rules: unknown[] }>;
+    const made = (await shape(java.url)) as Readonly<{
+      columns: readonly Readonly<{ table_name: string }>[];
+      rules: readonly Readonly<{ rule: string }>[];
+      indexes: readonly unknown[];
+    }>;
 
-    expect(made.columns.length).toBe(12);
-    expect(made.rules.length).toBeGreaterThan(5);
+    expect(new Set(made.columns.map((column) => column.table_name)).size).toBe(13);
+    expect(made.rules.filter(({ rule }) => rule.startsWith("FOREIGN KEY"))).toHaveLength(4);
+    expect(made.indexes.length).toBeGreaterThan(13);
     expect(made).toEqual(await shape(typescript.url));
+  });
+
+  it.each(Object.keys(SERVED) as readonly Served[])(
+    "%s: a row written over by every body both take is the TypeScript service's row",
+    async (slug) => {
+      const resource = RESOURCES.find((each) => each.slug === slug);
+
+      if (resource === undefined) throw new Error("the fixtures are missing");
+
+      const [java, typescript] = [await schemaIn(server), await schemaIn(server)];
+      const services = [await javaServiceOn(java.url), await typescriptOn(typescript.url, slug)];
+      const [mine, theirs] = await Promise.all(
+        services.map((ask) =>
+          send(ask, "POST", `/${slug}`, JSON.stringify(resource.example.create)),
+        ),
+      );
+      // What each server fills for itself is its own: the names, as columns have them.
+      const own = resource.made.map((name) => name.replace(/[A-Z]/g, "_$&").toLowerCase());
+      const client = async (url: string): Promise<Client> => {
+        const connected = new Client({ connectionString: url });
+
+        await connected.connect();
+        onTestFinished(() => connected.end());
+        return connected;
+      };
+      const held = [await client(java.url), await client(typescript.url)];
+      const rows = (): Promise<readonly unknown[]> =>
+        Promise.all(
+          held.map(
+            async (each) =>
+              (
+                await each.query<{ row: unknown }>(
+                  `select to_jsonb("${slug}") - $1::text[] as "row" from "${slug}"`,
+                  [own],
+                )
+              ).rows,
+          ),
+        );
+
+      expect([mine?.status, theirs?.status]).toEqual([201, 201]);
+
+      const taken = (
+        await inTurn(bodiesFor(resource).map(sentAs), async (body) => {
+          const [one, other] = await Promise.all([
+            send(services[0] as Ask, "PUT", mine?.location ?? "", body),
+            send(services[1] as Ask, "PUT", theirs?.location ?? "", body),
+          ]);
+          const [here, there] = await rows();
+
+          expect([one.status, body]).toEqual([other.status, body]);
+          expect(here, body).toEqual(there);
+          expect(here).toHaveLength(1);
+          return one.status;
+        })
+      ).filter((status) => status === 200);
+
+      expect(taken.length).toBeGreaterThan(5);
+    },
+  );
+
+  it("reads nothing it is sent as SQL where records point at each other", async () => {
+    const { url } = await schemaIn(server);
+    const ask = await javaServiceOn(url);
+    const [team, badge] = [
+      await send(ask, "POST", "/teams", '{"name":"Night shift"}'),
+      await send(ask, "POST", "/badges", '{"code":"B-7","colour":"green"}'),
+    ];
+    const member = { name: "Ada", teamId: idAt(team.location), mentorId: null };
+    const made = await send(
+      ask,
+      "POST",
+      "/members",
+      JSON.stringify({ ...member, badgeCode: "B-7" }),
+    );
+    const members = (): Promise<readonly unknown[]> =>
+      queried(url, async (client) => (await client.query('select * from "members"')).rows);
+    const before = await members();
+    const BREAKS = [
+      '\'; drop table "members"; --',
+      "B-7' or '1'='1",
+      'B-7\'); delete from "members"; --',
+      ":key",
+      "$1",
+      "members_badge_code_fkey",
+    ];
+
+    expect([team.status, badge.status, made.status, before.length]).toEqual([201, 201, 201, 1]);
+
+    const answers = await inTurn(BREAKS, async (text) => {
+      const said = encodeURIComponent(text);
+      const status = async (method: string, path: string, put?: object): Promise<string> => {
+        const body = put === undefined ? undefined : JSON.stringify({ ...member, ...put });
+        const answer = await send(ask, method, path, body);
+        const { total, issues } = (answer.body ?? {}) as {
+          total?: number;
+          issues?: readonly { path: string; message: string }[];
+        };
+
+        return [answer.status, total ?? issues?.map((each) => `${each.path}: ${each.message}`)]
+          .filter((each) => each !== undefined)
+          .join(" ");
+      };
+
+      return [
+        await status("GET", `/members?badgeCode=${said}`),
+        await status("GET", `/members?badgeCode.contains=${said}`),
+        await status("GET", `/members?teamId=${said}`),
+        await status("GET", `/members?deskNumber=${said}`),
+        await status("POST", "/members", { badgeCode: text }),
+        await status("PATCH", made.location ?? "", { badgeCode: text }),
+        await status("POST", "/members", { teamId: text }),
+        await status("DELETE", `/badges/${said}`),
+      ];
+    });
+    const [first] = answers;
+
+    // The same for each, whatever is in it: values that are nobody's key.
+    expect(first?.slice(0, 2)).toEqual(["200 0", "200 0"]);
+    expect(first?.slice(4, 6)).toEqual(
+      Array(2).fill("422 badgeCode: There is no badge with this key"),
+    );
+    expect(first?.[7]).toBe("404");
+    answers.forEach((answer) => expect(answer).toEqual(first));
+    expect(await members()).toEqual(before);
   });
 
   it("stores the row the TypeScript service stores, for every body both take", async () => {
@@ -281,7 +468,7 @@ describe.skipIf(DATABASE_URL === undefined)("in Postgres, the Java service", () 
     const refused = await run(["--server.port=0"], environment);
 
     expect(refused.code).toBe(1);
-    expect(refused.said).toContain("The database is behind: it has not had 0001_create_orders.");
+    expect(refused.said).toContain("The database is behind: it has not had 0001_create_tables.");
     expect(refused.said).toContain(MIGRATE);
     expect(refused.said).not.toContain("\tat ");
     await expect(history()).rejects.toThrow("does not exist");

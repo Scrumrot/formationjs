@@ -20,6 +20,7 @@ class OrderPostgresTest extends RoutesContract<UUID, Order, OrderInput> {
                 OrderResource.RESOURCE,
                 "/orders",
                 "/orders/example.json",
+                DATABASE,
                 new OrderPostgresRepository(DATABASE.client(), DATABASE.transactions()),
                 OrderRoutes::new);
     }

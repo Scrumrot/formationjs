@@ -7,18 +7,30 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.boot.web.server.context.WebServerApplicationContext;
+import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.env.Environment;
 import org.springframework.test.context.ActiveProfiles;
 
 /** The kit in the server it runs in, asked over a connection in the very bytes a client sends. */
@@ -28,6 +40,8 @@ class ServerTest {
     private static final String JSON = "Content-Type: application/json\r\n";
 
     @Autowired private Notes.Memory notes;
+
+    @Autowired private Environment environment;
 
     @LocalServerPort private int port;
 
@@ -94,6 +108,132 @@ class ServerTest {
         assertTrue(ask("GET /nowhere", "", "").endsWith("{\"error\":\"not_found\"}"));
         assertTrue(ask("GET /notes/%zz", "", "").contains("{\"error\":\"not_found\"}"));
         assertTrue(ask("PUT /notes", JSON, "{}").contains("{\"error\":\"method_not_allowed\"}"));
+        // Whatever is done there: nothing is at it, and so no method is allowed or not.
+        for (String method : List.of("POST", "PUT", "DELETE", "OPTIONS")) {
+            String answer = ask(method + " /nowhere", "", "");
+
+            assertStatus(404, answer);
+            assertTrue(answer.endsWith("{\"error\":\"not_found\"}"), answer);
+        }
+    }
+
+    /** One left in the jar would be served at its name, with nobody asked who may read it. */
+    @Test
+    void servesNoFile(@TempDir Path folder) throws IOException {
+        Files.writeString(folder.resolve("left.txt"), "left behind");
+        try (ConfigurableApplicationContext app =
+                started("--spring.web.resources.static-locations=" + folder.toUri())) {
+            String answer = ask(portOf(app), "GET /left.txt", "", "");
+
+            assertStatus(404, answer);
+            assertTrue(answer.endsWith("{\"error\":\"not_found\"}"), answer);
+        }
+    }
+
+    /**
+     * What follows a semicolon is a parameter to the server, which would look for a route without
+     * it. Encoded, it is a character of a key. And a letter written as its code is that letter to
+     * the server: a route has one address, in the letters it was given.
+     */
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "/notes;x=1",
+                "/notes;",
+                "/;x=1/notes",
+                "/notes/a;x=1",
+                "/notes/a;",
+                "/notes/..;/notes/a",
+                "/notes/a;x=1?limit=1",
+                "http://localhost/notes;x=1",
+                "/notes%3Bx=1",
+                "/notes%3bx=1",
+                "/%6Eotes",
+                "/%6eotes?limit=1",
+                "//%6Eotes",
+                "/%6Eotes/",
+                "/%6Eotes/a",
+                "/note%73/a",
+                "/notes/%61/x",
+                "/%65rror",
+                "http://localhost/%6Eotes"
+            })
+    void findsNothingAtAnAddressThatIsOnlyReadAsARoutes(String address) throws IOException {
+        notes.create(Json.as(Json.tree(Json.parse(body("a"))), Notes.Input.class));
+
+        for (String method : List.of("GET", "DELETE", "OPTIONS")) {
+            String answer = ask(method + " " + address, "", "");
+
+            assertStatus(404, answer);
+            assertTrue(answer.endsWith("{\"error\":\"not_found\"}"), answer);
+        }
+        assertTrue(notes.read("a").isPresent());
+        assertStatus(404, ask("POST " + address, JSON, body("b")));
+        assertTrue(notes.read("b").isEmpty());
+        // A letter of the key itself is the key's, however it is written.
+        assertStatus(200, ask("GET /notes/%61", "", ""));
+    }
+
+    /** Below an address of its own, the app is held to the same. */
+    @Test
+    void readsAnAddressFromWhereTheAppStarts() throws IOException {
+        try (ConfigurableApplicationContext app = started("--server.servlet.context-path=/shop")) {
+            int at = portOf(app);
+
+            assertStatus(200, ask(at, "GET /shop/notes", "", ""));
+            assertTrue(ask(at, "GET /shop/notes/%61", "", "").endsWith("\"not_found\"}"));
+            assertStatus(201, ask(at, "POST /shop/notes", JSON, body("a")));
+            assertStatus(200, ask(at, "GET /shop/notes/%61", "", ""));
+
+            List<String> others =
+                    Stream.of(
+                                    "/shop/%6Eotes",
+                                    "/shop/%6Eotes/a",
+                                    "/%73hop/notes",
+                                    "/%73hop/notes/a",
+                                    "/x/../shop/notes",
+                                    "/x/../shop/%6Eotes",
+                                    "//shop/notes",
+                                    "/shop;x=1/notes",
+                                    "/notes")
+                            .filter(address -> !none(at, address))
+                            .toList();
+
+            assertEquals(List.of(), others);
+        }
+    }
+
+    private boolean none(int at, String address) {
+        try {
+            String answer = ask(at, "GET " + address, "", "");
+
+            return answer.startsWith("HTTP/1.1 404")
+                    && answer.endsWith("{\"error\":\"not_found\"}");
+        } catch (IOException thrown) {
+            throw new UncheckedIOException(thrown);
+        }
+    }
+
+    /** The same app on a port of its own, started with settings a project might give it. */
+    private ConfigurableApplicationContext started(String setting) {
+        return new SpringApplicationBuilder(App.class)
+                .registerShutdownHook(false)
+                .profiles(environment.getActiveProfiles())
+                .run("--server.port=0", setting);
+    }
+
+    private static int portOf(ConfigurableApplicationContext app) {
+        return ((WebServerApplicationContext) app).getWebServer().getPort();
+    }
+
+    @Test
+    void findsARecordByAKeyWithASemicolonInIt() throws IOException {
+        assertTrue(ask("POST /notes", JSON, body("a;b")).contains("Location: /notes/a%3Bb\r\n"));
+        assertStatus(200, ask("GET /notes/a%3Bb", "", ""));
+        assertStatus(200, ask("GET /notes/a%3bb", "", ""));
+        assertStatus(404, ask("GET /notes/a%3Bc", "", ""));
+        assertStatus(404, ask("GET /notes/a;b", "", ""));
+        assertStatus(204, ask("DELETE /notes/a%3bb", "", ""));
     }
 
     private static String body(String slug) {
@@ -106,6 +246,11 @@ class ServerTest {
 
     /** Sends a request as it is given: a client library would tidy its address and its headers. */
     private String ask(String line, String headers, String body) throws IOException {
+        return ask(port, line, headers, body);
+    }
+
+    private static String ask(int port, String line, String headers, String body)
+            throws IOException {
         byte[] sent = body.getBytes(StandardCharsets.UTF_8);
         String head =
                 line

@@ -11,17 +11,18 @@ import {
   losesNoRevise,
   saidOf,
 } from "../../golden-rust/spec/agreement";
+import { typescript as linkedInTypescript } from "../../golden-rust/spec/journeys";
 import type { Ask } from "../../golden-rust/spec/serving";
 import { DATABASE_URL, send } from "../../golden-rust/spec/serving";
-import { dropSchemas, inMemory, inPostgres, isBuilt } from "./service";
+import { UNREAD, dropSchemas, inMemory, inPostgres, isBuilt } from "./service";
 
 // The Java service, asked what the Rust one is asked and held to the same
 // answers: the TypeScript service's, generated from the same schema. The cases
 // are the ones in `examples/golden-rust/spec/agreement.ts`, which says what
 // each is for. `rust` in them is the service under test, which here is Java.
 //
-// Not asked, because this target does not write it yet and refuses it by name:
-// files of records as CSV, and every resource but `orders`.
+// Every resource the Rust service has is asked. Not asked, because this target
+// does not write it yet and refuses it by name: files of records as CSV.
 //
 // All of it is asked twice: with the records in memory, and in the Postgres
 // server `GOLDEN_DATABASE_URL` names, in the table Liquibase made. The
@@ -44,6 +45,22 @@ const written: Written = {
     priority: (round % 3) + 1,
     currency: ["USD", "EUR", "GBP"][round % 3] ?? "USD",
     reference: `reference ${round}`,
+  }),
+};
+
+const products = RESOURCES.find((resource) => resource.slug === "products");
+
+if (products === undefined) throw new Error("the fixtures are missing");
+
+/** And a product, whose key is the client's own and which the server stamps. */
+const shelved: Written = {
+  ...products,
+  field: "name",
+  changes: (round) => ({
+    name: `name ${round}`,
+    stock: round,
+    status: round % 2 === 0 ? "live" : "retired",
+    tags: [`round ${round}`],
   }),
 };
 
@@ -74,11 +91,17 @@ describe("the Java service", () => {
 });
 
 describe.each(STORAGES)("answers as the TypeScript one does, $name", (storage) => {
-  agreesOnRecords(storage, orders);
-  agreesOnRanges(storage, orders);
+  describe.each(RESOURCES)("$slug", (resource) => {
+    agreesOnRecords(storage, resource);
+    agreesOnRanges(storage, resource);
+  });
+
   findsNothingInABlank(storage, orders);
-  losesNoRevise(storage, written);
-  holdsToVersions(storage, written);
+
+  describe.each([written, shelved])("$slug, written over", (resource) => {
+    losesNoRevise(storage, resource);
+    holdsToVersions(storage, resource);
+  });
 });
 
 describe.each(STORAGES)("a request's body, $name", (storage) => {
@@ -282,18 +305,107 @@ describe("where the Java service differs, by name", () => {
   });
 
   it("an address no route is for: Hono's words, and the service's own", async () => {
+    // Those with a semicolon are Spring's own way of reading an address, which
+    // drops what follows one. The service refuses them before it is asked.
+    const PATHS = [
+      "/orders/",
+      "/orders/a/b",
+      "/nowhere",
+      "/orders;x=1",
+      "/orders%3Bx=1",
+      "/orders%3bx=1",
+      "/orders/%61bc/x",
+    ];
+    const said = (ask: Ask): Promise<readonly string[]> =>
+      Promise.all(PATHS.map(async (path) => saidOf(await send(ask, "GET", path))));
+
+    expect(await said(orders.typescript())).toEqual(PATHS.map(() => '404 "404 Not Found"'));
+    expect(await said(await javaService())).toEqual(PATHS.map(() => '404 {"error":"not_found"}'));
+  });
+
+  it("an address that spells no text: no record is there, whatever is done at it", async () => {
+    // Hono hands the segment on as it came, and the body of a replace is then
+    // held to a key it could not have. Tomcat refuses the address before the
+    // service is asked. Nothing is stored by either.
     const said = (ask: Ask): Promise<readonly string[]> =>
       Promise.all(
-        ["/orders/", "/orders/a/b", "/nowhere", "/orders;x=1"].map(async (path) =>
-          saidOf(await send(ask, "GET", path)),
+        UNREAD.flatMap((address) =>
+          ["GET", "DELETE", "PATCH", "PUT"].map(async (method) => {
+            const body = ["PATCH", "PUT"].includes(method)
+              ? JSON.stringify(products.example.replace)
+              : undefined;
+
+            return `${method} ${(await send(ask, method, `/products/${address}`, body)).status}`;
+          }),
         ),
       );
+    const each = (replaced: number): readonly string[] =>
+      UNREAD.flatMap(() => ["GET 404", "DELETE 404", "PATCH 404", `PUT ${replaced}`]);
 
-    expect(await said(orders.typescript())).toEqual(Array(4).fill('404 "404 Not Found"'));
-    expect(await said(await javaService())).toEqual([
-      ...Array(3).fill('404 {"error":"not_found"}'),
-      // Spring reads `;x=1` as a parameter of the segment and not as part of its name.
-      "200",
+    expect(await said(products.typescript())).toEqual(each(422));
+    expect(await said(await javaService())).toEqual(each(404));
+  });
+
+  it("a semicolon in a key, written as itself: an address no record is at", async () => {
+    // Encoded, as `encodeURIComponent` and every generated client write it, it
+    // is a character of the key to each of them. As itself it is one to Hono
+    // still, and starts a parameter to what Spring stands on.
+    const asked = async (ask: Ask): Promise<readonly (number | string | null)[]> => {
+      const made = await send(ask, "POST", "/badges", '{"code":"B;7","colour":"red"}');
+
+      return [
+        made.location,
+        (await send(ask, "GET", "/badges/B%3B7")).status,
+        (await send(ask, "GET", "/badges/B%3b7")).status,
+        (await send(ask, "GET", "/badges/B;7")).status,
+        (await send(ask, "GET", "/badges/B")).status,
+      ];
+    };
+
+    expect(await asked(linkedInTypescript())).toEqual(["/badges/B%3B7", 200, 200, 200, 404]);
+    expect(await asked(await javaService())).toEqual(["/badges/B%3B7", 200, 200, 404, 404]);
+  });
+
+  it("a letter of a route written as its code: the route to Hono, and no address of this service", async () => {
+    // Hono decodes a path before it looks for its route, and so does Spring. A
+    // rule in front that goes by the address as it was sent would have been
+    // shown another one, so here such an address is refused before Spring sees
+    // it. That Hono serves it is the TypeScript side's to change.
+    const asked = async (ask: Ask): Promise<readonly (number | string | null)[]> => {
+      const made = await send(ask, "POST", "/badges", '{"code":"abc","colour":"red"}');
+
+      return [
+        made.status,
+        (await send(ask, "GET", "/%62adges")).status,
+        (await send(ask, "GET", "/%62adges/abc")).status,
+        (await send(ask, "POST", "/%62adges", '{"code":"abd","colour":"red"}')).location,
+        // What was stored by that, asked at the address there is.
+        (await send(ask, "GET", "/badges/abd")).status,
+        // A letter of the key is the key's, however it is written.
+        (await send(ask, "GET", "/badges/%61bc")).status,
+        (await send(ask, "DELETE", "/%62adges/abc")).status,
+        (await send(ask, "GET", "/badges/abc")).status,
+      ];
+    };
+
+    expect(await asked(linkedInTypescript())).toEqual([
+      ...[201, 200, 200, "/badges/abd", 200, 200],
+      ...[204, 404],
+    ]);
+
+    const java = await javaService();
+
+    expect(await asked(java)).toEqual([201, 404, 404, null, 404, 200, 404, 200]);
+    // Every resource's, and the description's, which has an address of one part.
+    expect(
+      await Promise.all(
+        ["/openapi.json", "/%6Fpenapi.json", "/%6Frders", "/%6Dembers/x"].map(async (path) =>
+          saidOf(await send(java, "GET", path)),
+        ),
+      ),
+    ).toEqual([
+      expect.stringMatching(/^200\b/),
+      ...Array.from({ length: 3 }, () => '404 {"error":"not_found"}'),
     ]);
   });
 
