@@ -474,9 +474,9 @@ export const openApi = (info: ApiInfo) => {
  * takes one for the same reason: whoever stops this process says so once, and
  * the line is right on the day a list is followed.
  *
- * It answers GraphQL at `POST /graphql` too: reads, over the same storage and
- * through the same handlers as the routes, so what a caller may read there
- * is what they may read here.
+ * It answers GraphQL at `POST /graphql` too, over the same storage and
+ * through the same handlers as the routes, so what a caller may read and
+ * write there is what they may read and write here.
  *
  * It also serves its own description at `/openapi.json`, under the name and
  * version it is given here.
@@ -513,7 +513,7 @@ export const createApp = (
   app.route("/badges", createBadgeRoutes(repositories.badges, audit));
   app.route("/desks", createDeskRoutes(repositories.desks, audit));
   app.route("/members", createMemberRoutes(repositories.members, audit));
-  app.route("/graphql", createGraphRoutes(repositories));
+  app.route("/graphql", createGraphRoutes(repositories, audit));
 
   return app;
 };

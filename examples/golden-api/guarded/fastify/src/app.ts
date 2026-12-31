@@ -562,9 +562,9 @@ export const appRoutes =
  * takes one for the same reason: whoever stops this process says so once, and
  * the line is right on the day a list is followed.
  *
- * It answers GraphQL at `POST /graphql` too: reads, over the same storage and
- * through the same handlers as the routes, so what a caller may read there
- * is what they may read here.
+ * It answers GraphQL at `POST /graphql` too, over the same storage and
+ * through the same handlers as the routes, so what a caller may read and
+ * write there is what they may read and write here.
  *
  * It serves no description of itself, so the name and version it is given
  * here are not used. It takes them all the same: the entry point that passes

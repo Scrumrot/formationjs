@@ -11,11 +11,13 @@ import type { ApiFrameworkId } from "@formationjs/registry";
 import type { Operation, Resource } from "@formationjs/resource";
 import {
   GRAPH_NAMES,
+  holdsNull,
   containsFields,
   cursorOrders,
   exampleOf,
   fieldName,
   filterFields,
+  inputFields,
   rangeFields,
   resourceFromForm,
   sortFields,
@@ -41,7 +43,8 @@ import { anySchema } from "./schemas.js";
  * to be another over the same handlers, and it is only safe as one if it
  * says what the handlers can be asked and nothing they cannot: every field
  * a record has or a word about why not, one field to ask by for every
- * handler that reads, and for a list the ways of narrowing and ordering it
+ * handler that reads, one to write by for every handler that writes with an
+ * input that takes what the write takes, and for a list the ways of narrowing and ordering it
  * that the routes have. A schema that offered more would be a promise
  * nothing keeps, and one that silently offered less would be a field
  * somebody finds missing in production.
@@ -105,6 +108,20 @@ const AWKWARD: readonly (readonly [string, JsonSchema])[] = [
   ["day", { type: "string", format: "date" }],
   ["small", { type: "integer", minimum: 0, maximum: 100 }],
   ["wide", { type: "integer", minimum: 0 }],
+  // What a write's input meets: a name its version would have, one its own
+  // input would have, a value whose input would have that of another, and one
+  // that has to hold what no schema can say.
+  ["etag", { type: "string" }],
+  ["input", { type: "object", properties: { n: { type: "integer" } } }],
+  ["parcel", { type: "object", properties: { input: { type: "object", properties: { n: {} } } } }],
+  [
+    "strict",
+    {
+      type: "object",
+      properties: { a: { type: "string" }, "b-c": { type: "string" } },
+      required: ["a", "b-c"],
+    },
+  ],
 ];
 
 // What the field that points at a thread may be called: the two a record's
@@ -392,7 +409,7 @@ const UNSEEN =
 // ---- The claims, each as what is wrong ----------------------------------------
 
 /**
- * What is wrong with a document as a GraphQL schema that only reads: its
+ * What is wrong with a document as a GraphQL schema: its
  * grammar, then every rule a parser of grammar does not hold.
  */
 const documentFaults = (text: string): readonly string[] => {
@@ -410,14 +427,19 @@ const documentFaults = (text: string): readonly string[] => {
     ...(text.endsWith("\n") && !text.endsWith("\n\n") ? [] : ["does not end in one line's end"]),
     ...definitions
       .filter((one) => ![TYPE, INPUT, ENUM, SCALAR].includes(one.kind))
-      .map((one) => `holds a ${one.kind}, which a schema of reads has no use for`),
+      .map((one) => `holds a ${one.kind}, which this schema has no use for`),
     ...repeated(names).map((name) => `defines "${name}" twice`),
     ...names
       .filter((name) => BUILT_IN.includes(name))
       .map((name) => `defines "${name}", which every schema has already`),
     ...names
-      .filter((name) => name === "Mutation" || name === "Subscription")
-      .map((name) => `defines "${name}": this schema only reads`),
+      .filter((name) => name === "Subscription")
+      .map((name) => `defines "${name}": nothing is followed over this schema`),
+    // A type with no field is none, and a project nothing can be written in
+    // has no `Mutation` at all.
+    ...definitions
+      .filter((one) => (one.kind === TYPE || one.kind === INPUT) && one.members.length === 0)
+      .map((one) => `defines "${one.name}" with nothing in it`),
     ...(definitions.some((one) => one.name === "Query" && one.kind === TYPE)
       ? []
       : ["has no Query type"]),
@@ -566,7 +588,10 @@ const fieldsAgainst = (made: Written, definitions: readonly Definition[]): reado
           (other) => other.resource.name === reference.to.name && supports(other.resource, "read"),
         ),
     );
-    const follows = type.members.filter((member) => !own.includes(member.name));
+    const version = schema.versions.find((one) => one.type === resource.name)?.name;
+    const follows = type.members.filter(
+      (member) => !own.includes(member.name) && member.name !== version,
+    );
     const unnamed = schema.omissions.filter(
       (one) => one.kind === "reference" && one.resource === resource.name,
     );
@@ -647,6 +672,167 @@ const rootsAgainst = (made: Written, definitions: readonly Definition[]): readon
     ...query
       .filter((member) => !expected.some((one) => one.name === member.name))
       .map((member) => `Query.${member.name} is a field no handler answers`),
+  ];
+};
+
+/** The writes a resource's handlers take, each with the name of its field of `Mutation` and what it is asked by. */
+const writesTaken = (
+  resource: Resource,
+): readonly Readonly<{ operation: string; name: string; type: string; asked: string }>[] => {
+  const { name } = resource;
+
+  return [
+    ...(supports(resource, "create")
+      ? [
+          {
+            operation: "create",
+            name: `create${name}`,
+            type: name,
+            asked: `input: ${name}Input!`,
+          },
+        ]
+      : []),
+    ...(supports(resource, "update")
+      ? [
+          {
+            operation: "update",
+            name: `replace${name}`,
+            type: name,
+            asked: `id: ID!, input: ${name}Input!, ifMatch: String`,
+          },
+          {
+            operation: "revise",
+            name: `revise${name}`,
+            type: name,
+            asked: `id: ID!, input: ${name}Changes!, ifMatch: String`,
+          },
+        ]
+      : []),
+    ...(supports(resource, "delete")
+      ? [
+          {
+            operation: "remove",
+            name: `delete${name}`,
+            type: "Boolean",
+            asked: "id: ID!, ifMatch: String",
+          },
+        ]
+      : []),
+  ];
+};
+
+/**
+ * Each handler that writes has exactly one field of `Mutation` or is reported,
+ * and never both. Every field a write accepts, however deep, is in the input
+ * or reported, the inputs hold nothing else, and a field has to be sent
+ * exactly where the write has to be sent it. A write that has to be sent what
+ * its input cannot hold is not offered. And a record's version can be read
+ * exactly where a write can be held to one, or that is reported.
+ */
+const writeFaults = (made: Written, text: string): readonly string[] =>
+  against(text, (definitions) => writesAgainst(made, definitions));
+
+const writesAgainst = (made: Written, definitions: readonly Definition[]): readonly string[] => {
+  const { schema } = made;
+  const mutation = definitions.find((one) => one.name === "Mutation")?.members ?? [];
+  const resources = typed(made, definitions);
+  const taken = resources.flatMap(({ resource }) => writesTaken(resource));
+
+  return [
+    ...mutation
+      .filter((member) => !taken.some((one) => one.name === member.name))
+      .map((member) => `Mutation.${member.name} is a field no handler answers`),
+    ...resources.flatMap(({ resource, type }) => {
+      const { name } = resource;
+      const said = schema.omissions.flatMap((one) =>
+        one.kind === "mutation" && one.resource === name ? [one.operation as string] : [],
+      );
+      // What is in no input and why, whether it is in the type that is read or not.
+      const reported = schema.omissions.flatMap((one) =>
+        (one.kind === "field" || one.kind === "input") && one.resource === name ? [one.path] : [],
+      );
+      const writes = writesTaken(resource);
+      const there = (operation: string): boolean =>
+        writes.some(
+          (one) =>
+            one.operation === operation && mutation.some((member) => member.name === one.name),
+        );
+      const accepted = placed(inputFields(resource));
+      const inputs = [
+        { name: `${name}Input`, whole: true, wanted: there("create") || there("update") },
+        { name: `${name}Changes`, whole: false, wanted: there("revise") },
+      ];
+      const versioned = type.members.some(
+        (member) => member.name === "etag" && member.type === "String!",
+      );
+      const conditional = ["update", "revise", "remove"].some(there);
+      const unnamed = schema.omissions.some(
+        (one) => one.kind === "version" && one.resource === name,
+      );
+      const ownEtag = resource.fields.some((field) => fieldName(field) === "etag");
+
+      return [
+        ...writes.flatMap((one) => {
+          const fields = mutation.filter((member) => member.name === one.name);
+          const [field] = fields;
+          const left = said.includes(one.operation);
+
+          return field === undefined
+            ? left
+              ? []
+              : [`Mutation has no field "${one.name}", and nothing says so`]
+            : [
+                ...(left ? [`Mutation.${one.name} is there, and is said to be left out`] : []),
+                ...(fields.length === 1
+                  ? []
+                  : [`Mutation has ${fields.length} fields called "${one.name}"`]),
+                ...(field.type === one.type
+                  ? []
+                  : [`Mutation.${one.name} is ${field.type}, not ${one.type}`]),
+                ...(field.arguments.map((arg) => `${arg.name}: ${arg.type}`).join(", ") ===
+                one.asked
+                  ? []
+                  : [`Mutation.${one.name} is not asked by (${one.asked})`]),
+              ];
+        }),
+        ...inputs.flatMap(({ name: called, whole, wanted }) => {
+          const input = definitions.find((one) => one.name === called && one.kind === INPUT);
+
+          if (input === undefined) return wanted ? [`${called} is asked for, and is no input`] : [];
+          if (!wanted) return [`${called} is an input no write takes`];
+
+          return [
+            ...accepted.flatMap(({ field, names }) => {
+              const member = memberAt(definitions, input, names);
+              const left = reported.some((path) => under(path, field.path));
+              const at = `"${field.path.join(".")}" of ${called}`;
+              // A field of the record's own is asked for only in a whole one.
+              // One inside a nested value is wherever the value is sent.
+              const has = !field.optional && (whole || names.length > 1);
+              const inIt = names.length === 1 || memberAt(definitions, input, names.slice(0, -1));
+
+              return member === undefined
+                ? [
+                    ...(left ? [] : [`${at} is not in the input, and nothing says so`]),
+                    ...(has && inIt ? [`${at} has to be sent, and cannot be`] : []),
+                  ]
+                : [
+                    ...(left ? [`${at} is in the input, and is said to be left out`] : []),
+                    ...(member.type.endsWith("!") === (has && !holdsNull(field))
+                      ? []
+                      : [`${at} is ${member.type}, which is not as a write is held to it`]),
+                  ];
+            }),
+            ...input.members
+              .filter((member) => !accepted.some(({ names }) => names.join("\n") === member.name))
+              .map((member) => `"${member.name}" of ${called} is nothing a write accepts`),
+          ];
+        }),
+        ...(versioned === (conditional && !unnamed) || ownEtag
+          ? []
+          : [`${name} ${versioned ? "has" : "has no"} version, and is not said to`]),
+      ];
+    }),
   ];
 };
 
@@ -812,6 +998,7 @@ const faults = (made: Written, text: string = made.text): readonly string[] => [
   ...documentFaults(text),
   ...fieldFaults(made, text),
   ...rootFaults(made, text),
+  ...writeFaults(made, text),
   ...argumentFaults(made, text),
 ];
 
@@ -842,6 +1029,14 @@ describe("a project's resources as a GraphQL schema", () => {
     });
   });
 
+  it("has one field to write by for each handler that writes, over an input that takes what the write does, or reports it", async () => {
+    await holds(anyProject, (project) => {
+      const made = written(resourcesOf(project));
+
+      expect(made === undefined ? [] : writeFaults(made, made.text)).toEqual([]);
+    });
+  });
+
   it("narrows and orders a list by what the routes do, and by nothing else", async () => {
     await holds(anyProject, (project) => {
       const made = written(resourcesOf(project));
@@ -858,6 +1053,9 @@ describe("a project's resources as a GraphQL schema", () => {
       argument: "graphql/argument-left-out",
       reference: "graphql/reference-unnamed",
       resource: "graphql/resource-left-out",
+      input: "graphql/input-left-out",
+      mutation: "graphql/mutation-left-out",
+      version: "graphql/version-unnamed",
     };
 
     await holds(anyProject, (project) => {
@@ -933,10 +1131,18 @@ describe("a project's resources as a GraphQL schema", () => {
     ).toBeGreaterThan(0);
     // And each thing a schema may leave out is left out of some.
     expect(
-      (["field", "enum-as-text", "argument", "reference"] as const).filter(
-        (kind) => omitted(kind) === 0,
+      (
+        ["field", "enum-as-text", "argument", "reference", "input", "mutation", "version"] as const
+      ).filter((kind) => omitted(kind) === 0),
+    ).toEqual([]);
+    // Every write is offered somewhere, and a version beside a record.
+    expect(
+      (["create", "update", "revise", "remove"] as const).filter(
+        (operation) =>
+          !schemas.some((made) => made.schema.mutation.some((one) => one.operation === operation)),
       ),
     ).toEqual([]);
+    expect(schemas.filter((made) => made.schema.versions.length > 0).length).toBeGreaterThan(0);
     // A list with a cursor in some orders and none in others: one that
     // names such a sort, and one with such a sort that the schema does not
     // offer and so must not name.
@@ -1220,16 +1426,23 @@ describe("it is a law that can fail", () => {
     ).not.toEqual([]);
     expect(
       about(
-        documentFaults(changed("  subject: String!\n", "  subject: String!\n  subject: Int\n")),
+        documentFaults(
+          changed(
+            "  id: ID!\n  subject: String!\n",
+            "  id: ID!\n  subject: String!\n  subject: Int\n",
+          ),
+        ),
         "two fields",
       ),
     ).toHaveLength(1);
   });
 
-  it("finds what a parser of grammar does not: an input in an answer, a write, a kept name", () => {
+  it("finds what a parser of grammar does not: an input in an answer, a subscription, a kept name", () => {
     expect(
       about(
-        documentFaults(changed("  subject: String!\n", "  subject: ThreadFilter\n")),
+        documentFaults(
+          changed("  id: ID!\n  subject: String!\n", "  id: ID!\n  subject: ThreadFilter\n"),
+        ),
         "cannot stand in an answer",
       ),
     ).toHaveLength(1);
@@ -1240,11 +1453,16 @@ describe("it is a law that can fail", () => {
       ),
     ).toHaveLength(1);
     expect(
-      about(documentFaults(`${made.text}\ntype Mutation {\n  a: Int\n}\n`), "only reads"),
+      about(
+        documentFaults(`${made.text}\ntype Subscription {\n  a: Int\n}\n`),
+        "nothing is followed",
+      ),
     ).toHaveLength(1);
     expect(
       about(
-        documentFaults(changed("  subject: String!\n", "  __subject: String!\n")),
+        documentFaults(
+          changed("  id: ID!\n  subject: String!\n", "  id: ID!\n  __subject: String!\n"),
+        ),
         "no GraphQL name",
       ),
     ).toHaveLength(1);
@@ -1264,18 +1482,24 @@ describe("it is a law that can fail", () => {
   });
 
   it("finds a field that is neither in the schema nor reported, at any depth", () => {
-    expect(fieldFaults(made, changed("  subject: String!\n", ""))).toEqual([
+    expect(fieldFaults(made, changed("  id: ID!\n  subject: String!\n", "  id: ID!\n"))).toEqual([
       '"subject" of Thread is not in the schema, and nothing says so',
     ]);
-    expect(fieldFaults(made, changed("  street: String\n", "  road: String\n"))).toEqual([
-      '"shipTo.street" of Thread is not in the schema, and nothing says so',
-    ]);
+    expect(
+      fieldFaults(
+        made,
+        changed("type ThreadShipTo {\n  street: String\n", "type ThreadShipTo {\n  road: String\n"),
+      ),
+    ).toEqual(['"shipTo.street" of Thread is not in the schema, and nothing says so']);
     // A field the record does not have, under a name made to fit.
     expect(
       about(
         fieldFaults(
           made,
-          changed("  subject: String!\n", "  subject: String!\n  bed_number: Int\n"),
+          changed(
+            "  id: ID!\n  subject: String!\n",
+            "  id: ID!\n  subject: String!\n  bed_number: Int\n",
+          ),
         ),
         "no field of the record's",
       ),
@@ -1362,6 +1586,80 @@ describe("it is a law that can fail", () => {
     ]);
   });
 
+  it("finds a write with no field, with one no handler answers, and an input that is not what a write takes", () => {
+    const found = (from: RegExp | string, to: string): readonly string[] =>
+      writeFaults(made, changed(from, to));
+
+    expect(found(described("  ", "createThread(input: ThreadInput!): Thread"), "")).toEqual([
+      'Mutation has no field "createThread", and nothing says so',
+    ]);
+    expect(
+      about(
+        found(
+          "  createThread(input: ThreadInput!): Thread\n",
+          "  createThread(input: ThreadInput!): Thread\n  importThreads(file: String): Int\n",
+        ),
+        "no handler answers",
+      ),
+    ).toHaveLength(1);
+    expect(
+      about(
+        found(
+          "  createThread(input: ThreadInput!): Thread\n",
+          "  createThread(input: ThreadInput!): Thread!\n",
+        ),
+        "is Thread!, not Thread",
+      ),
+    ).toHaveLength(1);
+    // A field fewer in an input, one that is not asked for as it has to be,
+    // and one a write has nothing to do with.
+    expect(found("input ThreadInput {\n  subject: String!\n", "input ThreadInput {\n")).toEqual([
+      '"subject" of ThreadInput is not in the input, and nothing says so',
+      '"subject" of ThreadInput has to be sent, and cannot be',
+    ]);
+    expect(
+      found(
+        "input ThreadInput {\n  subject: String!\n",
+        "input ThreadInput {\n  id: ID\n  subject: String\n",
+      ),
+    ).toEqual([
+      '"subject" of ThreadInput is String, which is not as a write is held to it',
+      '"id" of ThreadInput is nothing a write accepts',
+    ]);
+    // The same operation said to be left out, and an operation there is no more.
+    expect(
+      about(
+        writeFaults(
+          {
+            ...made,
+            schema: {
+              ...made.schema,
+              omissions: [
+                ...made.schema.omissions,
+                {
+                  kind: "mutation",
+                  resource: "Thread",
+                  operation: "create",
+                  why: "nothing-to-send",
+                },
+              ],
+            },
+          },
+          made.text,
+        ),
+        "is said to be left out",
+      ),
+    ).toHaveLength(1);
+    const kept = resourcesOf({
+      thread: { schema: thread, operations: ["list", "read"] },
+      message: { schema: message },
+    });
+
+    expect(about(writeFaults({ ...made, resources: kept }, made.text), "no handler")).toHaveLength(
+      4,
+    );
+  });
+
   it("finds a list narrowed or ordered by more than the routes, or by less", () => {
     const found = (from: RegExp | string, to: string): readonly string[] =>
       argumentFaults(made, changed(from, to));
@@ -1397,8 +1695,8 @@ describe("it is a law that can fail", () => {
     expect(
       about(
         found(
-          "  descending: Boolean = false\n}\n\ntype Message",
-          "  descending: Boolean = true\n}\n\ntype Message",
+          '  descending: Boolean = false\n}\n\n"A whole thread',
+          '  descending: Boolean = true\n}\n\n"A whole thread',
         ),
         "ThreadSort is not",
       ),
@@ -1647,6 +1945,11 @@ describe('"graphql" in a project\'s config', () => {
  * A record a rule keeps from a caller is then null by every way of reaching
  * it, since by every way the routes say there is none, and a caller who may
  * not list is told what the routes tell them, word for word.
+ *
+ * A write is held to the same claim, asked of two projects' worth of records
+ * that are alike: one is written to through a route and the other through the
+ * graph, by the same caller with the same values, and what each was answered,
+ * what each stored and what went on record of each have to be the same.
  *
  * The limits are asked about apart: they are the one thing the graph decides
  * with nothing to compare it to.
@@ -1931,6 +2234,14 @@ type Running = Readonly<{
   definitions: readonly Definition[];
   /** A request as a caller, by the name they send, or as nobody. */
   ask: (caller: string | undefined, path: string, body?: unknown, type?: string) => Promise<Sent>;
+  /** A request by any method, with what it says of the version it means to write over. */
+  send: (
+    caller: string | undefined,
+    method: string,
+    path: string,
+    body?: unknown,
+    ifMatch?: string,
+  ) => Promise<Sent>;
   /** A query, as a caller. */
   query: (caller: string | undefined, query: string) => Promise<Sent>;
   entries: Entry[];
@@ -2076,13 +2387,16 @@ const running = async (
       entries.push(entry);
     },
   );
-  const ask: Running["ask"] = async (caller, path, body, type = "application/json") => {
+  const asked = async (
+    caller: string | undefined,
+    method: string,
+    path: string,
+    body: unknown,
+    headers: Readonly<Record<string, string>>,
+  ): Promise<Sent> => {
     const answer = await hono.request(path, {
-      method: body === undefined ? "GET" : "POST",
-      headers: {
-        ...(caller === undefined ? {} : { authorization: caller }),
-        ...(body === undefined ? {} : { "content-type": type }),
-      },
+      method,
+      headers: { ...(caller === undefined ? {} : { authorization: caller }), ...headers },
       ...(body === undefined
         ? {}
         : { body: typeof body === "string" ? body : JSON.stringify(body) }),
@@ -2096,12 +2410,26 @@ const running = async (
     };
   };
 
+  const ask: Running["ask"] = (caller, path, body, type = "application/json") =>
+    asked(
+      caller,
+      body === undefined ? "GET" : "POST",
+      path,
+      body,
+      body === undefined ? {} : { "content-type": type },
+    );
+
   return {
     served,
     resources,
     schema: made.schema,
     definitions: definitionsOf(made.text),
     ask,
+    send: (caller, method, path, body, ifMatch) =>
+      asked(caller, method, path, body, {
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
+        ...(ifMatch === undefined ? {} : { "if-match": ifMatch }),
+      }),
     query: (caller, query) => ask(caller, "/graphql", { query }),
     entries,
     storage,
@@ -2121,7 +2449,7 @@ const NO_SUCH = "0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b";
  * is not given, a message one is given that points at a thread she is not,
  * and one that points at a message she is not.
  */
-const peopled = async (project: Running): Promise<Keys> => {
+const peopled = async (project: Running, round = ""): Promise<Keys> => {
   const { served, resources, ask } = project;
   const [thread, message] = resources;
 
@@ -2147,7 +2475,7 @@ const peopled = async (project: Running): Promise<Keys> => {
   };
   const aThread = (who: string): Promise<string> =>
     made(who, thread, {
-      ...(served.coded ? { code: `T-${who}` } : {}),
+      ...(served.coded ? { code: `T-${who}${round}` } : {}),
       ...(served.kept.thread.open ? {} : { [MEMBERS]: [who] }),
     });
   const aMessage = (
@@ -2274,7 +2602,9 @@ const projected = async (
         ];
       }
 
-      const held = record[member.name];
+      const held = schema.versions.some((one) => one.type === type && one.name === member.name)
+        ? versionIn(record)
+        : record[member.name];
 
       return [
         ...so,
@@ -2295,6 +2625,19 @@ const projected = async (
     kept: fields.reduce((sum, [, one]) => sum + one.kept, 0),
   };
 };
+
+/**
+ * A record's version as the routes send it, worked out here from the record:
+ * FNV-1a in 64 bits over it as JSON. Written a second time on purpose.
+ */
+const versionIn = (record: unknown): string =>
+  `"${[...new TextEncoder().encode(JSON.stringify(record))]
+    .reduce(
+      (hash, byte) => BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n),
+      0xcbf29ce484222325n,
+    )
+    .toString(16)
+    .padStart(16, "0")}"`;
 
 /** What an entry says, without what is a request's own: its id, and where it came from. */
 const saidOf = (entries: readonly Entry[]): readonly string[] =>
@@ -2477,6 +2820,250 @@ const servedFaults = async (project: Running, keys: Keys): Promise<Verdict> => {
   );
 };
 
+// ---- A write, by a route and by the graph -------------------------------------------
+
+/** How often each thing was seen of a write, for the same reason as `Seen`. */
+type Tally = Readonly<Record<"written" | "missing" | "unidentified" | "refused" | "stale", number>>;
+
+const NO_TALLY: Tally = { written: 0, missing: 0, unidentified: 0, refused: 0, stale: 0 };
+
+/** What a status counts as. One that is here under no name is a write refused for what it holds. */
+const TALLIED: Readonly<Record<number, keyof Tally>> = {
+  200: "written",
+  201: "written",
+  204: "written",
+  401: "unidentified",
+  403: "refused",
+  404: "missing",
+  412: "stale",
+};
+
+const METHODS = { create: "POST", update: "PUT", revise: "PATCH", remove: "DELETE" } as const;
+
+/** A value less what an input of the document has no field for, so that both ways can be sent the rest. */
+const sayableAs = (definitions: readonly Definition[], input: string, value: unknown): unknown => {
+  const members = definitions.find((one) => one.name === input && one.kind === INPUT)?.members;
+
+  return members === undefined
+    ? value
+    : Array.isArray(value)
+      ? value.map((one: unknown) => sayableAs(definitions, input, one))
+      : isObject(value)
+        ? Object.fromEntries(
+            members
+              .filter((member) => Object.hasOwn(value, member.name))
+              .map((member) => [
+                member.name,
+                sayableAs(definitions, member.of, value[member.name]),
+              ]),
+          )
+        : value;
+};
+
+/**
+ * What is wrong with one write asked of the graph, put beside the same write
+ * asked of its route: `at` says which of the records a round of `peopled`
+ * makes. Two rounds are made, one for each way, and a key of either is read
+ * as its place in the round.
+ */
+const writeAgainstRoute = async (
+  project: Running,
+  root: GraphSchema["mutation"][number],
+  caller: string | undefined,
+  at: number,
+  ifMatch: string | undefined,
+  round: string,
+): Promise<Readonly<{ faults: readonly string[]; tally: Tally }>> => {
+  const { served, resources, definitions, ask, send, entries } = project;
+  const resource = resources.find((one) => one.name === root.resource);
+
+  if (resource === undefined) return { faults: [`no resource for ${root.name}`], tally: NO_TALLY };
+
+  const [routed, graphed] = [
+    await peopled(project, `${round}r`),
+    await peopled(project, `${round}g`),
+  ];
+  const input = `${resource.name}${root.operation === "revise" ? "Changes" : "Input"}`;
+  const bodyFor = (keys: Keys): unknown => {
+    const thread = keys["Thread"]?.[0];
+    const own: Readonly<Record<string, unknown>> =
+      resource.name === "Thread"
+        ? {
+            ...(served.coded ? { code: `T-new${thread ?? ""}` } : {}),
+            ...(served.kept.thread.open ? {} : { [MEMBERS]: ["ada", "eve"] }),
+          }
+        : {
+            [served.pointer]: thread,
+            ...(served.kept.message.open ? {} : { [SHARED]: ["ada"] }),
+            ...(served.again ? { [AGAIN]: null } : {}),
+          };
+    // A revise is sent the fields that change, and the other two all of them.
+    const whole = root.operation === "revise" ? own : { ...project.example(resource.name), ...own };
+
+    return root.operation === "remove" ? undefined : sayableAs(definitions, input, whole);
+  };
+  const keyIn = (keys: Keys): string => keys[resource.name]?.[at] ?? NO_SUCH;
+  const said = (value: unknown, keys: Keys, made?: string): string =>
+    [...Object.values(keys).flat(), ...(made === undefined ? [] : [made])]
+      .filter((key) => key !== NO_SUCH && key !== "T-nobody")
+      .reduce(
+        (text, key, place) => text.split(key).join(`<${place}>`),
+        JSON.stringify(value) ?? "nothing",
+      )
+      // A version is made of the keys in the record too.
+      .replace(/"\\"[0-9a-f]{16}\\""/g, "<version>");
+  /** What is held under a key, as the first of those who may read it is told. */
+  const stored = async (key: string): Promise<unknown> => {
+    const [ada, eve] = [
+      await ask(
+        "ada",
+        `/${resource.slug}${supports(resource, "read") ? `/${encodeURIComponent(key)}` : "?limit=200"}`,
+      ),
+      await ask(
+        "eve",
+        `/${resource.slug}${supports(resource, "read") ? `/${encodeURIComponent(key)}` : "?limit=200"}`,
+      ),
+    ];
+    const found = (answer: Sent): unknown =>
+      supports(resource, "read")
+        ? answer.status === 200
+          ? answer.body
+          : undefined
+        : (
+            (isObject(answer.body) ? answer.body["items"] : undefined) as
+              readonly Readonly<Record<string, unknown>>[] | undefined
+          )?.find((one) => String(one[resource.key.name]) === key);
+
+    return found(ada) ?? found(eve);
+  };
+  const madeKey = (record: unknown): string | undefined =>
+    root.operation === "create" && isObject(record) && Object.hasOwn(record, resource.key.name)
+      ? String(record[resource.key.name])
+      : undefined;
+
+  entries.length = 0;
+
+  const byRoute = await send(
+    caller,
+    METHODS[root.operation],
+    `/${resource.slug}${root.operation === "create" ? "" : `/${encodeURIComponent(keyIn(routed))}`}`,
+    bodyFor(routed),
+    ifMatch,
+  );
+  const routeEntries = saidOf(entries.splice(0));
+  const selection =
+    root.operation === "remove" ? "" : ` { ${selectionOf(project, resource.name, true)} }`;
+  const [takes, handed] = [
+    [
+      ...(root.operation === "create" ? [] : ["$id: ID!"]),
+      ...(root.operation === "remove" ? [] : [`$input: ${input}!`]),
+      ...(root.operation === "create" ? [] : ["$ifMatch: String"]),
+    ],
+    [
+      ...(root.operation === "create" ? [] : ["id: $id"]),
+      ...(root.operation === "remove" ? [] : ["input: $input"]),
+      ...(root.operation === "create" ? [] : ["ifMatch: $ifMatch"]),
+    ],
+  ];
+  const byGraph = await ask(caller, "/graphql", {
+    query: `mutation (${takes.join(", ")}) { asked: ${root.name}(${handed.join(", ")})${selection} }`,
+    variables: {
+      ...(root.operation === "create" ? {} : { id: keyIn(graphed), ifMatch }),
+      ...(root.operation === "remove" ? {} : { input: bodyFor(graphed) }),
+    },
+  });
+  const graphEntries = saidOf(entries.splice(0));
+  const body = isObject(byGraph.body) ? byGraph.body : {};
+  const answered = (body["data"] as Entry | undefined)?.["asked"];
+  const [refusal] = (body["errors"] ?? []) as readonly Entry[];
+  const [routeKey, graphKey] = [madeKey(byRoute.body), madeKey(answered)];
+  const wanted =
+    byRoute.status === 200 || byRoute.status === 201
+      ? (await projected(project, caller, byRoute.body, resource.name, "asked", true)).value
+      : byRoute.status === 204
+        ? true
+        : null;
+  const [routeHolds, graphHolds] = [
+    await stored(routeKey ?? keyIn(routed)),
+    await stored(graphKey ?? keyIn(graphed)),
+  ];
+  const pairs: readonly (readonly [string, string, string])[] = [
+    ["is answered", said(wanted, routed, routeKey), said(answered, graphed, graphKey)],
+    [
+      "is refused",
+      byRoute.status >= 400 && byRoute.status !== 404 ? said(byRoute.body, routed) : "nothing",
+      said(refusal?.["extensions"], graphed),
+    ],
+    ["stores", said(routeHolds, routed, routeKey), said(graphHolds, graphed, graphKey)],
+    [
+      "is on record as",
+      said(routeEntries, routed, routeKey),
+      said(graphEntries, graphed, graphKey),
+    ],
+    ["comes back with", String(byRoute.challenge), String(byGraph.challenge)],
+    ["has a status", "200", String(byGraph.status)],
+  ];
+  const tallied = TALLIED[byRoute.status];
+
+  entries.length = 0;
+
+  return {
+    faults: [
+      ...pairs.flatMap(([what, route, graph]) =>
+        route === graph
+          ? []
+          : [
+              `${root.name} by ${caller ?? "nobody"} ${what} ${route.slice(0, 400)} by its route, and ${graph.slice(0, 400)} by the graph`,
+            ],
+      ),
+      ...(routeEntries.length === 1
+        ? []
+        : [`${root.name} by its route is on record ${routeEntries.length} times`]),
+    ],
+    tally: tallied === undefined ? NO_TALLY : { ...NO_TALLY, [tallied]: 1 },
+  };
+};
+
+/** Every field of `Mutation`, asked as each caller, of each record there is and one there is not. */
+const writtenFaults = async (
+  project: Running,
+): Promise<Readonly<{ faults: readonly string[]; tally: Tally }>> => {
+  const cases = project.schema.mutation.flatMap((root) =>
+    CALLERS.flatMap((caller) =>
+      root.operation === "create"
+        ? [{ root, caller, at: 0, ifMatch: undefined as string | undefined }]
+        : [
+            ...(root.resource === "Thread" ? [0, 1, 2] : [0, 1, 2, 3]).map((at) => ({
+              root,
+              caller,
+              at,
+              ifMatch: undefined as string | undefined,
+            })),
+            { root, caller, at: 0, ifMatch: '"0000000000000000"' as string | undefined },
+          ],
+    ),
+  );
+
+  return cases.reduce<Promise<Readonly<{ faults: readonly string[]; tally: Tally }>>>(
+    async (before, { root, caller, at, ifMatch }, place) => {
+      const so = await before;
+      const next = await writeAgainstRoute(project, root, caller, at, ifMatch, `-${place}`);
+
+      return {
+        faults: [...so.faults, ...next.faults],
+        tally: {
+          written: so.tally.written + next.tally.written,
+          missing: so.tally.missing + next.tally.missing,
+          unidentified: so.tally.unidentified + next.tally.unidentified,
+          refused: so.tally.refused + next.tally.refused,
+          stale: so.tally.stale + next.tally.stale,
+        },
+      };
+    },
+    Promise.resolve({ faults: [], tally: NO_TALLY }),
+  );
+};
+
 // ---- The limits --------------------------------------------------------------------
 
 /**
@@ -2489,6 +3076,7 @@ const limitFaults = async (project: Running): Promise<readonly string[]> => {
   const { schema, ask, query, storage } = project;
   const list = schema.query.find((root) => root.operation === "list");
   const read = schema.query.find((root) => root.operation === "read");
+  const write = schema.mutation.find((root) => root.operation === "create");
   const one = `{ __typename }`;
   // 202 records by their keys, which is one read more than a request may make.
   const reads =
@@ -2529,12 +3117,29 @@ const limitFaults = async (project: Running): Promise<readonly string[]> => {
       422,
       "Asks the schema about itself, which this service does not answer",
     ],
+    // Whether it can write at all or not: nothing is followed.
     [
-      "a mutation",
-      () => query("ada", `mutation { __typename }`),
+      "a subscription",
+      () => query("ada", `subscription { __typename }`),
       422,
-      "Only a query is answered here",
+      schema.mutation.length > 0
+        ? "Only a query or a mutation is answered here"
+        : "Only a query is answered here",
     ],
+    ...(write === undefined
+      ? []
+      : [
+          [
+            "11 writes",
+            () =>
+              query(
+                "ada",
+                `mutation { ${Array.from({ length: 11 }, (_, at) => `w${at}: ${write.name}(input: {}) { __typename }`).join(" ")} }`,
+              ),
+            422,
+            "Asks for more than 10 writes",
+          ] as const,
+        ]),
     ["a list of queries", () => ask("ada", "/graphql", [{ query: one }]), 422, "A list of queries"],
     [
       "a body that is not said to be JSON",
@@ -2654,6 +3259,8 @@ const held = async (
 // Fewer than the claims about text: each is a project generated, compiled,
 // loaded and asked a hundred questions twice.
 const SERVED = 20;
+// As many again for writes, each asked of ten records made for it.
+const WRITTEN = 20;
 
 describe("a schema that is served, beside Hono", () => {
   it("answers each caller what the routes answer them, by every field and every way to a record, and holds its limits", async () => {
@@ -2688,6 +3295,36 @@ describe("a schema that is served, beside Hono", () => {
     expect(seen.unidentified).toBeGreaterThan(0);
     expect(seen.kept).toBeGreaterThan(SERVED);
     expect(seen.entries).toBeGreaterThan(SERVED * 4);
+  }, 480_000);
+
+  it("writes what the routes write: the same answer, the same record stored and the same entry, for each caller and each write", async () => {
+    const tallies = await casesOf(anyServed, WRITTEN).reduce<Promise<readonly Tally[]>>(
+      async (before, { seed, size, value }) => {
+        const so = await before;
+        const project = await running(value);
+
+        if (project === undefined) return so;
+
+        const { faults: found, tally } = await writtenFaults(project);
+
+        if (found.length > 0) {
+          throw new Error(
+            `Does not hold for case ${seed} (size ${size}):\n${JSON.stringify(servedConfig(value), undefined, 2)}\n\n${found.slice(0, 12).join("\n")}`,
+          );
+        }
+
+        return [...so, tally];
+      },
+      Promise.resolve([]),
+    );
+    const seen = (what: keyof Tally): number => tallies.reduce((sum, one) => sum + one[what], 0);
+
+    // Held against something: writes that were made, and each way one is refused.
+    expect(tallies.length).toBeGreaterThan(WRITTEN / 2);
+    expect(seen("written")).toBeGreaterThan(WRITTEN * 4);
+    expect(
+      (["missing", "unidentified", "refused", "stale"] as const).filter((what) => seen(what) === 0),
+    ).toEqual([]);
   }, 480_000);
 
   it("asks storage only through the handlers: the module names a repository only to hand it to them", async () => {
@@ -2772,6 +3409,79 @@ describe("the law of a schema that is served can fail", () => {
     return verdict?.faults ?? ["the project did not run"];
   };
 
+  /** What is wrong with the project's writes once the module is changed, by the same change to its text. */
+  const writesWith = async (from: string | RegExp, to: string): Promise<readonly string[]> => {
+    const planted = { found: false };
+    const project = await running(strict, (text) => {
+      const changed = text.replace(from, to);
+
+      planted.found = changed !== text;
+
+      return changed;
+    });
+
+    expect(planted.found).toBe(true);
+
+    return project === undefined
+      ? ["the project did not run"]
+      : (await writtenFaults(project)).faults;
+  };
+
+  it("finds nothing in the project's writes as it is generated", async () => {
+    const project = await running(strict);
+    const verdict = project === undefined ? undefined : await writtenFaults(project);
+
+    expect(verdict?.faults).toEqual([]);
+    expect(Math.min(...Object.values(verdict?.tally ?? { none: 0 }))).toBeGreaterThan(0);
+  }, 120_000);
+
+  it.each([
+    [
+      "a write asked with a role nobody gave",
+      "handlers.messages.create(caller,",
+      'handlers.messages.create(caller.kind === "identified" ? { ...caller, roles: ["reader"] } : caller,',
+      "is refused",
+    ],
+    [
+      "a record written past its handler",
+      /handlers\.messages\.remove\(caller, key, ifMatch, arrived\)/,
+      "(async () => { await repositories.messages.remove(key); return { status: 204 }; })()",
+      "stores",
+    ],
+    [
+      "a version that is not handed on",
+      "ifMatch: matched(args.ifMatch),",
+      "ifMatch: undefined,",
+      "stores",
+    ],
+    [
+      "a refused write answered as a record that is not there",
+      "return problemOf(answer, said);",
+      "return null;",
+      "is refused",
+    ],
+    [
+      "writes that are not handed the record",
+      "createThreadHandlers(repositories.threads, audit)",
+      "createThreadHandlers(repositories.threads)",
+      "is on record as",
+    ],
+    [
+      "a delete answered with nothing",
+      "if (answer.status === 204) return true;",
+      "if (answer.status === 204) return null;",
+      "is answered",
+    ],
+  ])(
+    "finds %s",
+    async (_what, from, to, words) => {
+      const faults = await writesWith(from, to);
+
+      expect(faults.filter((fault) => fault.includes(words))).not.toEqual([]);
+    },
+    120_000,
+  );
+
   it("finds nothing in the project as it is generated", async () => {
     const verdict = await held(strict);
 
@@ -2853,6 +3563,18 @@ describe("the law of a schema that is served can fail", () => {
       ": sum.calls > MAX_CALLS\n",
       ": sum.calls > 100000\n",
       "202 records by key",
+    ],
+    [
+      "writes that are not counted",
+      ": sum.writes > MAX_WRITES\n",
+      ": sum.writes > 100000\n",
+      "11 writes",
+    ],
+    [
+      "a version that is not the routes'",
+      "0xcbf29ce484222325n",
+      "0xcbf29ce484222326n",
+      "the routes give",
     ],
     [
       "a schema that describes itself",

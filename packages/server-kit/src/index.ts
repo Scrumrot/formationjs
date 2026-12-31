@@ -202,12 +202,15 @@ export type {
   GraphField,
   GraphFollow,
   GraphInputField,
+  GraphMutationField,
   GraphOmission,
   GraphOperation,
   GraphRootField,
   GraphSchema,
   GraphType,
+  GraphVersion,
   GraphWant,
+  GraphWrite,
 } from "./emit-graphql-schema.js";
 export {
   graphDiagnostic,

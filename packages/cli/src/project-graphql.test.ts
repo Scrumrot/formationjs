@@ -89,19 +89,23 @@ describe("a project that answers GraphQL", () => {
       expect(errors(ran)).toEqual([]);
       expect(changed(ran)).toEqual(["src/app.ts", ...MODULES]);
       expect(contentOf(ran, "src/app.ts")).toContain(
-        'app.route("/graphql", createGraphRoutes(repositories));',
+        'app.route("/graphql", createGraphRoutes(repositories, audit));',
       );
       expect(contentOf(ran, "src/app.ts")).toContain(
         'import { createGraphRoutes } from "./graphql/routes";',
       );
       // The handlers the routes ask, found from where the module is written.
-      expect(contentOf(ran, "src/graphql/graph.ts")).toContain(
-        'import { createTaskHandlers } from "../resources/tasks/handlers";',
+      // With them, what the handlers answer to a body that is too large: an input is held to
+      // that size here, and is refused in the words the route has.
+      // However the line is laid out, which is by the width the project formats to.
+      expect(contentOf(ran, "src/graphql/graph.ts")).toMatch(
+        /import \{\s*TOO_LARGE as TOO_LARGE_1,\s*createTaskHandlers,?\s*\} from "\.\.\/resources\/tasks\/handlers";/,
       );
       expect(contentOf(ran, "src/graphql/schema.ts")).toContain('"type Query {",');
     }));
 
-  it("is handed who is calling and the record where the project has them", () =>
+  // The record in every project that writes, since a write goes on it in every one.
+  it("is handed who is calling where the project asks, and the record", () =>
     inService({ auth: "oidc" }, async ({ saying }) => {
       const asking = await saying(graphed);
       const keeping = await saying((given) => ({
@@ -111,7 +115,7 @@ describe("a project that answers GraphQL", () => {
 
       expect(errors(asking)).toEqual([]);
       expect(contentOf(asking, "src/app.ts")).toContain(
-        'app.route("/graphql", createGraphRoutes(repositories, identify));',
+        'app.route("/graphql", createGraphRoutes(repositories, identify, audit));',
       );
       expect(contentOf(asking, "src/graphql/graph.ts")).toContain(
         "handlers.tasks.read(caller, key)",
@@ -171,14 +175,14 @@ describe("a project that answers GraphQL", () => {
       const mounts = (ran: RunResult, handed: string): void =>
         expect(tight(contentOf(ran, "src/app.ts"))).toContain(tight(mounted(handed)));
 
-      // Open to anyone: the repositories alone.
+      // Open to anyone: the repositories, and the record that every write goes on.
       await inService({ api }, async ({ saying }) => {
         const open = await saying(graphed);
 
         written(open);
-        mounts(open, "repositories");
+        mounts(open, "repositories, audit");
       });
-      // And with who is calling, and then the record, where the project has them.
+      // And with who is calling between them, where the project asks.
       await inService({ api, auth: "oidc" }, async ({ saying }) => {
         const asking = await saying(graphed);
         const keeping = await saying((given) => ({
@@ -188,7 +192,7 @@ describe("a project that answers GraphQL", () => {
 
         written(asking);
         written(keeping);
-        mounts(asking, "repositories, identify");
+        mounts(asking, "repositories, identify, audit");
         mounts(keeping, "repositories, identify, audit");
       });
     },
@@ -388,7 +392,7 @@ describe("a project that answers GraphQL", () => {
 
       expect(ran.ok).toBe(false);
       expect(errors(ran).map((diagnostic) => diagnostic.message)).toEqual([
-        'graphql "graph" is built beside "api" hono, express or fastify, where it answers reads and the record a reference points at. Beside "api" axum it is on the roadmap but not implemented yet.',
+        'graphql "graph" is built beside "api" hono, express or fastify, where it answers queries and mutations. Beside "api" axum it is on the roadmap but not implemented yet.',
       ]);
     }));
 });

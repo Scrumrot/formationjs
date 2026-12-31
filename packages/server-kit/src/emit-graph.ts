@@ -1,7 +1,7 @@
 import { jsonText, tsString } from "@formationjs/core";
 import type { Audited, Resource } from "@formationjs/resource";
 
-import type { GraphSchema } from "./emit-graphql-schema.js";
+import type { GraphMutationField, GraphSchema, GraphWrite } from "./emit-graphql-schema.js";
 import { graphSchemaText } from "./emit-graphql-schema.js";
 import {
   CSV_LIMIT,
@@ -10,7 +10,9 @@ import {
   MAX_BODY_BYTES,
   MAX_LIMIT,
   UNSUPPORTED_ERROR,
+  putsOnRecord,
   sendsJsonLines,
+  versionLines,
 } from "./emit-handlers.js";
 import {
   ARRIVED_TYPE,
@@ -38,10 +40,11 @@ import {
  * types to keep in step with it: a field is in the schema a client is given
  * exactly when it is in the one that answers.
  *
- * Every field that reads storage asks a resource's handlers, the ones its
- * routes ask, and never a repository. So who may read what, which records are
- * a caller's and what goes on record are decided where they are decided for
- * the routes, and a rule changed there is changed here.
+ * Every field that reads or writes storage asks a resource's handlers, the
+ * ones its routes ask, and never a repository. So who may read and write what,
+ * which records are a caller's, what a body is held to, which move a record's
+ * state may make and what goes on record are decided where they are decided
+ * for the routes, and a rule changed there is changed here.
  *
  * And a request is held to limits before anything is read for it. A query is
  * a program its sender wrote, and without them one request asks for as much
@@ -94,6 +97,17 @@ export const GRAPH_DEPENDENCY = { name: "graphql", range: "^16.15.0" } as const;
  * and one record each of its records points at: what the routes answer in
  * that many requests, and no more.
  *
+ * A record's version (`etag`) counts as one of them too, for each record it
+ * is asked of. It is the record written out and hashed, which is what a read
+ * of one record costs this process on the routes: 3 ms for a record of 100 kB.
+ *
+ * `writes`: how many fields of `Mutation` one request may ask for. Each is a
+ * transaction of its own, made after the one before it, so this is what one
+ * request to change things can hold up, and how far one that is not atomic
+ * can get before it stops. Ten, as for the lists, which wait on one another
+ * for the same reason: the writes one screen saves, and no import. A file of
+ * records goes to the route that takes one, which stores all of it or none.
+ *
  * `lists`: how many of those calls may be for a list. A record is read by
  * its key, which a database answers from an index. A list is a page and a
  * count of every record it could hold, and either may be a read of the whole
@@ -120,6 +134,13 @@ export const GRAPH_DEPENDENCY = { name: "graphql", range: "^16.15.0" } as const;
  * long. One over this names nothing, as its handler says once it has asked
  * who is calling, and no more of it than this is handed on or put on record.
  *
+ * `match`: how long the version a write is held to may be, in characters. A
+ * handler is handed it as the `If-Match` a route is sent, and looks for blanks
+ * at its end in time that grows as the square of a run of them: 5.5 seconds
+ * for a hundred thousand spaces, which a body has room for, and 150 ms for as
+ * many as Node takes in a request's first lines. A version is 18 characters,
+ * so this is room for fifty, and one over it names no version.
+ *
  * `document`: how long a query may be, in characters, counted before it is
  * parsed. Checking a document against the schema takes time that grows
  * faster than its length, and the check is done before any handler asks who
@@ -141,9 +162,11 @@ export const GRAPH_LIMITS = {
   depth: 12,
   calls: MAX_LIMIT + 1,
   lists: 10,
+  writes: 10,
   cost: CSV_LIMIT,
   document: 8_000,
   key: 16_384,
+  match: 1_024,
 } as const;
 
 /**
@@ -175,7 +198,7 @@ export type GraphInput = Readonly<{
   app: string;
 }>;
 
-/** The resources the schema has a field of `Query` for, with which of the two each has. */
+/** The resources the schema has a field to ask for, of `Query` or of `Mutation`, with which each has. */
 const asked = (input: GraphInput) =>
   input.served
     .map((served) => ({
@@ -186,8 +209,9 @@ const asked = (input: GraphInput) =>
       list: input.schema.query.some(
         (root) => root.resource === served.resource.name && root.operation === "list",
       ),
+      writes: input.schema.mutation.filter((root) => root.resource === served.resource.name),
     }))
-    .filter((served) => served.read || served.list);
+    .filter((served) => served.read || served.list || served.writes.length > 0);
 
 /**
  * What a binding is told, to write the one route that answers GraphQL. The
@@ -199,7 +223,7 @@ export type GraphRoutesInput = Readonly<{
   app: string;
   /** Whether anything the graph answers for asks who is calling, and so whether the route takes `identify`. */
   identifies: boolean;
-  /** Whether what the graph reads goes on record, and so whether the route takes `audit`. */
+  /** Whether anything the graph is asked goes on record, and so whether the route takes `audit`. */
   records: boolean;
 }>;
 
@@ -208,8 +232,15 @@ export const graphIdentifies = (input: Pick<GraphInput, "schema" | "served">): b
   asked({ ...input, app: "" }).some((served) => served.guarded);
 
 /** Whether what the graph reads goes on record: the project keeps its reads. */
-export const graphRecords = (audited: Audited | undefined): boolean =>
-  audited === "reads-and-writes";
+const keepsReads = (audited: Audited | undefined): boolean => audited === "reads-and-writes";
+
+/**
+ * Whether anything the graph is asked goes on record. A write does in every
+ * project, so a graph that can write takes `audit` whatever the project keeps,
+ * and one that only reads takes it where the project keeps its reads.
+ */
+export const graphRecords = (input: Pick<GraphInput, "schema" | "audited">): boolean =>
+  keepsReads(input.audited) || input.schema.mutation.length > 0;
 
 /**
  * The schema as a module: the document, a line of it to a line of the file,
@@ -241,6 +272,10 @@ export const emitGraphSchema = (schema: GraphSchema): string =>
  */
 const NOTHING_ASKED = "{ status: 404 }";
 
+/** The root types whose fields go on record, as the generated comments name them. */
+const rootsSaid = (reads: boolean, writes: boolean): string =>
+  [...(reads ? ["`Query`"] : []), ...(writes ? ["`Mutation`"] : [])].join(" or ");
+
 /** A union of names as a type, or `never` for none. */
 const union = (names: readonly string[]): string =>
   names.length === 0 ? "never" : names.map((name) => tsString(name)).join(" | ");
@@ -250,19 +285,23 @@ const key = (name: string): string => (/^[A-Za-z_$][\w$]*$/.test(name) ? name : 
 const dot = (target: string, name: string): string =>
   /^[A-Za-z_$][\w$]*$/.test(name) ? `${target}.${name}` : `${target}[${tsString(name)}]`;
 
+/** The handlers a field of `Mutation` asks, as the generated module types one. */
+const WRITE_OPERATIONS: readonly GraphWrite[] = ["create", "update", "revise", "remove"];
+
 /**
- * What reads a request for the record, in a project that keeps its reads: the
- * fields it asked of `Query`, whatever became of it. Left out of a project
- * that keeps its writes alone, where nothing would call it and what nothing
- * calls does not compile under `noUnusedLocals`.
+ * What reads a request for the record: the fields it asked of `Query` in a
+ * project that keeps its reads, and of `Mutation` in every project that has
+ * one, whatever became of them. Left out of a project that puts neither on
+ * record, where nothing would call it and what nothing calls does not compile
+ * under `noUnusedLocals`.
  */
-const forTheRecord: readonly string[] = [
+const forTheRecord = (reads: boolean, writes: boolean): readonly string[] => [
   "// ---- What was asked for, for the record -----------------------------------------",
   "",
-  "/** A field of `Query` a request asked for: of which resource, which handler, and of which record where it named one alone. */",
+  `/** A field of ${rootsSaid(reads, writes)} a request asked for: of which resource, which handler, and of which record where it named one alone. */`,
   "type Asked = Readonly<{",
   "slug: string;",
-  `operation: "read" | "list";`,
+  `operation: ${union([...(reads ? ["read", "list"] : []), ...(writes ? WRITE_OPERATIONS : [])])};`,
   "key?: string;",
   "guarded: boolean;",
   "}>;",
@@ -282,7 +321,7 @@ const forTheRecord: readonly string[] = [
   " * deep as a query that is run may have them (`selected`). A document has",
   " * room for about 1,600 inside one another, this goes a call deeper for each,",
   " * and what does that for as deep as a sender likes runs out of stack where",
-  " * the sender chooses. What is asked of `Query` inside more of them than that",
+  ` * the sender chooses. What is asked of ${rootsSaid(reads, writes)} inside more of them than that`,
   " * is not looked for: such a request is refused whole, and is on record as",
   " * what it asked above there.",
   " */",
@@ -310,7 +349,7 @@ const forTheRecord: readonly string[] = [
   "}, so);",
   "",
   "/**",
-  " * Every field an operation asks of `Query`, its own and those of the",
+  ` * Every field an operation asks of ${rootsSaid(reads, writes)}, its own and those of the`,
   " * fragments it spreads there, each fragment read once however often it is",
   " * spread. An inline fragment is read where it stands, however many are",
   " * inside one another.",
@@ -343,7 +382,7 @@ const forTheRecord: readonly string[] = [
   "};",
   "",
   "/**",
-  " * The key a field of `Query` names: its `id`, where that is a value or a",
+  ` * The key a field of ${rootsSaid(reads, writes)} names: its \`id\`, where that is a value or a`,
   " * variable that was sent as one. As its handler would be asked by it, so",
   " * that no more of a key is on record here than there (`keyed`).",
   " */",
@@ -362,20 +401,45 @@ const forTheRecord: readonly string[] = [
   "};",
   "",
   "/**",
-  " * What a request asked of `Query`, for the record: one for each handler of",
+  ` * What a request asked of ${rootsSaid(reads, writes)}, for the record: one for each handler of`,
   " * each resource, however many times it was asked, in the schema's order. So",
   " * a request that is refused whole is on record as so many entries as the",
-  " * schema has fields, and never as many as its sender wrote. A read names its",
-  " * record where the request asked for one record of that resource and no other.",
+  ` * schema has fields, and never as many as its sender wrote. ${writes ? "One that is about" : "A read names its"}`,
+  ...(writes
+    ? [
+        " * one record names it, where the request named one record of that resource to",
+        " * it and no other.",
+      ]
+    : [" * record where the request asked for one record of that resource and no other."]),
+  ...(writes && !reads
+    ? [
+        " *",
+        " * Nothing for a query: this project puts what changes a record on record, and",
+        " * not what only reads one.",
+      ]
+    : []),
   " */",
   "const askedOf = (",
   "operation: OperationDefinitionNode,",
   "fragments: ReadonlyMap<string, FragmentDefinitionNode>,",
   "variables: Readonly<Record<string, unknown>>,",
   "): readonly Asked[] => {",
-  "const fields = atTheTop([operation.selectionSet], fragments, []);",
-  "",
-  "return [...ROOTS].flatMap(([name, root]) => {",
+  ...(writes
+    ? [
+        ...(reads
+          ? []
+          : ["if (operation.operation !== OperationTypeNode.MUTATION) return [];", ""]),
+        "const fields = atTheTop([operation.selectionSet], fragments, []);",
+        ...(reads
+          ? [
+              "const roots: ReadonlyMap<string, Root | Write> =",
+              "operation.operation === OperationTypeNode.MUTATION ? WRITES : ROOTS;",
+              "",
+            ]
+          : [""]),
+      ]
+    : ["const fields = atTheTop([operation.selectionSet], fragments, []);", ""]),
+  `return [...${!writes ? "ROOTS" : reads ? "roots" : "WRITES"}].flatMap(([name, root]) => {`,
   "const asked = fields.filter((field) => field.name.value === name);",
   "const keys = [...new Set(asked.map((field) => keyOf(field, variables)))];",
   "const [only] = keys;",
@@ -386,7 +450,7 @@ const forTheRecord: readonly string[] = [
   "{",
   "slug: SERVED[root.of].slug,",
   "operation: root.operation,",
-  `...(root.operation === "read" && keys.length === 1 && only !== undefined`,
+  `...(${writes ? `root.operation !== "create"${reads ? ` && root.operation !== "list"` : ""}` : `root.operation === "read"`} && keys.length === 1 && only !== undefined`,
   "? { key: only }",
   ": {}),",
   "guarded: SERVED[root.of].guarded,",
@@ -396,6 +460,18 @@ const forTheRecord: readonly string[] = [
   "};",
   "",
 ];
+
+/**
+ * What a handler that writes takes of a request, in its order, between the
+ * caller and how the request arrived. Exhaustive on purpose: a new write has
+ * to say here what it is handed.
+ */
+const OWN_PARTS: Readonly<Record<GraphWrite, readonly string[]>> = {
+  create: ["sent"],
+  update: ["key", "sent", "ifMatch"],
+  revise: ["key", "sent", "ifMatch"],
+  remove: ["key", "ifMatch"],
+};
 
 /**
  * The module that answers a request, with no web framework in it.
@@ -409,7 +485,10 @@ const forTheRecord: readonly string[] = [
 export const emitGraph = (input: GraphInput): string => {
   const served = asked(input);
   const identifies = served.some((one) => one.guarded);
-  const keeps = graphRecords(input.audited);
+  // What is asked here that goes on record: what is read, where the project
+  // keeps that, and what is written, always.
+  const keptReads = keepsReads(input.audited);
+  const keeps = graphRecords(input);
   const readable = served.filter((one) => one.read);
   const listable = served.filter((one) => one.list);
   // Whether any resource has a `read`, and whether any has a `list`. A project
@@ -423,6 +502,23 @@ export const emitGraph = (input: GraphInput): string => {
   // has not got, and no field answers a record that cannot be read.
   const anyRead = readable.length > 0;
   const anyList = listable.length > 0;
+  const writable = served.filter((one) => one.writes.length > 0);
+  // The same again for writes. A project where nothing can be written is
+  // written the module it had before there were mutations.
+  const anyWrite = writable.length > 0;
+  const versioned = input.schema.versions;
+  const [version] = versioned;
+  // What the version of a record adds to a query's cost, where a type has one.
+  const versionCost: readonly string[] =
+    version === undefined
+      ? []
+      : [
+          "// Its version is made of the whole record, and counts as a read of it does.",
+          "if (name === VERSION && VERSIONED.has(within.of)) {",
+          `return below({ kind: "value" }, { ...own, calls: own.calls + each });`,
+          "}",
+          "",
+        ];
   const byResource = (name: string) => served.find((one) => one.resource.name === name);
   // The scalars the schema declares for itself: a day, a point in time. Each
   // only where a field is one, so a project may have neither.
@@ -438,9 +534,9 @@ export const emitGraph = (input: GraphInput): string => {
   // as its parameters are declared and as they are passed along.
   const handed = [
     ...(identifies ? [`caller: ${CALLER_TYPE}`] : []),
-    ...(keeps ? [`arrived: ${ARRIVED_TYPE}`] : []),
+    ...(keptReads ? [`arrived: ${ARRIVED_TYPE}`] : []),
   ];
-  const passed = [...(identifies ? ["caller"] : []), ...(keeps ? ["arrived"] : [])];
+  const passed = [...(identifies ? ["caller"] : []), ...(keptReads ? ["arrived"] : [])];
   const takes = (first: string): string => [first, ...handed].join(", ");
   // The same parameters where one resource's handler is asked: the caller is
   // named only where the handler takes one, since a parameter nothing reads
@@ -449,8 +545,23 @@ export const emitGraph = (input: GraphInput): string => {
     [
       first,
       ...(identifies ? [guarded ? "caller" : "_caller"] : []),
-      ...(keeps ? ["arrived"] : []),
+      ...(keptReads ? ["arrived"] : []),
     ].join(", ");
+  // The name a resource's own mark for a body over the limit is imported under,
+  // where one of its writes takes an input. Every handlers module has a mark of
+  // its own under the one name, so each is renamed, and by its place in the
+  // list: a name made from the resource's would be one more that some other
+  // resource's could be read as.
+  const overOf = (one: (typeof served)[number]): string | undefined =>
+    one.writes.some((root) => root.operation !== "remove")
+      ? `TOO_LARGE_${served.indexOf(one) + 1}`
+      : undefined;
+  /** One field of `Mutation` with the handler it asks, handed what its route hands it. */
+  const writing = (one: (typeof served)[number], root: GraphMutationField): string => {
+    const own = OWN_PARTS[root.operation];
+
+    return `[${tsString(root.name)}, (${[`{ ${own.join(", ")} }`, ...(identifies ? [one.guarded ? "caller" : "_caller"] : []), "arrived"].join(", ")}) => ${dot("handlers", one.name)}.${root.operation}(${[...(one.guarded ? ["caller"] : []), ...own, "arrived"].join(", ")})],`;
+  };
 
   return [
     "import {",
@@ -492,7 +603,7 @@ export const emitGraph = (input: GraphInput): string => {
     `import type { ${appTypes.join(", ")} } from ${tsString(input.app)};`,
     ...served.map(
       (one) =>
-        `import { ${serverNames(one.resource).handlersFactory} } from ${tsString(one.handlers)};`,
+        `import { ${[...(overOf(one) === undefined ? [] : [`TOO_LARGE as ${overOf(one)}`]), serverNames(one.resource).handlersFactory].join(", ")} } from ${tsString(one.handlers)};`,
     ),
     `import { schemaText } from "./${GRAPH_SCHEMA_MODULE}";`,
     "",
@@ -505,12 +616,25 @@ export const emitGraph = (input: GraphInput): string => {
     " * and sends back what this says: the status, the body, and nothing it decided.",
     " *",
     " * The schema is the document in `./schema`, built from its text. Every field",
-    " * that reads storage asks a resource's handlers, the ones its routes ask, and",
-    " * never a repository: who may read what, which records are a caller's and",
-    " * what goes on record are decided there, once, for both.",
-    " *",
-    " * It answers a query and nothing else. Nothing is changed here and nothing is",
-    " * followed: the schema has no mutation and no subscription. It does not",
+    ...(anyWrite
+      ? [
+          " * that reads or writes storage asks a resource's handlers, the ones its routes",
+          " * ask, and never a repository: who may read and write what, which records are a",
+          " * caller's, what a write may hold and what goes on record are decided there,",
+          " * once, for both.",
+          " *",
+          " * It answers a query and a mutation. The fields of a mutation are asked one",
+          " * after another, and each is a write of its own: a request with several is not",
+          " * atomic. Nothing is followed: the schema has no subscription. It does not",
+        ]
+      : [
+          " * that reads storage asks a resource's handlers, the ones its routes ask, and",
+          " * never a repository: who may read what, which records are a caller's and",
+          " * what goes on record are decided there, once, for both.",
+          " *",
+          " * It answers a query and nothing else. Nothing is changed here and nothing is",
+          " * followed: the schema has no mutation and no subscription. It does not",
+        ]),
     " * describe itself either (introspection is off), and what it says of a query",
     " * that does not fit the schema is where, and never which names would have.",
     " */",
@@ -539,8 +663,23 @@ export const emitGraph = (input: GraphInput): string => {
     " * `MAX_CALLS`: how many times the handlers are asked. A record a field points",
     " * at is one call for each record that has the field, so under a list it is one",
     ` * for each record of the page. ${GRAPH_LIMITS.calls} is the largest page (${MAX_LIMIT}) and one record`,
-    " * each of its records points at.",
+    " * each of its records points at." +
+      (version === undefined ? "" : ` A record's version (\`${version.name}\`) counts as`),
+    ...(version === undefined
+      ? []
+      : [
+          " * one too, for each record it is asked of: it is the record written out and",
+          " * hashed, as a read of it on the routes is.",
+        ]),
     " *",
+    ...(anyWrite
+      ? [
+          " * `MAX_WRITES`: how many fields of `Mutation` it asks for. Each is a transaction",
+          " * of its own, made after the one before it. A file of records goes to the",
+          " * route that takes one, which stores all of it or none.",
+          " *",
+        ]
+      : []),
     " * `MAX_LISTS`: how many of those calls are for a list. A record is read by its",
     " * key, which a database answers from an index. A list is a page and a count",
     " * of every record it could hold, and either may be a read of the whole table.",
@@ -562,13 +701,27 @@ export const emitGraph = (input: GraphInput): string => {
     " * request's first lines and refuses more, so no route was ever sent a key as",
     " * long. Here a key comes in a body, which may be six times that. One over",
     " * this names nothing (`keyed`).",
+    ...(anyWrite
+      ? [
+          " *",
+          " * `MAX_MATCH`: the characters of the version a write is held to (`ifMatch`). A",
+          " * version is 18. What reads one takes time that grows as the square of a run",
+          " * of blanks in it, so one over this is not read, and names no version.",
+        ]
+      : []),
     " */",
     `export const MAX_DOCUMENT = ${GRAPH_LIMITS.document.toLocaleString("en-US").replaceAll(",", "_")};`,
     `export const MAX_DEPTH = ${GRAPH_LIMITS.depth};`,
     `export const MAX_CALLS = ${GRAPH_LIMITS.calls};`,
     `export const MAX_LISTS = ${GRAPH_LIMITS.lists};`,
+    ...(anyWrite ? [`export const MAX_WRITES = ${GRAPH_LIMITS.writes};`] : []),
     `export const MAX_COST = ${GRAPH_LIMITS.cost.toLocaleString("en-US").replaceAll(",", "_")};`,
     `export const MAX_KEY = ${GRAPH_LIMITS.key.toLocaleString("en-US").replaceAll(",", "_")};`,
+    ...(anyWrite
+      ? [
+          `export const MAX_MATCH = ${GRAPH_LIMITS.match.toLocaleString("en-US").replaceAll(",", "_")};`,
+        ]
+      : []),
     "",
     "// A page as the routes read `limit`: this many where none is asked for, and",
     "// this many at most. Here to count what a list costs before it is read.",
@@ -605,7 +758,7 @@ export const emitGraph = (input: GraphInput): string => {
     "}>;",
     "",
     "/**",
-    " * An answer, as data. 200 is a query that was run: `data`, and `errors` beside",
+    ` * An answer, as data. 200 is a ${anyWrite ? "request" : "query"} that was run: \`data\`, and \`errors\` beside`,
     " * it for each field a handler refused, which is then null. Any other status",
     " * is a request nothing was run for, with the status a route answers the same",
     " * refusal with. `challenge` is what to come back with where a handler said the",
@@ -692,6 +845,12 @@ export const emitGraph = (input: GraphInput): string => {
     "/** The resources a record can be read of, and those that can be listed, by their key in `Repositories`. */",
     `type Readable = ${union(readable.map((one) => one.name))};`,
     `type Listable = ${union(listable.map((one) => one.name))};`,
+    ...(anyWrite
+      ? [
+          "/** And those that can be written. */",
+          `type Writable = ${union(writable.map((one) => one.name))};`,
+        ]
+      : []),
     "",
     "/** A field of `Query`: which handler it asks, of which resource, and the type of the record. */",
     "type Root =",
@@ -715,6 +874,46 @@ export const emitGraph = (input: GraphInput): string => {
     }),
     "]);",
     "",
+    ...(anyWrite
+      ? [
+          "/** A field of `Mutation`: which handler it asks, of which resource, and the type of the record. */",
+          `type Write = Readonly<{ operation: ${union(WRITE_OPERATIONS)}; of: Writable; type: string }>;`,
+          "",
+          "/**",
+          " * What the handlers of each resource take in place of a body that is over",
+          " * `MAX_BODY_BYTES`: the mark a route hands them, which is each resource's own.",
+          " * Nothing for a resource whose only write takes no input.",
+          " */",
+          "const OVER: Readonly<Record<Writable, symbol | undefined>> = {",
+          ...writable.map((one) => `${key(one.name)}: ${overOf(one) ?? "undefined"},`),
+          "};",
+          "",
+          "const WRITES: ReadonlyMap<string, Write> = new Map<string, Write>([",
+          ...writable.flatMap((one) =>
+            one.writes.map(
+              (root) =>
+                `[${tsString(root.name)}, { operation: ${tsString(root.operation)}, of: ${tsString(one.name)}, type: ${tsString(root.resource)} }],`,
+            ),
+          ),
+          "]);",
+          "",
+        ]
+      : []),
+    ...(version === undefined
+      ? []
+      : [
+          "/** What a record's version is asked for by, and the types that have it. */",
+          `const VERSION = ${tsString(version.name)};`,
+          `const VERSIONED: ReadonlySet<string> = new Set([${versioned.map((one) => tsString(one.type)).join(", ")}]);`,
+          "",
+          "/**",
+          " * A record's version: the tag its handler makes of the same record and sends",
+          " * as its `ETag`, made here by the same lines, since the handler of a list says",
+          " * none. Handed back as `ifMatch`, it names this record as it was read.",
+          " */",
+          ...versionLines("unknown"),
+          "",
+        ]),
     "// By the type the field is in, and then by its name.",
     "const FOLLOWS: ReadonlyMap<string, ReadonlyMap<string, Follow>> = new Map<",
     "string,",
@@ -741,7 +940,7 @@ export const emitGraph = (input: GraphInput): string => {
     " * What each resource is called on record (the path its routes are under), and",
     " * whether its handlers ask who is calling.",
     " */",
-    "const SERVED: Readonly<Record<Readable | Listable, Readonly<{ slug: string; guarded: boolean }>>> = {",
+    `const SERVED: Readonly<Record<Readable | Listable${anyWrite ? " | Writable" : ""}, Readonly<{ slug: string; guarded: boolean }>>> = {`,
     ...served.map(
       (one) =>
         `${key(one.name)}: { slug: ${tsString(one.resource.slug)}, guarded: ${String(one.guarded)} },`,
@@ -763,11 +962,13 @@ export const emitGraph = (input: GraphInput): string => {
     " * whether a field below `Query` is asked for under another name, whether it",
     " * asks the schema about itself, and whether it reaches a resource that asks",
     " * who is calling.",
+    ...(anyWrite ? [" *", " * `writes` is as `MAX_WRITES` counts them."] : []),
     " */",
     "type Sum = Readonly<{",
     "cost: number;",
     "calls: number;",
     "lists: number;",
+    ...(anyWrite ? ["writes: number;"] : []),
     "deep: boolean;",
     "nested: boolean;",
     "renamed: boolean;",
@@ -779,6 +980,7 @@ export const emitGraph = (input: GraphInput): string => {
     "cost: 0,",
     "calls: 0,",
     "lists: 0,",
+    ...(anyWrite ? ["writes: 0,"] : []),
     "deep: false,",
     "nested: false,",
     "renamed: false,",
@@ -787,12 +989,13 @@ export const emitGraph = (input: GraphInput): string => {
     "};",
     "",
     "/**",
-    " * Where in the schema a selection is: the fields of `Query`, a page of so many",
-    " * records of a type, a record of a type, or a value inside a record, which",
-    " * has no field that asks a handler.",
+    ` * Where in the schema a selection is: the fields of \`Query\`${anyWrite ? " or of `Mutation`" : ""}, a`,
+    " * page of so many records of a type, a record of a type, or a value inside a",
+    " * record, which has no field that asks a handler.",
     " */",
     "type Within =",
     `| Readonly<{ kind: "query" }>`,
+    ...(anyWrite ? [`| Readonly<{ kind: "mutation" }>`] : []),
     `| Readonly<{ kind: "page"; of: string; many: number }>`,
     `| Readonly<{ kind: "record"; of: string }>`,
     `| Readonly<{ kind: "value" }>;`,
@@ -900,6 +1103,13 @@ export const emitGraph = (input: GraphInput): string => {
     " * times, though it is read once. That is bounded and not refused: a page of",
     " * as many records answers as much on the routes, and so does a page whose",
     " * records all point at one, with no name changed.",
+    ...(anyWrite
+      ? [
+          " *",
+          " * Nor is one of `Mutation` refused, for the reason a field of `Query` is not:",
+          " * two creates in one request are one field twice.",
+        ]
+      : []),
     " */",
     "const fieldOf = (field: FieldNode, at: Place, reading: Reading, so: Sum): Sum => {",
     "const name = field.name.value;",
@@ -908,7 +1118,7 @@ export const emitGraph = (input: GraphInput): string => {
     "const own: Sum = {",
     "...so,",
     "cost: so.cost + each,",
-    `renamed: so.renamed || (within.kind !== "query" && field.alias !== undefined),`,
+    `renamed: so.renamed || (within.kind !== "query"${anyWrite ? ` && within.kind !== "mutation"` : ""} && field.alias !== undefined),`,
     "};",
     "// What is under it: in which part of the schema, and of how many records.",
     "const below = (inside: Within, found: Sum, of: number = each): Sum =>",
@@ -951,6 +1161,25 @@ export const emitGraph = (input: GraphInput): string => {
     "},",
     ");",
     "}",
+    ...(anyWrite
+      ? [
+          `case "mutation": {`,
+          "const write = WRITES.get(name);",
+          "",
+          "return write === undefined",
+          `? below({ kind: "value" }, own)`,
+          ": below(",
+          `{ kind: "record", of: write.type },`,
+          "{",
+          "...own,",
+          "calls: own.calls + each,",
+          "writes: own.writes + each,",
+          "asks: own.asks || SERVED[write.of].guarded,",
+          "},",
+          ");",
+          "}",
+        ]
+      : []),
     `case "page":`,
     `return name === "items"`,
     `? below({ kind: "record", of: within.of }, own, each * within.many)`,
@@ -958,6 +1187,7 @@ export const emitGraph = (input: GraphInput): string => {
     ...(anyRead
       ? [
           `case "record": {`,
+          ...versionCost,
           "const follow = FOLLOWS.get(within.of)?.get(name);",
           "",
           "return follow === undefined",
@@ -969,10 +1199,11 @@ export const emitGraph = (input: GraphInput): string => {
           "}",
         ]
       : [
-          `case "record":`,
+          ...(versionCost.length === 0 ? [`case "record":`] : [`case "record": {`, ...versionCost]),
           "// No resource of this project has a `read`, so no field answers the record",
           "// another points at, and every field of a record is a value.",
           `return below({ kind: "value" }, own);`,
+          ...(versionCost.length === 0 ? [] : ["}"]),
         ]),
     `case "value":`,
     `return below({ kind: "value" }, own);`,
@@ -1033,13 +1264,26 @@ export const emitGraph = (input: GraphInput): string => {
     ": sum.renamed",
     "? {",
     `path: "query",`,
-    `message: "Asks for a field below Query under another name, which only a field of Query may be",`,
+    `message: ${tsString(
+      anyWrite
+        ? "Asks for a field below Query or Mutation under another name, which only a field of theirs may be"
+        : "Asks for a field below Query under another name, which only a field of Query may be",
+    )},`,
     "}",
     ": sum.cost > MAX_COST",
     "? {",
     `path: "query",`,
     `message: \`Asks for more than \${MAX_COST} fields in all, counting each for every record it is asked of\`,`,
     "}",
+    ...(anyWrite
+      ? [
+          ": sum.writes > MAX_WRITES",
+          "? {",
+          `path: "query",`,
+          `message: \`Asks for more than \${MAX_WRITES} writes, which are made one after another\`,`,
+          "}",
+        ]
+      : []),
     ": sum.lists > MAX_LISTS",
     "? {",
     `path: "query",`,
@@ -1048,11 +1292,11 @@ export const emitGraph = (input: GraphInput): string => {
     ": sum.calls > MAX_CALLS",
     "? {",
     `path: "query",`,
-    `message: \`Asks for more than \${MAX_CALLS} reads, counting one for every record that points at another\`,`,
+    `message: \`Asks for more than \${MAX_CALLS} reads, counting one for every record that points at another${version === undefined ? "" : ` and one for every ${version.name}`}\`,`,
     "}",
     ": undefined;",
     "",
-    ...(anyRead || keeps
+    ...(anyRead || keeps || anyWrite
       ? [
           "/**",
           " * A key as a handler is asked by it. One longer than `MAX_KEY` is cut there",
@@ -1066,7 +1310,64 @@ export const emitGraph = (input: GraphInput): string => {
           "",
         ]
       : []),
-    ...(keeps ? forTheRecord : []),
+    ...(anyWrite
+      ? [
+          "/**",
+          " * The version a write is held to, as a handler is handed the `If-Match` of a",
+          " * request, or nothing where none was sent. One longer than `MAX_MATCH` is cut",
+          " * and ended with U+0000, which no version holds: the handler reads it as one",
+          " * that names no version, and writes nothing.",
+          " */",
+          "const matched = (sent: unknown): string | undefined =>",
+          `typeof sent !== "string"`,
+          "? undefined",
+          ": sent.length > MAX_MATCH",
+          "? `${sent.slice(0, MAX_MATCH)}\\u0000`",
+          ": sent;",
+          "",
+          "/**",
+          " * How much of `left` is left once a value is written out, in characters and",
+          " * near enough, and under nothing once it is more than that. An input is",
+          " * measured before it is handed on, since a request is held to its length",
+          " * as it was sent and a document may name one variable thousands of times:",
+          " * a list of one text of fifty thousand characters, named four thousand",
+          " * times, is two hundred million characters that were never sent. A text",
+          " * is counted by its length without being read, so what is named again",
+          " * costs nothing to count, and nothing below a value is looked at once the",
+          " * count is over.",
+          " */",
+          "const leftOf = (value: unknown, left: number): number =>",
+          "left < 0",
+          "? left",
+          `: typeof value === "string"`,
+          "? left - value.length - 2",
+          ": Array.isArray(value)",
+          "? value.reduce<number>((rest, item) => leftOf(item, rest - 1), left - 2)",
+          `: typeof value === "object" && value !== null`,
+          "? Object.entries(value).reduce(",
+          "(rest, [name, held]) => leftOf(held, rest - name.length - 4),",
+          "left - 2,",
+          ")",
+          ": left - 8;",
+          "",
+          "/**",
+          " * An input as the values a body of JSON would have held, which is what a",
+          " * handler judges: the library makes an input of objects of its own kind.",
+          " * Made value by value and not by writing it out as JSON and reading that:",
+          " * JSON has no way to write a number that is not finite and writes null for",
+          " * one, so `amount: 1e999`, which the library reads as a number, blanked a",
+          " * field that the route refuses the same number for.",
+          " */",
+          "const plain = (value: unknown): unknown =>",
+          "Array.isArray(value)",
+          "? value.map(plain)",
+          `: typeof value === "object" && value !== null`,
+          "? Object.fromEntries(Object.entries(value).map(([name, held]) => [name, plain(held)]))",
+          ": value;",
+          "",
+        ]
+      : []),
+    ...(keeps ? forTheRecord(keptReads, anyWrite) : []),
     ...(keeps
       ? [
           "/**",
@@ -1264,13 +1565,19 @@ export const emitGraph = (input: GraphInput): string => {
     "};",
     "}",
     "",
-    "return operation.operation === OperationTypeNode.QUERY",
+    anyWrite
+      ? "return operation.operation !== OperationTypeNode.SUBSCRIPTION"
+      : "return operation.operation === OperationTypeNode.QUERY",
     `? { kind: "read", operation }`,
     ": {",
     `kind: "refused",`,
     "issue: {",
     `path: "query",`,
-    `message: "Only a query is answered here: nothing is changed or followed over GraphQL",`,
+    `message: ${tsString(
+      anyWrite
+        ? "Only a query or a mutation is answered here: nothing is followed over GraphQL"
+        : "Only a query is answered here: nothing is changed or followed over GraphQL",
+    )},`,
     "},",
     "};",
     "};",
@@ -1397,8 +1704,12 @@ export const emitGraph = (input: GraphInput): string => {
     " * own body under `extensions`, word for word. It is returned to the executor",
     " * and not thrown, which is how a field says it has an error and no value.",
     " */",
-    "const problemOf = (answer: Answered): GraphQLError =>",
-    `new GraphQLError(SENTENCES.get(answer.status) ?? "Not answered.", {`,
+    anyWrite
+      ? "const problemOf = (answer: Answered, said = SENTENCES.get(answer.status)): GraphQLError =>"
+      : "const problemOf = (answer: Answered): GraphQLError =>",
+    anyWrite
+      ? `new GraphQLError(said ?? "Not answered.", {`
+      : `new GraphQLError(SENTENCES.get(answer.status) ?? "Not answered.", {`,
     "extensions: {",
     "...(isRecord(answer.body) ? answer.body : {}),",
     `[REFUSED]: answer.challenge ?? "",`,
@@ -1413,6 +1724,40 @@ export const emitGraph = (input: GraphInput): string => {
     "const recordOf = (answer: Answered): unknown =>",
     "answer.status === 200 ? answer.body : answer.status === 404 ? null : problemOf(answer);",
     "",
+    ...(anyWrite
+      ? [
+          "/** What a refused write says, by the status a route answers it with. */",
+          "const UNWRITTEN: ReadonlyMap<number, string> = new Map([",
+          `[401, "Not written: the service could not identify who is asking."],`,
+          `[403, "Not written: this is not open to whoever is asking."],`,
+          `[409, "Not written: it does not go with what is held now."],`,
+          `[412, "Not written: the record has changed since the version that was named."],`,
+          `[413, "Not written: what was sent is more than this takes."],`,
+          `[422, "Not written: what was sent is not what this takes."],`,
+          "]);",
+          "",
+          "/**",
+          " * What a handler that writes answered, as its field answers it: the record it",
+          " * stored, true for one it removed, null where there is no such record or it is",
+          " * not the caller's to read, and the error of a refusal. Any other status is one",
+          " * no write here is answered with, and so a failure of this service.",
+          " */",
+          "const writtenOf = (answer: Answered): unknown => {",
+          "if (answer.status === 200 || answer.status === 201) return answer.body;",
+          "if (answer.status === 204) return true;",
+          "if (answer.status === 404) return null;",
+          "",
+          "const said = UNWRITTEN.get(answer.status);",
+          "",
+          "if (said === undefined) {",
+          "throw new Error(`A handler answered a mutation ${answer.status}, which none is answered.`);",
+          "}",
+          "",
+          "return problemOf(answer, said);",
+          "};",
+          "",
+        ]
+      : []),
     "/**",
     " * What the library read off something, or that it could not. It says it",
     " * cannot by throwing, and this is where that is made a value to switch on.",
@@ -1474,12 +1819,18 @@ export const emitGraph = (input: GraphInput): string => {
     "read: (of: Readable, key: string) => Promise<Answered>;",
     "/** One page. The lists of a request are asked one after another. */",
     "list: (of: Listable, query: string) => Promise<Answered>;",
+    ...(anyWrite
+      ? [
+          "/** One write, by the name of its field. The library asks for one once the one before it is answered. */",
+          "write: (name: string, args: Readonly<Record<string, unknown>>) => Promise<unknown>;",
+        ]
+      : []),
     "}>;",
     "",
     "/**",
-    " * What every field answers. A field of `Query` asks a handler, and so does a",
-    " * field that answers the record another points at. Any other is read off the",
-    " * record it is a field of, by its own name and nothing inherited: a field",
+    ` * What every field answers. A field of \`Query\`${anyWrite ? " or \`Mutation\`" : ""} asks a handler,`,
+    " * and so does a field that answers the record another points at. Any other is",
+    " * read off the record it is a field of, by its own name and nothing inherited: a field",
     " * called `constructor` is the record's, or nothing.",
     " */",
     "const resolve: GraphQLFieldResolver<unknown, Asking> = (source, given, asking, info) => {",
@@ -1511,6 +1862,17 @@ export const emitGraph = (input: GraphInput): string => {
     ");",
     "}",
     "",
+    ...(anyWrite
+      ? [`if (info.parentType.name === "Mutation") return asking.write(info.fieldName, args);`]
+      : []),
+    ...(version === undefined
+      ? []
+      : [
+          "if (info.fieldName === VERSION && VERSIONED.has(info.parentType.name)) {",
+          "return versionOf(source);",
+          "}",
+        ]),
+    ...(anyWrite ? [""] : []),
     "const follow = FOLLOWS.get(info.parentType.name)?.get(info.fieldName);",
     "const name = follow?.by ?? info.fieldName;",
     "const held = isRecord(source) && Object.hasOwn(source, name) ? source[name] : undefined;",
@@ -1625,6 +1987,17 @@ export const emitGraph = (input: GraphInput): string => {
     "extensions: Object.fromEntries(Object.entries(error.extensions)),",
     "});",
     "",
+    ...(anyWrite
+      ? [
+          "/** What a write hands its handler, as its route would: the key it names, what reads its body, and its `If-Match`. */",
+          "type Handed = Readonly<{",
+          "key: string;",
+          "sent: () => Promise<unknown>;",
+          "ifMatch: string | undefined;",
+          "}>;",
+          "",
+        ]
+      : []),
     "/**",
     " * What answers a request, over the app's storage:",
     " *",
@@ -1632,14 +2005,17 @@ export const emitGraph = (input: GraphInput): string => {
     " *",
     " * The handlers are each resource's own, made here from the same repositories",
     " * the routes' are." +
-      (keeps
-        ? " With `audit`, every handler a query asks puts its own entry"
-        : " Nothing a query reads goes on record: this project keeps"),
+      (keptReads
+        ? ` With \`audit\`, every handler a ${anyWrite ? "request" : "query"} asks puts its own entry`
+        : keeps
+          ? " With `audit`, every handler that writes puts its own entry"
+          : " Nothing a query reads goes on record: this project keeps"),
     ...(keeps
       ? [
           " * on record, as it does for a route, all under the one request. A request",
           " * that is refused before any is asked is put on record here, as what it asked",
-          " * of `Query` and the status it was answered with.",
+          ` * of ${rootsSaid(keptReads, anyWrite)} and the status it was answered with.`,
+          ...(keptReads ? [] : [" * What is only read goes on record nowhere in this project."]),
         ]
       : [" * its writes, and a query writes nothing."]),
     " *",
@@ -1656,7 +2032,7 @@ export const emitGraph = (input: GraphInput): string => {
     "const handlers = {",
     ...served.map(
       (one) =>
-        `${key(one.name)}: ${serverNames(one.resource).handlersFactory}(${dot("repositories", one.name)}${keeps ? ", audit" : ""}),`,
+        `${key(one.name)}: ${serverNames(one.resource).handlersFactory}(${dot("repositories", one.name)}${keeps && putsOnRecord(one.resource, input.audited) ? ", audit" : ""}),`,
     ),
     "};",
     ...(anyRead
@@ -1666,7 +2042,7 @@ export const emitGraph = (input: GraphInput): string => {
           `const reads: Readonly<Record<Readable, (${takes("key: string")}) => Promise<Answered>>> = {`,
           ...readable.map(
             (one) =>
-              `${key(one.name)}: (${names("key", one.guarded)}) => ${dot("handlers", one.name)}.read(${[...(one.guarded ? ["caller"] : []), "key", ...(keeps ? ["arrived"] : [])].join(", ")}),`,
+              `${key(one.name)}: (${names("key", one.guarded)}) => ${dot("handlers", one.name)}.read(${[...(one.guarded ? ["caller"] : []), "key", ...(keptReads ? ["arrived"] : [])].join(", ")}),`,
           ),
           "};",
         ]
@@ -1678,9 +2054,19 @@ export const emitGraph = (input: GraphInput): string => {
           `const lists: Readonly<Record<Listable, (${takes("query: string")}) => Promise<Answered>>> = {`,
           ...listable.map(
             (one) =>
-              `${key(one.name)}: (${names("query", one.guarded)}) => ${dot("handlers", one.name)}.list(${[...(one.guarded ? ["caller"] : []), "`/?${query}`", "undefined", ...(keeps ? ["arrived"] : [])].join(", ")}),`,
+              `${key(one.name)}: (${names("query", one.guarded)}) => ${dot("handlers", one.name)}.list(${[...(one.guarded ? ["caller"] : []), "`/?${query}`", "undefined", ...(keptReads ? ["arrived"] : [])].join(", ")}),`,
           ),
           "};",
+        ]
+      : []),
+    ...(anyWrite
+      ? [
+          "// Each write, by its field of `Mutation`, asked of the handler its route",
+          "// asks with what the route hands it: the input as what a body holds, for",
+          "// the handler to judge, and `ifMatch` as the header it is.",
+          `const writes: ReadonlyMap<string, (${["handed: Handed", ...(identifies ? [`caller: ${CALLER_TYPE}`] : []), `arrived: ${ARRIVED_TYPE}`].join(", ")}) => Promise<Answered>> = new Map<string, (${["handed: Handed", ...(identifies ? [`caller: ${CALLER_TYPE}`] : []), `arrived: ${ARRIVED_TYPE}`].join(", ")}) => Promise<Answered>>([`,
+          ...writable.flatMap((one) => one.writes.map((root) => writing(one, root))),
+          "]);",
         ]
       : []),
     "",
@@ -1724,7 +2110,17 @@ export const emitGraph = (input: GraphInput): string => {
     ");",
     "const sum = selected(",
     "operation.selectionSet,",
-    `{ within: { kind: "query" }, level: 1, each: 1, inline: 0, open: [] },`,
+    ...(anyWrite
+      ? [
+          "{",
+          `within: { kind: operation.operation === OperationTypeNode.MUTATION ? "mutation" : "query" },`,
+          "level: 1,",
+          "each: 1,",
+          "inline: 0,",
+          "open: [],",
+          "},",
+        ]
+      : [`{ within: { kind: "query" }, level: 1, each: 1, inline: 0, open: [] },`]),
     "{ fragments, many: (field) => manyOf(field, sent.variables, defaults) },",
     "NOTHING,",
     ");",
@@ -1732,7 +2128,7 @@ export const emitGraph = (input: GraphInput): string => {
     ...(keeps
       ? [
           "// What a request that is not run is on record as: each thing it asked of",
-          "// `Query`, with the status it is answered with. One after another, so the",
+          `// ${rootsSaid(keptReads, anyWrite)}, with the status it is answered with. One after another, so the`,
           "// entries are in one order however `audit` keeps them.",
           `const record = (status: number${identifies ? `, caller?: ${CALLER_TYPE}` : ""}): Promise<void> =>`,
           "asked.reduce<Promise<void>>(async (before, one) => {",
@@ -1815,7 +2211,9 @@ export const emitGraph = (input: GraphInput): string => {
     "",
     "const handed = handedOn(",
     "operation.selectionSet,",
-    "schema.getQueryType() ?? undefined,",
+    anyWrite
+      ? "schema.getRootType(operation.operation) ?? undefined,"
+      : "schema.getQueryType() ?? undefined,",
     "{ fragments, variables: coerced },",
     `{ kind: "fits", through: [] },`,
     ");",
@@ -1832,6 +2230,12 @@ export const emitGraph = (input: GraphInput): string => {
           "// One call for a record however many fields of the query point at it, and so",
           "// one entry on record. Kept for this request and no longer: the next one is",
           "// somebody else's, and is asked again.",
+          ...(anyWrite
+            ? [
+                "// Nor is any of it kept past a write: what was read before one may be what the",
+                "// write changed, or be out of the caller's reach since.",
+              ]
+            : []),
           "const held = new Map<string, Promise<Answered>>();",
         ]
       : []),
@@ -1844,6 +2248,13 @@ export const emitGraph = (input: GraphInput): string => {
           "const turn = { last: Promise.resolve() };",
         ]
       : []),
+    ...(anyWrite
+      ? [
+          "// What failed first, once something has. The answer is then a 500, and a",
+          "// request told that it failed makes no write after the one it failed at.",
+          "const failed: { with?: Readonly<{ failure: unknown }> } = {};",
+        ]
+      : []),
     "const asking: Asking = {",
     ...(anyRead
       ? [
@@ -1853,6 +2264,9 @@ export const emitGraph = (input: GraphInput): string => {
           `const answer = held.get(name) ?? reads[of](${["key", ...passed.map((one) => (one === "arrived" ? "request.arrived" : one))].join(", ")});`,
           "",
           "held.set(name, answer);",
+          ...(anyWrite
+            ? ["answer.catch((failure: unknown) => {", "failed.with ??= { failure };", "});"]
+            : []),
           "",
           "return answer;",
           "},",
@@ -1881,6 +2295,54 @@ export const emitGraph = (input: GraphInput): string => {
           "// page: `Listable` has no name to be asked by.",
           `list: () => Promise.resolve(${NOTHING_ASKED}),`,
         ]),
+    ...(anyWrite
+      ? [
+          "write: async (name, args) => {",
+          "const write = WRITES.get(name);",
+          "const ask = writes.get(name);",
+          "",
+          "if (write === undefined || ask === undefined) return undefined;",
+          "",
+          "const key = keyed(String(args.id));",
+          "",
+          "// A write after a failure is not made. It was asked for all the same, and is",
+          "// on record as answered with the 500 the request is.",
+          "if (failed.with !== undefined) {",
+          `await audit?.(entryOf({ slug: SERVED[write.of].slug, operation: write.operation, ...(write.operation === "create" ? {} : { key }), guarded: SERVED[write.of].guarded }, ${identifies ? "caller, " : ""}500, request.arrived));`,
+          "",
+          "throw failed.with.failure;",
+          "}",
+          "",
+          "try {",
+          "return writtenOf(",
+          "await ask(",
+          "{",
+          "key,",
+          "// Held to what a body may be before any of it is handed on, and refused by",
+          "// the handler in a route's words where it is more.",
+          "sent: async () =>",
+          "leftOf(args.input, MAX_BODY_BYTES) < 0 ? OVER[write.of] : plain(args.input),",
+          "ifMatch: matched(args.ifMatch),",
+          "},",
+          ...(identifies ? ["caller,"] : []),
+          "request.arrived,",
+          "),",
+          ");",
+          "} catch (failure) {",
+          "failed.with ??= { failure };",
+          "",
+          "throw failure;",
+          ...(anyRead
+            ? [
+                "} finally {",
+                "// Written, or not known to be: whatever is asked for from here on is read.",
+                "held.clear();",
+              ]
+            : []),
+          "}",
+          "},",
+        ]
+      : []),
     "};",
     "const result = await execute({",
     "schema,",

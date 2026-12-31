@@ -59,6 +59,11 @@ input NoticeSort {
   descending: Boolean = false
 }
 
+"A whole notice, as it is sent. What each field may hold is checked when it is written, as the routes check it."
+input NoticeInput {
+  text: String!
+}
+
 type Reading {
   "A whole number."
   number: Float!
@@ -124,6 +129,8 @@ type Bulletin {
   text: String!
   createdAt: DateTime!
   updatedAt: DateTime!
+  "Which version of the bulletin this is, as the routes send it in `ETag`. Sent back as `ifMatch`, it holds a write to the bulletin as it was read here."
+  etag: String!
 }
 
 "A page of bulletins."
@@ -187,6 +194,20 @@ input BulletinSort {
   descending: Boolean = false
 }
 
+"A whole bulletin, as it is sent. What each field may hold is checked when it is written, as the routes check it."
+input BulletinInput {
+  "A whole number."
+  number: Float!
+  text: String!
+}
+
+"What to change of a bulletin. A field left out is kept, and one sent as null is blanked."
+input BulletinChanges {
+  "A whole number."
+  number: Float
+  text: String
+}
+
 type Query {
   "A page of the notices the caller may list."
   notices(
@@ -227,4 +248,32 @@ type Query {
     "Where to read on from: the `next` a page of this list answered, handed back as it came. Refused under a `sort` by `text`: no page in that order gives a cursor, and it is read on by `offset`."
     after: String
   ): BulletinPage
+}
+
+"Each field is a write of its own, in a transaction of its own, and they are made one after another in the order they are asked for. A request with several is not atomic: one that is refused leaves the ones before it made, and the ones after it are made too. A request that fails (a status of 500) makes none after the one that failed, and those before it stand."
+type Mutation {
+  "Creates a notice, and answers it as it was stored."
+  createNotice(input: NoticeInput!): Notice
+  "Creates a bulletin, and answers it as it was stored."
+  createBulletin(input: BulletinInput!): Bulletin
+  "Replaces a whole bulletin, and answers it as it was stored. A field left out is blanked, or holds its default, and is not kept: `reviseBulletin` keeps what it is not sent. The record written is the one `id` names, whatever `number` the input holds. Null where there is no record of that key, and where there is one that is not the caller's to read. One that is theirs to read and not to change is an error."
+  replaceBulletin(
+    id: ID!
+    input: BulletinInput!
+    "Writes only over the version this names, which is what a record's `etag` said when it was read. Where somebody has written to the record since, nothing is written and the error says `changed`. Left out or null, whatever is there is written over."
+    ifMatch: String
+  ): Bulletin
+  "Replaces the fields it is sent and keeps the rest, and answers the bulletin as it was stored. The record written is the one `id` names, whatever `number` the input holds. Null where there is no record of that key, and where there is one that is not the caller's to read. One that is theirs to read and not to change is an error."
+  reviseBulletin(
+    id: ID!
+    input: BulletinChanges!
+    "Writes only over the version this names, which is what a record's `etag` said when it was read. Where somebody has written to the record since, nothing is written and the error says `changed`. Left out or null, whatever is there is written over."
+    ifMatch: String
+  ): Bulletin
+  "Deletes a bulletin, and answers true where it did. Null where there is no record of that key, and where there is one that is not the caller's to read. One that is theirs to read and not to delete is an error."
+  deleteBulletin(
+    id: ID!
+    "Writes only over the version this names, which is what a record's `etag` said when it was read. Where somebody has written to the record since, nothing is written and the error says `changed`. Left out or null, whatever is there is written over."
+    ifMatch: String
+  ): Boolean
 }

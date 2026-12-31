@@ -23,6 +23,8 @@ import {
   MAX_DOCUMENT,
   MAX_KEY,
   MAX_LISTS,
+  MAX_MATCH,
+  MAX_WRITES,
 } from "../followed/hono/src/graphql/graph";
 import { schemaText as followedSchema } from "../followed/hono/src/graphql/schema";
 import {
@@ -42,7 +44,8 @@ import type { Ask } from "./serving";
 import { hosted } from "./serving";
 
 // GraphQL beside the routes (`"graphql": "graph"` under `server`), in three
-// projects that were made by `formation sync` and have it turned on.
+// projects that were made by `formation sync` and have it turned on. What writes
+// is asked in `graphql-writes.test.ts`.
 //
 // `linked/` is open to anyone and keeps no record of reads: a member holds the
 // key of a team, of another member, of a badge and of a desk, which are the
@@ -248,7 +251,7 @@ describe("the schema that is served", () => {
   it("is what answers: a field the document has is answered, and one it does not have is refused", async () => {
     const { ask, team } = await staffed(memoryLinked());
 
-    expect(linkedSchema).toContain("type Team {\n  id: ID!\n  name: String!\n}");
+    expect(linkedSchema).toContain("type Team {\n  id: ID!\n  name: String!\n");
     expect(await queried(ask, `{ team(id: "${String(team.id)}") { id name } }`)).toMatchObject({
       status: 200,
       data: { team: { id: team.id, name: "Night shift" } },
@@ -533,18 +536,17 @@ describe("a request that is not a query", () => {
     expect(calls).toEqual([]);
   });
 
-  it("is refused for anything but a query: nothing is changed here, and nothing is followed", async () => {
+  it("is refused for a subscription: nothing is followed here, alone or named beside a query", async () => {
     const { ask, calls } = await staffed(memoryLinked());
-    const only = "Only a query is answered here: nothing is changed or followed over GraphQL";
+    const only = "Only a query or a mutation is answered here: nothing is followed over GraphQL";
 
-    expect(linkedSchema).not.toMatch(/^type (Mutation|Subscription)\b/m);
-    expect(await queried(ask, `mutation { teams { total } }`)).toEqual(invalidAt("query", only));
+    expect(linkedSchema).not.toMatch(/^type Subscription\b/m);
     expect(await queried(ask, `subscription { teams { total } }`)).toEqual(
       invalidAt("query", only),
     );
     // And one that is named beside a query is not run in its place.
     expect(
-      await queried(ask, `query A { teams { total } } mutation B { teams { total } }`, {
+      await queried(ask, `query A { teams { total } } subscription B { teams { total } }`, {
         operationName: "B",
       }),
     ).toEqual(invalidAt("query", only));
@@ -583,13 +585,25 @@ describe("what one request may ask for", () => {
   it("is fixed, at numbers that come from a page of a list on the routes", () => {
     // A page is 200 records at most, and a list as a file 10,000.
     // Ten lists, and a key as long as the first lines of a request may be.
-    expect({ MAX_DEPTH, MAX_CALLS, MAX_LISTS, MAX_COST, MAX_DOCUMENT, MAX_KEY }).toEqual({
+    // Ten writes, which wait on one another as the lists do.
+    expect({
+      MAX_DEPTH,
+      MAX_CALLS,
+      MAX_LISTS,
+      MAX_WRITES,
+      MAX_COST,
+      MAX_DOCUMENT,
+      MAX_KEY,
+      MAX_MATCH,
+    }).toEqual({
       MAX_DEPTH: 12,
       MAX_CALLS: 201,
       MAX_LISTS: 10,
+      MAX_WRITES: 10,
       MAX_COST: 10_000,
       MAX_DOCUMENT: 8_000,
       MAX_KEY: 16_384,
+      MAX_MATCH: 1_024,
     });
   });
 
@@ -789,7 +803,7 @@ describe("what one request may ask for", () => {
     const { ask, calls } = await staffed(memoryLinked());
     const renamed = invalidAt(
       "query",
-      "Asks for a field below Query under another name, which only a field of Query may be",
+      "Asks for a field below Query or Mutation under another name, which only a field of theirs may be",
     );
 
     expect(await queried(ask, `{ teams { items { a: name b: name } } }`)).toEqual(renamed);
@@ -825,7 +839,7 @@ describe("what one request may ask for", () => {
     expect(await queried(ask, named(MAX_CALLS + 1), { variables: { i: team.id } })).toEqual(
       invalidAt(
         "query",
-        "Asks for more than 201 reads, counting one for every record that points at another",
+        "Asks for more than 201 reads, counting one for every record that points at another and one for every etag",
       ),
     );
     expect(calls).toEqual([]);
@@ -835,7 +849,7 @@ describe("what one request may ask for", () => {
     const { ask, calls } = await staffed(memoryLinked());
     const over = invalidAt(
       "query",
-      "Asks for more than 201 reads, counting one for every record that points at another",
+      "Asks for more than 201 reads, counting one for every record that points at another and one for every etag",
     );
 
     // The page is one, and the team of each of its 200 records another.
@@ -851,6 +865,12 @@ describe("what one request may ask for", () => {
     expect(
       await queried(ask, `{ members(limit: 200) { items { team { id } } } teams { total } }`),
     ).toEqual(over);
+    // A record's version is made of the whole record, and counts as a read of one.
+    expect((await queried(ask, `{ members(limit: 200) { items { etag } } }`)).status).toBe(200);
+    calls.length = 0;
+    expect(await queried(ask, `{ members(limit: 200) { items { etag team { id } } } }`)).toEqual(
+      over,
+    );
     // A page left at the size it is when none is asked for is counted as that: 50.
     expect(
       (

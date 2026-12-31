@@ -2997,7 +2997,7 @@ const graphOf = (
     app: from(posixPath(appModule).replace(/\.[^./]+$/, "")),
   };
   const identifies = graphIdentifies(input);
-  const records = graphRecords(audited);
+  const records = graphRecords(input);
 
   return ok(
     {

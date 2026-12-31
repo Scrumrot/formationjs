@@ -72,8 +72,7 @@ export const PROTOCOL_VERSIONS: readonly string[] = ["2025-11-25", "2025-06-18"]
 export const sendsJson = (contentType: string | undefined): boolean =>
   contentType !== undefined &&
   /^[\t\x20-\x7e]*$/.test(contentType) &&
-  (contentType.split(";")[0] ?? "").replace(/^[ \t]+|[ \t]+$/g, "").toLowerCase() ===
-    "application/json";
+  /^[ \t]*application\/json[ \t]*$/i.test(contentType.split(";")[0] ?? "");
 
 /**
  * What a binding passes in place of a body it could not hand over: one the

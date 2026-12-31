@@ -176,7 +176,8 @@ const ANONYMOUS: Caller = { kind: "anonymous" };
  * language to the next. The Rust output of this file lets go of these two
  * and nothing else, and the two must not take one request for two people.
  */
-const trimmed = (value: string): string => value.replace(/^[ \t]+|[ \t]+$/g, "");
+const trimmed = (value: string): string =>
+  value.replace(/^[ \t]+/, "").replace(/([^ \t])[ \t]+$/, "$1");
 
 /** What is known of who issued a certificate the proxy vouched for. */
 type Issued =

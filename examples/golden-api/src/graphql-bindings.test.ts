@@ -790,11 +790,11 @@ const REQUESTS: readonly Case[] = [
     }),
   },
   {
-    name: "a mutation",
-    asked: whole(query(`mutation ${TOTAL}`)),
+    name: "a subscription",
+    asked: whole(query(`subscription ${TOTAL}`)),
     expected: invalid({
       path: "query",
-      message: "Only a query is answered here: nothing is changed or followed over GraphQL",
+      message: "Only a query or a mutation is answered here: nothing is followed over GraphQL",
     }),
   },
   {

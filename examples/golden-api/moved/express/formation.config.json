@@ -4,7 +4,8 @@
     "auth": "oidc",
     "out": "src",
     "app": "src/app.ts",
-    "openapi": "/openapi.json"
+    "openapi": "/openapi.json",
+    "graphql": "graph"
   },
   "resources": [
     {

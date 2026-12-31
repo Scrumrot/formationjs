@@ -1186,9 +1186,9 @@ export const composeAppWith =
       ...(options.graph === undefined
         ? []
         : [
-            ` * It answers GraphQL at \`POST ${GRAPH_PATH}\` too: reads, over the same storage and`,
-            " * through the same handlers as the routes, so what a caller may read there",
-            " * is what they may read here.",
+            ` * It answers GraphQL at \`POST ${GRAPH_PATH}\` too, over the same storage and`,
+            " * through the same handlers as the routes, so what a caller may read and",
+            " * write there is what they may read and write here.",
             " *",
           ]),
       ...(options.tools === undefined

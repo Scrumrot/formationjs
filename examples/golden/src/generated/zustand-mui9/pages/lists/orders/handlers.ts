@@ -594,7 +594,16 @@ const asksForCsv = (accept: string | undefined): boolean => {
     // made the parameter after it the type.
     const [type = "", ...parameters] = (
       `;${entry}`.match(/;(?:[^";]|"(?:[^"\\]|\\.)*")*/g) ?? []
-    ).map((part) => part.slice(1).replace(/^[ \t]+|[ \t]+$/g, ""));
+    ).map(
+      // The blanks at its end are asked for after a character that is not one. Asked
+      // for alone they are looked for from every blank of a run, and that took time
+      // that grew as the square of a long run's length.
+      (part) =>
+        part
+          .slice(1)
+          .replace(/^[ \t]+/, "")
+          .replace(/([^ \t])[ \t]+$/, "$1"),
+    );
     // The least of the weights an entry states, and 1 where it states none. One
     // weight is all HTTP gives an entry: of two, a weight of nothing is the one
     // that is believed, as it was when only that weight was looked for.

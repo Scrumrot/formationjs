@@ -194,8 +194,8 @@ export type Graph = Readonly<{
 
 export const graphs: Readonly<Record<GraphId, Graph>> = {
   none: { label: "None: the routes are the one surface", status: "available", frameworks: [] },
-  // Reads and the record a reference points at, beside the routes of each
-  // TypeScript framework. Not beside Axum's: the module that answers is
+  // Reads, writes and the record a reference points at, beside the routes of
+  // each TypeScript framework. Not beside Axum's: the module that answers is
   // TypeScript, and nothing is written yet that answers from Rust.
   graph: {
     label: "GraphQL: one schema for the service",
@@ -405,7 +405,7 @@ export const resolveServer = (selection: ServerSelection): ServerResolution => {
       return incompatible(
         "graphql",
         api.kind === "found"
-          ? `graphql "${graphql.id}" is built beside --api ${oneOf(built)}, where it answers reads and the record a reference points at. Beside --api ${api.id} it is on the roadmap but not implemented yet.`
+          ? `graphql "${graphql.id}" is built beside --api ${oneOf(built)}, where it answers queries and mutations. Beside --api ${api.id} it is on the roadmap but not implemented yet.`
           : `graphql "${graphql.id}" is served beside a service's routes, through the handlers they ask, so it needs --api ${oneOf(built)} beside it.`,
       );
     }

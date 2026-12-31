@@ -761,7 +761,16 @@ const asksForCsv = (accept: string | undefined): boolean => {
     // made the parameter after it the type.
     const [type = "", ...parameters] = (
       `;${entry}`.match(/;(?:[^";]|"(?:[^"\\]|\\.)*")*/g) ?? []
-    ).map((part) => part.slice(1).replace(/^[ \t]+|[ \t]+$/g, ""));
+    ).map(
+      // The blanks at its end are asked for after a character that is not one. Asked
+      // for alone they are looked for from every blank of a run, and that took time
+      // that grew as the square of a long run's length.
+      (part) =>
+        part
+          .slice(1)
+          .replace(/^[ \t]+/, "")
+          .replace(/([^ \t])[ \t]+$/, "$1"),
+    );
     // The least of the weights an entry states, and 1 where it states none. One
     // weight is all HTTP gives an entry: of two, a weight of nothing is the one
     // that is believed, as it was when only that weight was looked for.
@@ -911,7 +920,7 @@ const versionOf = (record: Topic): string =>
  */
 const matches = (ifMatch: string, record: Topic): boolean => {
   if (!/^[\t\x20-\x7e]*$/.test(ifMatch)) return false;
-  if (ifMatch.replace(/^[ \t]+|[ \t]+$/g, "") === "*") return true;
+  if (/^[ \t]*\*[ \t]*$/.test(ifMatch)) return true;
   if (!/^[ \t]*(?:W\/)?"[^"]*"[ \t]*(?:,[ \t]*(?:W\/)?"[^"]*"[ \t]*)*$/.test(ifMatch)) return false;
 
   const version = versionOf(record);
@@ -968,8 +977,7 @@ export const TIMED_OUT = Symbol("timed_out");
 export const sendsJson = (contentType: string | undefined): boolean =>
   contentType !== undefined &&
   /^[\t\x20-\x7e]*$/.test(contentType) &&
-  (contentType.split(";")[0] ?? "").replace(/^[ \t]+|[ \t]+$/g, "").toLowerCase() ===
-    "application/json";
+  /^[ \t]*application\/json[ \t]*$/i.test(contentType.split(";")[0] ?? "");
 
 /**
  * What a binding passes in place of a body it did not read, because the request
@@ -1091,7 +1099,7 @@ export const MAX_CSV_BYTES = 5242880;
 export const sendsCsv = (contentType: string | undefined): boolean =>
   contentType !== undefined &&
   /^[\t\x20-\x7e]*$/.test(contentType) &&
-  (contentType.split(";")[0] ?? "").replace(/^[ \t]+|[ \t]+$/g, "").toLowerCase() === "text/csv";
+  /^[ \t]*text\/csv[ \t]*$/i.test(contentType.split(";")[0] ?? "");
 
 /**
  * How many issues a file's 422 lists: the first, in the order of the file,

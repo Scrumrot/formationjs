@@ -13,7 +13,8 @@ import {
   graphRecords,
 } from "./emit-graph.js";
 import { graphSchemaOf, graphSchemaText } from "./emit-graphql-schema.js";
-import { CSV_LIMIT, MAX_BODY_BYTES, MAX_LIMIT } from "./emit-handlers.js";
+import { CSV_LIMIT, MAX_BODY_BYTES, MAX_LIMIT, emitHandlers } from "./emit-handlers.js";
+import { serverNames } from "./names.js";
 
 // What the graph's modules are written as, for projects built by hand: which
 // handlers a module asks and what it hands them, by what a project is. That
@@ -42,11 +43,17 @@ type Stated = Readonly<{
   guarded?: boolean;
 }>;
 
+/**
+ * What a resource is held to where a case says nothing of it: reads. What a
+ * write adds to a module is asked of the resources that name their writes.
+ */
+const READS: ResourceOptions = { operations: ["list", "read"] };
+
 /** A project of these resources, as whatever writes the modules is told of it. */
 const project = (stated: readonly Stated[], audited?: Audited): GraphInput => {
   const forms = stated.map(({ name, fields, options }) => ({
     form: { name, fields, diagnostics: [] },
-    options: options ?? {},
+    options: { ...READS, ...options },
   }));
   const others = forms.flatMap(({ form, options }) => targetFromForm(form, options));
   const resources = forms.map(({ form, options }): Resource => {
@@ -99,9 +106,11 @@ describe("what one request may ask for", () => {
       depth: 12,
       calls: MAX_LIMIT + 1,
       lists: 10,
+      writes: 10,
       cost: CSV_LIMIT,
       document: 8_000,
       key: 16_384,
+      match: 1_024,
     });
     expect([MAX_LIMIT, CSV_LIMIT]).toEqual([200, 10_000]);
   });
@@ -372,6 +381,7 @@ describe("what the module asks", () => {
     );
     expect(lines(module, "handlers.messages.")).toEqual([
       "messages: (query) => handlers.messages.list(`/?${query}`, undefined),",
+      '["createMessage", ({ sent }, arrived) => handlers.messages.create(sent, arrived)],',
     ]);
     expect(lines(module, "type Readable =")).toEqual(['type Readable = "threads";']);
     expect(lines(module, "type Listable =")).toEqual(['type Listable = "threads" | "messages";']);
@@ -382,7 +392,7 @@ describe("what the module asks", () => {
   // the cli, which has a whole project to compile them in. This says what is
   // written, and that nothing is left behind that nothing reads.
   it("looks no record up where no resource has a read, and keeps nothing that only a read used", () => {
-    const listed = { options: { operations: ["list", "create"] } } as const;
+    const listed = { options: { operations: ["list"] } } as const;
     const module = emitGraph(project([{ ...thread, ...listed }]));
     const whole = emitGraph(project([thread]));
 
@@ -452,12 +462,17 @@ describe("what the module asks", () => {
   });
 
   it("leaves out a resource the schema has nothing to ask of", () => {
+    // Written, and every write has to be sent what the schema cannot say.
+    const unsaid = field("either", { kind: "union", variants: [text, { kind: "boolean" }] });
     const module = emitGraph(
-      project([thread, { ...message, options: { operations: ["create"] } }]),
+      project([
+        thread,
+        { ...message, fields: [...message.fields, unsaid], options: { operations: ["create"] } },
+      ]),
     );
 
     // Its type is still in the document, and nothing answers it: no handlers
-    // are made for it, and no field of `Query` is its.
+    // are made for it, and no field of `Query` or `Mutation` is its.
     expect(lines(module, "MessageHandlers")).toEqual([]);
     expect(lines(module, "messages")).toEqual([]);
     expect(lines(module, "ThreadHandlers(")).toEqual([
@@ -504,7 +519,15 @@ describe("who is asking", () => {
   it("is not asked for a resource that asks and has nothing in the schema", () => {
     const input = project([
       thread,
-      { ...message, guarded: true, options: { operations: ["create"] } },
+      {
+        ...message,
+        fields: [
+          ...message.fields,
+          field("either", { kind: "union", variants: [text, { kind: "boolean" }] }),
+        ],
+        guarded: true,
+        options: { operations: ["create"] },
+      },
     ]);
 
     expect(graphIdentifies(input)).toBe(false);
@@ -514,7 +537,10 @@ describe("who is asking", () => {
 
 describe("what goes on record", () => {
   it("is nothing of a read where the project keeps its writes alone", () => {
-    expect([graphRecords(undefined), graphRecords("writes")]).toEqual([false, false]);
+    expect([
+      graphRecords(project([thread, message])),
+      graphRecords(project([thread, message], "writes")),
+    ]).toEqual([false, false]);
 
     const module = emitGraph(project([thread, message], "writes"));
 
@@ -527,7 +553,7 @@ describe("what goes on record", () => {
   });
 
   it("is every handler asked, and a request refused whole, where the project keeps its reads", () => {
-    expect(graphRecords("reads-and-writes")).toBe(true);
+    expect(graphRecords(project([thread], "reads-and-writes"))).toBe(true);
 
     const module = emitGraph(project([thread, { ...message, guarded: true }], "reads-and-writes"));
 
@@ -548,5 +574,69 @@ describe("what goes on record", () => {
       "await record(500);",
       "await record(422, caller);",
     ]);
+  });
+});
+
+describe("what the module writes by", () => {
+  const written = { options: { operations: ["read", "create", "update", "delete"] } } as const;
+
+  it("is each resource's own handlers, handed what their routes hand them", () => {
+    const module = emitGraph(
+      project([
+        { ...thread, ...written },
+        { ...message, ...written, guarded: true },
+      ]),
+    );
+    const asked = module.replace(/\s+/g, " ");
+
+    [
+      '["createThread", ({ sent }, _caller, arrived) => handlers.threads.create(sent, arrived)]',
+      '["replaceThread", ({ key, sent, ifMatch }, _caller, arrived) => handlers.threads.update(key, sent, ifMatch, arrived)]',
+      '["reviseMessage", ({ key, sent, ifMatch }, caller, arrived) => handlers.messages.revise(caller, key, sent, ifMatch, arrived)]',
+      '["deleteMessage", ({ key, ifMatch }, caller, arrived) => handlers.messages.remove(caller, key, ifMatch, arrived)]',
+    ].map((words) => expect(asked).toContain(words));
+    // The storage is handed to the handlers and asked by nothing else.
+    expect(lines(module, "repositories.")).toEqual([
+      "threads: createThreadHandlers(repositories.threads, audit),",
+      "messages: createMessageHandlers(repositories.messages, audit),",
+    ]);
+  });
+
+  it("takes audit for a write whatever the project keeps, and hands it to no resource that only reads", () => {
+    const input = project([{ ...thread, ...written }, message], "writes");
+    const module = emitGraph(input);
+
+    expect(graphRecords(input)).toBe(true);
+    expect(lines(module, "Handlers(")).toEqual([
+      "threads: createThreadHandlers(repositories.threads, audit),",
+      "messages: createMessageHandlers(repositories.messages),",
+    ]);
+    // A read is on record nowhere in such a project, a refused one included.
+    expect(lines(module, "handlers.threads.read(")).toEqual([
+      "threads: (key) => handlers.threads.read(key),",
+    ]);
+    expect(module).toContain("if (operation.operation !== OperationTypeNode.MUTATION) return [];");
+  });
+
+  it("is nothing where nothing can be written: a mutation is refused in the words it was", () => {
+    const module = emitGraph(project([thread, message]));
+
+    expect(module).toContain("Only a query is answered here: nothing is changed or followed");
+    expect(module).not.toMatch(/MAX_WRITES|MAX_MATCH|WRITES|versionOf|writtenOf/);
+  });
+
+  it("makes a version by the lines the handlers make one by", () => {
+    const { schema, served } = project([{ ...thread, ...written }]);
+    const [one] = served;
+
+    if (one === undefined) throw new Error("no resource");
+
+    // The two are compared from the name on: a handler says the type of its record.
+    const body = (module: string): string | undefined =>
+      /const versionOf = \(record: \w+\)(: string =>[^;]+;)/.exec(module)?.[1];
+    const made = body(emitGraph({ schema, served, app: "../app" }));
+
+    expect(made).toContain("0xcbf29ce484222325n");
+    expect(body(emitHandlers(one.resource, serverNames(one.resource)))).toBe(made);
   });
 });

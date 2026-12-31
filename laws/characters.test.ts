@@ -2360,3 +2360,28 @@ describe("the files a new project is made of hold no character nobody can see", 
     expect(raw).toEqual([]);
   });
 });
+
+describe("nor do they read a header in time that grows as the square of its length", () => {
+  it("no blanks are looked for at the end of a text from wherever in it a blank is", () => {
+    // `[ \t]+$`, with nothing before it that is not a blank, is tried from
+    // every blank of a run and reads to the run's end each time. Three of
+    // these files took the ends off a request's header that way, one of them
+    // the `Authorization` of a caller nothing was yet known of: a seventh of
+    // a second of the service for one request of sixteen thousand blanks.
+    // `\s` is the same pattern, and `trim()` is not the answer either: it
+    // takes off a no-break space, which the Rust output does not.
+    const found = COPIED.map((folder) =>
+      copiedIn(folder).filter((name) => /\.(?:ts|tsx|mjs|js)$/.test(name)),
+    );
+    const slow = found.flat().flatMap((name) =>
+      readFileSync(join(PROJECT, name), "utf8")
+        .split("\n")
+        .flatMap((line, at) =>
+          /(?:^|[|(/])(?:\[ \\t\]|\\s)[+*]\$/.test(line) ? [`${name}:${at + 1}`] : [],
+        ),
+    );
+
+    expect(found.map((files) => files.length > 10)).toEqual(COPIED.map(() => true));
+    expect(slow).toEqual([]);
+  });
+});
