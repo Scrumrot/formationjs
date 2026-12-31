@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
+import { posix } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { JAVA_RELEASES } from "../packages/api-spring/src/build.js";
 import { LAID_OVER, templateIds } from "../packages/project/src/template.js";
 
 import { JOBS, JOBS_OF, MADE_OF, NOT_CHOSEN, answered, jobsFor } from "./ci-jobs.mjs";
@@ -38,6 +40,8 @@ const blocks: Readonly<Record<string, string>> = Object.fromEntries(
 
 /** The jobs that go through the Rust examples: the golden project, and the projects from the templates. */
 const RUST = ["rust", "rust-apps"];
+/** The Java golden project's job. No project is created in Java yet. */
+const JAVA = ["java"];
 const EXAMPLES = ["golden-apps", ...RUST];
 const journeys = (id: string): readonly string[] =>
   (JOBS_OF as Readonly<Record<string, readonly string[]>>)[id]?.filter(
@@ -135,6 +139,17 @@ describe("what a template is made of", () => {
     );
     expect(blocks.rust).toContain("run: pnpm golden:rust\n");
     expect(blocks["rust-apps"]).toContain("run: pnpm golden:app:rust\n");
+    expect(blocks.java).toContain("run: pnpm golden:java\n");
+  });
+
+  // Each release the emitter compiles for is a JDK somebody will build on, and
+  // one left out of the matrix is one nobody has tried. And what the run
+  // writes is compared with the commit, or a stale example passes.
+  it("the Java project is gone through on every release it can be compiled for, and compared", () => {
+    expect(JAVA_RELEASES.length).toBeGreaterThan(1);
+    expect(blocks.java).toContain(`\n        java: [${JAVA_RELEASES.join(", ")}]\n`);
+    expect(blocks.java).toContain("java-version: ${{ matrix.java }}\n");
+    expect(blocks.java).toContain("run: git diff --exit-code -- examples/golden-java\n");
   });
 
   // `check` and `goldens` were one job, and so were the two for Rust. What went
@@ -358,13 +373,13 @@ describe("what a change reaches", () => {
 
   it("is every whole app and no service alone, for the app they are all given", () => {
     expect(sorted(jobsFor(["packages/project/parts/web-app/base/src/main.tsx"]))).toEqual(
-      sorted(JOBS.filter((job) => !ALONE.includes(job))),
+      sorted(JOBS.filter((job) => ![...ALONE, ...JAVA].includes(job))),
     );
   });
 
   it("is not the one container, for what serves the app from a container of its own", () => {
     expect(sorted(jobsFor(["packages/project/parts/web-front/base/src/front.ts"]))).toEqual(
-      sorted(JOBS.filter((job) => !ALONE.includes(job) && !RUST_SINGLE.includes(job))),
+      sorted(JOBS.filter((job) => ![...ALONE, ...RUST_SINGLE, ...JAVA].includes(job))),
     );
   });
 
@@ -391,10 +406,45 @@ describe("what a change reaches", () => {
   });
 
   // The Rust golden project's spec imports the generated TypeScript server
-  // and is held to it, and writes its forms into the forms' example.
-  it("is the Rust examples too, for the generated server they are held to", () => {
-    expect(jobsFor(["examples/golden-api/src/routes.test.ts"])).toEqual(RUST);
-    expect(jobsFor(["examples/golden/src/generated/zustand-mui9-axum/BookForm.tsx"])).toEqual(RUST);
+  // and is held to it, and writes its forms into the forms' example. The Java
+  // one's is held to the same server, and is made from a schema of the forms'.
+  it("is the Rust and Java examples too, for the generated server they are held to", () => {
+    [
+      "examples/golden-api/src/generated/orders/routes.ts",
+      "examples/golden-api/schemas/product.json",
+      "examples/golden/schemas/order.json",
+      "examples/golden/src/generated/zustand-mui9-axum/BookForm.tsx",
+    ].forEach((path) => expect(jobsFor([path]), path).toEqual([...RUST, ...JAVA]));
+  });
+
+  it("is the Java golden project alone, for the Java output and the project itself", () => {
+    expect(jobsFor(["packages/api-spring/src/kit/web.ts"])).toEqual(JAVA);
+    expect(jobsFor(["examples/golden-java/gradle.lockfile"])).toEqual(JAVA);
+  });
+
+  // Read from the Java spec and not listed here, so that one more import of
+  // the Rust project's is one more path this asks about.
+  it("is the Java golden project too, for each file of the Rust one its spec reads", () => {
+    const importsOf = (path: string): readonly string[] =>
+      [
+        ...readFileSync(new URL(`../${path}`, import.meta.url), "utf8").matchAll(
+          /from "(\.[^"]+)"/g,
+        ),
+      ].map(([, from]) => posix.join(posix.dirname(path), from ?? ""));
+    const direct = ["agreement.test.ts", "duplication.test.ts", "service.ts"]
+      .flatMap((name) => importsOf(`examples/golden-java/spec/${name}`))
+      .filter((path) => path.startsWith("examples/golden-rust/"))
+      .map((path) => `${path}.ts`);
+    const further = direct
+      .flatMap(importsOf)
+      .filter((path) => path.startsWith("examples/golden-rust/typescript/"))
+      .map((path) => `${path}/routes.ts`);
+
+    expect(new Set(direct).size).toBe(2);
+    expect(further.length).toBeGreaterThan(2);
+    [...direct, ...further].forEach((path) =>
+      expect(jobsFor([path]), path).toEqual([...RUST, ...JAVA]),
+    );
   });
 
   it("is every journey and no example, for what the journeys share", () => {
@@ -461,7 +511,7 @@ describe("what the workflow is told", () => {
 
     const left = summary.split("\n").find((line) => line.startsWith("Not run:")) ?? "";
 
-    expect(summary).toContain("5 of 18 jobs");
+    expect(summary).toContain("5 of 19 jobs");
     expect(left).toContain("`clean-room-fullstack-oidc`");
     expect(left).toContain("`golden-apps`");
     expect(left).not.toContain("`rust`");

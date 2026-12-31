@@ -21,6 +21,7 @@
     { "path": "./packages/api-axum" },
     { "path": "./packages/api-fastify" },
     { "path": "./packages/api-hono" },
+    { "path": "./packages/api-spring" },
     { "path": "./packages/db-postgres" },
     { "path": "./packages/client-fetch" },
     { "path": "./packages/project" },

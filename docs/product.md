@@ -2079,49 +2079,91 @@ list: narrowing by a value or a range and ordering by a column are one `WHERE` a
 
 And the order of work after 0.8.2, which the owner settled on 2026-12-30. Another model
 reviewed `main` as 0.8.2 was being released and named five weaknesses. Each was checked
-against the source before it was taken. The order is GraphQL first, because it is begun,
-and then depth before breadth, with one exception. The same day the owner asked for
-Java with Spring Boot to move up, and it is item 4. No other new language, database or
+against the source before it was taken. The order is GraphQL and Java side by side, since
+they share few files, and then depth before breadth. No other new language, database or
 UI kit (C#, Python, USWDS) is started until the list is done.
 
 1. **GraphQL mutations**, on the TypeScript adapters that answer queries today. Then
-   **GraphQL on Rust** (axum), which brings two crates, `async-graphql` and
-   `async-graphql-axum`, to be named to the owner before they are added. Then the
-   **federated subgraph**, which the owner asked to have before the rest and not after.
-2. **Constraints in the data model.** A unique constraint on one column or on several
+   **GraphQL on Rust** (axum), then the **federated subgraph**, which the owner asked to
+   have before the depth items and not after.
+
+   The Rust library is `apollo-compiler` with `apollo-parser`, and not `async-graphql`,
+   which an earlier note here named. `apollo-compiler` builds its schema from the
+   document's text when the program starts and runs a request against it with resolvers
+   found by field name, which is this plan's rule: the document that is written is the
+   schema that answers. `async-graphql` builds a run-time schema type by type in code and
+   takes no schema document, leaves a field that failed out of the answer where the
+   language says `null`, and puts root fields in the order they finished. Two things are
+   guarded in `apollo-compiler` 1.34: an argument written with no value is dropped as
+   the syntax tree is converted, so such a document is refused before anything is asked,
+   and the number of validation messages has no bound, so it is measured against the
+   limit on a document's length. In the Rust service the audit entry is written by the
+   route and not by the handler, so a resolver is given one generated function that asks
+   and records, and nothing else to call.
+
+2. **Java with Spring Boot as a backend option**, moved up at the owner's word: before
+   the depth items, and begun the same day. The third language for the service, held to
+   the TypeScript service's answers test for test, as Rust is.
+
+   What the projects that would use it need, as the owner gave it: Gradle (9.4.1 there),
+   Java 17 (Amazon Corretto), Liquibase 5 for database migrations, PostgreSQL 18, tests,
+   and a SonarQube analysis that passes with code coverage of at least 80%. A range of
+   Java versions may be needed. The Spring Boot line there is not confirmed.
+
+   What follows from that:
+   - **Spring Boot 4.2 on Spring MVC, built with Gradle** through the Gradle Wrapper,
+     pinned by checksum. Boot 3.5 is not offered: its open-source support has ended and
+     the Spring MVC it manages has known advisories.
+   - **One source for Java 17, 21 and 25.** The generated code keeps to the Java 17
+     language level, and the release a project builds for is a setting. Nothing below 17:
+     that would be Spring Boot 2.7, which has had no fixes for years.
+   - **A shared kit package in every project.** SonarQube's default quality gate allows
+     3% duplicated lines on new code, and two resources' handler and route files in the
+     Rust example repeat each other for well over half their lines. So what every
+     resource does (reading a body, cursors, `If-Match`, validation, lists) is one
+     generated package, and a resource's own files hold only what differs.
+   - **Coverage held in the project.** JaCoCo writes the XML report SonarQube reads, and
+     the build fails under 80% of lines or of branches, so the figure is checked with no
+     SonarQube server. The kit has generated tests of its own.
+   - **Plain SQL through Spring's `JdbcClient`, not JPA**, unless the owner says those
+     projects require JPA: the statements the other two services send are then the ones
+     this one sends, and one answer can be held test for test.
+   - **Liquibase runs the migrations formation already writes**, as a formatted SQL
+     changelog, in a step of its own and not as the service starts. Liquibase 5 is under
+     the Functional Source License (FSL-1.1-ALv2) and not an open-source licence. The
+     owner's project already uses it. 4.33.0 is the last release under Apache-2.0.
+   - **No regular expression library.** Java has no JavaScript engine for a schema's
+     `pattern`. The emitter translates the patterns that mean the same in
+     `java.util.regex`, proves each against JavaScript, and refuses the rest by name.
+   - **It answers GraphQL too**, as an option beside the routes, through Spring for
+     GraphQL, which takes a schema document as text.
+
+   Built, the first slice (2026-12-30): `packages/api-spring`, not yet published, and
+   `examples/golden-java`, which the emitter is called for directly. One resource kept
+   in memory with every REST route it has: a list with filters, ranges, sort and cursor,
+   read, create, replace, revise and remove, with version tags and `If-Match`. The
+   registry lists `spring` as planned, so `--api spring` is refused as on the roadmap
+   and not as an unknown word. The Java program answers the cases the Rust program is
+   held to (`examples/golden-rust/spec/agreement.ts`, shared by both), with each
+   difference from TypeScript pinned beside its reason. Not built, and each refused by
+   name with no file written: Postgres and Liquibase, CSV, audit, access rules, a
+   followed list, OpenAPI, references between records, GraphQL, and the templates.
+
+   One difference to settle before access rules: Spring reads `;x=1` in an address as a
+   path parameter, so `/orders;x=1` is answered as `/orders`.
+
+3. **Constraints in the data model.** A unique constraint on one column or on several
    together, an exact decimal (`numeric`) where a schema holds money, and a choice of
    referential action on delete (`restrict`, `cascade`, `set null`). Today no field can be
    unique, a number is a float, and `on delete restrict` is the only rule.
-3. **An extension point for a project's own server logic.** A documented place for a
+4. **An extension point for a project's own server logic.** A documented place for a
    handler that formation does not write, with a database transaction it can take part
    in. Today the way out is a hand-written route beside the generated ones, and nothing
    says how it shares a transaction with a generated write.
-4. **Java with Spring Boot as a backend option.** The third language for the service,
-   held to the TypeScript service's answers test for test, as Rust is by
-   `examples/golden-rust`. It stands after 2 and 3 because each of those changes what
-   every service must answer, and a rule that exists before Java is begun is written
-   for Java once. The owner asked for it to move up and has not yet said how far: this
-   place is a proposal. It brings a build tool (Maven or Gradle) and Spring Boot's own
-   dependencies, each to be named to the owner before it is added. A third language is
-   also when the Rust emitters are split into a kit and a binding.
-   What the projects that would use it require, as the owner gave it: the code has tests,
-   and it passes a SonarQube analysis with code coverage of at least 80%. So a created
-   Spring Boot project has its tests from the start, writes a JaCoCo coverage report
-   that SonarQube reads, and is created above that line and held there by a golden
-   example. SonarQube also reports code smells and duplicated code, so the generated
-   Java is written to pass its default quality gate and not only the coverage figure.
-   Database migrations there are run by Liquibase, which those projects use to manage a
-   schema. formation already writes each migration as SQL from the schemas, and Liquibase
-   takes a changelog in SQL (a "formatted SQL" changelog, where a comment line names each
-   changeset). So the first design to try is the same SQL formation writes today, with
-   those comment lines, and not a second way of working a migration out.
-   It answers GraphQL as the other services do, as an option and beside the routes: the
-   same schema document, queries and mutations, held to the same tests. Spring has a
-   GraphQL project of its own (Spring for GraphQL), which is the first to look at.
-   The Spring Boot version is not yet known and is asked before the work begins.
 5. **A shared runtime kit in the project.** What every resource's files repeat moves into
    one project-local module, the client first. Two generated `client.ts` files of about
-   1,190 lines differ in 42 once the resource's name is set aside.
+   1,190 lines differ in 42 once the resource's name is set aside. The Java service is
+   laid out this way from its first slice.
 6. **Form state per mount.** A generated form holds its state in one store created when
    the module loads, so two of the same form on a page share it. The store is to be made
    per mounted form.

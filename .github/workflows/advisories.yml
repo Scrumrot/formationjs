@@ -21,6 +21,9 @@ on:
       - "packages/*/package.json"
       - "packages/project/templates/**"
       - "examples/**/Cargo.lock"
+      - "examples/golden-java/*.lockfile"
+      - "examples/golden-java/gradle/wrapper/gradle-wrapper.properties"
+      - "packages/api-spring/src/build.ts"
       - "scripts/check-advisories.mjs"
       - ".github/workflows/advisories.yml"
 

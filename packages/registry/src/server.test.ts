@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { agentSurfaceIds, agentSurfaces, graphIds, graphs, resolveServer } from "./server.js";
+import {
+  agentSurfaceIds,
+  agentSurfaces,
+  apiFrameworkIds,
+  graphIds,
+  graphs,
+  plannedApiFrameworkIds,
+  plannedApiFrameworks,
+  resolveServer,
+} from "./server.js";
 
 const messages = (selection: Parameters<typeof resolveServer>[0]): readonly string[] => {
   const resolution = resolveServer(selection);
@@ -30,14 +39,21 @@ describe("resolving the server half of a stack", () => {
   });
 
   it("tells a planned option from an unknown one", () => {
-    // Every API framework the registry lists is available now, so the planned
-    // one is a database.
     expect(messages({ database: "sqlite" })).toEqual([
       'database "sqlite" is on the roadmap but not implemented yet.',
     ]);
-    expect(messages({ api: "koa" })).toEqual([
-      'Unknown API framework "koa". Known: hono, express, fastify, axum.',
+    expect(messages({ api: "spring" })).toEqual([
+      'API framework "spring" is on the roadmap but not implemented yet.',
     ]);
+    expect(messages({ api: "koa" })).toEqual([
+      'Unknown API framework "koa". Known: hono, express, fastify, axum, spring.',
+    ]);
+  });
+
+  it("lists a planned framework, and not among the ones a run can resolve to", () => {
+    expect(plannedApiFrameworkIds).toEqual(["spring"]);
+    expect(plannedApiFrameworks.spring).toMatchObject({ status: "planned", language: "java" });
+    expect(apiFrameworkIds).toEqual(["hono", "express", "fastify", "axum"]);
   });
 
   it("says what a framework in another language does not have yet, by name", () => {

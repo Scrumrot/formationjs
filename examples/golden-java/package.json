@@ -1,0 +1,30 @@
+{
+  "name": "@formationjs/example-golden-java",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Golden project for the Java target: a generated Spring Boot resource, held by its own tests and to the answers the TypeScript one gives.",
+  "scripts": {
+    "generate": "node ./generate.mjs",
+    "check": "node ./gradle.mjs check bootJar",
+    "lock": "node ./gradle.mjs dependencies --write-locks",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "hono": "^4.13.26",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@formationjs/api-spring": "workspace:*",
+    "@formationjs/core": "workspace:*",
+    "@formationjs/ingest-json-schema": "workspace:*",
+    "@formationjs/resource": "workspace:*",
+    "@types/node": "^22.20.7",
+    "@types/pg": "^8.23.1",
+    "pg": "^8.23.1",
+    "prettier": "^3.6.2",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

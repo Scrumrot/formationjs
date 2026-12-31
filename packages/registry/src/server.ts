@@ -59,6 +59,40 @@ export const apiFrameworks: Readonly<Record<ApiFrameworkId, ApiFramework>> = {
   axum: { label: "axum (Rust)", status: "available", package: "axum", language: "rust" },
 };
 
+/**
+ * A framework that is planned, in a language nothing is generated in yet.
+ *
+ * Apart from `apiFrameworks`, and not an entry in it with another status. An
+ * `ApiFrameworkId` is what a run resolves to, and everything that takes one
+ * says what it does for each: which files, which dependencies, which layout.
+ * An entry nothing can be resolved to would need an answer in all of those
+ * places, and none of the answers could be checked. It moves up when it can be
+ * chosen, and the compiler then asks for each answer by name.
+ *
+ * It is known all the same: asked for, it is refused as planned and not as a
+ * word that was misspelt.
+ */
+export type PlannedApiFrameworkId = "spring";
+
+export type PlannedApiFramework = Readonly<{
+  label: string;
+  status: Extract<Status, "planned">;
+  /** The package the generated routes import, by its Maven coordinates. */
+  package: string;
+  language: "java";
+}>;
+
+export const plannedApiFrameworks: Readonly<Record<PlannedApiFrameworkId, PlannedApiFramework>> = {
+  // Its emitter is there (`@formationjs/api-spring`) and writes a resource kept
+  // in memory. No database, no sign-in, no audit and no description yet.
+  spring: {
+    label: "Spring Boot (Java)",
+    status: "planned",
+    package: "org.springframework.boot:spring-boot-starter-webmvc",
+    language: "java",
+  },
+};
+
 export const databases: Readonly<Record<DatabaseId, Database>> = {
   postgres: { label: "Postgres", status: "available", languages: ["typescript", "rust"] },
   sqlite: { label: "SQLite", status: "planned", languages: [] },
@@ -215,6 +249,9 @@ export const agentSurfaces: Readonly<Record<AgentSurfaceId, AgentSurface>> = {
 };
 
 export const apiFrameworkIds = Object.keys(apiFrameworks) as readonly ApiFrameworkId[];
+export const plannedApiFrameworkIds = Object.keys(
+  plannedApiFrameworks,
+) as readonly PlannedApiFrameworkId[];
 export const authIds = Object.keys(auths) as readonly AuthId[];
 export const graphIds = Object.keys(graphs) as readonly GraphId[];
 export const agentSurfaceIds = Object.keys(agentSurfaces) as readonly AgentSurfaceId[];
@@ -274,6 +311,12 @@ type Lookup<Id extends string> =
   | Readonly<{ kind: "found"; id: Id }>
   | Readonly<{ kind: "problem"; problem: Diagnostic }>;
 
+const onTheRoadmap = (kind: string, value: string): Diagnostic => ({
+  severity: "error",
+  code: "stack/incompatible",
+  message: `${kind} "${value}" is on the roadmap but not implemented yet.`,
+});
+
 // The wording matches `resolve-stack.ts` word for word, so "unknown" and
 // "planned" read the same whichever half of a stack they are about.
 const pick = <Id extends string>(
@@ -281,8 +324,11 @@ const pick = <Id extends string>(
   value: string | undefined,
   ids: readonly Id[],
   statusOf: (id: Id) => Status,
+  /** Names that are planned and are not among the ids, since nothing resolves to one. */
+  planned: readonly string[] = [],
 ): Lookup<Id> => {
   if (value === undefined) return { kind: "absent" };
+  if (planned.includes(value)) return { kind: "problem", problem: onTheRoadmap(kind, value) };
 
   const match = ids.find((id) => id === value);
 
@@ -292,21 +338,14 @@ const pick = <Id extends string>(
       problem: {
         severity: "error",
         code: "stack/unknown-option",
-        message: `Unknown ${kind} "${value}". Known: ${ids.join(", ")}.`,
+        message: `Unknown ${kind} "${value}". Known: ${[...ids, ...planned].join(", ")}.`,
       },
     };
   }
 
   return statusOf(match) === "available"
     ? { kind: "found", id: match }
-    : {
-        kind: "problem",
-        problem: {
-          severity: "error",
-          code: "stack/incompatible",
-          message: `${kind} "${value}" is on the roadmap but not implemented yet.`,
-        },
-      };
+    : { kind: "problem", problem: onTheRoadmap(kind, value) };
 };
 
 /** Several values of one flag, as a sentence names them: "hono, express or fastify". */
@@ -329,6 +368,7 @@ export const resolveServer = (selection: ServerSelection): ServerResolution => {
     selection.api,
     apiFrameworkIds,
     (id) => apiFrameworks[id].status,
+    plannedApiFrameworkIds,
   );
   const database = pick("database", selection.database, databaseIds, (id) => databases[id].status);
   const client = pick("client", selection.client, apiClientIds, (id) => apiClients[id].status);
