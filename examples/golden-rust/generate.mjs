@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { emitAxumGraph } from "@formationjs/api-axum";
 import { emitGraphRoutes } from "@formationjs/api-hono";
 import { fromJsonSchema } from "@formationjs/ingest-json-schema";
-import { resourceFromForm, targetFromForm } from "@formationjs/resource";
+import { isGuarded, resolveAccess, resourceFromForm, targetFromForm } from "@formationjs/resource";
 import { emitGraph, emitGraphSchema, graphSchemaOf } from "@formationjs/server-kit";
 import { format } from "prettier";
 
@@ -147,6 +147,21 @@ execFileSync(process.execPath, [cli, "sync", "--force"], {
   }),
 );
 
+// And the linked project again, asking who is calling, with a rule of every kind
+// on a list and on one record, and putting what is read on record (guarded/). Its
+// records point at each other across those rules: anyone may list the members,
+// and each one's team, mentor and desk ask something of the caller. It is there
+// for the GraphQL below, which has to keep to all of it, and is over the linked
+// project's schemas so that whatever that one is asked can be asked of this one
+// too. The same project with its routes in TypeScript is typescript/guarded,
+// from the same schemas and the same rules.
+["./guarded", "./typescript/guarded"].forEach((project) =>
+  execFileSync(process.execPath, [cli, "sync", "--force"], {
+    stdio: "inherit",
+    cwd: fileURLToPath(new URL(project, import.meta.url)),
+  }),
+);
+
 // With everything a run can be asked for, though the spec only asks the
 // routes: this schema was written to be awkward, and it is as awkward for the
 // TypeScript emitters, whose output for it is typechecked here.
@@ -167,10 +182,12 @@ own.forEach((args) =>
 
 // ---- GraphQL ----------------------------------------------------------------------
 //
-// Two graphs over what is above, each with a TypeScript one beside it for the
-// spec to hold it to (spec/graphql.test.ts): the linked project's four
-// resources, whose records point at each other, and eight of this crate's own,
-// which between them have a field of every kind a schema can give one.
+// Three graphs over what is above, each with a TypeScript one beside it for the
+// spec to hold it to: the linked project's four resources, whose records point at
+// each other, and eight of this crate's own, which between them have a field of
+// every kind a schema can give one (spec/graphql.test.ts), and the guarded
+// project's four, which ask who is calling and put what is read on record
+// (spec/graphql-callers.test.ts).
 //
 // The emitters are called here and not through the CLI. The registry refuses
 // "graphql" beside axum by name, because what is built of it for Rust reads
@@ -200,6 +217,28 @@ const filesOf = (what, { files, diagnostics }) => {
     throw new Error(`${what}: ${errors.map((each) => each.message).join("\n")}`);
   }
   return files;
+};
+
+/**
+ * The rules of each resource of a project for the two operations a graph asks,
+ * as its config has them, in the order of `entries`: which are held to being the
+ * config's own resources, so that none is handed another's rules.
+ */
+const rulesIn = (config, entries) => {
+  const { resources } = JSON.parse(readFileSync(join(here, config), "utf8"));
+  const [asked, told] = [entries, resources].map((all) =>
+    all.map(({ schema }) => schema.split("/").at(-1)).join(),
+  );
+
+  if (asked !== told) throw new Error(`${config} has ${told}, and the graph is over ${asked}`);
+
+  return resources.map(({ schema, access }) => {
+    const resolved = resolveAccess(access, ["list", "read"]);
+
+    if (resolved.kind !== "resolved") throw new Error(`${schema}: an operation has no rule`);
+
+    return resolved.access;
+  });
 };
 
 /** Schemas as resources that can each be listed and read by a key, told of one another as a project's are. */
@@ -234,8 +273,15 @@ const writeFolder = (folder, files) => {
  * One graph in both languages. `rust` and `typescript` are the folders, and
  * where in each the handlers of a resource are. `repositories` is a module
  * that says what the TypeScript one reads from, where no app module does.
+ *
+ * `guarded` is said of a project that asks who is calling and keeps its reads: its
+ * config, and the module of the crate that says who a caller is and what an entry
+ * holds. The rules come from the config the handlers were generated from, so the
+ * graph cannot be told of others.
  */
-const graphIn = async ({ entries, rust, typescript, repositories = [] }) => {
+const graphIn = async ({ entries, rust, typescript, repositories = [], guarded }) => {
+  const audited = guarded === undefined ? undefined : "reads-and-writes";
+  const rules = guarded === undefined ? [] : rulesIn(guarded.config, entries);
   const resources = readable(entries);
   const schema = valueOf(rust.folder, graphSchemaOf(resources));
 
@@ -244,23 +290,30 @@ const graphIn = async ({ entries, rust, typescript, repositories = [] }) => {
     filesOf(
       rust.folder,
       emitAxumGraph({
-        served: resources.map((resource) => ({
+        served: resources.map((resource, at) => ({
           resource,
           module: `${rust.modules}::${resource.plural.toLowerCase()}`,
+          ...(guarded === undefined
+            ? {}
+            : {
+                access: { from: guarded.app, challenge: "Bearer", access: rules[at] },
+              }),
         })),
+        ...(guarded === undefined ? {} : { audited, audit: { from: guarded.app } }),
       }),
     ),
   );
 
   const input = {
     schema,
-    served: resources.map((resource) => ({
+    served: resources.map((resource, at) => ({
       resource,
       name: resource.plural.toLowerCase(),
       handlers: typescript.handlers(resource.plural.toLowerCase()),
-      guarded: false,
+      guarded: guarded !== undefined && isGuarded(rules[at]),
     })),
     app: typescript.app,
+    ...(audited === undefined ? {} : { audited }),
   };
 
   writeFolder(
@@ -271,7 +324,11 @@ const graphIn = async ({ entries, rust, typescript, repositories = [] }) => {
         { path: "graph.ts", content: emitGraph(input) },
         {
           path: "routes.ts",
-          content: emitGraphRoutes({ app: typescript.app, identifies: false, records: false }),
+          content: emitGraphRoutes({
+            app: typescript.app,
+            identifies: guarded !== undefined,
+            records: guarded !== undefined,
+          }),
         },
         ...repositories,
       ].map(async ({ path, content }) => ({
@@ -345,8 +402,28 @@ await graphIn({
   ],
 });
 
-const written = ["linked/src/graphql", "src/graphql"].flatMap((folder) =>
-  ["mod.rs", "graph.rs", "routes.rs", "schema.rs"].map((file) => join(here, folder, file)),
+await graphIn({
+  entries: [
+    { schema: "../golden-api/linked/schemas/team.json" },
+    { schema: "../golden-api/linked/schemas/badge.json", key: "code" },
+    { schema: "../golden-api/linked/schemas/desk.json", key: "number" },
+    { schema: "linked/schemas/member.json" },
+  ],
+  rust: {
+    folder: "guarded/src/guarded/graphql",
+    modules: "crate::guarded::resources",
+  },
+  typescript: {
+    folder: "typescript/graphql/guarded",
+    app: "../../guarded/src/app",
+    handlers: (name) => `../../guarded/src/${name}/handlers`,
+  },
+  guarded: { config: "guarded/formation.config.json", app: "crate::guarded::app" },
+});
+
+const written = ["linked/src/graphql", "src/graphql", "guarded/src/guarded/graphql"].flatMap(
+  (folder) =>
+    ["mod.rs", "graph.rs", "routes.rs", "schema.rs"].map((file) => join(here, folder, file)),
 );
 
 execFileSync("rustfmt", ["--edition", "2024", ...written], { stdio: "inherit", cwd: here });

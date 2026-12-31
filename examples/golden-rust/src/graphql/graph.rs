@@ -674,16 +674,19 @@ fn sentence(status: u16) -> &'static str {
 }
 
 /// What a query asks a handler for: the record of a type and a key, or a page
-/// of the records of a type.
+/// of the records of a type, for the field of `Query` that is answered under a
+/// name.
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Wanted {
     Record(&'static str, String),
-    Page(&'static str, Query),
+    Page(&'static str, String, Query),
 }
 
 /// What has been read for one request. One call for a record however many
-/// fields of the query point at it, and one for a page however many fields ask
-/// for the same one. Kept for this request and no longer.
+/// fields of the query point at it, and one for each field that asks for a
+/// page, two that ask for the same one included: that is what the TypeScript
+/// service asks its handlers, and so what is on record of a query where reads
+/// are kept. Kept for this request and no longer.
 type Read = HashMap<Wanted, Answered>;
 /// One pass of the library over a query: what it is handed, and what it leaves.
 ///
@@ -760,27 +763,51 @@ impl Pass<'_> {
     }
 
     /// A page, asked for with what a field is given. Its filter may hold what the
-    /// routes have no parameter to be told by, and is then refused here in the
-    /// words of a handler's own refusal.
+    /// routes have no parameter to be told by. Its handler is then asked for a list
+    /// it refuses (`refused_by`): to a caller it does not know, or one who may not
+    /// list, it says what it says of any list, and that is the answer. To any
+    /// other, what was wrong with the filter is said here, in the words for it.
     fn page<'a>(
         &'a self,
         of: &'static str,
         info: &'a ResolveInfo<'a>,
     ) -> Result<ResolvedValue<'a>, FieldError> {
-        let (narrowing, issues) = narrowed_by(info);
+        let (narrowing, empty) = narrowed_by(info);
+        let query = match empty.first() {
+            None => query_of(info.arguments(), narrowing),
+            Some(field) => refused_by(field),
+        };
+        let named = info
+            .field_selections()
+            .first()
+            .map(|field| field.alias.as_ref().unwrap_or(&field.name).to_string())
+            .unwrap_or_default();
+        let wanted = Wanted::Page(of, named, query);
 
-        if !issues.is_empty() {
-            return Err(self.refused(
-                info,
-                sentence(422),
-                json!({ "error": "invalid", "issues": issues }),
-            ));
+        match self.read.get(&wanted) {
+            None
+            | Some(Answered::Refused {
+                status: 401 | 403, ..
+            }) => self.asked(wanted, info),
+            Some(_) if empty.is_empty() => self.asked(wanted, info),
+            Some(_) => {
+                let issues: Vec<Issue> = empty
+                    .iter()
+                    .map(|field| {
+                        issue(
+                            &format!("filter.{field}"),
+                            "Given with nothing in it, which narrows nothing",
+                        )
+                    })
+                    .collect();
+
+                Err(self.refused(
+                    info,
+                    sentence(422),
+                    json!({ "error": "invalid", "issues": issues }),
+                ))
+            }
         }
-
-        self.asked(
-            Wanted::Page(of, query_of(info.arguments(), narrowing)),
-            info,
-        )
     }
 }
 
@@ -810,10 +837,11 @@ fn text_of(value: &JsonValue) -> String {
 }
 
 /// A field's `filter` as the parameters the routes narrow a list by, and what is
-/// wrong with it that the routes have no parameter to be told by: a field given
-/// with nothing in it. Refused, since it would narrow nothing and look as if it
-/// had. In the order the schema has the fields, whatever order they were sent in.
-fn narrowed_by(info: &ResolveInfo<'_>) -> (Query, Vec<Issue>) {
+/// wrong with it that the routes have no parameter to be told by: the fields
+/// given with nothing in them. Refused, since one would narrow nothing and look
+/// as if it had. In the order the schema has the fields, whatever order they
+/// were sent in.
+fn narrowed_by(info: &ResolveInfo<'_>) -> (Query, Vec<String>) {
     let given = info
         .arguments()
         .get("filter")
@@ -826,7 +854,7 @@ fn narrowed_by(info: &ResolveInfo<'_>) -> (Query, Vec<Issue>) {
         .into_iter()
         .flatten();
     let mut pairs = Query::new();
-    let mut issues = Vec::new();
+    let mut empty = Vec::new();
 
     for field in fields {
         let Some(by) = given
@@ -843,14 +871,21 @@ fn narrowed_by(info: &ResolveInfo<'_>) -> (Query, Vec<Issue>) {
             Some((format!("{field}{suffix}"), text_of(value)))
         }));
         if pairs.len() == before {
-            issues.push(issue(
-                &format!("filter.{field}"),
-                "Given with nothing in it, which narrows nothing",
-            ));
+            empty.push(field.to_string());
         }
     }
 
-    (pairs, issues)
+    (pairs, empty)
+}
+
+/// The query a list is asked with so that its handler refuses it: one field of
+/// its filter, named twice. A handler refuses a parameter given twice whatever
+/// is in it, and it does so where it refuses anything of a query: after it has
+/// asked whether the caller may list, where it asks that, and before it reads
+/// storage. So a filter that is refused here is refused in the handler's order,
+/// and is on record as a route would put it there, once.
+fn refused_by(field: &str) -> Query {
+    vec![(field.to_string(), String::new()); 2]
 }
 
 /// What a list field is given as the query of the address a route would have
@@ -1163,9 +1198,9 @@ impl<'a> Walk<'a> {
                 ast::Selection::FragmentSpread(spread) => {
                     let name = spread.fragment_name.as_str();
 
-                    if let Some(set) = self.fragments.get(name).copied()
-                        && !self.open.contains(&name)
-                    {
+                    let inside = self.open.contains(&name);
+
+                    if let Some(set) = self.fragments.get(name).copied().filter(|_| !inside) {
                         self.open.push(name);
                         self.selected(set, at);
                         self.open.pop();
@@ -2039,14 +2074,19 @@ impl Graph {
 
     /// What a request is answered, or what failed.
     pub async fn answer(&self, body: GraphBody) -> Result<GraphAnswer, GraphFailure> {
-        match self.read(body) {
+        let weighed = match self.weighed(body) {
+            Ok(weighed) => weighed,
+            Err(answer) => return Ok(answer),
+        };
+
+        match self.read(weighed) {
             Ok(ready) => self.run(&ready).await,
             Err(answer) => Ok(answer),
         }
     }
 
-    /// A request, read to the point where all that is left is to run it.
-    fn read(&self, body: GraphBody) -> Result<Ready, GraphAnswer> {
+    /// A request, read as far as what it asks for and what that would cost.
+    fn weighed(&self, body: GraphBody) -> Result<Weighed, GraphAnswer> {
         let sent = json_of(body)
             .and_then(|body| sent_of(body).map_err(|issues| invalid(&issues, None)))?;
         let query = sent.query.as_str();
@@ -2106,7 +2146,31 @@ impl Graph {
             },
         );
 
-        if let Some(message) = over_of(&walk.sum) {
+        let over = over_of(&walk.sum);
+        let operation = operation.clone();
+
+        Ok(Weighed {
+            sent,
+            document,
+            operation,
+            deep,
+            over,
+        })
+    }
+
+    /// The rest of the reading, to the point where all that is left is to run it.
+    fn read(&self, weighed: Weighed) -> Result<Ready, GraphAnswer> {
+        let Weighed {
+            sent,
+            document,
+            operation,
+            deep,
+            over,
+        } = weighed;
+        let query = sent.query.as_str();
+        let at = |offset: Option<usize>| offset.map(|offset| place_of(query, offset));
+
+        if let Some(message) = over {
             return Err(invalid(&[issue("query", message)], None));
         }
 
@@ -2173,30 +2237,40 @@ impl Graph {
     /// at a time, as a request to a route does, and not for as many as it lists
     /// together. Each pass goes at least one record further in than the last, so
     /// there are no more of them than a query is deep (`MAX_DEPTH`) and one.
+    ///
+    /// Nothing is asked once something has failed: the request is a 500 whatever the
+    /// rest would say, and storage that does not answer is not asked two hundred
+    /// times over, one after another, to be told so.
     async fn run(&self, ready: &Ready) -> Result<GraphAnswer, GraphFailure> {
         let mut read = Read::new();
 
         loop {
             let wanted = match self.pass(ready, &read)? {
-                Passed::Whole(body) => return Ok(GraphAnswer { status: 200, body }),
+                Passed::Whole(answer) => return Ok(answer),
                 Passed::Wants(wanted) => wanted,
             };
 
             for one in wanted {
-                let (of, reading) = match &one {
-                    Wanted::Record(of, key) => {
-                        (of, self.handlers.read.get(of).map(|read| read(key.clone())))
-                    }
-                    Wanted::Page(of, query) => (
-                        of,
-                        self.handlers.list.get(of).map(|list| list(query.clone())),
-                    ),
-                };
-                let answer = reading.ok_or_else(|| unread(of))?.await?;
+                let answer = self.ask(&one).await?;
 
                 read.insert(one, answer);
             }
         }
+    }
+
+    /// Asks the one handler that answers what is wanted.
+    async fn ask(&self, wanted: &Wanted) -> Result<Answered, GraphFailure> {
+        let (of, reading) = match wanted {
+            Wanted::Record(of, key) => {
+                (of, self.handlers.read.get(of).map(|read| read(key.clone())))
+            }
+            Wanted::Page(of, _, query) => (
+                of,
+                self.handlers.list.get(of).map(|list| list(query.clone())),
+            ),
+        };
+
+        reading.ok_or_else(|| unread(of))?.await
     }
 
     /// One pass over a query with what has been read for it.
@@ -2240,14 +2314,29 @@ impl Graph {
             body.insert("errors".to_string(), Value::Array(errors));
         }
 
-        Ok(Passed::Whole(Value::Object(body)))
+        Ok(Passed::Whole(GraphAnswer {
+            status: 200,
+            body: Value::Object(body),
+        }))
     }
 }
 
 /// What a pass came to: an answer, or what it has yet to be handed.
 enum Passed {
-    Whole(Value),
+    Whole(GraphAnswer),
     Wants(Vec<Wanted>),
+}
+
+/// A request that is one, and what it comes to: what is known of it before
+/// it is held to the schema.
+struct Weighed {
+    sent: Sent,
+    document: ast::Document,
+    operation: ast::OperationDefinition,
+    /// Whether anything was cut out of the document (`cut`).
+    deep: bool,
+    /// Which limit it is over, where it is over one.
+    over: Option<String>,
 }
 
 /// A request that is ready to be run: nothing it says is left to be wrong.
@@ -2256,6 +2345,15 @@ struct Ready {
     document: Valid<ExecutableDocument>,
     operation: Node<executable::Operation>,
     variables: Valid<JsonMap>,
+}
+
+/// What was kept of a refusal the library was handed the place of.
+fn refusal_of<'a>(error: &GraphQLError, refusals: &'a [Refusal]) -> Option<&'a Refusal> {
+    error
+        .message
+        .strip_prefix("resolver error: ")
+        .and_then(|at| at.parse::<usize>().ok())
+        .and_then(|at| refusals.get(at))
 }
 
 /// An error of a query that was run, as the answer carries it. One the library
@@ -2267,12 +2365,7 @@ fn error_of(
     refusals: &[Refusal],
     query: &str,
 ) -> Result<Value, GraphFailure> {
-    let refusal = error
-        .message
-        .strip_prefix("resolver error: ")
-        .and_then(|at| at.parse::<usize>().ok())
-        .and_then(|at| refusals.get(at))
-        .ok_or_else(|| error.message.clone())?;
+    let refusal = refusal_of(error, refusals).ok_or_else(|| error.message.clone())?;
     let path: Vec<Value> = error
         .path
         .iter()

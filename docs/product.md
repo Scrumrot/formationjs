@@ -2133,18 +2133,36 @@ UI kit (C#, Python, USWDS) is started until the list is done.
    Built for Rust so far: `emitAxumGraph` in `@formationjs/api-axum`, which writes
    `POST /graphql` for one record read by its key, for a page of a list with the filter,
    the order and the cursor its route takes, and for the records the fields of either
-   point at. Each is asked of the resource's own `read` or `list` handler. A list that
+   point at. Each is asked of the resource's own `read` or `list` handler. The caller
+   is identified once for a request, by the way the routes are handed, and authorization
+   is the handler's: each field is held to its own resource's rule, and one that is
+   refused is `null` with the route's refusal under it. Where the project keeps its reads,
+   each is put on record as the route puts it, and a request that is refused whole is on
+   record as what it asked for. A list that
    can be followed is listed here, and followed over its route, as in TypeScript. What a
    query comes to is counted before anything is read, under the TypeScript service's
    limits, and lists are read one after another. A request that is refused
    before a handler is asked is refused with the status and the body the TypeScript
    service gives, and `examples/golden-rust/spec/graphql.test.ts` compares the two. Where
    a library makes them differ, `graphql-requests.ts` beside it says so case by case.
+   `graphql-callers.test.ts` sends the same requests as each kind of caller, and compares
+   the audit entries of the two as well.
 
-   Not built for Rust: who is calling, access rules and record rules, audit entries, and
-   mutations. The emitter refuses each by name. A project cannot
-   ask for it yet: the registry still refuses `"graphql"` beside `--api axum`, and does
-   until these are built.
+   Not built for Rust: mutations, and rules about one record, which the Rust routes do not
+   have either. The emitter refuses each by name. A project cannot ask for GraphQL on Rust
+   yet: the registry still refuses `"graphql"` beside `--api axum`, and does until what
+   is built has had a security review.
+
+   Where the Rust graph differs from the TypeScript one, apart from the cases
+   `graphql-requests.ts` lists. Two list fields that ask for one page are two reads and two
+   entries in both. After storage fails, Rust asks it nothing more and puts what was
+   waiting on record as the 500 the request is answered with, where TypeScript goes on
+   asking: held by a Rust test, and not compared. Where several fields are refused,
+   TypeScript lists the errors as they settle and Rust in the query's order, and the spec
+   sorts both. Two are known from reading and are not tested: a value that does not fit a
+   non-null field stops the library's walk of the fields beside it, so Rust may read and
+   record less, and a key cut at its limit inside a surrogate pair is recorded without that
+   character in Rust and with half of it in JavaScript.
 
 2. **Java with Spring Boot as a backend option**, moved up at the owner's word: before
    the depth items, and begun the same day. The third language for the service, held to

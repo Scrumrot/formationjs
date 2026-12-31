@@ -9,7 +9,8 @@ import { emitAxumGraph, emitAxumResource } from "./index.js";
 
 // What is written for GraphQL on axum and what is refused, as text. What the
 // written service answers is held to the TypeScript one's answers where there
-// is a Rust compiler to build it: `examples/golden-rust/spec/graphql.test.ts`.
+// is a Rust compiler to build it: `examples/golden-rust/spec/graphql.test.ts`,
+// and `graphql-callers.test.ts` beside it for who is calling and the record.
 
 const field = (
   name: string,
@@ -187,6 +188,104 @@ describe("the files", () => {
   });
 });
 
+const signedIn = (from: string): Partial<AxumGraphServed> => ({
+  access: { from, challenge: "Bearer", access: { read: { kind: "signed-in" } } },
+});
+
+describe("who is calling, and what is put on record", () => {
+  // A team asks who is calling, and a member does not.
+  const over = (more: Partial<AxumGraphInput> = {}): AxumGraphOutput =>
+    emitAxumGraph({
+      served: servedOf([TEAM, MEMBER]).map((one) =>
+        one.resource.name === "Team" ? { ...one, ...signedIn("crate::app") } : one,
+      ),
+      ...more,
+    });
+  const kept: Partial<AxumGraphInput> = {
+    audited: "reads-and-writes",
+    audit: { from: "crate::app" },
+  };
+
+  it("are written where there is a use for either, and nowhere else", () => {
+    const [neither, who, record, both] = [emit([TEAM]), over(), emit([TEAM], kept), over(kept)].map(
+      (output) => {
+        expect(output.diagnostics).toEqual([]);
+
+        return file(output, "graph.rs") + file(output, "routes.rs");
+      },
+    );
+
+    [neither, record].forEach((source) => {
+      expect(source).not.toMatch(/Caller|Identify|GUARDED|WWW_AUTHENTICATE/);
+    });
+    [neither, who].forEach((source) => {
+      expect(source).not.toMatch(/Audit|Arrived|ROOTS|x-request-id/);
+    });
+    [who, both].forEach((source) => {
+      expect(source).toContain("pub fn graph_routes<I: Identify>(graph: Graph, identify: I)");
+    });
+    [record, both].forEach((source) => {
+      expect(source).toContain("naming(&arrived, response)");
+    });
+    expect(who).toContain("use crate::app::{Caller};");
+    expect(both).toContain(
+      "use crate::app::{Arrived, Audit, AuditEntry, AuditError, AuditOperation, Caller};",
+    );
+  });
+
+  it("hand the caller to the handlers that take one, and leave each its own rule", () => {
+    const graph = file(over(kept), "graph.rs");
+
+    expect(graph).toContain("handlers::read(&by.caller, &*repository, &key).await;");
+    expect(graph).toContain("handlers::list(&by.caller, &*repository, &query, None).await;");
+    expect(graph).toContain("handlers::read(&*repository, &key).await;");
+    expect(graph).toContain('const GUARDED: &[&str] = &[\n"Team",\n];');
+    // No rule is written here, nor a role: who may is asked of the handler.
+    expect(graph).not.toMatch(/Grant|MAY_|signed/i);
+  });
+
+  it("put each read on record by the function the resource's routes do, and by no other way", () => {
+    const graph = file(over(kept), "graph.rs");
+
+    expect(graph.match(/handlers::(read|list)\(/g)).toHaveLength(4);
+    expect(graph.match(/handlers::recorded\(/g)).toHaveLength(4);
+    expect(graph).toContain(
+      "handlers::recorded(&audit, AuditOperation::Read, &by.caller, Some(&key), &by.arrived, answer).await?;",
+    );
+    expect(graph).toContain(
+      "handlers::recorded(&audit, AuditOperation::List, None, &by.arrived, answer).await?;",
+    );
+    expect(graph).toContain(
+      'const ROOTS: &[(&str, AuditOperation, &str)] = &[\n("team", AuditOperation::Read, "Team"),\n("teams", AuditOperation::List, "Team"),',
+    );
+    expect(graph).toContain('const SLUGS: &[(&str, &str)] = &[\n("Team", "teams"),');
+  });
+
+  it("read a request's headers by the very lines a resource's routes read them by", () => {
+    const [resource] = resourcesOf([{ ...TEAM, options: {} }]);
+    const routes =
+      emitAxumResource({
+        resource: resource as Resource,
+        schemaOrigin: "generated",
+        audited: "reads-and-writes",
+        audit: { from: "crate::app" },
+        ...signedIn("crate::app"),
+      } as Parameters<typeof emitAxumResource>[0]).files.find(({ path }) => path === "routes.rs")
+        ?.content ?? "";
+    const graphs = file(over(kept), "routes.rs");
+    const reading = (source: string, name: string): string => {
+      const at = source.indexOf(`fn ${name}(`);
+
+      return at < 0 ? "" : source.slice(at, source.indexOf("\n}\n", at));
+    };
+
+    ["sent_once", "arrived_of", "naming"].forEach((name) => {
+      expect(reading(graphs, name).length).toBeGreaterThan(80);
+      expect([name, reading(graphs, name)]).toEqual([name, reading(routes, name)]);
+    });
+  });
+});
+
 describe("what is refused, by name and with nothing written", () => {
   const refusals = (output: AxumGraphOutput): string => {
     expect(output.files).toEqual([]);
@@ -225,22 +324,47 @@ describe("what is refused, by name and with nothing written", () => {
     expect(graph.match(/handlers::(read|list)\(/g)).toHaveLength(2);
   });
 
-  it("access rules, and not a resource whose rules leave it open", () => {
-    const source = (access: Access) => ({ from: "crate::app", challenge: "Bearer", access });
+  it("callers of two kinds, and not a resource beside them whose rules leave it open", () => {
+    const [team, member] = servedOf([TEAM, MEMBER]) as [AxumGraphServed, AxumGraphServed];
+    const open: Access = { read: { kind: "anyone" } };
+    const alone = { from: "crate::members::handlers", challenge: "Bearer", access: open };
 
-    expect(refusals(withOne({ access: source({ read: { kind: "signed-in" } }) }))).toContain(
-      'does not ask who is calling yet, and "Team" has access rules',
-    );
-    expect(withOne({ access: source({ read: { kind: "anyone" } }) }).files).toHaveLength(4);
+    expect(
+      refusals(
+        emitAxumGraph({
+          served: [
+            { ...team, ...signedIn("crate::teams::handlers") },
+            { ...member, ...signedIn("crate::members::handlers") },
+          ],
+        }),
+      ),
+    ).toContain('in more than one module ("crate::teams::handlers", "crate::members::handlers")');
+    expect(
+      refusals(
+        emitAxumGraph({
+          served: [{ ...team, ...signedIn("crate::callers") }],
+          audited: "reads-and-writes",
+          audit: { from: "crate::app" },
+        }),
+      ),
+    ).toContain("more than one module");
+    expect(
+      emitAxumGraph({
+        served: [
+          { ...team, ...signedIn("crate::app") },
+          { ...member, access: alone },
+        ],
+      }).files,
+    ).toHaveLength(4);
   });
 
   it("records that are not every caller's", () => {
     expect(refusals(withOne({ records: EVERY_RECORD }))).toContain('"Team" states "records"');
   });
 
-  it("reads that are kept on record, and not writes that are, since there are none", () => {
+  it("reads that are kept with nowhere said to keep them, and not writes that are, since there are none", () => {
     expect(refusals(emit([TEAM], { audited: "reads-and-writes" }))).toContain(
-      "puts nothing on record yet",
+      "nothing says where an entry is declared",
     );
     expect(emit([TEAM], { audited: "writes" }).files).toHaveLength(4);
   });

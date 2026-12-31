@@ -21,9 +21,13 @@
 // beside its routes, over the same records. Told `GOLDEN_APP=graphql-own`, it
 // does the same for eight of its own resources.
 //
+// Told `GOLDEN_APP=graphql-guarded`, it serves the project in guarded/, with
+// `POST /graphql` beside its routes: the linked project's records, with a rule
+// on each of them and what is read put on record.
+//
 // Told `GOLDEN_APP=followed`, it serves the project in followed/, whose lists
-// can be followed. That one asks who is calling, and here a caller is whoever
-// two headers say: see `ByHeader`.
+// can be followed. That one and the guarded one ask who is calling, and here a
+// caller is whoever two headers say: see `ByHeader`.
 
 use std::net::SocketAddr;
 use std::str::FromStr;
@@ -34,6 +38,9 @@ use golden_rust::app::{Unidentified, Unrecorded};
 use golden_rust::followed::app as followed;
 use golden_rust::graphql::graph::{Repositories, create_graph};
 use golden_rust::graphql::routes::graph_routes;
+use golden_rust::guarded::{
+    app as guarded, graphql as guarded_graphql, resources as guarded_resources,
+};
 use golden_rust::resources::{badges, desks, members, teams};
 use golden_rust::{
     app as linked, books, devices, oddities, orders, own_graphql, products, seats, tags, tokens,
@@ -274,10 +281,14 @@ const FOLLOWED: [&str; 1] = [include_str!(
     "../followed/migrations/0001_create_tables.sql"
 )];
 
-/// Who is calling the followed project, for the spec: whoever `x-golden-caller`
+/// Who is calling a project that asks, for the spec: whoever `x-golden-caller`
 /// names, holding the roles `x-golden-roles` lists between commas. Nobody, where
 /// the first is not sent. It is no way to identify anybody, and is here because
 /// the spec has to be several people and a generated app does not say how.
+///
+/// Each project has a `Caller` of its own, so it is said once for each. The
+/// guarded one cannot be told who `out-of-reach` is: what a service answers when
+/// whatever knows its callers is down is asked about too.
 #[derive(Debug, Clone, Copy)]
 struct ByHeader;
 
@@ -300,6 +311,117 @@ impl followed::Identify for ByHeader {
             },
         })
     }
+}
+
+impl guarded::Identify for ByHeader {
+    async fn identify(
+        &self,
+        header: &(dyn Fn(&str) -> Option<String> + Sync),
+    ) -> Result<guarded::Caller, guarded::IdentifyError> {
+        match header("x-golden-caller") {
+            None => Ok(guarded::Caller::Anonymous),
+            Some(subject) if subject == "out-of-reach" => Err("nobody could be asked".into()),
+            Some(subject) => Ok(guarded::Caller::Identified {
+                subject,
+                roles: header("x-golden-roles")
+                    .unwrap_or_default()
+                    .split(',')
+                    .filter(|role| !role.is_empty())
+                    .map(str::to_string)
+                    .collect(),
+                issuer: None,
+            }),
+        }
+    }
+}
+
+/// The guarded project's tables, as its one migration makes them.
+const GUARDED: [&str; 1] = [include_str!("../guarded/migrations/0001_create_tables.sql")];
+
+/// The guarded project's GraphQL with its routes beside it, over one storage,
+/// both asking who is calling the same way and both putting what they are asked
+/// on record in the same place. Mounted here for the reason `graphql_app` gives.
+async fn guarded_app() -> Result<Router, Box<dyn std::error::Error>> {
+    Ok(
+        match (
+            std::env::var("GOLDEN_DATABASE_URL"),
+            std::env::var("GOLDEN_SCHEMA"),
+        ) {
+            (Ok(url), Ok(schema)) => {
+                let pool = database(&url, &schema, &GUARDED).await?;
+
+                guarded_over(guarded_graphql::graph::Repositories {
+                    teams: guarded_resources::teams::postgres::PostgresTeamRepository::new(
+                        pool.clone(),
+                    ),
+                    badges: guarded_resources::badges::postgres::PostgresBadgeRepository::new(
+                        pool.clone(),
+                    ),
+                    desks: guarded_resources::desks::postgres::PostgresDeskRepository::new(
+                        pool.clone(),
+                    ),
+                    members: guarded_resources::members::postgres::PostgresMemberRepository::new(
+                        pool,
+                    ),
+                })
+            }
+            _ => {
+                let held = guarded::memory_repositories();
+
+                guarded_over(guarded_graphql::graph::Repositories {
+                    teams: held.teams,
+                    badges: held.badges,
+                    desks: held.desks,
+                    members: held.members,
+                })
+            }
+        },
+    )
+}
+
+fn guarded_over<
+    R1: guarded_resources::teams::repository::TeamRepository + Clone,
+    R2: guarded_resources::badges::repository::BadgeRepository + Clone,
+    R3: guarded_resources::desks::repository::DeskRepository + Clone,
+    R4: guarded_resources::members::repository::MemberRepository + Clone,
+>(
+    held: guarded_graphql::graph::Repositories<R1, R2, R3, R4>,
+) -> Router {
+    let graph = guarded_graphql::graph::create_graph(
+        guarded_graphql::graph::Repositories {
+            teams: held.teams.clone(),
+            badges: held.badges.clone(),
+            desks: held.desks.clone(),
+            members: held.members.clone(),
+        },
+        guarded::ToOutput,
+    );
+
+    Router::new()
+        .nest(
+            "/teams",
+            guarded_resources::teams::routes::team_routes(held.teams, guarded::ToOutput, ByHeader),
+        )
+        .nest(
+            "/badges",
+            guarded_resources::badges::routes::badge_routes(held.badges, guarded::ToOutput),
+        )
+        .nest(
+            "/desks",
+            guarded_resources::desks::routes::desk_routes(held.desks, guarded::ToOutput, ByHeader),
+        )
+        .nest(
+            "/members",
+            guarded_resources::members::routes::member_routes(
+                held.members,
+                guarded::ToOutput,
+                ByHeader,
+            ),
+        )
+        .nest(
+            "/graphql",
+            guarded_graphql::routes::graph_routes(graph, ByHeader),
+        )
 }
 
 /// The app the followed project generated, over the storage this process was
@@ -351,6 +473,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if std::env::var("GOLDEN_APP").as_deref() == Ok("graphql-own") {
         return serve(own_graphql_app().await?).await;
+    }
+
+    if std::env::var("GOLDEN_APP").as_deref() == Ok("graphql-guarded") {
+        return serve(guarded_app().await?).await;
     }
 
     if std::env::var("GOLDEN_APP").as_deref() == Ok("followed") {
