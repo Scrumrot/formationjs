@@ -1,0 +1,4 @@
+# Written by Gradle. cmd.exe misreads a batch file whose lines end in a line
+# feed alone, and the jar is no text.
+*.bat text eol=crlf
+*.jar binary

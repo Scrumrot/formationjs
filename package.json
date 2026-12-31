@@ -21,6 +21,7 @@
     "golden:app": "node scripts/golden-app.mjs",
     "golden:app:rust": "node scripts/golden-app-rust.mjs && node scripts/golden-app-rust-browser.mjs",
     "golden:rust": "pnpm build && pnpm --filter @formationjs/example-golden-rust run generate && pnpm --filter @formationjs/example-golden-rust run check && pnpm --filter @formationjs/example-golden-rust run typecheck && pnpm --filter @formationjs/example-golden-rust run test",
+    "golden:java": "pnpm build && pnpm --filter @formationjs/example-golden-java run generate && pnpm --filter @formationjs/example-golden-java run check && pnpm --filter @formationjs/example-golden-java run typecheck && pnpm --filter @formationjs/example-golden-java run test",
     "check:packages": "node scripts/check-packages.mjs",
     "check:advisories": "node scripts/check-advisories.mjs",
     "check:images": "node scripts/check-base-images.mjs",

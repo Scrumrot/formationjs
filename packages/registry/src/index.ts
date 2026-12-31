@@ -62,6 +62,8 @@ export type {
   DatabaseId,
   Graph,
   GraphId,
+  PlannedApiFramework,
+  PlannedApiFrameworkId,
   ServedAgentSurfaceId,
   ServedGraphId,
   ServerLanguage,
@@ -83,5 +85,7 @@ export {
   databases,
   graphIds,
   graphs,
+  plannedApiFrameworkIds,
+  plannedApiFrameworks,
   resolveServer,
 } from "./server.js";

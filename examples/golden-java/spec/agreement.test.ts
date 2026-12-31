@@ -1,0 +1,286 @@
+import { describe, expect, it } from "vitest";
+
+import type { Json, Written } from "../../golden-rust/spec/agreement";
+import {
+  RESOURCES,
+  agreesOnBodies,
+  agreesOnRanges,
+  agreesOnRecords,
+  findsNothingInABlank,
+  holdsToVersions,
+  losesNoRevise,
+  saidOf,
+} from "../../golden-rust/spec/agreement";
+import type { Ask } from "../../golden-rust/spec/serving";
+import { send } from "../../golden-rust/spec/serving";
+import { inJava, isBuilt, javaService, javaServiceHeard } from "./service";
+
+// The Java service, asked what the Rust one is asked and held to the same
+// answers: the TypeScript service's, generated from the same schema. The cases
+// are the ones in `examples/golden-rust/spec/agreement.ts`, which says what
+// each is for. `rust` in them is the service under test, which here is Java.
+//
+// Not asked, because this target does not write it yet and refuses it by name:
+// files of records as CSV, storage in a database, and every resource but
+// `orders`.
+//
+// Where the two do differ, the difference is at the end of this file, by name,
+// with what each side says and why.
+
+const orders = RESOURCES.find((resource) => resource.slug === "orders");
+
+if (orders === undefined) throw new Error("the fixtures are missing");
+
+/** An order as the cases about writing want one: a field to write, and four changes that do not meet. */
+const written: Written = {
+  ...orders,
+  field: "notes",
+  changes: (round) => ({
+    notes: `notes ${round}`,
+    priority: (round % 3) + 1,
+    currency: ["USD", "EUR", "GBP"][round % 3] ?? "USD",
+    reference: `reference ${round}`,
+  }),
+};
+
+const order = orders.example.create as Readonly<Record<string, Json>>;
+
+describe("the Java service answers as the TypeScript one does", () => {
+  it("is built: `./gradlew bootJar` made the service this spec asks", () => {
+    // Said as a failure and not as a skip: a run that asked nothing of the
+    // Java service must not read as one that found it in agreement.
+    expect(isBuilt()).toBe(true);
+  });
+
+  agreesOnRecords(inJava, orders);
+  agreesOnRanges(inJava, orders);
+  findsNothingInABlank(inJava, orders);
+  losesNoRevise(inJava, written);
+  holdsToVersions(inJava, written);
+});
+
+describe("a request's body", () => {
+  agreesOnBodies(
+    {
+      service: javaService,
+      heard: javaServiceHeard,
+      // It takes no file of records yet, and does not say it does.
+      takes: "Send a record as JSON, with Content-Type: application/json.",
+    },
+    orders,
+  );
+});
+
+/** One body sent to both, and what each says of it. */
+const both = async (body: string): Promise<Readonly<{ typescript: string; java: string }>> => ({
+  typescript: saidOf(await send(orders.typescript(), "POST", "/orders", body)),
+  java: saidOf(await send(await javaService(), "POST", "/orders", body)),
+});
+
+/** What a service makes of an order with something put in it, as the text it answers in. */
+const stored = async (ask: Ask, put: Readonly<Record<string, Json>>): Promise<string> => {
+  const created = await send(ask, "POST", "/orders", JSON.stringify({ ...order, ...put }));
+
+  if (created.status !== 201) return String(created.status);
+
+  // Read again, and as text: what is asked is how the service spells what it kept.
+  return (await ask(created.location ?? "")).text();
+};
+
+describe("where Java itself would answer otherwise, and the service does not", () => {
+  it("writes a number as JavaScript does, and not as Java", async () => {
+    const body = JSON.stringify({ ...order, metadata: 0 }).replace(
+      '"metadata":0',
+      '"metadata":[1.0,2E2,-0.0,1e21,123456789012345678901,1e-7,5e-324,2e23]',
+    );
+    const spelled = async (ask: Ask): Promise<string | undefined> => {
+      const created = await send(ask, "POST", "/orders", body);
+
+      return /"metadata":(\[.*?\])/.exec(await (await ask(created.location ?? "")).text())?.[1];
+    };
+
+    expect(await spelled(await javaService())).toBe(
+      "[1,200,0,1e+21,123456789012345680000,1e-7,5e-324,2e+23]",
+    );
+    expect(await spelled(orders.typescript())).toBe(await spelled(await javaService()));
+  });
+
+  it("reads a body no Java parser takes by default: too deep, too large a number, half a pair", async () => {
+    // The Rust service answers each of these another way (its own spec says
+    // how). Here the parser's limits are lifted, and the rules answer.
+    const deep = (levels: number): string =>
+      JSON.stringify({ ...order, metadata: 0 }).replace(
+        '"metadata":0',
+        `"metadata":${"[".repeat(levels)}${"]".repeat(levels)}`,
+      );
+    const bodies = [
+      deep(63),
+      deep(64),
+      deep(1_001),
+      deep(40_000),
+      JSON.stringify(order).replace('"discount":3.5', '"discount":1e400'),
+      JSON.stringify({ ...order, notes: "a\ud800b" }),
+    ];
+    const answers = await Promise.all(bodies.map(both));
+
+    expect(answers.map(({ java }) => java)).toEqual(answers.map(({ typescript }) => typescript));
+    expect(answers.map(({ java }) => java.slice(0, 3))).toEqual(["201", ...Array(5).fill("422")]);
+  });
+
+  it("keeps a point in time to the millisecond a database would, however it rounds", async () => {
+    const SENT = [
+      "2030-01-18T09:30:00Z",
+      "2030-01-18T09:30:00.1239995Z",
+      // Half a microsecond that a double holds as a little less.
+      "2030-01-18T09:30:00.1259995Z",
+      "2030-01-18T09:30:00.9999996Z",
+      "0001-01-01T00:00:00Z",
+      "9999-12-31T23:59:59.9999994Z",
+      "9999-12-31T23:59:59.9999995Z",
+    ];
+    const held = async (ask: Ask): Promise<readonly (string | undefined)[]> =>
+      Promise.all(
+        SENT.map(
+          async (placedAt) =>
+            /"placedAt":"(.*?)"/.exec(await stored(ask, { placedAt }))?.[1] ?? "refused",
+        ),
+      );
+
+    expect(await held(await javaService())).toEqual([
+      "2030-01-18T09:30:00.000Z",
+      "2030-01-18T09:30:00.124Z",
+      "2030-01-18T09:30:00.125Z",
+      "2030-01-18T09:30:01.000Z",
+      "0001-01-01T00:00:00.000Z",
+      "9999-12-31T23:59:59.999Z",
+      "refused",
+    ]);
+    expect(await held(orders.typescript())).toEqual(await held(await javaService()));
+  });
+
+  it("takes for a URL what a browser does, where java.net.URI goes by an older standard", async () => {
+    const TAKEN = [
+      "http://example.com/a b",
+      "http://example.com/?q=|",
+      "HTTP:\\\\example.com",
+      " http://example.com/a\nb ",
+      "http://127.1",
+      "http://[::1]:80",
+      "http://\u2603.example",
+      "http://xn--bcher-kva.example",
+      "data:,x",
+      "foo://",
+    ];
+    const REFUSED = [
+      "http://",
+      "http://a b",
+      "http://256.1.1.1",
+      "http://1.2.3.4.5",
+      "http://a.com:65536",
+      "http://[::1",
+      "http://xn--a",
+      "http://a%2fb",
+      "example.com",
+    ];
+    const customer = order["customer"] as Readonly<Record<string, Json>>;
+    const kept = (ask: Ask): Promise<readonly string[]> =>
+      Promise.all(
+        [...TAKEN, ...REFUSED].map(async (website) => {
+          const text = await stored(ask, { customer: { ...customer, website } });
+
+          return text === "422" ? text : (/"website":(".*?[^\\]")/.exec(text)?.[1] ?? "");
+        }),
+      );
+    const java = await kept(await javaService());
+
+    expect(java).toEqual([
+      ...TAKEN.map((url) => JSON.stringify(url.trim().replace("\n", ""))),
+      ...REFUSED.map(() => "422"),
+    ]);
+    expect(await kept(orders.typescript())).toEqual(java);
+  });
+});
+
+describe("where the Java service differs, by name", () => {
+  // Pinned from both sides, so that a change on either is a failing case here
+  // and a line to take out of this list.
+
+  it("a value of the wrong type that has a length: Zod says so twice, Java once", async () => {
+    // As Rust. Zod asks text how long it is before it knows it wanted a list.
+    expect(await both(JSON.stringify({ ...order, lines: "" }))).toEqual({
+      typescript:
+        '422 {"error":"invalid","issues":[{"path":"lines","message":"Invalid input: expected array, received string"},{"path":"lines","message":"Add at least 1 item"}]}',
+      java: '422 {"error":"invalid","issues":[{"path":"lines","message":"Invalid input: expected array, received string"}]}',
+    });
+  });
+
+  it("a record's fields come in the schema's order, and in memory TypeScript's come as they were put", async () => {
+    // A Java record has its components in one order. The TypeScript repository
+    // hands back the object its validator built, which puts a field that may
+    // be null after the rest. JSON gives the order no meaning.
+    const names = async (ask: Ask): Promise<readonly string[]> =>
+      Object.keys(JSON.parse(await stored(ask, {})) as object);
+    const java = await names(await javaService());
+
+    expect(java).toEqual(["id", ...Object.keys(order)]);
+    expect(await names(orders.typescript())).not.toEqual(java);
+    expect([...(await names(orders.typescript()))].sort()).toEqual([...java].sort());
+  });
+
+  it("no files of records: a list is JSON whatever is asked for, and a CSV body is not read", async () => {
+    const asked = async (ask: Ask): Promise<readonly unknown[]> => {
+      const list = await ask("/orders", { headers: { accept: "text/csv" } });
+      const sent = await ask("/orders", {
+        method: "POST",
+        headers: { "content-type": "text/csv" },
+        body: "notes\nx",
+      });
+
+      return [list.headers.get("content-type"), list.headers.get("vary"), sent.status];
+    };
+
+    expect(await asked(orders.typescript())).toEqual(["text/csv; charset=utf-8", "Accept", 422]);
+    // With one kind of answer there is nothing for a cache to tell apart.
+    expect(await asked(await javaService())).toEqual(["application/json", null, 415]);
+  });
+
+  it("no id on an answer to a write: it is what an audit goes by, and there is none yet", async () => {
+    const id = async (ask: Ask): Promise<boolean> =>
+      (await ask("/orders", { method: "POST" })).headers.has("x-request-id");
+
+    expect([await id(orders.typescript()), await id(await javaService())]).toEqual([true, false]);
+  });
+
+  it("an address no route is for: Hono's words, and the service's own", async () => {
+    const said = (ask: Ask): Promise<readonly string[]> =>
+      Promise.all(
+        ["/orders/", "/orders/a/b", "/nowhere", "/orders;x=1"].map(async (path) =>
+          saidOf(await send(ask, "GET", path)),
+        ),
+      );
+
+    expect(await said(orders.typescript())).toEqual(Array(4).fill('404 "404 Not Found"'));
+    expect(await said(await javaService())).toEqual([
+      ...Array(3).fill('404 {"error":"not_found"}'),
+      // Spring reads `;x=1` as a parameter of the segment and not as part of its name.
+      "200",
+    ]);
+  });
+
+  it("a method a path has no route for: no such route to Hono, not allowed to Spring", async () => {
+    const asked = async (ask: Ask, method: string): Promise<readonly [number, string | null]> => {
+      const answer = await ask("/orders", { method });
+
+      return [answer.status, answer.headers.get("allow")];
+    };
+    const java = await javaService();
+
+    expect(await asked(orders.typescript(), "DELETE")).toEqual([404, null]);
+    const [status, allowed] = await asked(java, "DELETE");
+
+    // In an order Spring takes from a set.
+    expect([status, allowed?.split(/, ?/).sort()]).toEqual([405, ["GET", "POST"]]);
+    expect((await asked(orders.typescript(), "OPTIONS"))[0]).toBe(404);
+    expect((await asked(java, "OPTIONS"))[0]).toBe(200);
+  });
+});

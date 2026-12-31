@@ -1,0 +1,63 @@
+plugins {
+    id 'java'
+    id 'jacoco'
+    id 'org.springframework.boot' version '4.2.1'
+}
+
+group = 'golden'
+version = '0.0.1'
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    // The versions Spring Boot was tested with, for everything below that names none.
+    implementation platform(org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES)
+    implementation 'org.springframework.boot:spring-boot-starter-webmvc'
+
+    testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    // The oldest Java the classes run on, whichever newer JDK compiles them.
+    options.release = 17
+    options.encoding = 'UTF-8'
+}
+
+jacoco {
+    toolVersion = '0.8.16'
+}
+
+test {
+    useJUnitPlatform()
+}
+
+// Written where SonarQube's scanner looks for it: build/reports/jacoco/test/jacocoTestReport.xml.
+jacocoTestReport {
+    dependsOn test
+    reports {
+        xml.required = true
+    }
+}
+
+// SonarQube counts lines and branches together. Held to 80% each, they are never under it as one.
+jacocoTestCoverageVerification {
+    dependsOn test
+    violationRules {
+        rule {
+            limit {
+                counter = 'LINE'
+                minimum = 0.80
+            }
+            limit {
+                counter = 'BRANCH'
+                minimum = 0.80
+            }
+        }
+    }
+}
+
+check {
+    dependsOn jacocoTestReport, jacocoTestCoverageVerification
+}
