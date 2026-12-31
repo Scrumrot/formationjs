@@ -98,7 +98,7 @@
     "src/resources/threads/ThreadListTable.tsx": "8611cc574b89585acedd62acddf973c74a790e85ba0e151cfa6965e798576ba2",
     "src/resources/threads/ThreadListPage.tsx": "8538fa3479fc2b6faed3ada6b3fd486e639ff23425ac7e95a186a52b08c0d5f5",
     "src/resources/threads/useThreadListPage.ts": "40d938e5fe2ba23d74f1459ca1f4ecba82cd5cd3146d88525f8f7c9d43d5250c",
-    "src/resources/threads/ThreadDetails.tsx": "d292806c4e2ef40a70141ea964646148978bc176b7fbe52c8a146079e5eaf4e8",
+    "src/resources/threads/ThreadDetails.tsx": "275e33cea8852725c890482f8821d7c5c6e90fce3996f98b5ff518b9c5e2df8a",
     "src/resources/threads/ThreadDetailsPage.tsx": "7fbf4763906892daecbbd8505693466d8654836b77a7dfe6809a1d5400a05b89",
     "src/resources/threads/useThreadDetailsPage.ts": "438fd52fd4719c70acfe5e3dcb968acf9ce0bc4c746bb57b7208691476d3c61b",
     "src/resources/threads/ThreadForm/schema.ts": "66af3a625798d377d5a4b2c035120c84f14c1a96dfbcbeeb32eed83af9403450",

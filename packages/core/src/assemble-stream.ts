@@ -1,6 +1,6 @@
 import type { StreamBinding, UiAdapter } from "./adapters.js";
 import { assembleDetails, detailFields, heldIn } from "./assemble-details.js";
-import { cellOf, dateFormatSetup, lastSegment } from "./cell.js";
+import { cellOf, dateFormatSetup, lastSegment, madeKey } from "./cell.js";
 import type { ComponentIR, ComponentModule, Expr, ImportMap } from "./component-ir.js";
 import {
   binary,
@@ -75,13 +75,6 @@ const RECORD = "record";
 const ME = "me";
 
 const handle = (name: string): Expr => member(ref(STREAM), name);
-
-/** The key, where the service makes it: 36 characters that say nothing to anybody. */
-const madeKey = (field: FieldNode, key: string): boolean =>
-  lastSegment(field) === key &&
-  field.readOnly === true &&
-  field.shape.kind === "string" &&
-  field.shape.format === "uuid";
 
 /**
  * The fields a record says beside who and when, by name, in order. A layout's choice of

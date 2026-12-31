@@ -90,9 +90,13 @@ export const TIMED_OUT = Symbol("timed_out");
  * An answer, as data. 202 is a notification taken, which has no body. 200 is
  * a request that was read: a message with its `result`, or with the `error`
  * of a request this could not do. A call a handler refused is a 200 too: its
- * result says so (`isError`), with the handler's own body. Any other status
- * is a request no message was read from, with the status a route answers the
- * same refusal with and a message that answers nobody's `id`.
+ * result says so (`isError`), with the handler's own body. The one refusal that
+ * is not a 200 is a caller who could not be identified: that is a 401 with the
+ * same message, because a client signs in again on the status and not on
+ * what a result says, and one sent a 200 went on calling with a token that
+ * had run out. Any other status is a request no message was read from, with
+ * the status a route answers the same refusal with and a message that answers
+ * nobody's `id`.
  *
  * `allow` goes out as the `Allow` header of a 405, and `challenge`, which is
  * what to come back with where a handler said the caller could not be
@@ -102,7 +106,7 @@ export type ToolsAnswer = Readonly<{ status: 202 }> | ToolsSaid;
 
 /** An answer that has a body: one JSON-RPC message. */
 export type ToolsSaid = Readonly<{
-  status: 200 | 400 | 403 | 405 | 408 | 413 | 415;
+  status: 200 | 400 | 401 | 403 | 405 | 408 | 413 | 415;
   body: Readonly<{
     jsonrpc: "2.0";
     id: string | number | null;
@@ -866,7 +870,8 @@ export const createTools = (repositories: Repositories, info: ApiInfo, audit?: A
     const answer = await call({ given: given ?? {}, who: request.who, arrived: request.arrived });
 
     return {
-      status: 200,
+      // Whoever could not be identified is told so by the status too: see ToolsAnswer.
+      status: answer.status === 401 ? 401 : 200,
       body: { jsonrpc: "2.0", id, result: resultOf(answer) },
       // What to come back with, where the handler could not tell who was asking.
       ...(answer.challenge === undefined ? {} : { challenge: answer.challenge }),

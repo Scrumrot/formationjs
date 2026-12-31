@@ -2131,4 +2131,17 @@ describe("what a run says to do next", () => {
       expect(done.next).toEqual(["git diff", "npm install"]);
       expect(again.next).toBeUndefined();
     }));
+
+  it("does not say to install where the template changed and its package.json did not", () =>
+    inProject(async (project) => {
+      // The second template with the first one's package.json: files to read, nothing to install.
+      await project.template({ ...SECOND, "base/package.json": FIRST["base/package.json"] });
+
+      const done = await project.upgrade();
+
+      expect(done.ok).toBe(true);
+      expect(done.files.some(({ status }) => status !== "unchanged")).toBe(true);
+      expect(done.files.find(({ path }) => path === "package.json")?.status).toBe("unchanged");
+      expect(done.next).toEqual(["git diff"]);
+    }));
 });

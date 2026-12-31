@@ -1,7 +1,7 @@
 import type { ByRecord, TableColumn, TableColumnSort, UiAdapter } from "./adapters.js";
 import { isProse } from "./bindings.js";
 import type { Cell } from "./cell.js";
-import { cellOf, dateFormatSetup, lastSegment, reasonFor } from "./cell.js";
+import { cellOf, dateFormatSetup, lastSegment, madeKey, reasonFor } from "./cell.js";
 import type {
   ComponentIR,
   ComponentModule,
@@ -244,17 +244,6 @@ export const columnFields = (fields: readonly FieldNode[], wire: boolean): reado
   fields
     .filter((field) => place([field], wire, [], "").some((entry) => entry.kind === "column"))
     .map(lastSegment);
-
-/**
- * Whether a field is a key nobody reads: a UUID no client sends, which is one
- * the service makes. A number is read ("order 42"), and so is a key somebody
- * wrote.
- */
-const madeKey = (field: FieldNode, key: string): boolean =>
-  lastSegment(field) === key &&
-  field.readOnly === true &&
-  field.shape.kind === "string" &&
-  field.shape.format === "uuid";
 
 /**
  * The key a table of these fields leaves out where nobody chose its columns:

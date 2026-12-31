@@ -1291,7 +1291,10 @@ describe("who is calling", () => {
 
       expect(routed.status).toBe(status);
       // The request arrived and was read: what the handler said is in the result.
-      expect(answer.status).toBe(200);
+      // Nobody is told so by the status too, which is what a client signs in
+      // again on. A caller who is known and may not is a 200: signing in again
+      // would change nothing.
+      expect(answer.status).toBe(status === 401 ? 401 : 200);
       expect(resultOf(answer)).toEqual({ isError: true, structured: body, text: body, blocks: 1 });
       expect(resultOf(answer).structured).toEqual(await routed.json());
       // Told what to come back with exactly where the route says so.
@@ -1726,12 +1729,12 @@ describe("the protocol's own client", () => {
   });
 
   it("is told of a refusal in the result, and of a tool there is none of as an error", async () => {
-    const { client, ledger } = await connected();
+    const { client, ledger } = await connected(as("bob"));
     const refused = await client.callTool({ name: "ledgers_read", arguments: { id: ledger } });
 
     expect(refused.isError).toBe(true);
-    expect(refused.structuredContent).toEqual({ error: "unauthenticated" });
-    expect(refused.content).toEqual([{ type: "text", text: `{"error":"unauthenticated"}` }]);
+    expect(refused.structuredContent).toEqual({ error: "forbidden" });
+    expect(refused.content).toEqual([{ type: "text", text: `{"error":"forbidden"}` }]);
 
     const none = await client.callTool({ name: "ledgers_delete", arguments: {} }).then(
       () => undefined,
@@ -1740,5 +1743,24 @@ describe("the protocol's own client", () => {
 
     expect(none).toBeInstanceOf(McpError);
     expect((none as McpError).code).toBe(-32602);
+  });
+
+  it("is told by the status that it has to sign in, and is handed no result", async () => {
+    // A client signs in again on a 401 and on nothing else. Told in a result, with a 200,
+    // one whose token had run out went on calling and was refused every time.
+    const { client, ledger, entries } = await connected();
+    const fault: unknown = await client
+      .callTool({ name: "ledgers_read", arguments: { id: ledger } })
+      .then(
+        (result) => result,
+        (thrown: unknown) => thrown,
+      );
+
+    expect(fault).toBeInstanceOf(Error);
+    expect(fault).not.toBeInstanceOf(McpError);
+    // The route's own words are still what was sent, for whoever reads the body.
+    expect(String(fault)).toContain("unauthenticated");
+    // And on record as the route puts it: asked, and refused.
+    expect(plain(entries).map((entry) => [entry.operation, entry.status])).toEqual([["read", 401]]);
   });
 });

@@ -8,7 +8,7 @@ export type TaskDetailsProps = Readonly<{
   record: TaskWire;
 }>;
 
-/** One task, read on its own: each field's name beside what it holds, a group under its own name, and a list item by item. It draws the record it is handed and nothing else. Where that record came from, and what may be done with it, are whoever draws this one's to decide. */
+/** One task, read on its own: each field's name beside what it holds, a group under its own name, and a list item by item. It draws the record it is handed and nothing else. Where that record came from, and what may be done with it, are whoever draws this one's to decide. Not shown: id, the key the service makes. Name it in the resource's "layout" (under "details") to have it shown. */
 export const TaskDetails = ({ record }: TaskDetailsProps) => {
   const writtenDayFormat = Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
   const momentFormat = Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -28,8 +28,6 @@ export const TaskDetails = ({ record }: TaskDetailsProps) => {
           "& dd": { m: 0, whiteSpace: "pre-wrap", overflowWrap: "anywhere" },
         }}
       >
-        <dt>Id</dt>
-        <dd>{record.id}</dd>
         <dt>Title</dt>
         <dd>{record.title}</dd>
         <dt>Notes</dt>

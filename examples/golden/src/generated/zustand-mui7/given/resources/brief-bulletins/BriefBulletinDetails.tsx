@@ -8,7 +8,7 @@ export type BriefBulletinDetailsProps = Readonly<{
   record: BriefBulletinWire;
 }>;
 
-/** One brief bulletin, read on its own: each field's name beside what it holds, a group under its own name, and a list item by item. It draws the record it is handed and nothing else. Where that record came from, and what may be done with it, are whoever draws this one's to decide. A field that holds nothing is left out, and its name with it. */
+/** One brief bulletin, read on its own: each field's name beside what it holds, a group under its own name, and a list item by item. It draws the record it is handed and nothing else. Where that record came from, and what may be done with it, are whoever draws this one's to decide. A field that holds nothing is left out, and its name with it. Not shown: id, the key the service makes. Name it in the resource's "layout" (under "details") to have it shown. */
 export const BriefBulletinDetails = ({ record }: BriefBulletinDetailsProps) => {
   const momentFormat = Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
@@ -27,8 +27,6 @@ export const BriefBulletinDetails = ({ record }: BriefBulletinDetailsProps) => {
           "& dd": { m: 0, whiteSpace: "pre-wrap", overflowWrap: "anywhere" },
         }}
       >
-        <dt>Id</dt>
-        <dd>{record.id}</dd>
         <dt>Body</dt>
         <dd>{record.body}</dd>
       </Box>

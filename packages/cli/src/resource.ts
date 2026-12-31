@@ -1506,6 +1506,7 @@ const listPageOf = (
       // typed as the table's rows are: it is handed one of them.
       details: {
         fields: resource.fields,
+        key: resource.key.name,
         record: { type: client.recordType, from: `./${client.module}`, wire: true },
         ...(layout === undefined
           ? {}
