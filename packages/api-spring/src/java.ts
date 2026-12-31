@@ -54,6 +54,28 @@ export const javaString = (text: string): string =>
     (unit) => ESCAPES[unit] ?? `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`,
   )}"`;
 
+/**
+ * Text of several lines as a Java text block, each line under `indent`, which
+ * the compiler takes off again. It ends in a new line, whatever the text did.
+ */
+export const javaTextBlock = (text: string, indent: string): readonly string[] => [
+  `${indent}"""`,
+  ...text.split("\n").map((line) =>
+    line === ""
+      ? ""
+      : `${indent}${line
+          .replace(
+            /\\|"(?="")|[^\x20-\x7e]/g,
+            (unit) =>
+              // A quote as itself, unless two more follow it and would end the block.
+              ESCAPES[unit] ?? `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`,
+          )
+          // A space at the end of a line is taken off, unless it is written so.
+          .replace(/ $/, "\\s")}`,
+  ),
+  `${indent}"""`,
+];
+
 /** A number as a `double` literal. */
 export const javaDouble = (value: number): string =>
   Number.isInteger(value) && Math.abs(value) < 1e15 ? `${value}.0` : String(value);

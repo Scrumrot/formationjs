@@ -2,6 +2,8 @@
 // edited: code of your own goes in a file beside it.
 package golden.kit;
 
+import golden.kit.Column.Use;
+
 /**
  * One thing a list is narrowed by. A record that holds nothing in the field meets none, as in a
  * database, where nothing is equal to a blank.
@@ -11,10 +13,28 @@ package golden.kit;
 public record Condition<R>(Column<R> column, Test test, Object value) {
     /** How a field is compared with the value. */
     public enum Test {
-        EQUALS,
-        FROM,
-        TO,
-        CONTAINS
+        EQUALS(Use.EQUALS, ""),
+        FROM(Use.RANGE, ".from"),
+        TO(Use.RANGE, ".to"),
+        CONTAINS(Use.CONTAINS, ".contains");
+
+        private final Use use;
+        private final String suffix;
+
+        Test(Use use, String suffix) {
+            this.use = use;
+            this.suffix = suffix;
+        }
+
+        /** What a field has to be let do for it to be asked this. */
+        Use use() {
+            return use;
+        }
+
+        /** What a query calls it: the field's name, and this after it. */
+        String nameFor(Column<?> column) {
+            return column.name() + suffix;
+        }
     }
 
     boolean holds(R record) {

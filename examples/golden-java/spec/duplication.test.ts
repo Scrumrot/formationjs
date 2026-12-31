@@ -49,6 +49,7 @@ const javaOf = (schema: string, options: ResourceOptions = {}): readonly string[
     resource: resource.value,
     schemaOrigin: "generated",
     basePackage: "golden",
+    database: "postgres",
   }).files.flatMap(({ path, content }) => (path.endsWith(".java") ? [content] : []));
 };
 
@@ -57,11 +58,23 @@ type Unit = "statements" | "lines";
 
 const AT: Readonly<Record<Unit, RegExp>> = { statements: /[;{}]/, lines: /\n/ };
 
-/** A file in those, without its comments. */
+/**
+ * A file in those, without its comments. A text is any other text, as a
+ * scanner has it. But one of several lines, which is SQL here, is its lines
+ * where lines are counted: they are read by whoever reads the file, and are as
+ * much the same or not as any others.
+ */
 const partsOf = (source: string, unit: Unit): readonly string[] =>
   source
-    .replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, "")
-    .replace(/"(?:\\.|[^"\\])*"/g, '""')
+    .split('"""')
+    .map((piece, at) =>
+      at % 2 === 1
+        ? unit === "lines"
+          ? piece
+          : ""
+        : piece.replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, "").replace(/"(?:\\.|[^"\\])*"/g, '""'),
+    )
+    .join('""')
     .split(AT[unit])
     .map((part) => part.replace(/\s+/g, " ").trim())
     .filter((part) => part !== "");

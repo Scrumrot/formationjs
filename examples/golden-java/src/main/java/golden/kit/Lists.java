@@ -88,7 +88,7 @@ final class Lists<K, R> {
 
         for (Column<R> column : resource.columns()) {
             for (Test test : Test.values()) {
-                if (column.is(useOf(test)) && name.equals(column.name() + suffixOf(test))) {
+                if (column.is(test.use()) && name.equals(test.nameFor(column))) {
                     Object value = column.kind().read(raw);
                     String wrong = wrongWith(values, value == null, column.kind(), test);
 
@@ -120,23 +120,6 @@ final class Lists<K, R> {
         return test == Test.CONTAINS && Texts.length(raw) > LONGEST_CONTAINED
                 ? "Must be at most " + LONGEST_CONTAINED + " characters"
                 : null;
-    }
-
-    private static Use useOf(Test test) {
-        return switch (test) {
-            case EQUALS -> Use.EQUALS;
-            case FROM, TO -> Use.RANGE;
-            case CONTAINS -> Use.CONTAINS;
-        };
-    }
-
-    private static String suffixOf(Test test) {
-        return switch (test) {
-            case EQUALS -> "";
-            case FROM -> ".from";
-            case TO -> ".to";
-            case CONTAINS -> ".contains";
-        };
     }
 
     /** The order asked for, or null where it is refused. */

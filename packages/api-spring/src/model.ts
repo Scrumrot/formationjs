@@ -101,6 +101,7 @@ const TAKEN_TYPES: readonly string[] = [
   "Clock",
   "Double",
   "Instant",
+  "JdbcClient",
   "JsonInclude",
   "JsonProperty",
   "List",
@@ -113,6 +114,7 @@ const TAKEN_TYPES: readonly string[] = [
   "RestController",
   "Set",
   "String",
+  "TransactionOperations",
   "UUID",
   ...KIT_CLASSES,
 ];
@@ -471,8 +473,10 @@ export type Names = Readonly<{
   resource: string;
   repository: string;
   memoryRepository: string;
+  postgresRepository: string;
   routes: string;
   test: string;
+  postgresTest: string;
 }>;
 
 export const namesFor = (resource: Resource): Names => {
@@ -486,8 +490,10 @@ export const namesFor = (resource: Resource): Names => {
     resource: `${resource.name}Resource`,
     repository: `${resource.name}Repository`,
     memoryRepository: `${resource.name}MemoryRepository`,
+    postgresRepository: `${resource.name}PostgresRepository`,
     routes: `${resource.name}Routes`,
     test: `${resource.name}RoutesTest`,
+    postgresTest: `${resource.name}PostgresTest`,
   };
 };
 

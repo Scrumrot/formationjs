@@ -22,6 +22,7 @@ import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.JsonParser;
@@ -55,16 +56,22 @@ public final class Json {
                                     .build())
                     .build();
 
-    private static final JsonMapper MAPPER =
-            JsonMapper.builder()
-                    .disable(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY)
-                    .addModule(
-                            new SimpleModule()
-                                    .addSerializer(new Moments.Writer())
-                                    .addDeserializer(Instant.class, new Moments.Reader()))
-                    .build();
+    /** For what a client is sent, and for what a database is. They spell a moment differently. */
+    private static final JsonMapper MAPPER = mapper(Moments::text);
+
+    private static final JsonMapper STORED = mapper(Moments::stored);
 
     private Json() {}
+
+    private static JsonMapper mapper(Function<Instant, String> moments) {
+        return JsonMapper.builder()
+                .disable(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY)
+                .addModule(
+                        new SimpleModule()
+                                .addSerializer(new Moments.Writer(moments))
+                                .addDeserializer(Instant.class, new Moments.Reader()))
+                .build();
+    }
 
     /**
      * The value a JSON text spells. Read with a stack of its own and not by recursion: a body may
@@ -121,6 +128,16 @@ public final class Json {
     /** A tree the rules have passed, as the type it was checked for. */
     public static <T> T as(Map<String, Object> tree, Class<T> type) {
         return MAPPER.convertValue(tree, type);
+    }
+
+    /** A record a database spelled as JSON. */
+    static <T> T read(String text, Class<T> type) {
+        return MAPPER.convertValue(parse(text), type);
+    }
+
+    /** What a client sent, as JSON for a database to read. */
+    static String stored(Object input) {
+        return text(STORED.convertValue(input, LinkedHashMap.class));
     }
 
     /** A tree as JSON text, spelled as JavaScript's own {@code JSON.stringify} spells it. */
@@ -457,6 +474,7 @@ final class Texts {
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.function.Function;
 
 import tools.jackson.core.JsonGenerator;
 import tools.jackson.core.JsonParser;
@@ -466,11 +484,11 @@ import tools.jackson.databind.deser.std.StdDeserializer;
 import tools.jackson.databind.ser.std.StdSerializer;
 
 /**
- * A point in time as a record holds it: in UTC, to the millisecond.
+ * A point in time as a record holds it: in UTC, to the microsecond.
  *
- * <p>Postgres keeps microseconds and rounds to them through a double, and a record shows the first
- * three digits of what was kept. The same is done here, so that a record reads the same whatever
- * it is stored in.
+ * <p>Postgres keeps microseconds and rounds to them through a double, and a record's JSON shows
+ * the first three digits of what was kept. The same is done here, so that a record reads the same
+ * whatever it is stored in, and a database is sent what the client said.
  */
 final class Moments {
     /** How long {@code 2030-01-21T09:30:00} is: what stands before the fraction. */
@@ -480,6 +498,9 @@ final class Moments {
     private static final Instant LAST = Instant.parse(LAST_SECOND + ".999Z");
     private static final DateTimeFormatter TEXT =
             DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC);
+    private static final DateTimeFormatter STORED =
+            DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSSSSS'Z'")
+                    .withZone(ZoneOffset.UTC);
 
     private Moments() {}
 
@@ -487,7 +508,7 @@ final class Moments {
     static Instant read(String text) {
         Instant second = Instant.parse(text.substring(0, TO_THE_SECOND) + "Z");
 
-        return second.plusMillis(micros(text) / 1000);
+        return second.plusNanos(micros(text) * 1000);
     }
 
     /** The same as an end of a range, which is never past the last moment that can be spelled. */
@@ -506,21 +527,29 @@ final class Moments {
         return TEXT.format(moment);
     }
 
+    /** With every digit that is kept, for the database to keep. */
+    static String stored(Instant moment) {
+        return STORED.format(moment);
+    }
+
     private static long micros(String text) {
         String fraction = text.substring(TO_THE_SECOND, text.length() - 1);
 
-        return Math.round(Double.parseDouble("0" + fraction) * 1_000_000);
+        return (long) Math.rint(Double.parseDouble("0" + fraction) * 1_000_000);
     }
 
-    /** Writes a moment into a record's JSON. */
+    /** Writes a moment into a record's JSON, in one of the two ways above. */
     static final class Writer extends StdSerializer<Instant> {
-        Writer() {
+        private final transient Function<Instant, String> spelling;
+
+        Writer(Function<Instant, String> spelling) {
             super(Instant.class);
+            this.spelling = spelling;
         }
 
         @Override
         public void serialize(Instant moment, JsonGenerator out, SerializationContext context) {
-            out.writeString(Moments.text(moment));
+            out.writeString(spelling.apply(moment));
         }
     }
 

@@ -197,7 +197,6 @@ describe("what is refused, by name and with no file written", () => {
 
   it.each<readonly [string, () => SpringOutput]>([
     ["authored Zod schema", () => emit(plain, {}, { schemaOrigin: "authored" })],
-    ["(--db)", () => emit(plain, {}, { database: "postgres" })],
     ["as CSV", () => emit(plain, {}, { csv: true })],
     ["(--openapi)", () => emit(plain, {}, { openapi: true })],
     ["an audit", () => emit(plain, {}, { audit: {} })],
@@ -272,7 +271,13 @@ describe("the kit", () => {
   const all = files.map((file) => file.content).join("\n");
 
   it("is a class to a file, in its own package, with every gap filled", () => {
-    expect(files.length).toBeGreaterThan(KIT_CLASSES.length);
+    // A class a resource can see is one it cannot be called, the database's too.
+    expect(files.length).toBeGreaterThan(30);
+    files
+      .filter(({ path }) => path.startsWith("src/main"))
+      .forEach(({ path }) =>
+        expect(KIT_CLASSES).toContain(path.split("/").at(-1)?.replace(".java", "")),
+      );
     files.forEach(({ path, content }) => {
       const name = /\/com\/example\/shop\/kit\/(\w+)\.java$/.exec(path)?.[1];
 

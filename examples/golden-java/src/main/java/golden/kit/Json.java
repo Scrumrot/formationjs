@@ -9,6 +9,7 @@ import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.JsonParser;
@@ -42,16 +43,22 @@ public final class Json {
                                     .build())
                     .build();
 
-    private static final JsonMapper MAPPER =
-            JsonMapper.builder()
-                    .disable(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY)
-                    .addModule(
-                            new SimpleModule()
-                                    .addSerializer(new Moments.Writer())
-                                    .addDeserializer(Instant.class, new Moments.Reader()))
-                    .build();
+    /** For what a client is sent, and for what a database is. They spell a moment differently. */
+    private static final JsonMapper MAPPER = mapper(Moments::text);
+
+    private static final JsonMapper STORED = mapper(Moments::stored);
 
     private Json() {}
+
+    private static JsonMapper mapper(Function<Instant, String> moments) {
+        return JsonMapper.builder()
+                .disable(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY)
+                .addModule(
+                        new SimpleModule()
+                                .addSerializer(new Moments.Writer(moments))
+                                .addDeserializer(Instant.class, new Moments.Reader()))
+                .build();
+    }
 
     /**
      * The value a JSON text spells. Read with a stack of its own and not by recursion: a body may
@@ -108,6 +115,16 @@ public final class Json {
     /** A tree the rules have passed, as the type it was checked for. */
     public static <T> T as(Map<String, Object> tree, Class<T> type) {
         return MAPPER.convertValue(tree, type);
+    }
+
+    /** A record a database spelled as JSON. */
+    static <T> T read(String text, Class<T> type) {
+        return MAPPER.convertValue(parse(text), type);
+    }
+
+    /** What a client sent, as JSON for a database to read. */
+    static String stored(Object input) {
+        return text(STORED.convertValue(input, LinkedHashMap.class));
     }
 
     /** A tree as JSON text, spelled as JavaScript's own {@code JSON.stringify} spells it. */

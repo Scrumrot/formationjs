@@ -27,6 +27,7 @@ export {
   recordExpression,
   stampExpression,
 } from "./emit-repository.js";
+export { recordJson, sentValue } from "./json-row.js";
 export type { Snapshot } from "./emit-migration.js";
 export { planMigration } from "./emit-migration.js";
 export type {

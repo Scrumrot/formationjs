@@ -73,7 +73,7 @@ final class Notes {
             String site,
             Object extra,
             List<String> tags,
-            Instant madeAt) {}
+            Instant createdAt) {}
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record Input(
@@ -108,7 +108,7 @@ final class Notes {
                     optional("tags", list(text()).min(1, "None").max(2, "Too many")));
 
     private static final Column<Note> MADE =
-            Column.of("madeAt", Kind.INSTANT, Note::madeAt, Use.RANGE, Use.SORT, Use.CURSOR);
+            Column.of("createdAt", Kind.INSTANT, Note::createdAt, Use.RANGE, Use.SORT, Use.CURSOR);
 
     static final Resource<String, Note, Input> NOTE =
             new Resource<>(
@@ -118,7 +118,7 @@ final class Notes {
                     true,
                     Input.class,
                     RULES,
-                    Set.of("madeAt"),
+                    Set.of("createdAt"),
                     Set.of("about"),
                     List.of("at", "on"),
                     List.of(MADE),
@@ -161,7 +161,15 @@ final class Notes {
                                     Use.EQUALS,
                                     Use.SORT,
                                     Use.CURSOR),
-                            Column.of("about", Kind.TEXT, Note::about, Use.SORT),
+                            Column.of(
+                                    "about",
+                                    Kind.TEXT,
+                                    Note::about,
+                                    Use.EQUALS,
+                                    Use.CONTAINS,
+                                    Use.SORT),
+                            Column.of("at", Kind.INSTANT, Note::at, Use.RANGE),
+                            Column.of("site", Kind.TEXT, Note::site, Use.EQUALS, Use.CONTAINS),
                             MADE));
 
     private Notes() {}
@@ -192,7 +200,7 @@ final class Notes {
                     input.site(),
                     input.extra(),
                     input.tags(),
-                    before == null ? now : before.madeAt());
+                    before == null ? now : before.createdAt());
         }
     }
 

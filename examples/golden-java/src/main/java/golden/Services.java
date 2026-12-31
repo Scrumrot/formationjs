@@ -8,7 +8,6 @@ import java.util.Map;
 import java.util.Scanner;
 
 import org.springframework.boot.Banner;
-import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.web.server.context.WebServerApplicationContext;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -18,8 +17,9 @@ import org.springframework.context.ConfigurableApplicationContext;
  *
  * <p>The spec wants an empty service for each case. A JVM for each would take seconds, so one JVM
  * is told in lines: {@code start} answers {@code listening 52011}, a new app on a port the system
- * picked, and {@code stop 52011} takes that one down. It ends when nobody is left to tell it
- * anything, so a spec that dies leaves nothing behind.
+ * picked, and {@code stop 52011} takes that one down. With a database's address after it,
+ * {@code start} migrates that database and has the app keep its records there. It ends when nobody
+ * is left to tell it anything, so a spec that dies leaves nothing behind.
  */
 final class Services {
     private final InputStream told;
@@ -37,7 +37,12 @@ final class Services {
                 String line = lines.nextLine().strip();
 
                 if (line.equals("start")) {
-                    said.println("listening " + start());
+                    said.println("listening " + start("memory", ""));
+                } else if (line.startsWith("start ")) {
+                    String url = line.substring("start ".length());
+
+                    app("migrate").run(named(url)).close();
+                    said.println("listening " + start("default", url));
                 } else if (line.startsWith("stop ")) {
                     running.remove(Integer.parseInt(line.substring("stop ".length()))).close();
                 }
@@ -46,14 +51,25 @@ final class Services {
         running.values().forEach(ConfigurableApplicationContext::close);
     }
 
-    private int start() {
-        ConfigurableApplicationContext app =
-                new SpringApplicationBuilder(GoldenApplication.class)
-                        .web(WebApplicationType.SERVLET)
-                        .bannerMode(Banner.Mode.OFF)
-                        .registerShutdownHook(false)
-                        .properties("server.port=0", "logging.level.root=warn")
-                        .run();
+    private static SpringApplicationBuilder app(String profile) {
+        return new SpringApplicationBuilder(GoldenApplication.class)
+                .bannerMode(Banner.Mode.OFF)
+                .registerShutdownHook(false)
+                .profiles(profile)
+                .properties("server.port=0", "logging.level.root=warn");
+    }
+
+    /**
+     * The database, as an argument. As a default property it would lose to a DATABASE_URL this
+     * process inherited, and the one in a developer's shell is the database they work on: it
+     * would have been migrated, and written to by every case of the spec.
+     */
+    private static String[] named(String url) {
+        return url.isEmpty() ? new String[0] : new String[] {"--DATABASE_URL=" + url};
+    }
+
+    private int start(String profile, String url) {
+        ConfigurableApplicationContext app = app(profile).run(named(url));
         int port = ((WebServerApplicationContext) app).getWebServer().getPort();
 
         running.put(port, app);

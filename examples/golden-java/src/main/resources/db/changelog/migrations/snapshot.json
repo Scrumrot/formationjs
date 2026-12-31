@@ -1,0 +1,144 @@
+{
+  "version": 1,
+  "migrations": ["0001_create_orders.sql"],
+  "tables": [
+    {
+      "name": "orders",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "gen_random_uuid()",
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "customer",
+          "type": "jsonb",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "currency",
+          "type": "text",
+          "nullable": false,
+          "default": "'USD'",
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "orders_currency_in",
+              "expression": "\"currency\" in ('USD', 'EUR', 'GBP')"
+            }
+          ]
+        },
+        {
+          "name": "priority",
+          "type": "integer",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "orders_priority_in",
+              "expression": "\"priority\" in (1, 2, 3)"
+            }
+          ]
+        },
+        {
+          "name": "placed_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "deliver_by",
+          "type": "date",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "express",
+          "type": "boolean",
+          "nullable": false,
+          "default": "false",
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "discount",
+          "type": "double precision",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "orders_discount_min",
+              "expression": "\"discount\" > 0"
+            },
+            {
+              "name": "orders_discount_max",
+              "expression": "\"discount\" <= 100"
+            }
+          ]
+        },
+        {
+          "name": "notes",
+          "type": "text",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "orders_notes_max_length",
+              "expression": "char_length(\"notes\") <= 1000"
+            }
+          ]
+        },
+        {
+          "name": "reference",
+          "type": "text",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "orders_reference_max_length",
+              "expression": "char_length(\"reference\") <= 40"
+            }
+          ]
+        },
+        {
+          "name": "lines",
+          "type": "jsonb",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "orders_lines_min_items",
+              "expression": "jsonb_array_length(\"lines\") >= 1"
+            }
+          ]
+        },
+        {
+          "name": "metadata",
+          "type": "jsonb",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ]
+    }
+  ]
+}

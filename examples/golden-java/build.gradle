@@ -39,6 +39,14 @@ dependencies {
     implementation platform(org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES)
     implementation 'org.springframework.boot:spring-boot-starter-webmvc'
 
+    // Records are kept in Postgres, through Spring's own JDBC client and the pool it brings.
+    implementation 'org.springframework.boot:spring-boot-starter-jdbc'
+    // Liquibase 5 is under FSL-1.1-ALv2, which is not an open-source licence: it may be used for
+    // anything but a product that competes with Liquibase, and each release becomes Apache 2.0 two
+    // years after it came out. Whoever approves this project's licences has to be asked.
+    implementation 'org.springframework.boot:spring-boot-starter-liquibase'
+    runtimeOnly 'org.postgresql:postgresql'
+
     testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
 }
 
@@ -83,4 +91,33 @@ jacocoTestCoverageVerification {
 
 check {
     dependsOn jacocoTestReport, jacocoTestCoverageVerification
+}
+
+def databaseGiven = !(System.getenv('TEST_DATABASE_URL') ?: '').isBlank()
+def onCi = System.getenv('CI') != null
+
+tasks.register('testDatabase') {
+    description = 'Stops on CI where no database is named for the tests that need one.'
+    doLast {
+        if (onCi && !databaseGiven) {
+            throw new GradleException('TEST_DATABASE_URL is not set, and CI is: the tests that need a database would be left out. Name a Postgres they may make schemas in.')
+        }
+    }
+}
+
+test {
+    dependsOn 'testDatabase'
+    // Whether, and not which: a password has no place in what Gradle keeps of a build.
+    inputs.property('databaseGiven', databaseGiven)
+}
+
+// Coverage is checked either way. Where no database is named, the tests that need one did not
+// run and what they reach counts as not reached: a build that falls under the limit for that
+// reason says so on the line below.
+check {
+    doLast {
+        if (!databaseGiven) {
+            logger.lifecycle('The tests that need a database did not run, because TEST_DATABASE_URL is not set. Coverage was checked without them.')
+        }
+    }
 }

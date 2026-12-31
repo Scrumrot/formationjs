@@ -2138,15 +2138,33 @@ UI kit (C#, Python, USWDS) is started until the list is done.
    - **It answers GraphQL too**, as an option beside the routes, through Spring for
      GraphQL, which takes a schema document as text.
 
-   Built, the first slice (2026-12-30): `packages/api-spring`, not yet published, and
-   `examples/golden-java`, which the emitter is called for directly. One resource kept
-   in memory with every REST route it has: a list with filters, ranges, sort and cursor,
-   read, create, replace, revise and remove, with version tags and `If-Match`. The
+   Built (2026-12-30): `packages/api-spring`, not yet published, and
+   `examples/golden-java`, which the emitter is called for directly. One resource, in
+   memory or in PostgreSQL, with every REST route it has: a list with filters, ranges,
+   sort and cursor, read, create, replace, revise and remove, with version tags and
+   `If-Match`. The
    registry lists `spring` as planned, so `--api spring` is refused as on the roadmap
    and not as an unknown word. The Java program answers the cases the Rust program is
    held to (`examples/golden-rust/spec/agreement.ts`, shared by both), with each
-   difference from TypeScript pinned beside its reason. Not built, and each refused by
-   name with no file written: Postgres and Liquibase, CSV, audit, access rules, a
+   difference from TypeScript pinned beside its reason.
+
+   In PostgreSQL the repository is plain SQL through `JdbcClient`, with every value a
+   bound parameter. For the same requests its table holds the rows the TypeScript
+   service's holds. A write locks the row from the read to the update
+   (`select ... for update`), as the Rust service does. Liquibase 5.0.5 runs
+   formation's own migrations, one changeset to a file, and a later migration adds a
+   file and changes none. The same jar migrates under the Spring profile `migrate` and
+   serves without it. The service does not start on a database that is behind, or that
+   was migrated with a file changed since, and says what to run. Liquibase's analytics
+   are off. The database is named by `DATABASE_URL`, and a start says so where the
+   connection to it is not encrypted. The 80% gate counts the PostgreSQL repository and
+   is checked on every build. The tests that need a database run where
+   `TEST_DATABASE_URL` names a server: without one the build says they did not run, and
+   on CI it fails. Not built yet: `DATABASE_PASSWORD_FILE`, which the other two services
+   read, and a service with no `DATABASE_URL` does not start, where they keep records in
+   memory. Both wait for the template.
+
+   Not built, and each refused by name with no file written: CSV, audit, access rules, a
    followed list, OpenAPI, references between records, GraphQL, and the templates.
 
    One difference to settle before access rules: Spring reads `;x=1` in an address as a

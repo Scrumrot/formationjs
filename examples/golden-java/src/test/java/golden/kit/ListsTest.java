@@ -20,8 +20,13 @@ import golden.kit.Notes.Note;
 
 /** What a list is asked for, and in which order it comes. */
 class ListsTest {
-    private final Lists<String, Note> lists = new Lists<>(Notes.NOTE);
-    private final Repository<String, Note, Input> notes = new Notes.Memory();
+    final Lists<String, Note> lists = new Lists<>(Notes.NOTE);
+    final Repository<String, Note, Input> notes = repository();
+
+    /** For the same to be asked of notes stored elsewhere. */
+    Repository<String, Note, Input> repository() {
+        return new Notes.Memory();
+    }
 
     @BeforeEach
     void storesFourNotes() {
@@ -56,8 +61,8 @@ class ListsTest {
                 "done=true|''|0",
                 "done=false&offset=2|b,c|4",
                 "on.from=2030-01-22|''|0",
-                "madeAt.to=2030-01-21T09:30:00.1235Z|D,a,b,c|4",
-                "madeAt.from=9999-12-31T23:59:59.99999999Z|''|0"
+                "createdAt.to=2030-01-21T09:30:00.1235Z|D,a,b,c|4",
+                "createdAt.from=9999-12-31T23:59:59.99999999Z|''|0"
             })
     void answersWithTheRecordsAskedFor(String query, String found, long total) {
         Page<Note> page = notes.list(lists.read(query));
@@ -77,7 +82,8 @@ class ListsTest {
                 "score.from=x|score.from: Must be a number",
                 "done=x|done: Must be true or false",
                 "on.to=x|on.to: Must be a day, as YYYY-MM-DD",
-                "madeAt.to=x|madeAt.to: Must be a date and time in UTC, as 2030-01-21T09:30:00Z",
+                "createdAt.to=x"
+                        + "|createdAt.to: Must be a date and time in UTC, as 2030-01-21T09:30:00Z",
                 "sort=x|sort: Not something this list can be sorted by",
                 "sort=slug&sort=slug|sort: Given more than once",
                 "after=x|after: Not a cursor this list gave",
