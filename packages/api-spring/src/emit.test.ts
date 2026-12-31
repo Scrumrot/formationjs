@@ -344,6 +344,29 @@ describe("the build", () => {
     );
   });
 
+  it("locks every version, its own plugins' too, and says how the locks are written", () => {
+    const source = build().files[0]?.content ?? "";
+
+    // Before the plugins, which is the one place it is read in time for them.
+    expect(source.indexOf("resolutionStrategy.activateDependencyLocking()")).toBeGreaterThan(0);
+    expect(source.indexOf("resolutionStrategy.activateDependencyLocking()")).toBeLessThan(
+      source.indexOf("\nplugins {"),
+    );
+    expect(source).toContain("dependencyLocking {\n    lockAllConfigurations()\n}");
+    expect(source).toContain("./gradlew dependencies --write-locks");
+    // The files are Gradle's: one written here would be somebody's guess.
+    expect(build().files.map((file) => file.path)).toEqual(["build.gradle", "settings.gradle"]);
+  });
+
+  it("holds the build script's commons-lang3 past the advisory Boot's plugin brings", () => {
+    const source = build().files[0]?.content ?? "";
+    const script = source.slice(source.indexOf("buildscript {"), source.indexOf("\nplugins {"));
+
+    expect(script).toMatch(
+      /constraints \{[^}]*GHSA-j288-q9x7-2f5v[^}]*\n +classpath 'org\.apache\.commons:commons-lang3:3\.18\.0'\n/,
+    );
+  });
+
   it("asks for no JDK of its own, which Gradle would download", () => {
     expect(
       build()

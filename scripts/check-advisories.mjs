@@ -9,8 +9,8 @@
 // that. They run against whatever is newest today.
 //
 // So three things are asked of OSV (https://osv.dev), which holds the GitHub
-// advisories for npm, the RustSec ones for crates and the Go ones that cover
-// Terraform's providers:
+// advisories for npm and Maven, the RustSec ones for crates and the Go ones
+// that cover Terraform's providers:
 //
 //   floors     the lowest version every range in a template lets in, every
 //              range a run tells a project to install, every range a
@@ -18,10 +18,13 @@
 //              is what arrives beside the CLI), and every range
 //              examples/golden holds: the CLI names those to a project that
 //              is there already (`adopt`, and a run that finds the pages'
-//              cache library unlisted), and no template lists some of them
+//              cache library unlisted), and no template lists some of them;
+//              and the versions the Java target writes into a build: Spring
+//              Boot's, JaCoCo's and Gradle's own
 //   resolved   every package pnpm-lock.yaml holds, every package the docs
-//              site's own lock file holds, and every crate in the lock files
-//              of the Rust examples: what the tests ran against, what builds
+//              site's own lock file holds, every crate in the lock files
+//              of the Rust examples, and every Maven package in the lock
+//              files of the Java one: what the tests ran against, what builds
 //              the site, and what this repository's own tools are
 //   providers  the Terraform providers the templates' lock files pin
 //
@@ -229,6 +232,87 @@ const cargoResolved = walk(join(root, "examples"))
     ].map(([, name, version]) => ({ ecosystem: "crates.io", name, version, where: shown(path) })),
   );
 
+/**
+ * What the Java target writes into every build it makes. They are versions and
+ * no ranges, and are asked about as they are. Read where the emitter says
+ * them, so that a default which gains an advisory fails here whether or not
+ * the example was made again since, and one that is no longer said there stops
+ * this check, as above.
+ *
+ * Spring Boot is asked about as three packages: the plugin a build names, the
+ * list of versions it goes by, and Boot itself, which is where an advisory on
+ * it is filed. commons-lang3 is a version the emitter raises over the one
+ * Boot's plugin brings. Gradle is what the example's wrapper pins, and its own
+ * advisories are filed under the two names its jars were published by.
+ */
+const JAVA_BUILD = join(root, "packages", "api-spring", "src", "build.ts");
+const JAVA_EXAMPLE = join(root, "examples", "golden-java");
+
+const mavenDefaults = [
+  {
+    path: JAVA_BUILD,
+    said: /SPRING_BOOT_VERSION = "([^"]+)"/,
+    names: [
+      "org.springframework.boot:spring-boot-gradle-plugin",
+      "org.springframework.boot:spring-boot-dependencies",
+      "org.springframework.boot:spring-boot",
+    ],
+  },
+  {
+    path: JAVA_BUILD,
+    said: /JACOCO_VERSION = "([^"]+)"/,
+    names: [
+      "org.jacoco:org.jacoco.agent",
+      "org.jacoco:org.jacoco.ant",
+      "org.jacoco:org.jacoco.core",
+    ],
+  },
+  {
+    path: JAVA_BUILD,
+    said: /COMMONS_LANG_VERSION = "([^"]+)"/,
+    names: ["org.apache.commons:commons-lang3"],
+  },
+  {
+    path: join(JAVA_EXAMPLE, "gradle", "wrapper", "gradle-wrapper.properties"),
+    said: /distributionUrl=.*\/gradle-(\d[\d.]*)-(?:bin|all)\.zip/,
+    names: ["org.gradle:gradle-core", "org.gradle:gradle-tooling-api"],
+  },
+].flatMap(({ path, said, names }) => {
+  const version = said.exec(readFileSync(path, "utf8"))?.[1];
+
+  if (version === undefined) {
+    throw new Error(
+      `${shown(path)} no longer says a version this asks about (${said.source}). Change this check to read it where it is now.`,
+    );
+  }
+
+  return names.map((name) => ({ ecosystem: "Maven", name, version, where: shown(path) }));
+});
+
+/**
+ * Every package the Java example's two lock files hold: what it is built from
+ * and tested with, and what Gradle's plugins bring to the build. A line is
+ * `group:name:version=` and the configurations it is in. Spring Boot chooses
+ * nearly all of them, so no file but these says which they are.
+ *
+ * Both by name and not looked for: one that is not there is a build whose
+ * versions nobody is checking, and has to fail.
+ */
+const mavenResolved = ["gradle.lockfile", "buildscript-gradle.lockfile"].flatMap((file) => {
+  const path = join(JAVA_EXAMPLE, file);
+  const held = [...readFileSync(path, "utf8").matchAll(/^([^\s:=#]+:[^\s:=]+):([^\s:=]+)=/gm)].map(
+    ([, name, version]) => ({ ecosystem: "Maven", name, version, where: shown(path) }),
+  );
+
+  if (held.length === 0) {
+    throw new Error(
+      `${shown(path)} names no package. Write it again: pnpm --filter @formationjs/example-golden-java run lock`,
+    );
+  }
+
+  return held;
+});
+
 /** A provider's releases are a Go module's, and that is what the advisories are filed under. */
 const providers = templates
   .filter((path) => path.endsWith("_terraform.lock.hcl"))
@@ -253,6 +337,8 @@ const questions = [
       ...npmResolved,
       ...siteResolved,
       ...cargoResolved,
+      ...mavenDefaults,
+      ...mavenResolved,
       ...providers,
     ].map((entry) => [`${entry.ecosystem} ${entry.name}@${entry.version}`, entry]),
   ).values(),
@@ -348,11 +434,13 @@ const report = [
   ...lines(npmResolved, (entry) => `pnpm-lock.yaml holds ${entry.name}@${entry.version}`),
   ...lines(siteResolved, (entry) => `${entry.where} holds ${entry.name}@${entry.version}`),
   ...lines(cargoResolved, (entry) => `${entry.where} holds ${entry.name}@${entry.version}`),
+  ...lines(mavenDefaults, (entry) => `${entry.where} pins ${entry.name}@${entry.version}`),
+  ...lines(mavenResolved, (entry) => `${entry.where} holds ${entry.name}@${entry.version}`),
   ...lines(providers, (entry) => `${entry.where} pins ${entry.name}@${entry.version}`),
 ];
 
 console.log(
-  `Asked about ${floors.length} ranges in the templates, the published packages and examples/golden, ${npmResolved.length} packages, ${siteResolved.length} of the docs site's and ${cargoResolved.length} crates in the lock files, and ${providers.length} Terraform providers.`,
+  `Asked about ${floors.length} ranges in the templates, the published packages and examples/golden, ${npmResolved.length} packages, ${siteResolved.length} of the docs site's, ${cargoResolved.length} crates and ${mavenResolved.length} Maven packages in the lock files, ${mavenDefaults.length} Maven packages the Java target pins, and ${providers.length} Terraform providers.`,
 );
 
 if (report.length > 0) {

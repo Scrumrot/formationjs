@@ -9,6 +9,21 @@ import type { Diagnostic, GeneratedFile } from "@formationjs/core";
  * plugin that used to do it (`io.spring.dependency-management`) is one more
  * thing to keep up to date and is not needed for this.
  *
+ * Every version is locked, the ones the plugins bring included. Most of them
+ * are Boot's choice and stand in no file of the project's, so without the
+ * lock files there is nothing to read them from: not for a person, and not
+ * for a check that asks whether one has a known vulnerability. The lock files
+ * themselves are Gradle's to write and are not made here. Working one out
+ * takes a resolution over the network, and a file made from memory would hold
+ * a build to versions nobody resolved. Until they are written the build runs
+ * unlocked, which is what lets a new project write its first ones.
+ *
+ * What Gradle does with a lock is to build with the version it names. So one
+ * edited by hand fails the build where this file names another version (Boot's
+ * plugin and its list of versions), and is obeyed where only Boot does. The
+ * example is therefore locked again by every run of `golden:java`, and CI
+ * fails where that changes a file.
+ *
  * No toolchain is asked for. Gradle would download a JDK for one, and a
  * machine that may not is a machine that then cannot build. The compiler is
  * told which release to hold to instead, and any JDK from that one up will do.
@@ -26,6 +41,18 @@ export const isJavaRelease = (release: unknown): release is JavaRelease =>
 
 export const SPRING_BOOT_VERSION = "4.2.1";
 export const JACOCO_VERSION = "0.8.16";
+
+/**
+ * The oldest commons-lang3 the build script may load. Spring Boot's Gradle
+ * plugin brings 3.16.0, by way of commons-compress, and that one can be made
+ * to recurse until it fails (GHSA-j288-q9x7-2f5v, fixed in 3.18.0). It runs
+ * where the project is built and is not in what is shipped, but a scan of the
+ * project reads the lock file and names it all the same.
+ *
+ * To be taken out, with its block below, once the plugin itself brings 3.18.0
+ * or newer.
+ */
+export const COMMONS_LANG_VERSION = "3.18.0";
 
 export type SpringBuildInput = Readonly<{
   /** The project's name, which its jar is named by. */
@@ -48,7 +75,23 @@ export type SpringBuildOutput = Readonly<{
 const groovy = (text: string): string => `'${text.replace(/[\\']/g, (mark) => `\\${mark}`)}'`;
 
 const buildSource = (basePackage: string, release: JavaRelease): string =>
-  `plugins {
+  `// What the plugins below bring to the build is locked too. This block comes first: Gradle takes
+// only a few kinds of block before the plugins, and has resolved them by the end of theirs.
+buildscript {
+    configurations.classpath {
+        resolutionStrategy.activateDependencyLocking()
+    }
+
+    dependencies {
+        constraints {
+            // Boot's plugin brings 3.16.0, which has GHSA-j288-q9x7-2f5v. This is here only until the
+            // plugin brings 3.18.0 or newer itself.
+            classpath 'org.apache.commons:commons-lang3:${COMMONS_LANG_VERSION}'
+        }
+    }
+}
+
+plugins {
     id 'java'
     id 'jacoco'
     id 'org.springframework.boot' version '${SPRING_BOOT_VERSION}'
@@ -59,6 +102,13 @@ version = '0.0.1'
 
 repositories {
     mavenCentral()
+}
+
+// Every version is taken from gradle.lockfile and, for the plugins', buildscript-gradle.lockfile. A
+// build that asks for what they do not hold fails. After changing a dependency, write them again:
+// ./gradlew dependencies --write-locks
+dependencyLocking {
+    lockAllConfigurations()
 }
 
 dependencies {

@@ -78,6 +78,12 @@ const TS_EXAMPLES = ["golden-apps"];
 const RUST_EXAMPLES = ["rust", "rust-apps"];
 
 /**
+ * The job of the Java golden project. No template is made in Java yet, so no
+ * journey goes with it.
+ */
+const JAVA_EXAMPLE = ["java"];
+
+/**
  * The jobs a project made from each template is checked by: the examples of
  * its language, and its journeys, one for each way of signing in it is
  * walked with.
@@ -119,7 +125,7 @@ const journeysOf = (templates) =>
   jobsOf(templates).filter((job) => ![...TS_EXAMPLES, ...RUST_EXAMPLES].includes(job));
 
 /** Every job a pull request may do without. */
-export const JOBS = jobsOf([...TS_TEMPLATES, ...RUST_TEMPLATES]);
+export const JOBS = unique([...jobsOf([...TS_TEMPLATES, ...RUST_TEMPLATES]), ...JAVA_EXAMPLE]);
 
 /** The jobs that are never asked about: the last runs only weekly, and the others always. */
 export const NOT_CHOSEN = ["changes", "check", "goldens", "base-images"];
@@ -179,6 +185,25 @@ const RULES = [
     jobs: jobsOf(RUST_TEMPLATES),
   },
   {
+    why: "the Java output, which nothing but its golden project is made with",
+    under: /^packages\/api-spring\//,
+    jobs: JAVA_EXAMPLE,
+  },
+  {
+    why: "the Java golden project, which nothing else reads",
+    under: /^examples\/golden-java\//,
+    jobs: JAVA_EXAMPLE,
+  },
+  {
+    // The cases the Rust service is asked, and how each is sent, are asked of
+    // the Java one too: its spec imports both files. They import the servers
+    // in `typescript/` in turn, so a change that breaks one of those stops the
+    // Java spec from loading. The rest of the project is Rust's alone.
+    why: "what the Rust service is asked, which the Java one is asked too",
+    under: /^examples\/golden-rust\/(spec\/(agreement|serving)\.ts$|typescript\/)/,
+    jobs: [...RUST_EXAMPLES, ...JAVA_EXAMPLE],
+  },
+  {
     why: "an example of the Rust output: it is the generator that wrote it that reaches further",
     under: /^examples\/(golden-rust|golden-app-axum[^/]*)\//,
     jobs: RUST_EXAMPLES,
@@ -199,10 +224,12 @@ const RULES = [
   {
     // `goldens` regenerates and tests these. The Rust golden project reads
     // them too: its spec holds the Rust output to the generated TypeScript
-    // server, and its forms are written into the forms' example.
-    why: "the generated forms and server, which the Rust golden project is held to",
+    // server, and its forms are written into the forms' example. So does the
+    // Java one: it is made from the forms' order schema, held to the same
+    // generated server, and measured against the server's product schema.
+    why: "the generated forms and server, which the Rust and Java golden projects are held to",
     under: /^examples\/(golden|golden-api)\//,
-    jobs: RUST_EXAMPLES,
+    jobs: [...RUST_EXAMPLES, ...JAVA_EXAMPLE],
   },
   {
     why: "the TypeScript journeys' own script",

@@ -1,3 +1,19 @@
+// What the plugins below bring to the build is locked too. This block comes first: Gradle takes
+// only a few kinds of block before the plugins, and has resolved them by the end of theirs.
+buildscript {
+    configurations.classpath {
+        resolutionStrategy.activateDependencyLocking()
+    }
+
+    dependencies {
+        constraints {
+            // Boot's plugin brings 3.16.0, which has GHSA-j288-q9x7-2f5v. This is here only until the
+            // plugin brings 3.18.0 or newer itself.
+            classpath 'org.apache.commons:commons-lang3:3.18.0'
+        }
+    }
+}
+
 plugins {
     id 'java'
     id 'jacoco'
@@ -9,6 +25,13 @@ version = '0.0.1'
 
 repositories {
     mavenCentral()
+}
+
+// Every version is taken from gradle.lockfile and, for the plugins', buildscript-gradle.lockfile. A
+// build that asks for what they do not hold fails. After changing a dependency, write them again:
+// ./gradlew dependencies --write-locks
+dependencyLocking {
+    lockAllConfigurations()
 }
 
 dependencies {

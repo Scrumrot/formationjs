@@ -392,6 +392,70 @@ jobs:
       - name: Rust golden project is up to date
         run: git diff --exit-code -- examples/golden-rust/src examples/golden-rust/followed examples/golden-rust/typescript examples/golden-rust/web examples/golden/src/generated/zustand-mui9-axum examples/golden-rust/Cargo.lock
 
+  # The Java target, in a job of its own for the reason Rust has one: a
+  # toolchain nothing else here needs.
+  #
+  # The committed Java is what the generator writes, and its lock files are
+  # what Gradle resolves. It compiles, passes the tests generated with it, and
+  # those reach the share of it Gradle is told to hold. And the service it
+  # builds gives the answers the TypeScript service gives to the requests the
+  # Rust one is asked; where the two differ is a list in
+  # examples/golden-java/spec, pinned by name.
+  #
+  # Once on each Java a project may be compiled for. The classes are for the
+  # oldest of the three each time. What differs is the JDK that compiles and
+  # runs them: a pattern, a number's spelling and a character's class have
+  # each changed between releases.
+  java:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'java')
+    strategy:
+      fail-fast: false
+      matrix:
+        java: [17, 21, 25]
+    runs-on: ubuntu-latest
+    # Under two minutes on a developer's machine with everything downloaded,
+    # and a runner is a few times slower. With nothing cached it fetches Gradle
+    # and some hundred packages first. The limit is for a run that hangs.
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+
+      # One for each Java: Gradle keeps what it made for one beside what it
+      # downloaded, and three jobs that end together would write one key.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: java-${{ runner.os }}-${{ matrix.java }}-${{ hashFiles('examples/golden-java/gradle/wrapper/gradle-wrapper.properties', 'examples/golden-java/gradle.lockfile', 'examples/golden-java/buildscript-gradle.lockfile') }}
+
+      # With no daemon: one left running after the step holds files in the
+      # cache that is saved when the job ends.
+      - name: Java golden project
+        run: pnpm golden:java
+        env:
+          GRADLE_OPTS: -Dorg.gradle.daemon=false
+
+      # The whole folder: what the run writes is most of it, and nothing else
+      # in it can have changed.
+      - name: Java golden project is up to date
+        run: git diff --exit-code -- examples/golden-java
+
   # The Rust templates, each made into a project and gone through, beside the
   # job above and not after it. The two were one, and took 47 minutes of its
   # fifty on a slow runner. Nothing here reads what that one makes: these

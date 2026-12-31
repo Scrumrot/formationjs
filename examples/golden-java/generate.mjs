@@ -9,7 +9,8 @@
 //
 // Written by hand, and never touched by this: `src/main/java/golden/*.java`,
 // `src/test/java/golden/*.java`, the wrapper Gradle wrote for itself
-// (`gradlew`, `gradlew.bat`, `gradle/wrapper/`), and the spec.
+// (`gradlew`, `gradlew.bat`, `gradle/wrapper/`), and the spec. Nor the lock
+// files, which are Gradle's too: `npm run lock` writes them, after this.
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
