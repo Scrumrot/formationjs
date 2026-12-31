@@ -2221,8 +2221,8 @@ UI kit (C#, Python, USWDS) is started until the list is done.
    Spring takes what follows a semicolon for a parameter, so `/orders;x=1` would have
    been answered as `/orders`, and an access rule would have been shown another address
    than the route. Encoded (`%3B`), a semicolon is a character of a key.
-   A letter of a route written as its code (`/%6Frders`) is refused for the same reason.
-   Hono serves that one as `/orders`, which is not changed here.
+   A letter of a route written as its code (`/%6Frders`) is refused for the same reason,
+   as the TypeScript service refuses it (section 10, "An address is spelled one way").
 
    Access rules, record rules and audit entries are built (2026-12-31), with the
    answers the TypeScript service gives. Each handler method states its own operation, and

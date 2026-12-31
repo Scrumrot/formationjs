@@ -359,49 +359,6 @@ describe("where the Java service differs, by name", () => {
     expect(await asked(await javaService())).toEqual(["/badges/B%3B7", 200, 200, 404, 404]);
   });
 
-  it("a letter of a route written as its code: the route to Hono, and no address of this service", async () => {
-    // Hono decodes a path before it looks for its route, and so does Spring. A
-    // rule in front that goes by the address as it was sent would have been
-    // shown another one, so here such an address is refused before Spring sees
-    // it. That Hono serves it is the TypeScript side's to change.
-    const asked = async (ask: Ask): Promise<readonly (number | string | null)[]> => {
-      const made = await send(ask, "POST", "/badges", '{"code":"abc","colour":"red"}');
-
-      return [
-        made.status,
-        (await send(ask, "GET", "/%62adges")).status,
-        (await send(ask, "GET", "/%62adges/abc")).status,
-        (await send(ask, "POST", "/%62adges", '{"code":"abd","colour":"red"}')).location,
-        // What was stored by that, asked at the address there is.
-        (await send(ask, "GET", "/badges/abd")).status,
-        // A letter of the key is the key's, however it is written.
-        (await send(ask, "GET", "/badges/%61bc")).status,
-        (await send(ask, "DELETE", "/%62adges/abc")).status,
-        (await send(ask, "GET", "/badges/abc")).status,
-      ];
-    };
-
-    expect(await asked(linkedInTypescript())).toEqual([
-      ...[201, 200, 200, "/badges/abd", 200, 200],
-      ...[204, 404],
-    ]);
-
-    const java = await javaService();
-
-    expect(await asked(java)).toEqual([201, 404, 404, null, 404, 200, 404, 200]);
-    // Every resource's, and the description's, which has an address of one part.
-    expect(
-      await Promise.all(
-        ["/openapi.json", "/%6Fpenapi.json", "/%6Frders", "/%6Dembers/x"].map(async (path) =>
-          saidOf(await send(java, "GET", path)),
-        ),
-      ),
-    ).toEqual([
-      expect.stringMatching(/^200\b/),
-      ...Array.from({ length: 3 }, () => '404 {"error":"not_found"}'),
-    ]);
-  });
-
   it("a method a path has no route for: no such route to Hono, not allowed to Spring", async () => {
     const asked = async (ask: Ask, method: string): Promise<readonly [number, string | null]> => {
       const answer = await ask("/orders", { method });
@@ -417,5 +374,46 @@ describe("where the Java service differs, by name", () => {
     expect([status, allowed?.split(/, ?/).sort()]).toEqual([405, ["GET", "POST"]]);
     expect((await asked(orders.typescript(), "OPTIONS"))[0]).toBe(404);
     expect((await asked(java, "OPTIONS"))[0]).toBe(200);
+  });
+});
+
+describe("a letter of a route written as its code", () => {
+  it("is no address of either service, and a letter of a key is still the key's", async () => {
+    // Spring decodes a path before it looks for its route, and Hono did. A rule
+    // in front that goes by the address as it was sent would have been shown
+    // another one. So such an address is refused here before Spring sees it,
+    // and the TypeScript app looks for its route by the path as it was sent.
+    const asked = async (ask: Ask): Promise<readonly (number | string | null)[]> => {
+      const made = await send(ask, "POST", "/badges", '{"code":"abc","colour":"red"}');
+
+      return [
+        made.status,
+        (await send(ask, "GET", "/%62adges")).status,
+        (await send(ask, "GET", "/%62adges/abc")).status,
+        (await send(ask, "POST", "/%62adges", '{"code":"abd","colour":"red"}')).location,
+        // Nothing was stored by that.
+        (await send(ask, "GET", "/badges/abd")).status,
+        // A letter of the key is the key's, however it is written.
+        (await send(ask, "GET", "/badges/%61bc")).status,
+        (await send(ask, "DELETE", "/%62adges/abc")).status,
+        (await send(ask, "GET", "/badges/abc")).status,
+      ];
+    };
+    const refused = [201, 404, 404, null, 404, 200, 404, 200];
+    const java = await javaService();
+
+    expect(await asked(linkedInTypescript())).toEqual(refused);
+    expect(await asked(java)).toEqual(refused);
+    // Every resource's, and the description's, which has an address of one part.
+    expect(
+      await Promise.all(
+        ["/openapi.json", "/%6Fpenapi.json", "/%6Frders", "/%6Dembers/x"].map(async (path) =>
+          saidOf(await send(java, "GET", path)),
+        ),
+      ),
+    ).toEqual([
+      expect.stringMatching(/^200\b/),
+      ...Array.from({ length: 3 }, () => '404 {"error":"not_found"}'),
+    ]);
   });
 });
