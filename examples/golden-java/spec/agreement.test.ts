@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 
 import type { Json, Written } from "../../golden-rust/spec/agreement";
 import {
@@ -12,8 +12,8 @@ import {
   saidOf,
 } from "../../golden-rust/spec/agreement";
 import type { Ask } from "../../golden-rust/spec/serving";
-import { send } from "../../golden-rust/spec/serving";
-import { inJava, isBuilt, javaService, javaServiceHeard } from "./service";
+import { DATABASE_URL, send } from "../../golden-rust/spec/serving";
+import { dropSchemas, inMemory, inPostgres, isBuilt } from "./service";
 
 // The Java service, asked what the Rust one is asked and held to the same
 // answers: the TypeScript service's, generated from the same schema. The cases
@@ -21,8 +21,12 @@ import { inJava, isBuilt, javaService, javaServiceHeard } from "./service";
 // each is for. `rust` in them is the service under test, which here is Java.
 //
 // Not asked, because this target does not write it yet and refuses it by name:
-// files of records as CSV, storage in a database, and every resource but
-// `orders`.
+// files of records as CSV, and every resource but `orders`.
+//
+// All of it is asked twice: with the records in memory, and in the Postgres
+// server `GOLDEN_DATABASE_URL` names, in the table Liquibase made. The
+// TypeScript side is in memory both times. What the two leave in a table is
+// compared in `postgres.test.ts`.
 //
 // Where the two do differ, the difference is at the end of this file, by name,
 // with what each side says and why.
@@ -45,25 +49,43 @@ const written: Written = {
 
 const order = orders.example.create as Readonly<Record<string, Json>>;
 
-describe("the Java service answers as the TypeScript one does", () => {
+/** Where the Java service keeps what it is sent: always in memory, and in Postgres where a server is named. */
+const STORAGES = [inMemory, ...(DATABASE_URL === undefined ? [] : [inPostgres(DATABASE_URL)])];
+
+if (DATABASE_URL === undefined) {
+  console.warn("Nothing was asked of Postgres: GOLDEN_DATABASE_URL is not set.");
+}
+
+afterAll(() => (DATABASE_URL === undefined ? undefined : dropSchemas(DATABASE_URL)));
+
+describe("the Java service", () => {
   it("is built: `./gradlew bootJar` made the service this spec asks", () => {
     // Said as a failure and not as a skip: a run that asked nothing of the
     // Java service must not read as one that found it in agreement.
     expect(isBuilt()).toBe(true);
   });
 
-  agreesOnRecords(inJava, orders);
-  agreesOnRanges(inJava, orders);
-  findsNothingInABlank(inJava, orders);
-  losesNoRevise(inJava, written);
-  holdsToVersions(inJava, written);
+  it("is asked on a Postgres server too, wherever CI is", () => {
+    // Without one the in-memory repository alone is asked, which is right on
+    // a laptop and would be a silent hole on CI.
+    if (process.env["CI"] !== undefined) expect(DATABASE_URL).toBeDefined();
+    expect(STORAGES.length).toBe(DATABASE_URL === undefined ? 1 : 2);
+  });
 });
 
-describe("a request's body", () => {
+describe.each(STORAGES)("answers as the TypeScript one does, $name", (storage) => {
+  agreesOnRecords(storage, orders);
+  agreesOnRanges(storage, orders);
+  findsNothingInABlank(storage, orders);
+  losesNoRevise(storage, written);
+  holdsToVersions(storage, written);
+});
+
+describe.each(STORAGES)("a request's body, $name", (storage) => {
   agreesOnBodies(
     {
-      service: javaService,
-      heard: javaServiceHeard,
+      service: storage.service,
+      heard: storage.heard,
       // It takes no file of records yet, and does not say it does.
       takes: "Send a record as JSON, with Content-Type: application/json.",
     },
@@ -72,9 +94,12 @@ describe("a request's body", () => {
 });
 
 /** One body sent to both, and what each says of it. */
-const both = async (body: string): Promise<Readonly<{ typescript: string; java: string }>> => ({
+const both = async (
+  body: string,
+  service: () => Promise<Ask> = inMemory.service,
+): Promise<Readonly<{ typescript: string; java: string }>> => ({
   typescript: saidOf(await send(orders.typescript(), "POST", "/orders", body)),
-  java: saidOf(await send(await javaService(), "POST", "/orders", body)),
+  java: saidOf(await send(await service(), "POST", "/orders", body)),
 });
 
 /** What a service makes of an order with something put in it, as the text it answers in. */
@@ -87,7 +112,9 @@ const stored = async (ask: Ask, put: Readonly<Record<string, Json>>): Promise<st
   return (await ask(created.location ?? "")).text();
 };
 
-describe("where Java itself would answer otherwise, and the service does not", () => {
+describe.each(STORAGES)("where Java itself would answer otherwise, $name", ({ service }) => {
+  const javaService = service;
+
   it("writes a number as JavaScript does, and not as Java", async () => {
     const body = JSON.stringify({ ...order, metadata: 0 }).replace(
       '"metadata":0',
@@ -121,7 +148,7 @@ describe("where Java itself would answer otherwise, and the service does not", (
       JSON.stringify(order).replace('"discount":3.5', '"discount":1e400'),
       JSON.stringify({ ...order, notes: "a\ud800b" }),
     ];
-    const answers = await Promise.all(bodies.map(both));
+    const answers = await Promise.all(bodies.map((body) => both(body, javaService)));
 
     expect(answers.map(({ java }) => java)).toEqual(answers.map(({ typescript }) => typescript));
     expect(answers.map(({ java }) => java.slice(0, 3))).toEqual(["201", ...Array(5).fill("422")]);
@@ -200,6 +227,9 @@ describe("where Java itself would answer otherwise, and the service does not", (
     expect(await kept(orders.typescript())).toEqual(java);
   });
 });
+
+/** What the cases about differences ask: none of them is about where a record is kept. */
+const javaService = inMemory.service;
 
 describe("where the Java service differs, by name", () => {
   // Pinned from both sides, so that a change on either is a failing case here

@@ -23,7 +23,7 @@ import org.springframework.test.context.ActiveProfiles;
 
 /** The kit in the server it runs in, asked over a connection in the very bytes a client sends. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@ActiveProfiles(Notes.PROFILE)
+@ActiveProfiles({Notes.PROFILE, "memory"})
 class ServerTest {
     private static final String JSON = "Content-Type: application/json\r\n";
 

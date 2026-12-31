@@ -64,6 +64,8 @@ export type SpringBuildInput = Readonly<{
    * is written in the language of the oldest.
    */
   javaRelease?: number;
+  /** Adds Postgres, Liquibase and the settings of both. */
+  database?: "postgres";
 }>;
 
 export type SpringBuildOutput = Readonly<{
@@ -74,7 +76,66 @@ export type SpringBuildOutput = Readonly<{
 /** Text as a Groovy literal that reads nothing into it. */
 const groovy = (text: string): string => `'${text.replace(/[\\']/g, (mark) => `\\${mark}`)}'`;
 
-const buildSource = (basePackage: string, release: JavaRelease): string =>
+/**
+ * What a database adds to the dependencies. Boot's Liquibase starter brings
+ * `liquibase-core`, and with it the JDBC starter, which is named all the same:
+ * the repositories are written against it, and Liquibase could go.
+ */
+const DATABASE_DEPENDENCIES = `
+    // Records are kept in Postgres, through Spring's own JDBC client and the pool it brings.
+    implementation 'org.springframework.boot:spring-boot-starter-jdbc'
+    // Liquibase 5 is under FSL-1.1-ALv2, which is not an open-source licence: it may be used for
+    // anything but a product that competes with Liquibase, and each release becomes Apache 2.0 two
+    // years after it came out. Whoever approves this project's licences has to be asked.
+    implementation 'org.springframework.boot:spring-boot-starter-liquibase'
+    runtimeOnly 'org.postgresql:postgresql'
+`;
+
+/**
+ * Tests that need a database, and a gate that counts what they cover. Without
+ * a database those tests cannot run, and the repositories they are for are
+ * then counted as code no test reaches. Leaving the repositories out of the
+ * report would make the number and hide the reason, and so would not looking
+ * at the number: it is checked all the same, and the build says which tests
+ * did not run. On CI that is a mistake in the pipeline, and the build stops
+ * before it has tested half of the service.
+ */
+const DATABASE_TESTS = `
+def databaseGiven = !(System.getenv('TEST_DATABASE_URL') ?: '').isBlank()
+def onCi = System.getenv('CI') != null
+
+tasks.register('testDatabase') {
+    description = 'Stops on CI where no database is named for the tests that need one.'
+    doLast {
+        if (onCi && !databaseGiven) {
+            throw new GradleException('TEST_DATABASE_URL is not set, and CI is: the tests that need a database would be left out. Name a Postgres they may make schemas in.')
+        }
+    }
+}
+
+test {
+    dependsOn 'testDatabase'
+    // Whether, and not which: a password has no place in what Gradle keeps of a build.
+    inputs.property('databaseGiven', databaseGiven)
+}
+
+// Coverage is checked either way. Where no database is named, the tests that need one did not
+// run and what they reach counts as not reached: a build that falls under the limit for that
+// reason says so on the line below.
+check {
+    doLast {
+        if (!databaseGiven) {
+            logger.lifecycle('The tests that need a database did not run, because TEST_DATABASE_URL is not set. Coverage was checked without them.')
+        }
+    }
+}
+`;
+
+const buildSource = (
+  basePackage: string,
+  release: JavaRelease,
+  database: "postgres" | undefined,
+): string =>
   `// What the plugins below bring to the build is locked too. This block comes first: Gradle takes
 // only a few kinds of block before the plugins, and has resolved them by the end of theirs.
 buildscript {
@@ -115,7 +176,7 @@ dependencies {
     // The versions Spring Boot was tested with, for everything below that names none.
     implementation platform(org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES)
     implementation 'org.springframework.boot:spring-boot-starter-webmvc'
-
+${database === undefined ? "" : DATABASE_DEPENDENCIES}
     testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
 }
 
@@ -161,7 +222,50 @@ jacocoTestCoverageVerification {
 check {
     dependsOn jacocoTestReport, jacocoTestCoverageVerification
 }
-`;
+${database === undefined ? "" : DATABASE_TESTS}`;
+
+/** The settings of a service with a database, one file for each way it is started. */
+const DATABASE_SETTINGS: readonly GeneratedFile[] = [
+  {
+    path: "src/main/resources/application.properties",
+    content: `# The database is the one DATABASE_URL names. It is not written here, and nor is its password.
+
+# The service does not migrate as it starts, and does not start on a database that is behind. To
+# migrate, start the same jar with --spring.profiles.active=migrate (application-migrate.properties).
+spring.liquibase.enabled=false
+spring.liquibase.change-log=classpath:/db/changelog/db.changelog-master.yaml
+# Liquibase sends its maker an account of each run unless it is told not to.
+spring.liquibase.analytics-enabled=false
+
+# How many connections one service holds. A Postgres server takes 100 in all until it is told
+# otherwise, so ten leaves room for a few of these, for a migration and for a person.
+spring.datasource.hikari.maximum-pool-size=10
+# How long a request waits for one of them, in milliseconds, before it is answered with a 500.
+# Hikari's own 30 seconds is longer than most of those who ask will wait.
+spring.datasource.hikari.connection-timeout=10000
+# How long one statement may run, or wait for a row another has locked, is the database's to set
+# and is not set here. Ten slow statements hold all ten connections, and everyone else waits the
+# ten seconds above. To set it for this service alone, say so in DATABASE_URL:
+# ?options=-c%20statement_timeout%3D5000%20-c%20lock_timeout%3D5000
+`,
+  },
+  {
+    path: "src/main/resources/application-migrate.properties",
+    content: `# Brings the database DATABASE_URL names up to date, and ends:
+# java -jar <the jar> --spring.profiles.active=migrate
+# Run it before the new version of the service starts, once, as a user who may change tables. The
+# service itself can sign in as one who may not.
+spring.main.web-application-type=none
+spring.liquibase.enabled=true
+`,
+  },
+  {
+    path: "src/main/resources/application-memory.properties",
+    content: `# For trying the service with no database: records are lost when it stops.
+spring.autoconfigure.exclude=org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+`,
+  },
+];
 
 const settingsSource = (name: string): string =>
   `pluginManagement {
@@ -178,12 +282,14 @@ export const emitSpringBuild = ({
   name,
   basePackage,
   javaRelease = DEFAULT_JAVA_RELEASE,
+  database,
 }: SpringBuildInput): SpringBuildOutput =>
   isJavaRelease(javaRelease)
     ? {
         files: [
-          { path: "build.gradle", content: buildSource(basePackage, javaRelease) },
+          { path: "build.gradle", content: buildSource(basePackage, javaRelease, database) },
           { path: "settings.gradle", content: settingsSource(name) },
+          ...(database === undefined ? [] : DATABASE_SETTINGS),
         ],
         diagnostics: [],
       }

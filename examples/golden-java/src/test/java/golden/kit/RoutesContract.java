@@ -107,15 +107,40 @@ public abstract class RoutesContract<K, R, I> {
             assertEquals(record, send("GET", address(stored), null, null).getContentAsString());
         }
         if (routes instanceof Routes.Listed) {
-            for (Column<R> column : resource.columns()) {
-                boolean sorts = column.is(Column.Use.SORT);
-                String query = sorts ? "?sort=-" + Texts.encoded(column.name()) : "";
+            String found = "{\"items\":[" + record + "],\"total\":1}";
 
+            for (String query : queriesFor(stored)) {
                 assertEquals(
-                        "{\"items\":[" + record + "],\"total\":1}",
-                        send("GET", path + query, null, null).getContentAsString());
+                        found,
+                        send("GET", path + query, null, null).getContentAsString(),
+                        query);
             }
         }
+    }
+
+    /** Every way of asking for a list that has a record in it, by what the record holds. */
+    private List<String> queriesFor(R stored) {
+        Map<String, Object> tree = Json.tree(stored);
+        List<String> queries = new ArrayList<>(List.of(""));
+
+        for (Column<R> column : resource.columns()) {
+            Object held = tree.get(column.name());
+
+            if (column.is(Column.Use.SORT)) {
+                queries.add("?sort=" + Texts.encoded(column.name()));
+                queries.add("?sort=-" + Texts.encoded(column.name()));
+            }
+            for (Condition.Test test : Condition.Test.values()) {
+                String value = held instanceof String text ? text : Json.text(held);
+
+                // A text longer than a list can be asked for is not asked for.
+                if (held != null && column.is(test.use()) && Texts.length(value) <= 200) {
+                    queries.add(
+                            "?" + Texts.encoded(test.nameFor(column)) + "=" + Texts.encoded(value));
+                }
+            }
+        }
+        return queries;
     }
 
     @Test

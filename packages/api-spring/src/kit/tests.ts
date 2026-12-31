@@ -120,15 +120,40 @@ public abstract class RoutesContract<K, R, I> {
             assertEquals(record, send("GET", address(stored), null, null).getContentAsString());
         }
         if (routes instanceof Routes.Listed) {
-            for (Column<R> column : resource.columns()) {
-                boolean sorts = column.is(Column.Use.SORT);
-                String query = sorts ? "?sort=-" + Texts.encoded(column.name()) : "";
+            String found = "{\"items\":[" + record + "],\"total\":1}";
 
+            for (String query : queriesFor(stored)) {
                 assertEquals(
-                        "{\"items\":[" + record + "],\"total\":1}",
-                        send("GET", path + query, null, null).getContentAsString());
+                        found,
+                        send("GET", path + query, null, null).getContentAsString(),
+                        query);
             }
         }
+    }
+
+    /** Every way of asking for a list that has a record in it, by what the record holds. */
+    private List<String> queriesFor(R stored) {
+        Map<String, Object> tree = Json.tree(stored);
+        List<String> queries = new ArrayList<>(List.of(""));
+
+        for (Column<R> column : resource.columns()) {
+            Object held = tree.get(column.name());
+
+            if (column.is(Column.Use.SORT)) {
+                queries.add("?sort=" + Texts.encoded(column.name()));
+                queries.add("?sort=-" + Texts.encoded(column.name()));
+            }
+            for (Condition.Test test : Condition.Test.values()) {
+                String value = held instanceof String text ? text : Json.text(held);
+
+                // A text longer than a list can be asked for is not asked for.
+                if (held != null && column.is(test.use()) && Texts.length(value) <= 200) {
+                    queries.add(
+                            "?" + Texts.encoded(test.nameFor(column)) + "=" + Texts.encoded(value));
+                }
+            }
+        }
+        return queries;
     }
 
     @Test
@@ -320,7 +345,7 @@ final class Notes {
             String site,
             Object extra,
             List<String> tags,
-            Instant madeAt) {}
+            Instant createdAt) {}
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record Input(
@@ -355,7 +380,7 @@ final class Notes {
                     optional("tags", list(text()).min(1, "None").max(2, "Too many")));
 
     private static final Column<Note> MADE =
-            Column.of("madeAt", Kind.INSTANT, Note::madeAt, Use.RANGE, Use.SORT, Use.CURSOR);
+            Column.of("createdAt", Kind.INSTANT, Note::createdAt, Use.RANGE, Use.SORT, Use.CURSOR);
 
     static final Resource<String, Note, Input> NOTE =
             new Resource<>(
@@ -365,7 +390,7 @@ final class Notes {
                     true,
                     Input.class,
                     RULES,
-                    Set.of("madeAt"),
+                    Set.of("createdAt"),
                     Set.of("about"),
                     List.of("at", "on"),
                     List.of(MADE),
@@ -408,7 +433,15 @@ final class Notes {
                                     Use.EQUALS,
                                     Use.SORT,
                                     Use.CURSOR),
-                            Column.of("about", Kind.TEXT, Note::about, Use.SORT),
+                            Column.of(
+                                    "about",
+                                    Kind.TEXT,
+                                    Note::about,
+                                    Use.EQUALS,
+                                    Use.CONTAINS,
+                                    Use.SORT),
+                            Column.of("at", Kind.INSTANT, Note::at, Use.RANGE),
+                            Column.of("site", Kind.TEXT, Note::site, Use.EQUALS, Use.CONTAINS),
                             MADE));
 
     private Notes() {}
@@ -439,7 +472,7 @@ final class Notes {
                     input.site(),
                     input.extra(),
                     input.tags(),
-                    before == null ? now : before.madeAt());
+                    before == null ? now : before.createdAt());
         }
     }
 
@@ -780,8 +813,13 @@ import %KIT%.Notes.Note;
 
 /** What a list is asked for, and in which order it comes. */
 class ListsTest {
-    private final Lists<String, Note> lists = new Lists<>(Notes.NOTE);
-    private final Repository<String, Note, Input> notes = new Notes.Memory();
+    final Lists<String, Note> lists = new Lists<>(Notes.NOTE);
+    final Repository<String, Note, Input> notes = repository();
+
+    /** For the same to be asked of notes stored elsewhere. */
+    Repository<String, Note, Input> repository() {
+        return new Notes.Memory();
+    }
 
     @BeforeEach
     void storesFourNotes() {
@@ -816,8 +854,8 @@ class ListsTest {
                 "done=true|''|0",
                 "done=false&offset=2|b,c|4",
                 "on.from=2030-01-22|''|0",
-                "madeAt.to=2030-01-21T09:30:00.1235Z|D,a,b,c|4",
-                "madeAt.from=9999-12-31T23:59:59.99999999Z|''|0"
+                "createdAt.to=2030-01-21T09:30:00.1235Z|D,a,b,c|4",
+                "createdAt.from=9999-12-31T23:59:59.99999999Z|''|0"
             })
     void answersWithTheRecordsAskedFor(String query, String found, long total) {
         Page<Note> page = notes.list(lists.read(query));
@@ -837,7 +875,8 @@ class ListsTest {
                 "score.from=x|score.from: Must be a number",
                 "done=x|done: Must be true or false",
                 "on.to=x|on.to: Must be a day, as YYYY-MM-DD",
-                "madeAt.to=x|madeAt.to: Must be a date and time in UTC, as 2030-01-21T09:30:00Z",
+                "createdAt.to=x"
+                        + "|createdAt.to: Must be a date and time in UTC, as 2030-01-21T09:30:00Z",
                 "sort=x|sort: Not something this list can be sorted by",
                 "sort=slug&sort=slug|sort: Given more than once",
                 "after=x|after: Not a cursor this list gave",
@@ -945,7 +984,7 @@ import org.springframework.test.context.ActiveProfiles;
 
 /** The kit in the server it runs in, asked over a connection in the very bytes a client sends. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@ActiveProfiles(Notes.PROFILE)
+@ActiveProfiles(%PROFILES%)
 class ServerTest {
     private static final String JSON = "Content-Type: application/json\r\n";
 

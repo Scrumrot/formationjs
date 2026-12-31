@@ -1487,12 +1487,18 @@ importers:
       '@formationjs/core':
         specifier: workspace:*
         version: link:../core
+      '@formationjs/db-postgres':
+        specifier: workspace:*
+        version: link:../db-postgres
       '@formationjs/resource':
         specifier: workspace:*
         version: link:../resource
       '@formationjs/schema-zod':
         specifier: workspace:*
         version: link:../schema-zod
+      '@formationjs/server-kit':
+        specifier: workspace:*
+        version: link:../server-kit
 
   packages/cli:
     dependencies:

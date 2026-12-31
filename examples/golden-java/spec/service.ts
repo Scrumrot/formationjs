@@ -1,22 +1,24 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
+import { Client } from "pg";
 import { onTestFinished } from "vitest";
 
 import type { Ask, AskInLines, Storage } from "../../golden-rust/spec/serving";
 
 /** What `./gradlew bootJar` makes of this project. */
-const JAR = fileURLToPath(new URL("../build/libs/golden-java-0.0.1.jar", import.meta.url));
+export const JAR = fileURLToPath(new URL("../build/libs/golden-java-0.0.1.jar", import.meta.url));
 
 export const isBuilt = (): boolean => existsSync(JAR);
 
 /** The JDK the build ran on, which is the one `JAVA_HOME` names where it names one. */
-const JAVA =
+export const JAVA =
   process.env["JAVA_HOME"] === undefined ? "java" : join(process.env["JAVA_HOME"], "bin", "java");
 
 type Machine = Readonly<{
@@ -31,7 +33,11 @@ type Machine = Readonly<{
  * when this process is over however it ends.
  */
 const startMachine = (): Machine => {
-  const child: ChildProcessWithoutNullStreams = spawn(JAVA, ["-jar", JAR]);
+  // Without a DATABASE_URL of this shell's. Each service is told its database
+  // as it is started, and one named around that is most often the database a
+  // developer works on, which no case here should reach.
+  const { DATABASE_URL: _, ...inherited } = process.env;
+  const child: ChildProcessWithoutNullStreams = spawn(JAVA, ["-jar", JAR], { env: inherited });
   // Whoever is waiting for a port, in the order they asked: the JVM starts one
   // service at a time, in that order.
   const waiting: Readonly<{ resolve: (port: number) => void; reject: (why: Error) => void }>[] = [];
@@ -74,14 +80,18 @@ const machine = (): Machine => {
 
 export type Heard = Readonly<{ ask: Ask; inLines: AskInLines }>;
 
-/** The Java golden service on a port of its own with nothing stored, until the case is over. */
-export const javaServiceHeard = async (): Promise<Heard> => {
+/**
+ * The Java golden service on a port of its own with nothing stored, until the
+ * case is over: in memory, or in the database an address names, which is
+ * migrated first.
+ */
+const started = async (url?: string): Promise<Heard> => {
   const { tell, listening } = machine();
-  const started = listening();
+  const listens = listening();
 
-  tell("start");
+  tell(url === undefined ? "start" : `start ${url}`);
 
-  const port = await started;
+  const port = await listens;
 
   onTestFinished(() => tell(`stop ${port}`));
 
@@ -91,9 +101,61 @@ export const javaServiceHeard = async (): Promise<Heard> => {
   };
 };
 
-export const javaService = async (): Promise<Ask> => (await javaServiceHeard()).ask;
+/** Where the Java service keeps its records, and a way to be told how it was sent a request. */
+export type JavaStorage = Storage & Readonly<{ heard: () => Promise<Heard> }>;
 
-export const inJava: Storage = { name: "in memory", service: javaService };
+const storage = (name: string, heard: () => Promise<Heard>): JavaStorage => ({
+  name,
+  heard,
+  service: async () => (await heard()).ask,
+});
+
+export const inMemory: JavaStorage = storage("in memory", () => started());
+
+// Every schema this run made, so that all of them can be dropped when it is over.
+const schemas: string[] = [];
+
+export const queried = async <T>(url: string, run: (client: Client) => Promise<T>): Promise<T> => {
+  const client = new Client({ connectionString: url });
+
+  await client.connect();
+  try {
+    return await run(client);
+  } finally {
+    await client.end();
+  }
+};
+
+/** A schema of a case's own, and the address of the database that has it for its only one. */
+export const schemaIn = async (url: string): Promise<Readonly<{ name: string; url: string }>> => {
+  const name = `golden_java_${randomUUID().slice(0, 8)}`;
+
+  schemas.push(name);
+  await queried(url, (client) => client.query(`create schema "${name}"`));
+
+  return {
+    name,
+    url: `${url}${url.includes("?") ? "&" : "?"}options=${encodeURIComponent(`-c search_path=${name}`)}`,
+  };
+};
+
+/** Drops every schema a case was given. For the end of a spec file. */
+export const dropSchemas = (url: string): Promise<void> =>
+  queried(url, async (client) => {
+    await client.query(
+      schemas
+        .splice(0)
+        .map((name) => `drop schema if exists "${name}" cascade;`)
+        .join("\n"),
+    );
+  });
+
+/** In Postgres, in a schema of its own that the `migrate` profile made the tables of. */
+export const inPostgres = (url: string): JavaStorage =>
+  storage("in Postgres", async () => started((await schemaIn(url)).url));
+
+/** The service over a schema a case made, and so can look in. */
+export const javaServiceOn = async (url: string): Promise<Ask> => (await started(url)).ask;
 
 /** A request in the very header lines given, over a connection of its own: see `AskInLines`. */
 const sentInLines = (

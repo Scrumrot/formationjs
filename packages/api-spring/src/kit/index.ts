@@ -3,8 +3,10 @@ import { ZOD_DATE, ZOD_DATE_TIME, ZOD_EMAIL, ZOD_UUID } from "@formationjs/core"
 
 import { javaString } from "../java.js";
 import { translatePattern } from "../pattern.js";
+import { DATABASE_FILES } from "./database.js";
 import type { KitFile } from "./file.js";
 import { LIST_FILES } from "./list.js";
+import { noteStatements } from "./notes.js";
 import { RULE_FILES } from "./rules.js";
 import { TEST_FILES } from "./tests.js";
 import { VALUE_FILES } from "./values.js";
@@ -21,10 +23,14 @@ const FILES: readonly KitFile[] = [
   ...TEST_FILES,
 ];
 
-/** Every class of the kit a resource's files can see. */
-export const KIT_CLASSES: readonly string[] = FILES.filter((file) => file.test !== true).map(
-  (file) => file.name,
-);
+/**
+ * Every class of the kit a resource's files can see. The database's are among
+ * them for a project without one too: it may have one tomorrow, and a
+ * resource's name should not stop being allowed on that day.
+ */
+export const KIT_CLASSES: readonly string[] = [...FILES, ...DATABASE_FILES]
+  .filter((file) => file.test !== true)
+  .map((file) => file.name);
 
 /** One of the validator's own patterns, as the inside of a Java literal. */
 const formatText = (pattern: string): string => {
@@ -37,18 +43,38 @@ const formatText = (pattern: string): string => {
     : translated.because;
 };
 
-export const emitKit = (basePackage: string): readonly GeneratedFile[] => {
+export const emitKit = (
+  basePackage: string,
+  database: "postgres" | undefined,
+): readonly GeneratedFile[] => {
   const kit = `${basePackage}.${KIT_FOLDER}`;
   const gaps: Readonly<Record<string, string>> = {
     "%KIT%": kit,
+    // With a database's libraries there, Spring looks for a database: the test
+    // of the server says it wants none.
+    "%PROFILES%": database === undefined ? "Notes.PROFILE" : '{Notes.PROFILE, "memory"}',
     "%EMAIL%": formatText(ZOD_EMAIL),
     "%UUID%": formatText(ZOD_UUID),
     "%DAY%": formatText(ZOD_DATE),
     "%INSTANT%": formatText(ZOD_DATE_TIME),
   };
 
-  return FILES.map((file) => ({
-    path: `src/${file.test === true ? "test" : "main"}/java/${kit.replaceAll(".", "/")}/${file.name}.java`,
+  const at = (name: string, source: "main" | "test"): string =>
+    `src/${source}/java/${kit.replaceAll(".", "/")}/${name}.java`;
+  const files = [...FILES, ...(database === undefined ? [] : DATABASE_FILES)].map((file) => ({
+    path: at(file.name, file.test === true ? "test" : "main"),
     content: file.source.replace(/%[A-Z]+%/g, (gap) => gaps[gap] ?? gap),
   }));
+
+  return database === undefined
+    ? files
+    : [
+        ...files,
+        { path: at("NoteStatements", "test"), content: noteStatements(kit) },
+        {
+          // Where Spring looks for who explains a failed start.
+          path: "src/main/resources/META-INF/spring.factories",
+          content: `org.springframework.boot.diagnostics.FailureAnalyzer=${kit}.NotReadyAnalyzer\n`,
+        },
+      ];
 };

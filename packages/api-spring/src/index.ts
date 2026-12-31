@@ -9,6 +9,7 @@ import {
   supports,
 } from "@formationjs/resource";
 
+import { unboundNames } from "./emit-postgres.js";
 import { emitResourceFiles } from "./emit-resource.js";
 import { isKeyword } from "./java.js";
 import { emitKit } from "./kit/index.js";
@@ -24,6 +25,8 @@ export {
   isJavaRelease,
 } from "./build.js";
 export { KIT_CLASSES, KIT_FOLDER } from "./kit/index.js";
+export type { SpringMigrationsInput, SpringMigrationsOutput } from "./migrations.js";
+export { CHANGELOG_AUTHOR, MIGRATIONS_FOLDER, emitSpringMigrations } from "./migrations.js";
 export type { Translated } from "./pattern.js";
 export { translatePattern } from "./pattern.js";
 
@@ -37,7 +40,9 @@ export { translatePattern } from "./pattern.js";
  *       OrderResource                     the rules of a body, and what a list goes by
  *       OrderRepository                   what storage has to be
  *       OrderMemoryRepository             storage in memory
+ *       OrderPostgresRepository           storage in Postgres, where it is asked for
  *       OrderRoutes                       the controller
+ *     src/main/resources/db/changelog/    `emitSpringMigrations`, for all of them at once
  *     src/test/...                        a test of each, beside them
  *
  * It answers as the TypeScript adapters' routes do, over the same contract:
@@ -55,8 +60,12 @@ export type SpringInput = Readonly<{
   schemaOrigin: "authored" | "generated";
   /** The package the project's classes are under: `com.example.shop`. */
   basePackage: string;
-  /** Read only to be refused, for now, as each of the options after it is. */
+  /**
+   * Adds storage in Postgres, beside the in-memory repository. The build and
+   * the kit take the same option, and each needs the others to have it.
+   */
   database?: "postgres";
+  /** Read only to be refused, for now, as each of the options after it is. */
   csv?: boolean;
   openapi?: boolean;
   /** Putting each attempt to change a record on record. */
@@ -93,10 +102,13 @@ const packageRefusal = (name: string): readonly Diagnostic[] =>
       ];
 
 /** The kit: the package every resource's classes are written against, and its tests. */
-export const emitSpringKit = ({ basePackage }: Pick<SpringInput, "basePackage">): SpringOutput => {
+export const emitSpringKit = ({
+  basePackage,
+  database,
+}: Pick<SpringInput, "basePackage" | "database">): SpringOutput => {
   const diagnostics = packageRefusal(basePackage);
 
-  return { files: diagnostics.length > 0 ? [] : emitKit(basePackage), diagnostics };
+  return { files: diagnostics.length > 0 ? [] : emitKit(basePackage, database), diagnostics };
 };
 
 /** Half of a surrogate pair with no other half. */
@@ -123,7 +135,10 @@ const notYet = (input: SpringInput): readonly string[] => {
   return [
     ...(input.database === undefined
       ? []
-      : ["a repository on a database (--db); records are kept in memory"]),
+      : unboundNames(resource).map(
+          (name) =>
+            `a filter in Postgres by a field whose name holds a brace or a colon ("${name}")`,
+        )),
     ...(input.csv === true ? ["lists and files of records as CSV"] : []),
     ...(input.openapi === true ? ["a description of the routes (--openapi)"] : []),
     ...(input.audit === undefined ? [] : ["an audit of who changed what"]),
@@ -195,7 +210,7 @@ export const emitSpringResource = (input: SpringInput): SpringOutput => {
     ? { files: [], diagnostics: refusals }
     : {
         files: emitResourceFiles(
-          { resource, names, plan, basePackage },
+          { resource, names, plan, basePackage, database: input.database },
           made.kind === "made"
             ? { bodies: made.bodies, refused: refusedOf(resource, made.bodies) }
             : undefined,

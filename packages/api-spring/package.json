@@ -42,7 +42,9 @@
   },
   "dependencies": {
     "@formationjs/core": "workspace:*",
+    "@formationjs/db-postgres": "workspace:*",
     "@formationjs/resource": "workspace:*",
-    "@formationjs/schema-zod": "workspace:*"
+    "@formationjs/schema-zod": "workspace:*",
+    "@formationjs/server-kit": "workspace:*"
   }
 }

@@ -226,6 +226,8 @@ public record Column<R>(String name, Kind kind, Function<R, Object> held, Set<Us
     name: "Condition",
     source: java`package %KIT%;
 
+import %KIT%.Column.Use;
+
 /**
  * One thing a list is narrowed by. A record that holds nothing in the field meets none, as in a
  * database, where nothing is equal to a blank.
@@ -235,10 +237,28 @@ public record Column<R>(String name, Kind kind, Function<R, Object> held, Set<Us
 public record Condition<R>(Column<R> column, Test test, Object value) {
     /** How a field is compared with the value. */
     public enum Test {
-        EQUALS,
-        FROM,
-        TO,
-        CONTAINS
+        EQUALS(Use.EQUALS, ""),
+        FROM(Use.RANGE, ".from"),
+        TO(Use.RANGE, ".to"),
+        CONTAINS(Use.CONTAINS, ".contains");
+
+        private final Use use;
+        private final String suffix;
+
+        Test(Use use, String suffix) {
+            this.use = use;
+            this.suffix = suffix;
+        }
+
+        /** What a field has to be let do for it to be asked this. */
+        Use use() {
+            return use;
+        }
+
+        /** What a query calls it: the field's name, and this after it. */
+        String nameFor(Column<?> column) {
+            return column.name() + suffix;
+        }
     }
 
     boolean holds(R record) {
@@ -509,7 +529,7 @@ final class Lists<K, R> {
 
         for (Column<R> column : resource.columns()) {
             for (Test test : Test.values()) {
-                if (column.is(useOf(test)) && name.equals(column.name() + suffixOf(test))) {
+                if (column.is(test.use()) && name.equals(test.nameFor(column))) {
                     Object value = column.kind().read(raw);
                     String wrong = wrongWith(values, value == null, column.kind(), test);
 
@@ -541,23 +561,6 @@ final class Lists<K, R> {
         return test == Test.CONTAINS && Texts.length(raw) > LONGEST_CONTAINED
                 ? "Must be at most " + LONGEST_CONTAINED + " characters"
                 : null;
-    }
-
-    private static Use useOf(Test test) {
-        return switch (test) {
-            case EQUALS -> Use.EQUALS;
-            case FROM, TO -> Use.RANGE;
-            case CONTAINS -> Use.CONTAINS;
-        };
-    }
-
-    private static String suffixOf(Test test) {
-        return switch (test) {
-            case EQUALS -> "";
-            case FROM -> ".from";
-            case TO -> ".to";
-            case CONTAINS -> ".contains";
-        };
     }
 
     /** The order asked for, or null where it is refused. */

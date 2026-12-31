@@ -418,6 +418,22 @@ jobs:
     # and a runner is a few times slower. With nothing cached it fetches Gradle
     # and some hundred packages first. The limit is for a run that hangs.
     timeout-minutes: 20
+    # A Postgres server, for the reason the Rust job has one. The project's own
+    # tests read TEST_DATABASE_URL and its spec GOLDEN_DATABASE_URL, and each
+    # fails on CI when its own is not set, so neither can be dropped without a
+    # failure saying so.
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: golden
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready --username postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -450,6 +466,8 @@ jobs:
         run: pnpm golden:java
         env:
           GRADLE_OPTS: -Dorg.gradle.daemon=false
+          GOLDEN_DATABASE_URL: postgres://postgres:golden@localhost:5432/postgres
+          TEST_DATABASE_URL: postgres://postgres:golden@localhost:5432/postgres
 
       # The whole folder: what the run writes is most of it, and nothing else
       # in it can have changed.

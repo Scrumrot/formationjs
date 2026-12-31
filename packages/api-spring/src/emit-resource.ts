@@ -14,6 +14,7 @@ import {
   inputFields,
 } from "@formationjs/resource";
 
+import { statementsOf } from "./emit-postgres.js";
 import type { Expression } from "./java.js";
 import { call, javaString, javadoc, laidOut, proseLines } from "./java.js";
 import { KIT_FOLDER } from "./kit/index.js";
@@ -33,6 +34,8 @@ type Emitted = Readonly<{
   names: Names;
   plan: ModelPlan;
   basePackage: string;
+  /** Where records are kept beside in memory, which they always can be. */
+  database: "postgres" | undefined;
 }>;
 
 /** The resource in words: `purchase order`. */
@@ -427,6 +430,37 @@ const memoryFile = (emitted: Emitted): GeneratedFile => {
   );
 };
 
+const postgresFile = (emitted: Emitted): GeneratedFile => {
+  const { resource, names, plan } = emitted;
+  const kit = kitOf(emitted);
+
+  return file(
+    emitted,
+    names.postgresRepository,
+    [
+      "java.util.List",
+      ...typeImports([plan.keyType]),
+      "org.springframework.jdbc.core.simple.JdbcClient",
+      "org.springframework.transaction.support.TransactionOperations",
+      `${kit}.PostgresRepository`,
+      `${kit}.Statements`,
+    ],
+    [
+      `/** ${resource.plural} in Postgres, in the table the migrations make. */`,
+      `public final class ${names.postgresRepository}`,
+      `        extends PostgresRepository<${plan.keyType}, ${names.record}, ${names.input}>`,
+      `        implements ${names.repository} {`,
+      "    private static final Statements STATEMENTS =",
+      ...statementsOf(resource),
+      "",
+      `    public ${names.postgresRepository}(JdbcClient client, TransactionOperations transactions) {`,
+      `        super(${names.resource}.RESOURCE, ${names.record}.class, STATEMENTS, client, transactions);`,
+      "    }",
+      "}",
+    ],
+  );
+};
+
 const routesFile = (emitted: Emitted): GeneratedFile => {
   const { resource, names, plan } = emitted;
   const kit = kitOf(emitted);
@@ -469,6 +503,41 @@ const routesFile = (emitted: Emitted): GeneratedFile => {
   );
 };
 
+/** The same example, taken through the same routes, over the table the migrations make. */
+const postgresTestFile = (emitted: Emitted, example: string): GeneratedFile => {
+  const { resource, names, plan } = emitted;
+  const kit = kitOf(emitted);
+
+  return file(
+    emitted,
+    names.postgresTest,
+    [
+      ...typeImports([plan.keyType]),
+      "org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable",
+      "org.junit.jupiter.api.extension.RegisterExtension",
+      `${kit}.RoutesContract`,
+      `${kit}.TestDatabase`,
+    ],
+    [
+      "/** Takes the example made from the schema through the routes, and into Postgres. */",
+      '@EnabledIfEnvironmentVariable(named = TestDatabase.NAMED_BY, matches = ".+")',
+      `class ${names.postgresTest} extends RoutesContract<${plan.keyType}, ${names.record}, ${names.input}> {`,
+      "    @RegisterExtension static final TestDatabase DATABASE = new TestDatabase();",
+      "",
+      `    ${names.postgresTest}() {`,
+      "        super(",
+      `                ${names.resource}.RESOURCE,`,
+      `                ${javaString(`/${resource.slug}`)},`,
+      `                ${javaString(`/${example}`)},`,
+      `                new ${names.postgresRepository}(DATABASE.client(), DATABASE.transactions()),`,
+      `                ${names.routes}::new);`,
+      "    }",
+      "}",
+    ],
+    "test",
+  );
+};
+
 const testFiles = (
   emitted: Emitted,
   bodies: ExampleBodies,
@@ -478,6 +547,7 @@ const testFiles = (
   const example = `${names.folder}/example.json`;
 
   return [
+    ...(emitted.database === undefined ? [] : [postgresTestFile(emitted, example)]),
     file(
       emitted,
       names.test,
@@ -540,6 +610,7 @@ export const emitResourceFiles = (
     resourceFile(emitted),
     repositoryFile(emitted),
     memoryFile(emitted),
+    ...(emitted.database === undefined ? [] : [postgresFile(emitted)]),
     routesFile(emitted),
     ...(example === undefined ? [] : testFiles(emitted, example.bodies, example.refused)),
   ];

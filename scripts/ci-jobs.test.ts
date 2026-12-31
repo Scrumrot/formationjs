@@ -152,6 +152,21 @@ describe("what a template is made of", () => {
     expect(blocks.java).toContain("run: git diff --exit-code -- examples/golden-java\n");
   });
 
+  // Its own tests go by one name and its spec by the other. Either left out is
+  // half of what is asked of Postgres.
+  it("the Java project has a Postgres server, under both names it looks for one by", () => {
+    expect(blocks.java).toContain("\n        image: postgres:18\n");
+    ["GOLDEN_DATABASE_URL", "TEST_DATABASE_URL"].forEach((name) =>
+      expect(blocks.java).toContain(
+        `\n          ${name}: postgres://postgres:golden@localhost:5432/postgres\n`,
+      ),
+    );
+  });
+
+  it("the Java project is gone through for the tables and statements it is written with", () => {
+    expect(jobsFor(["packages/db-postgres/src/json-row.ts"])).toContain("java");
+  });
+
   // `check` and `goldens` were one job, and so were the two for Rust. What went
   // to the second of each is run there and nowhere else.
   it("the generated forms and server are gone through by a job that is never skipped", () => {
@@ -431,7 +446,7 @@ describe("what a change reaches", () => {
           /from "(\.[^"]+)"/g,
         ),
       ].map(([, from]) => posix.join(posix.dirname(path), from ?? ""));
-    const direct = ["agreement.test.ts", "duplication.test.ts", "service.ts"]
+    const direct = ["agreement.test.ts", "duplication.test.ts", "postgres.test.ts", "service.ts"]
       .flatMap((name) => importsOf(`examples/golden-java/spec/${name}`))
       .filter((path) => path.startsWith("examples/golden-rust/"))
       .map((path) => `${path}.ts`);
