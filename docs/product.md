@@ -2150,8 +2150,22 @@ UI kit (C#, Python, USWDS) is started until the list is done.
 
    Not built for Rust: mutations, and rules about one record, which the Rust routes do not
    have either. The emitter refuses each by name. A project cannot ask for GraphQL on Rust
-   yet: the registry still refuses `"graphql"` beside `--api axum`, and does until what
-   is built has had a security review.
+   yet: the registry still refuses `"graphql"` beside `--api axum`.
+
+   A security review read what is built on 2026-12-31, before that refusal is lifted. It
+   found no way to read past a rule and none to learn that a hidden record is there. It
+   found one denial of service, which is closed: the cost of a request was counted for the
+   operation that is run alone, and the library holds every operation of a document to the
+   schema, so a second operation that unfolds to tens of millions of fields cost half a
+   minute and a gigabyte. Every operation is counted now, and the fields of all of them
+   together (`tests/graphql.rs`, and two lines of `APART`). Three smaller things are open,
+   and the first is a condition of lifting the refusal. `emitAxumGraph` is told whether
+   reads are kept apart from how the resources were written, so the command line has to
+   give both from one value, with a test that a project that keeps its reads has a graph
+   that records them. A key may hold U+0000, here and in a route's address, which an audit
+   record kept in PostgreSQL text refuses: the request is then a 500 with no entry. And a
+   body whose names are refused is answered with each name twice, so 100 KB of bytes that
+   are not text come back as about 600 KB.
 
    Where the Rust graph differs from the TypeScript one, apart from the cases
    `graphql-requests.ts` lists. Two list fields that ask for one page are two reads and two
