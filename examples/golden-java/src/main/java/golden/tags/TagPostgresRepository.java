@@ -2,11 +2,10 @@
 // edited: code of your own goes in a file beside it.
 package golden.tags;
 
-import java.util.List;
-
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionOperations;
 
+import golden.kit.Kind;
 import golden.kit.PostgresRepository;
 import golden.kit.Statements;
 
@@ -47,34 +46,8 @@ public final class TagPostgresRepository
                       'abcdefghijklmnopqrstuvwxyz'), translate(:display_name.contains::text,
                       'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)
                     """,
-                    new Statements.Ordered(
-                            null, false,
-                            """
-                            "slug" collate "C"
-                            """,
-                            """
-                            (:after::jsonb is null or "slug" collate "C" >
-                              (:after::jsonb->>'slug')::text collate "C")
-                            """),
-                    List.of(
-                            new Statements.Ordered(
-                                    "slug", false,
-                                    """
-                                    "slug" collate "C"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or "slug" collate "C" >
-                                      (:after::jsonb->>'slug')::text collate "C")
-                                    """),
-                            new Statements.Ordered(
-                                    "slug", true,
-                                    """
-                                    "slug" collate "C" desc
-                                    """,
-                                    """
-                                    (:after::jsonb is null or "slug" collate "C" <
-                                      (:after::jsonb->>'slug')::text collate "C")
-                                    """),
+                    Statements.orders(
+                            Statements.field("slug", Kind.TEXT, "\"slug\""),
                             new Statements.Ordered(
                                     "\u540d\u524d", false,
                                     """

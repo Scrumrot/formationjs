@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import golden.kit.Handlers;
+import golden.kit.Intake;
 import golden.kit.Routes;
 
 /** The address orders are served at, and what can be done there. */
@@ -17,8 +18,8 @@ public class OrderRoutes
         implements Routes.Listed, Routes.Read, Routes.Created, Routes.Updated, Routes.Deleted {
     private final Handlers<UUID, Order, OrderInput> handlers;
 
-    public OrderRoutes(OrderRepository repository) {
-        this.handlers = new Handlers<>(OrderResource.RESOURCE, repository);
+    public OrderRoutes(OrderRepository repository, Intake intake) {
+        this.handlers = new Handlers<>(OrderResource.RESOURCE, repository, intake);
     }
 
     @Override

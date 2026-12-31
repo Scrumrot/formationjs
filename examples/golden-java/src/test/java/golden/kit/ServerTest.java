@@ -5,6 +5,8 @@ package golden.kit;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import static golden.kit.Caller.NOBODY;
+
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
@@ -13,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -26,12 +29,16 @@ import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.web.server.context.WebServerApplicationContext;
+import org.springframework.context.ApplicationContext;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Profile;
 import org.springframework.core.env.Environment;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.web.filter.FormContentFilter;
+import org.springframework.web.multipart.MultipartResolver;
 
 /** The kit in the server it runs in, asked over a connection in the very bytes a client sends. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -43,19 +50,42 @@ class ServerTest {
 
     @Autowired private Environment environment;
 
+    @Autowired private ApplicationContext context;
+
     @LocalServerPort private int port;
 
     @Profile(Notes.PROFILE)
     @Configuration
     @EnableAutoConfiguration
     @Import({KitConfiguration.class, Notes.Memory.class, Notes.NoteRoutes.class})
-    static class App {}
+    static class App {
+        /** In place of the output, so that what is put on record can be read here. */
+        @Bean
+        Audit audit() {
+            return ENTRIES::add;
+        }
+    }
+
+    private static final List<AuditEntry> ENTRIES = new CopyOnWriteArrayList<>();
 
     @BeforeEach
     void startsWithNothing() {
-        for (Notes.Note note : notes.list(new Lists<>(Notes.NOTE).read("")).items()) {
-            notes.remove(note.slug(), unasked -> {});
+        for (Notes.Note note : notes.list(NOBODY, new Lists<>(Notes.NOTE).read("")).items()) {
+            notes.remove(NOBODY, note.slug(), unasked -> {});
         }
+        ENTRIES.clear();
+    }
+
+    /**
+     * A body is read by the handler it is for, up to that handler's limit and after the caller is
+     * known. Spring has two things that would read one first, each with a limit of its own or none:
+     * what turns a form sent with PUT, PATCH or DELETE into parameters, and what takes a multipart
+     * body apart. The service's settings leave both out.
+     */
+    @Test
+    void readsNoBodyBeforeAHandlerDoes() {
+        assertTrue(context.getBeansOfType(FormContentFilter.class).isEmpty());
+        assertTrue(context.getBeansOfType(MultipartResolver.class).isEmpty());
     }
 
     @Test
@@ -70,26 +100,45 @@ class ServerTest {
         assertStatus(200, ask("PUT /notes/a%2Fb", JSON + "If-Match: *\r\n", body("other")));
         assertStatus(200, ask("PATCH /notes/a%2Fb", JSON, "{\"count\":9,\"score\":null}"));
 
-        Notes.Note stored = notes.read("a/b").orElseThrow();
+        Notes.Note stored = notes.read(NOBODY, "a/b").orElseThrow();
 
         assertEquals(9, stored.count());
         assertEquals(null, stored.score());
         assertStatus(204, ask("DELETE /notes/a%2Fb", "", ""));
         assertStatus(404, ask("GET /notes/a%2Fb", "", ""));
-        assertEquals(0, notes.list(new Lists<>(Notes.NOTE).read("")).total());
+        assertEquals(0, notes.list(NOBODY, new Lists<>(Notes.NOTE).read("")).total());
     }
 
     @Test
     void writesOverNothingItDoesNotKnow() throws IOException {
-        notes.create(Json.as(Json.tree(Json.parse(body("a"))), Notes.Input.class));
+        notes.create(NOBODY, Json.as(Json.tree(Json.parse(body("a"))), Notes.Input.class));
 
-        String version = Versions.of(Json.tree(notes.read("a").orElseThrow()));
+        String version = Versions.of(Json.tree(notes.read(NOBODY, "a").orElseThrow()));
 
         assertStatus(412, ask("DELETE /notes/a", "If-Match: \"x\", nonsense\r\n", ""));
         assertStatus(412, ask("DELETE /notes/a", "If-Match: \"\u00e9\"\r\n", ""));
         assertStatus(412, ask("PATCH /notes/a", JSON + "If-Match: \"x\"\r\n", "{}"));
-        assertTrue(notes.read("a").isPresent());
+        assertTrue(notes.read(NOBODY, "a").isPresent());
         assertStatus(204, ask("DELETE /notes/a", "If-Match: \"x\", W/" + version + "\r\n", ""));
+    }
+
+    /** What reached a route is on record once, and what reached none is not. */
+    @Test
+    void putsEachWriteOnRecord() throws IOException {
+        String proxied = "X-Forwarded-For: junk\r\nX-Forwarded-For: 203.0.113.9\r\n";
+        String answer = ask("DELETE /notes/a%0Ab", proxied, "");
+        AuditEntry entry = ENTRIES.get(0);
+
+        assertStatus(404, answer);
+        assertEquals("a\nb", entry.key());
+        assertEquals("127.0.0.1", entry.arrival().peer());
+        assertEquals("{forwardedFor=203.0.113.9}", entry.arrival().claimed().toString());
+        assertTrue(answer.contains("\r\nX-Request-Id: " + entry.arrival().request() + "\r\n"));
+        ask("GET /notes", "", "");
+        ask("DELETE /notes", "", "");
+        ask("DELETE /notes/a;b", "", "");
+        ask("DELETE /%6Eotes/a", "", "");
+        assertEquals(1, ENTRIES.size());
     }
 
     @Test
@@ -100,7 +149,7 @@ class ServerTest {
         assertStatus(413, ask("POST /notes", JSON, " ".repeat(102_401)));
         assertStatus(422, ask("POST /notes", JSON, "[]"));
         assertStatus(422, ask("POST /notes", JSON, body("..")));
-        assertEquals(0, notes.list(new Lists<>(Notes.NOTE).read("")).total());
+        assertEquals(0, notes.list(NOBODY, new Lists<>(Notes.NOTE).read("")).total());
     }
 
     @Test
@@ -159,7 +208,7 @@ class ServerTest {
                 "http://localhost/%6Eotes"
             })
     void findsNothingAtAnAddressThatIsOnlyReadAsARoutes(String address) throws IOException {
-        notes.create(Json.as(Json.tree(Json.parse(body("a"))), Notes.Input.class));
+        notes.create(NOBODY, Json.as(Json.tree(Json.parse(body("a"))), Notes.Input.class));
 
         for (String method : List.of("GET", "DELETE", "OPTIONS")) {
             String answer = ask(method + " " + address, "", "");
@@ -167,9 +216,9 @@ class ServerTest {
             assertStatus(404, answer);
             assertTrue(answer.endsWith("{\"error\":\"not_found\"}"), answer);
         }
-        assertTrue(notes.read("a").isPresent());
+        assertTrue(notes.read(NOBODY, "a").isPresent());
         assertStatus(404, ask("POST " + address, JSON, body("b")));
-        assertTrue(notes.read("b").isEmpty());
+        assertTrue(notes.read(NOBODY, "b").isEmpty());
         // A letter of the key itself is the key's, however it is written.
         assertStatus(200, ask("GET /notes/%61", "", ""));
     }

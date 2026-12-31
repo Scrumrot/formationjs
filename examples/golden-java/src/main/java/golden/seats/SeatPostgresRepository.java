@@ -2,11 +2,10 @@
 // edited: code of your own goes in a file beside it.
 package golden.seats;
 
-import java.util.List;
-
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionOperations;
 
+import golden.kit.Kind;
 import golden.kit.PostgresRepository;
 import golden.kit.Statements;
 
@@ -33,13 +32,8 @@ public final class SeatPostgresRepository
                       translate(:label.contains::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
                       'abcdefghijklmnopqrstuvwxyz')) > 0)
                     """,
-                    Statements.Ordered.ofKey(
-                            null, false, "\"number\"", "(:after::jsonb->>'number')::bigint"),
-                    List.of(
-                            Statements.Ordered.ofKey(
-                                    "number", false, "\"number\"", "(:after::jsonb->>'number')::bigint"),
-                            Statements.Ordered.ofKey(
-                                    "number", true, "\"number\"", "(:after::jsonb->>'number')::bigint"),
+                    Statements.orders(
+                            Statements.field("number", Kind.WHOLE, "\"number\""),
                             new Statements.Ordered(
                                     "label", false,
                                     """

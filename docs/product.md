@@ -2220,15 +2220,46 @@ UI kit (C#, Python, USWDS) is started until the list is done.
    A letter of a route written as its code (`/%6Frders`) is refused for the same reason.
    Hono serves that one as `/orders`, which is not changed here.
 
+   Access rules, record rules and audit entries are built (2026-12-31), with the
+   answers the TypeScript service gives. Each handler method states its own operation, and
+   the grant for it is decided there, after Spring has matched the route. No rule is
+   looked up by a path. An operation with no rule stated is closed. A project supplies
+   `Identify` as a bean: given the request, the caller or nobody. With no such bean every
+   caller is nobody. Six resources of `examples/golden-java` have rules
+   (`examples/golden-java/guarded`), and the Java service is held to the Hono service made
+   from the same schemas and config: every operation as seven callers, in memory and in
+   PostgreSQL.
+
+   A record rule is a condition in the SQL of each statement that finds or writes a row,
+   with the caller a bound parameter. So a list, its total and its cursors are over the
+   records the caller is given, and a write asks again in the statement that writes. Those
+   conditions are the ones the TypeScript repository has (`packages/db-postgres`).
+
+   An audit entry is written after the handler and before the answer is sent. It holds what
+   the other two services put in theirs, and no request body. It goes to an `Audit` bean,
+   and with none to standard output as one line of JSON. Where it cannot be written the
+   request is a 500, and a change that was made stays made. Two requests are answered by
+   Tomcat before any route and leave no entry: an address that cannot be decoded, and one
+   with more than 100 header lines. Both are a 404, and for the second that is the wrong
+   word.
+
    Known and not closed, and the same in all three languages: a key, or a field that
    holds another record's, of more than about 2,700 bytes is a 500 in PostgreSQL, which
    takes no longer entry in a B-tree index (SQLSTATE 54000).
    Two removes at once of records that point at each other deadlock in PostgreSQL, which
    ends one of them. That one is run again, so both answer 409 and both records stay.
+   A remove deletes only the row it held and asked its rules of: one stored, or given to
+   the caller, between its read and its delete is not there for it.
 
-   Not built, and each refused by name with no file written: CSV, audit, access rules,
-   record rules, a followed list, state moves, a field only the app can fill. Not built,
-   and with nothing to ask for them by: sign-in, tools, GraphQL, and the templates.
+   Owed when the command line gains this target: `resolveRecords` is run for every
+   resource, those that state no record rule too, and `folderClashes` is asked. Left to
+   the caller of `emitSpringResource`, a resource that points at a hidden record can be
+   written with plain links, and then a write tells a hidden key (201) from a missing one
+   (422).
+
+   Not built, and each refused by name with no file written: CSV, a followed list, state
+   moves, a field only the app can fill. Not built, and with nothing to ask for them by:
+   sign-in (and `/whoami` with it), tools, GraphQL, and the templates.
 
 3. **Constraints in the data model.** A unique constraint on one column or on several
    together, an exact decimal (`numeric`) where a schema holds money, and a choice of

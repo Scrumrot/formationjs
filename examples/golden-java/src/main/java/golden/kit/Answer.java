@@ -15,14 +15,25 @@ import org.springframework.http.ResponseEntity;
  * An answer, as data: its status, its body as a tree of JSON, and its headers.
  *
  * @param body the JSON, or null for an answer that has none
+ * @param madeKey the key of the record it made, or null. For what is put on record of it.
+ * @param returned how many records are in it, or null. Likewise.
  */
-public record Answer(int status, Object body, Map<String, String> headers) {
+public record Answer(
+        int status,
+        Object body,
+        Map<String, String> headers,
+        String madeKey,
+        Integer returned) {
     static final Answer MALFORMED = refusal(400, "malformed");
     static final Answer NOT_FOUND = refusal(404, "not_found");
     static final Answer TIMED_OUT = refusal(408, "timed_out");
     static final Answer CONFLICT = refusal(409, "conflict");
     static final Answer CHANGED = refusal(412, "changed");
     static final Answer TOO_LARGE = refusal(413, "too_large");
+
+    public Answer(int status, Object body, Map<String, String> headers) {
+        this(status, body, headers, null, null);
+    }
 
     /** An answer that says in one word why a request was refused. */
     static Answer refusal(int status, String error) {
@@ -46,11 +57,18 @@ public record Answer(int status, Object body, Map<String, String> headers) {
         return refusal(422, "invalid", "issues", issues.stream().map(Json::tree).toList());
     }
 
-    /** The answer for Spring to send, as bytes: no converter has a say in how it is spelled. */
-    ResponseEntity<byte[]> response() {
+    /**
+     * The answer for Spring to send, as bytes: no converter has a say in how it is spelled.
+     *
+     * @param request what the request is called where it is on record, or null where it is not
+     */
+    ResponseEntity<byte[]> response(String request) {
         HttpHeaders sent = new HttpHeaders();
 
         headers.forEach(sent::set);
+        if (request != null) {
+            sent.set(Arrival.REQUEST_ID, request);
+        }
         if (body == null) {
             return ResponseEntity.status(status).headers(sent).build();
         }

@@ -16,7 +16,10 @@ import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.function.BiFunction;
 import java.util.function.Function;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
@@ -33,6 +36,9 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
  *
  * <p>The records it points at, and those that point at it, are {@link Neighbours}: keys that are
  * said to be there, so that no test has to know another resource's rules.
+ *
+ * <p>Whoever asks has every role the resource knows of, and each record is one they are given. What
+ * anybody else is answered is asked where there is a rule to ask about.
  */
 public abstract class RoutesContract<K, R, I> {
     private static final ListOrder<?> UNSORTED = new ListOrder<>(null, List.of(), false, true);
@@ -44,6 +50,13 @@ public abstract class RoutesContract<K, R, I> {
     private final MockMvc server;
     private final Map<String, Object> example;
     private final Neighbours neighbours;
+    private final List<AuditEntry> entries = new ArrayList<>();
+
+    /** Whoever may do all there is to do. */
+    private final Caller them;
+
+    /** Who sends the next request. */
+    private Caller asking;
 
     /** For records in memory, in one of its own for each test. */
     protected <T extends Repository<K, R, I>> RoutesContract(
@@ -51,7 +64,7 @@ public abstract class RoutesContract<K, R, I> {
             String path,
             String example,
             Function<Memory, T> repository,
-            Function<T, Routes> routes) {
+            BiFunction<T, Intake, Routes> routes) {
         this(resource, path, example, new Memory(Clock.systemUTC()), repository, routes);
     }
 
@@ -61,7 +74,7 @@ public abstract class RoutesContract<K, R, I> {
             String example,
             Memory memory,
             Function<Memory, T> repository,
-            Function<T, Routes> routes) {
+            BiFunction<T, Intake, Routes> routes) {
         this(
                 resource,
                 path,
@@ -77,31 +90,165 @@ public abstract class RoutesContract<K, R, I> {
             String example,
             Neighbours neighbours,
             T repository,
-            Function<T, Routes> routes) {
+            BiFunction<T, Intake, Routes> routes) {
         this.resource = resource;
         this.path = path;
         this.neighbours = neighbours;
         this.repository = repository;
-        this.routes = routes.apply(repository);
+        this.them =
+                new Caller(
+                        "whoever-asks",
+                        resource.guard().access().grants().values().stream()
+                                .flatMap(grant -> grant.roles().stream())
+                                .distinct()
+                                .toList(),
+                        null);
+        this.asking = them;
+        this.routes = routes.apply(repository, new Intake(headers -> asking, entries::add));
         this.server = MockMvcBuilders.standaloneSetup(this.routes).build();
         this.example = object(Json.parse(read(example)));
     }
 
     /** One of the example's bodies, with every record it points at there. */
     private Map<String, Object> body(String name) {
-        Map<String, Object> body = object(example.get(name));
+        Map<String, Object> body = Json.tree(object(example.get(name)));
 
+        for (Scope scope : scopes()) {
+            // One of those it is for, or it would be nobody's to change.
+            if (scope instanceof Scope.Among among) {
+                body.put(among.field(), List.of(them.subject()));
+            }
+            // And what it is seen through is not changed.
+            if (scope instanceof Scope.Through through) {
+                body.put(through.field(), object(example.get("create")).get(through.field()));
+            }
+        }
         for (Links.To link : resource.links().to()) {
             if (body.get(link.field()) != null) {
-                neighbours.pointedAt(link, Json.text(body.get(link.field())).replace("\"", ""));
+                String key = Json.text(body.get(link.field())).replace("\"", "");
+
+                neighbours.pointedAt(link, key, them.subject());
             }
         }
         return body;
     }
 
+    private Keeping keeping() {
+        return resource.guard().keeping();
+    }
+
+    private List<Scope> scopes() {
+        return Stream.of(keeping().read(), keeping().update(), keeping().remove())
+                .filter(Objects::nonNull)
+                .toList();
+    }
+
+    private boolean has(Operation operation) {
+        return switch (operation) {
+            case LIST -> routes instanceof Routes.Listed;
+            case READ -> routes instanceof Routes.Read;
+            case CREATE -> routes instanceof Routes.Created;
+            case UPDATE, REVISE -> routes instanceof Routes.Updated;
+            case REMOVE -> routes instanceof Routes.Deleted;
+        };
+    }
+
+    /** Whether there is such an operation, and it is not closed to everybody. */
+    private boolean can(Operation operation) {
+        return has(operation) && resource.guard().access().refusal(operation, them) == null;
+    }
+
+    /** Asks for an operation on a record in the way that would do it, if it were let. */
+    private MockHttpServletResponse ask(Operation operation, R stored) throws Exception {
+        return switch (operation) {
+            case LIST -> send("GET", path, null, null);
+            case READ -> send("GET", address(stored), null, null);
+            case CREATE -> send("POST", path, body("create"), null);
+            case UPDATE -> send("PUT", address(stored), body("replace"), null);
+            case REVISE -> send("PATCH", address(stored), Map.of(), null);
+            case REMOVE -> send("DELETE", address(stored), null, null);
+        };
+    }
+
+    /** Each operation that is not anyone's, as nobody, and as somebody who has no role. */
+    @Test
+    void letsInOnlyWhoTheRulesLetIn() throws Exception {
+        assumeTrue(resource.guard().access().asks(), "Every operation is anyone's");
+
+        R stored = stored();
+        int refused = 0;
+
+        for (Operation operation : Operation.values()) {
+            Operation ruled = operation == Operation.REVISE ? Operation.UPDATE : operation;
+            Grant grant = resource.guard().access().grants().get(ruled);
+
+            if (has(operation) && grant.asks()) {
+                asking = Caller.NOBODY;
+
+                MockHttpServletResponse answer = ask(operation, stored);
+
+                assertEquals(401, answer.getStatus(), operation.word());
+                assertEquals("{\"error\":\"unauthenticated\"}", answer.getContentAsString());
+                assertFalse(answer.getHeader("WWW-Authenticate").isEmpty());
+                refused++;
+            }
+            if (has(operation) && !grant.equals(Grant.SIGNED_IN) && grant.asks()) {
+                asking = Caller.of("somebody-else");
+                assertEquals(403, ask(operation, stored).getStatus(), operation.word());
+            }
+        }
+        asking = them;
+        assertTrue(refused > 0);
+        assertEquals(stored, only());
+    }
+
+    /** To anybody a record is not for there is none, whatever roles they have. */
+    @Test
+    void keepsARecordFromWhomItIsNotFor() throws Exception {
+        assumeTrue(!scopes().isEmpty(), "Every record is everybody's");
+
+        R stored = stored();
+        int asked = 0;
+
+        asking = new Caller("somebody-else", them.roles(), null);
+        for (Operation operation : Operation.values()) {
+            Scope scope =
+                    switch (operation) {
+                        case LIST, READ -> null;
+                        case CREATE -> null;
+                        case UPDATE, REVISE -> keeping().update();
+                        case REMOVE -> keeping().remove();
+                    };
+
+            if (!can(operation)
+                    || operation == Operation.CREATE
+                    || (scope == null && keeping().read() == null)) {
+                continue;
+            }
+
+            MockHttpServletResponse answer = ask(operation, stored);
+
+            if (operation == Operation.LIST) {
+                assertEquals("{\"items\":[],\"total\":0}", answer.getContentAsString());
+            } else {
+                // One they see and may not change is refused, and says no more than that.
+                assertEquals(
+                        keeping().read() == null && (can(Operation.READ) || can(Operation.LIST))
+                                ? 403
+                                : 404,
+                        answer.getStatus(),
+                        operation.word());
+            }
+            asked++;
+        }
+        asking = them;
+        assertTrue(asked > 0);
+        assertEquals(stored, only());
+    }
+
     @Test
     void storesWhatItIsSentAndSaysWhereItIs() throws Exception {
-        assumeTrue(routes instanceof Routes.Created);
+        assumeTrue(can(Operation.CREATE));
 
         MockHttpServletResponse answer = send("POST", path, body("create"), null);
         R stored = only();
@@ -110,7 +257,7 @@ public abstract class RoutesContract<K, R, I> {
         assertEquals(address(stored), answer.getHeader("Location"));
         assertEquals(Versions.of(Json.tree(stored)), answer.getHeader("ETag"));
         assertEquals(Json.text(Json.tree(stored)), answer.getContentAsString());
-        assertEquals(input(object(example.get("create"))), input(sentOf(stored)));
+        assertEquals(input(body("create")), input(sentOf(stored)));
     }
 
     /** Each field that holds another record's key, in turn, where that one record is not there. */
@@ -148,7 +295,7 @@ public abstract class RoutesContract<K, R, I> {
                         .filter(link -> !link.kind().equals(resource.name()))
                         .toList();
 
-        assumeTrue(routes instanceof Routes.Deleted && !others.isEmpty());
+        assumeTrue(can(Operation.REMOVE) && !others.isEmpty());
 
         R stored = stored();
         String key = resource.key().apply(stored).toString();
@@ -167,7 +314,7 @@ public abstract class RoutesContract<K, R, I> {
 
     @Test
     void storesNothingThatBreaksARule() throws Exception {
-        assumeTrue(routes instanceof Routes.Created);
+        assumeTrue(can(Operation.CREATE));
 
         List<?> cases = (List<?>) example.get("refused");
 
@@ -196,15 +343,15 @@ public abstract class RoutesContract<K, R, I> {
 
     @Test
     void readsAndListsWhatIsStored() throws Exception {
-        assertTrue(routes instanceof Routes.Read || routes instanceof Routes.Listed);
+        assumeTrue(can(Operation.READ) || can(Operation.LIST));
 
         R stored = stored();
         String record = Json.text(Json.tree(stored));
 
-        if (routes instanceof Routes.Read) {
+        if (can(Operation.READ)) {
             assertEquals(record, send("GET", address(stored), null, null).getContentAsString());
         }
-        if (routes instanceof Routes.Listed) {
+        if (can(Operation.LIST)) {
             String found = "{\"items\":[" + record + "],\"total\":1}";
 
             for (String query : queriesFor(stored)) {
@@ -243,7 +390,7 @@ public abstract class RoutesContract<K, R, I> {
 
     @Test
     void replacesARecordAndRevisesOne() throws Exception {
-        assumeTrue(routes instanceof Routes.Updated);
+        assumeTrue(can(Operation.UPDATE));
 
         R before = stored();
         Map<String, Object> sent = body("replace");
@@ -265,14 +412,14 @@ public abstract class RoutesContract<K, R, I> {
         R stored = stored();
         String version = Versions.of(Json.tree(stored));
 
-        if (routes instanceof Routes.Updated) {
+        if (can(Operation.UPDATE)) {
             Object sent = body("replace");
 
             assertEquals(412, send("PUT", address(stored), sent, "\"0\"").getStatus());
             assertEquals(412, send("PATCH", address(stored), Map.of(), "\"0\"").getStatus());
             assertEquals(stored, only());
         }
-        if (routes instanceof Routes.Deleted) {
+        if (can(Operation.REMOVE)) {
             assertEquals(412, send("DELETE", address(stored), null, "\"0\"").getStatus());
             assertEquals(stored, only());
             assertEquals(204, send("DELETE", address(stored), null, version).getStatus());
@@ -284,7 +431,7 @@ public abstract class RoutesContract<K, R, I> {
     private R stored() {
         Map<String, Object> body = input(body("create"));
 
-        return repository.create(Json.as(body, resource.inputType())).orElseThrow();
+        return repository.create(them, Json.as(body, resource.inputType())).orElseThrow();
     }
 
     private R only() {
@@ -297,7 +444,7 @@ public abstract class RoutesContract<K, R, I> {
     @SuppressWarnings("unchecked")
     private Page<R> all() {
         return repository.list(
-                new ListQuery<>(10, 0, null, List.of(), (ListOrder<R>) UNSORTED));
+                them, new ListQuery<>(10, 0, null, List.of(), (ListOrder<R>) UNSORTED));
     }
 
     /** A body as the rules leave it, which is how two are told to say the same. */
@@ -333,9 +480,19 @@ public abstract class RoutesContract<K, R, I> {
             request.header("If-Match", asked);
         }
 
+        entries.clear();
+
         MockHttpServletResponse answer = server.perform(request).andReturn().getResponse();
 
         answer.setCharacterEncoding("UTF-8");
+        // Whatever came of it is on record, once, and by the name the answer gives the request.
+        assertEquals(
+                resource.guard().readsToo() || !method.equals("GET")
+                        ? List.of(answer.getStatus() + " " + answer.getHeader(Arrival.REQUEST_ID))
+                        : List.of(),
+                entries.stream()
+                        .map(entry -> entry.status() + " " + entry.arrival().request())
+                        .toList());
         return answer;
     }
 

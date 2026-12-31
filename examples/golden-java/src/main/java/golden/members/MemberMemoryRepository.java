@@ -2,11 +2,11 @@
 // edited: code of your own goes in a file beside it.
 package golden.members;
 
-import java.time.Instant;
 import java.util.UUID;
 
 import golden.kit.Memory;
 import golden.kit.MemoryRepository;
+import golden.kit.Stamp;
 
 /** Members in memory: for tests, and until a database is chosen. */
 public final class MemberMemoryRepository
@@ -22,7 +22,7 @@ public final class MemberMemoryRepository
     }
 
     @Override
-    protected Member stored(UUID key, MemberInput input, Member before, Instant now) {
+    protected Member stored(UUID key, MemberInput input, Member before, Stamp stamp) {
         return new Member(
                 key,
                 input.name(),

@@ -1,6 +1,16 @@
 import type { Diagnostic, GeneratedFile } from "@formationjs/core";
-import type { Resource } from "@formationjs/resource";
-import { exampleOf, managedWith, refusedOf, suppliedFields, supports } from "@formationjs/resource";
+import type { Audited, Operation, RecordScopes, Resource } from "@formationjs/resource";
+import {
+  closedWhereUnstated,
+  exampleOf,
+  isGuarded,
+  managedWith,
+  refusedOf,
+  suppliedFields,
+  supports,
+} from "@formationjs/resource";
+import type { Guard, Kept } from "@formationjs/server-kit";
+import { keptOf, namesCaller } from "@formationjs/server-kit";
 
 import { unboundNames } from "./emit-postgres.js";
 import { emitResourceFiles } from "./emit-resource.js";
@@ -62,14 +72,24 @@ export type SpringInput = Readonly<{
    * the kit take the same option, and each needs the others to have it.
    */
   database?: "postgres";
-  /** Read only to be refused, for now, as each of the options after it is. */
+  /** Read only to be refused, for now. */
   csv?: boolean;
-  /** Putting each attempt to change a record on record. */
-  audit?: unknown;
-  /** Who may do what. */
-  access?: unknown;
-  /** Which of its records a caller is given. */
-  records?: unknown;
+  /**
+   * What is put on record: each attempt to change a record, which is what is
+   * put there where nothing is said, or what only reads as well.
+   */
+  audit?: Audited;
+  /**
+   * Who may do what, and how a caller is told to say who they are. An
+   * operation it has no grant for is closed to everybody. Left out, the
+   * resource is anyone's and nobody is asked who they are.
+   */
+  access?: Pick<Guard, "access" | "challenge">;
+  /**
+   * Which of its records a caller is given, as `resolveRecords` read it from
+   * the config. It narrows what `access` opens, and so needs it.
+   */
+  records?: RecordScopes;
 }>;
 
 export type SpringOutput = Readonly<{
@@ -125,32 +145,64 @@ const listed = (names: readonly string[]): string => names.map((name) => `"${nam
 const notYet = (input: SpringInput): readonly string[] => {
   const { resource } = input;
   const supplied = suppliedFields(resource).map((entry) => entry.name);
-  const stamped = managedWith(resource, "created-by").map((entry) => entry.name);
 
   return [
     ...(input.database === undefined
       ? []
       : unboundNames(resource).map(
           (name) =>
-            `a filter in Postgres by a field whose name holds a brace or a colon ("${name}")`,
+            `a filter in Postgres by a field whose name holds a brace or a colon, or is the one a caller is bound as ("${name}")`,
         )),
     ...(input.csv === true ? ["lists and files of records as CSV"] : []),
-    ...(input.audit === undefined ? [] : ["an audit of who changed what"]),
-    ...(input.access === undefined ? [] : ["access rules"]),
-    ...(input.records === undefined
-      ? []
-      : ['rules for which records a caller is given ("records")']),
     ...(resource.followed === true ? ['a list that can be followed ("follow")'] : []),
     ...(resource.moves === undefined
       ? []
       : [`a state with moves ("${resource.moves.field}", "x-formation-moves")`]),
-    ...(stamped.length === 0
-      ? []
-      : [`a field filled with who is calling (${listed(stamped)}, "x-formation-caller")`]),
     ...(supplied.length === 0 || !supports(resource, "create")
       ? []
       : [`a field only the app can fill (${listed(supplied)})`]),
   ];
+};
+
+/** The rules as they are generated: with a grant for every operation there is, or none at all. */
+const guardOf = ({ resource, access }: SpringInput): SpringInput["access"] => {
+  if (access === undefined) return undefined;
+
+  const closed = closedWhereUnstated(access.access, resource.operations);
+
+  return isGuarded(closed) ? { ...access, access: closed } : undefined;
+};
+
+/**
+ * What needs the name of whoever is calling, in an operation that asks nobody
+ * for theirs. The CLI refuses each where it reads the config, and here there
+ * is no CLI yet. What was generated would answer such a request 403, whoever
+ * sent it.
+ */
+const unasked = (
+  { resource, records }: SpringInput,
+  guard: SpringInput["access"],
+  kept: Kept | undefined,
+): readonly string[] => {
+  const named = namesCaller(kept);
+  const open = (["list", "read", "create", "update", "delete"] as const).filter(
+    (operation: Operation) =>
+      supports(resource, operation) &&
+      named[operation] &&
+      (guard === undefined || guard.access[operation]?.kind === "anyone"),
+  );
+  const stamped = managedWith(resource, "created-by").map((entry) => entry.name);
+
+  return open.length === 0
+    ? []
+    : [
+        `"${resource.name}" goes by who is calling (${[
+          ...(records === undefined ? [] : ['"records"']),
+          ...(stamped.length === 0 ? [] : [`${listed(stamped)}, "x-formation-caller"`]),
+        ].join(
+          " and ",
+        )}), and nobody is asked who they are to ${open.join(", ")}. Say who may under "access": "signed-in", or a list of roles.`,
+      ];
 };
 
 export const emitSpringResource = (input: SpringInput): SpringOutput => {
@@ -158,6 +210,8 @@ export const emitSpringResource = (input: SpringInput): SpringOutput => {
   const names = namesFor(resource);
   const plan = planModel(resource, names);
   const made = exampleOf(resource);
+  const guard = guardOf(input);
+  const kept = keptOf(resource, input.records);
   const refusals = [
     ...packageRefusal(basePackage),
     ...(schemaOrigin === "authored"
@@ -190,6 +244,7 @@ export const emitSpringResource = (input: SpringInput): SpringOutput => {
           ),
         ]
       : []),
+    ...unasked(input, guard, kept).map(unsupported),
     ...[...notYet(input), ...plan.unsupported].map((what) =>
       unsupported(`The spring target cannot yet generate this for "${resource.name}": ${what}.`),
     ),
@@ -200,7 +255,16 @@ export const emitSpringResource = (input: SpringInput): SpringOutput => {
     ? { files: [], diagnostics: refusals }
     : {
         files: emitResourceFiles(
-          { resource, names, plan, basePackage, database: input.database },
+          {
+            resource,
+            names,
+            plan,
+            basePackage,
+            database: input.database,
+            guard,
+            kept,
+            readsToo: input.audit === "reads-and-writes",
+          },
           made.kind === "made"
             ? { bodies: made.bodies, refused: refusedOf(resource, made.bodies) }
             : undefined,

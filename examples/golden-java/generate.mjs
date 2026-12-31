@@ -7,6 +7,19 @@
 // beside that example's (`examples/golden-rust/generate.mjs`). They are one app
 // here, since a Java project has one kit and one run of migrations.
 //
+// Six more have rules about who may do what and whose each record is
+// (`guarded/`). They are a project of their own as well, made by the CLI on
+// Hono from the same schemas and the same config, which is what the Java
+// service is held to. One for each thing a rule can go by:
+//   thread   seen by whoever a list of its names, and changed by whoever made it
+//   message  seen by whoever is given the thread it points at
+//   reaction points at a message, so whether its writer is given that goes
+//            through a third record
+//   note     seen by everybody, changed by its author, deleted by any it names
+//   shelf    the same under a key its maker chooses
+//   notice   no rule about its records: open to anyone, to whoever is signed
+//            in, to a role, and to either of two
+//
 // It calls the emitter itself and not the CLI, which every other golden does.
 // The registry lists Spring Boot as planned and the CLI refuses it by name, so
 // there is no command to run yet. What the CLI adds to a file (its header) is
@@ -16,7 +29,8 @@
 // `src/test/java/golden/*.java`, the wrapper Gradle wrote for itself
 // (`gradlew`, `gradlew.bat`, `gradle/wrapper/`), and the spec. Nor the lock
 // files, which are Gradle's too: `npm run lock` writes them, after this.
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -27,12 +41,21 @@ import {
   emitSpringOpenApi,
   emitSpringResource,
 } from "@formationjs/api-spring";
-import { referrersAmong, resourceFromForm, targetFromForm } from "@formationjs/resource";
+import {
+  readAccess,
+  readRecords,
+  referrersAmong,
+  resolveAccess,
+  resolveRecords,
+  resourceFromForm,
+  targetFromForm,
+} from "@formationjs/resource";
 import { format } from "prettier";
 
 // Built before this runs, as for every golden that runs the CLI.
 import { ingestSchema } from "../../packages/cli/dist/index.js";
 
+import { callersClass } from "./callers.mjs";
 import { numberTable, patternTable } from "./tables.mjs";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
@@ -76,6 +99,52 @@ const SCHEMAS = [
   { schema: "../golden-api/linked/schemas/desk.json", key: "number" },
   { schema: "../golden-rust/linked/schemas/member.json" },
 ];
+
+/** The project the rules are in, whose TypeScript service the Java one is held to. */
+const GUARDED = join(here, "guarded");
+const guarded = JSON.parse(readFileSync(join(GUARDED, "formation.config.json"), "utf8"));
+
+/** What the CLI hands each resource of a project whose callers sign in with a token. */
+const CHALLENGE = "Bearer";
+const SECURITY_SCHEME = { type: "http", scheme: "bearer", bearerFormat: "JWT" };
+
+/** A rule as it was read, or an end to the run with what is wrong with it. */
+const settled = (what, kind, outcome) => {
+  if (outcome.kind !== kind) throw new Error(`${what}: ${JSON.stringify(outcome)}`);
+  return outcome;
+};
+
+/**
+ * The rules of each guarded resource, by its slug, read from that project's
+ * config by the same functions the CLI reads it with.
+ */
+const rulesOf = (resources) => {
+  const stated = guarded.resources.map(({ schema, access, records }) => {
+    const resource = resources.find(({ name }) => `schemas/${name.toLowerCase()}.json` === schema);
+
+    if (resource === undefined) throw new Error(`${schema} was read as no resource`);
+    return {
+      resource,
+      rules:
+        records === undefined ? undefined : settled(schema, "read", readRecords(records)).rules,
+      access: settled(
+        schema,
+        "resolved",
+        resolveAccess(settled(schema, "read", readAccess(access)).rules, resource.operations),
+      ).access,
+    };
+  });
+
+  return Object.fromEntries(
+    stated.map((own) => [
+      own.resource.slug,
+      {
+        access: { access: own.access, challenge: CHALLENGE },
+        records: settled(own.resource.name, "resolved", resolveRecords(own, stated)).records,
+      },
+    ]),
+  );
+};
 
 /**
  * Every schema as the resource every target reads. In three goes, as the CLI
@@ -129,7 +198,20 @@ const table = (name, rows) => ({
 });
 
 const generate = async () => {
-  const resources = await resourcesOf(SCHEMAS);
+  execFileSync(
+    process.execPath,
+    [fileURLToPath(new URL("../../packages/cli/dist/bin.js", import.meta.url)), "sync", "--force"],
+    { stdio: "inherit", cwd: GUARDED },
+  );
+
+  const resources = await resourcesOf([
+    ...SCHEMAS,
+    ...guarded.resources.map(({ schema, access: _, records: __, ...options }) => ({
+      schema: `guarded/${schema}`,
+      ...options,
+    })),
+  ]);
+  const rules = rulesOf(resources);
   const files = [
     ...filesOf(
       "build",
@@ -144,13 +226,31 @@ const generate = async () => {
           schemaOrigin: "generated",
           basePackage: BASE,
           database: DATABASE,
+          // As each project states it: the open ones say nothing of records of
+          // requests, and so each attempt to change something is on record.
+          ...(Object.hasOwn(rules, resource.slug)
+            ? { ...rules[resource.slug], audit: guarded.server.audit }
+            : {}),
         }),
       ),
     ),
     ...filesOf(
       "openapi",
-      emitSpringOpenApi({ resources, name: "golden-java", version: "0.0.1", basePackage: BASE }),
+      emitSpringOpenApi({
+        resources,
+        name: "golden-java",
+        version: "0.0.1",
+        basePackage: BASE,
+        guards: Object.fromEntries(
+          Object.entries(rules).map(([slug, { access, records }]) => [
+            slug,
+            { ...access, records },
+          ]),
+        ),
+        securityScheme: SECURITY_SCHEME,
+      }),
     ),
+    callersClass(BASE),
     // From nothing each time, so this example has one migration however often
     // the schema changes. A project's are written once and added to.
     ...filesOf(

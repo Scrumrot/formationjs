@@ -14,6 +14,9 @@ export const DATABASE_FILES: readonly KitFile[] = [
     source: java`package %KIT%;
 
 import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.stream.Stream;
 
 /**
  * What a resource's repository says to Postgres. Every word of it is in the source: a request
@@ -27,46 +30,142 @@ import java.util.List;
  * @param record a row as that document
  * @param table the table, quoted
  * @param where what narrows a list, or nothing: each parameter is null where it was not asked for
- * @param own the list's own order, which it is in when none is asked for
- * @param sorts every order it can be asked for
+ * @param orders every order it can be asked for, and its own, which has no name
  * @param create the step that stores a new row, and names it {@code "row"}
  * @param update the step that writes over one, or null where there is nothing to write
  * @param key the test for the row a key names
+ * @param mine the test for a row that is for the caller, or null where every row is everybody's. It
+ *     stands in every statement that finds a row, so that none leaves it to one that ran before.
+ *     The steps that write have it in them already.
+ * @param wanting asks which fields of the input name a record there is not, or one the caller is
+ *     not given, as a list of their names. Null where every record pointed at is everybody's: then
+ *     the foreign keys say it.
  */
 public record Statements(
         String record,
         String table,
         String where,
-        Ordered own,
-        List<Ordered> sorts,
+        List<Ordered> orders,
         String create,
         String update,
-        String key) {
+        String key,
+        String mine,
+        String wanting) {
+    /** What the subject of the caller is bound as: a name that no field is let have in a list. */
+    static final String CALLER = "formation.caller";
+
+    /** For rows that are everybody's, and point at rows that are. */
+    public Statements(
+            String record,
+            String table,
+            String where,
+            List<Ordered> orders,
+            String create,
+            String update,
+            String key) {
+        this(record, table, where, orders, create, update, key, null, null);
+    }
+
+    /** What a list is put in order by. */
+    public sealed interface Order {}
+
     /**
-     * An order, and what follows a place in it.
+     * One order, and what follows a place in it.
      *
      * @param name the field it goes by, or null for the list's own
      * @param by what follows {@code order by}
      * @param after the test for the rows that follow a place, or every row where there is none
      */
-    public record Ordered(String name, boolean descending, String by, String after) {
-        /**
-         * The order of the key, which no two rows share and which so needs nothing after it.
-         *
-         * @param column the key's column, quoted
-         * @param held the key in a place, as the column's own type
-         */
-        public static Ordered ofKey(String name, boolean descending, String column, String held) {
-            return new Ordered(
-                    name,
-                    descending,
-                    column + (descending ? " desc\n" : "\n"),
-                    "(:after::jsonb is null or "
-                            + column
-                            + (descending ? " < " : " > ")
-                            + held
-                            + ")\n");
+    public record Ordered(String name, boolean descending, String by, String after)
+            implements Order {}
+
+    /**
+     * A field, for both the orders by it.
+     *
+     * @param column its column, quoted
+     * @param own whether it is what the list goes by unasked, and for that alone
+     */
+    private record Field(String name, Kind kind, String column, boolean own) implements Order {
+        /** A value of the column's, as it is compared: a moment by its milliseconds. */
+        private String compared(String value) {
+            return switch (kind) {
+                case TEXT -> value + " collate \"C\"";
+                case INSTANT -> "date_trunc('milliseconds', " + value + ")";
+                case DAY -> value + "::date";
+                case ID, WHOLE, NUMBER, BOOLEAN -> value;
+            };
         }
+
+        /** The field in a place, as the column's own type. */
+        private String held() {
+            String type =
+                    switch (kind) {
+                        case TEXT -> "text";
+                        case ID -> "uuid";
+                        case WHOLE -> "bigint";
+                        case NUMBER -> "double precision";
+                        case BOOLEAN -> "boolean";
+                        case DAY -> "date";
+                        case INSTANT -> "timestamptz";
+                    };
+
+            return compared("(:after::jsonb->>'" + name.replace("'", "''") + "')::" + type);
+        }
+
+        private Ordered ordered(boolean descending, Field key) {
+            String compared = compared(column);
+            String past = compared + (descending ? " < " : " > ") + held();
+            String down = descending ? " desc" : "";
+            String called = own ? null : name;
+
+            // No two rows share the key, which so needs nothing after it.
+            if (name.equals(key.name)) {
+                return new Ordered(
+                        called,
+                        descending,
+                        compared + down + "\n",
+                        "(:after::jsonb is null or " + past + ")\n");
+            }
+
+            String last = key.compared(key.column);
+            String same = compared + " = " + held() + " and " + last + " > " + key.held();
+
+            return new Ordered(
+                    called,
+                    descending,
+                    compared + down + ", " + last + "\n",
+                    "(:after::jsonb is null or (" + past + " or (" + same + ")))\n");
+        }
+    }
+
+    public static Order field(String name, Kind kind, String column) {
+        return new Field(name, kind, column, false);
+    }
+
+    /** The field a list goes by when it is asked for no order. With none, it goes by the key. */
+    public static Order own(String name, Kind kind, String column) {
+        return new Field(name, kind, column, true);
+    }
+
+    /** Every order there is, from the fields they are by: the key first, and then the others. */
+    public static List<Ordered> orders(Order key, Order... others) {
+        Field last = (Field) key;
+        Stream<Ordered> unasked =
+                Stream.of(new Field(last.name, last.kind, last.column, true).ordered(false, last));
+        Stream<Ordered> asked =
+                Stream.concat(Stream.of(key), Stream.of(others))
+                        .flatMap(
+                                order ->
+                                        order instanceof Field field
+                                                ? field.own
+                                                        ? Stream.of(field.ordered(false, last))
+                                                        : Stream.of(
+                                                                field.ordered(false, last),
+                                                                field.ordered(true, last))
+                                                : Stream.of((Ordered) order));
+
+        // The key's own last: it is there for a list that has no other.
+        return Stream.concat(asked, unasked).toList();
     }
 
     String list(ListOrder<?> order, String keyName) {
@@ -76,7 +175,8 @@ public record Statements(
                 + record
                 + "from "
                 + table
-                + (where.isEmpty() ? "\nwhere " : "\nwhere " + where + "  and ")
+                + "\nwhere "
+                + narrowed().map(test -> test + "  and ").orElse("")
                 + asked.after()
                 + "order by "
                 + asked.by()
@@ -84,15 +184,34 @@ public record Statements(
     }
 
     String count() {
-        return "select count(*) from " + table + (where.isEmpty() ? "" : "\nwhere " + where);
+        return "select count(*) from "
+                + table
+                + narrowed().map(test -> "\nwhere " + test).orElse("");
+    }
+
+    /** What every row of a list passes, wherever the page starts. */
+    private Optional<String> narrowed() {
+        return Stream.of(mine == null ? "" : mine, where)
+                .filter(test -> !test.isEmpty())
+                .reduce((one, other) -> one + "  and " + other);
+    }
+
+    /** The row a key names, where it is for the caller. */
+    private String named() {
+        return "\nwhere " + key + (mine == null ? "" : "\n  and " + mine);
     }
 
     String read() {
-        return "select " + record + "from " + table + "\nwhere " + key;
+        return "select " + record + "from " + table + named();
+    }
+
+    /** Whether there is a row by a key at all, whoever it is for. */
+    String taken() {
+        return "select 1 from " + table + "\nwhere " + key;
     }
 
     String remove() {
-        return "delete from " + table + " where " + key + " returning 1";
+        return "delete from " + table + named() + "\nreturning 1";
     }
 
     /** A step that writes a row, and the row it wrote. */
@@ -101,14 +220,12 @@ public record Statements(
     }
 
     private Ordered ordered(ListOrder<?> order, String keyName) {
-        if (order.sort() == null) {
-            return own;
-        }
+        String field = order.by().isEmpty() ? keyName : order.by().get(0).name();
+        String name = order.sort() == null ? null : field;
 
-        String name = order.by().isEmpty() ? keyName : order.by().get(0).name();
-
-        return sorts.stream()
-                .filter(each -> each.name().equals(name) && each.descending() == order.descending())
+        return orders.stream()
+                .filter(each -> Objects.equals(each.name(), name))
+                .filter(each -> each.descending() == order.descending())
                 .findFirst()
                 .orElseThrow();
     }
@@ -180,6 +297,10 @@ import %KIT%.Condition.Test;
  * database's is passed on as it came, and is a 500 with nothing of it in the answer. The one that
  * is read is a foreign key's: whether a record points at one there is is asked by the statement
  * that writes it, so nothing can go between the asking and the writing.
+ *
+ * <p>Whom a record is for is asked the same way, by each statement that finds or writes one.
+ * Another record may say it, which no lock here holds: so a write asks again as it writes, and a
+ * caller who lost a record between the two writes nothing.
  */
 public abstract class PostgresRepository<K, R, I> implements Repository<K, R, I> {
     /** How often a write the database ended is run again before its fault is passed on. */
@@ -205,33 +326,85 @@ public abstract class PostgresRepository<K, R, I> implements Repository<K, R, I>
     }
 
     @Override
-    public Page<R> list(ListQuery<R> query) {
+    public Page<R> list(Caller caller, ListQuery<R> query) {
         List<R> items =
-                narrowed(statements.list(query.order(), resource.keyName()), query)
+                narrowed(caller, statements.list(query.order(), resource.keyName()), query)
                         .param("limit", query.limit(), Types.BIGINT)
                         .param("offset", query.offset(), Types.BIGINT)
                         .param("after", after(query), Types.VARCHAR)
                         .query(this::record)
                         .list();
-        // Of every record the list has, wherever the page starts.
-        long total = narrowed(statements.count(), query).query(Long.class).single();
+        // Of every record the list has for this caller, wherever the page starts.
+        long total = narrowed(caller, statements.count(), query).query(Long.class).single();
 
         return new Page<>(items, total);
     }
 
     @Override
-    public Optional<R> read(K key) {
-        return keyed(statements.read(), key).query(this::record).optional();
+    public Optional<R> read(Caller caller, K key) {
+        return keyed(caller, statements.read(), key).query(this::record).optional();
     }
 
     @Override
-    public Optional<R> create(I input) {
+    public Optional<R> create(Caller caller, I input) {
         // One statement, and still in a transaction: a pool that a project has told not to
         // commit by itself (spring.datasource.hikari.auto-commit=false) would answer that
         // the record was made and then take it back as the connection is returned.
         return linked(
-                () -> sent(client.sql(statements.written(statements.create())), input),
+                () -> {
+                    Optional<R> made =
+                            sent(called(caller, statements.written(statements.create())), input);
+
+                    if (made.isEmpty() && statements.wanting() != null && !isTaken(caller, input)) {
+                        throw astray(caller, input, Map.of()).orElseGet(this::firstHidden);
+                    }
+                    return made;
+                },
                 resource.links()::astrayBy);
+    }
+
+    /** Whether nothing was stored because the key is taken, which is said before anything else. */
+    private boolean isTaken(Caller caller, I input) {
+        if (!resource.keyIsSent()) {
+            return false;
+        }
+
+        String key = Json.tree(input).get(resource.keyName()).toString();
+
+        return keyed(caller, statements.taken(), resource.keyType().reader().apply(key))
+                .query(Integer.class)
+                .optional()
+                .isPresent();
+    }
+
+    /**
+     * Why a write stored nothing: the first field that names a record there is not, or one its
+     * caller is not given. A field that is left as it was is not among them, since its writer was
+     * shown that key by the record itself.
+     */
+    private Optional<Refused> astray(Caller caller, I input, Map<String, Object> before) {
+        Map<String, Object> written = Json.tree(input);
+        String wanting =
+                called(caller, statements.wanting())
+                        .param("sent", Json.stored(input), Types.VARCHAR)
+                        .query(String.class)
+                        .single();
+        List<?> fields = (List<?>) Json.parse(wanting);
+
+        return resource.links().to().stream()
+                .filter(link -> fields.contains(link.field()))
+                .filter(link -> !written.get(link.field()).equals(before.get(link.field())))
+                .map(Links.To::astray)
+                .findFirst();
+    }
+
+    /** What is said where the record was given to the caller after all, a moment too late. */
+    private Refused firstHidden() {
+        return resource.links().to().stream()
+                .filter(link -> link.scope() != null)
+                .map(Links.To::astray)
+                .findFirst()
+                .orElseThrow();
     }
 
     /**
@@ -244,25 +417,38 @@ public abstract class PostgresRepository<K, R, I> implements Repository<K, R, I>
      * other's records would each wait for the other, and the database would end one of them.
      */
     @Override
-    public Optional<R> revise(K key, Function<R, I> change) {
+    public Optional<R> revise(Caller caller, K key, Function<R, I> change) {
         return linked(
                 () ->
-                        held(key, "for no key update")
-                                .flatMap(current -> write(key, change.apply(current), current)),
+                        held(caller, key, "for no key update")
+                                .flatMap(
+                                        current ->
+                                                write(caller, key, change.apply(current), current)),
                 resource.links()::astrayBy);
     }
 
-    /** The same, from the read to the delete, with the key locked too: it is about to go. */
+    /**
+     * The same, from the read to the delete, with the key locked too: it is about to go.
+     *
+     * <p>Only a row that was held is deleted. The delete is a statement of its own and sees what
+     * is stored as it starts, which can be a row the read did not: one stored in between, or one
+     * the caller was given in between. Nothing was asked of such a row, neither its version nor
+     * who may remove it, and a read that finds no row locks nothing to keep it out.
+     */
     @Override
-    public boolean remove(K key, Consumer<R> check) {
+    public boolean remove(Caller caller, K key, Consumer<R> check) {
         return linked(
-                () -> {
-                    held(key, "for update").ifPresent(check);
-                    return keyed(statements.remove(), key)
-                            .query(Integer.class)
-                            .optional()
-                            .isPresent();
-                },
+                () ->
+                        held(caller, key, "for update")
+                                .map(
+                                        current -> {
+                                            check.accept(current);
+                                            return keyed(caller, statements.remove(), key)
+                                                    .query(Integer.class)
+                                                    .optional()
+                                                    .isPresent();
+                                        })
+                                .orElse(false),
                 resource.links()::heldBy);
     }
 
@@ -297,14 +483,28 @@ public abstract class PostgresRepository<K, R, I> implements Repository<K, R, I>
         }
     }
 
-    private Optional<R> held(K key, String lock) {
-        return keyed(statements.read() + "\n" + lock, key).query(this::record).optional();
+    private Optional<R> held(Caller caller, K key, String lock) {
+        return keyed(caller, statements.read() + "\n" + lock, key).query(this::record).optional();
     }
 
-    private Optional<R> write(K key, I input, R current) {
-        return statements.update() == null
-                ? Optional.of(current)
-                : sent(keyed(statements.written(statements.update()), key), input);
+    private Optional<R> write(Caller caller, K key, I input, R current) {
+        if (statements.update() == null) {
+            return Optional.of(current);
+        }
+
+        Optional<R> written =
+                sent(keyed(caller, statements.written(statements.update()), key), input);
+
+        if (written.isEmpty() && statements.wanting() != null) {
+            astray(caller, input, Json.tree(current))
+                    .ifPresent(
+                            refused -> {
+                                throw refused;
+                            });
+        }
+        // Nothing written, and nothing wrong with what was sent: the row, which is locked, is no
+        // longer for this caller, by a record that is not. To them there is none.
+        return written;
     }
 
     /** A value a statement does not name is not sent: not every one reads the input. */
@@ -315,8 +515,13 @@ public abstract class PostgresRepository<K, R, I> implements Repository<K, R, I>
                 .optional();
     }
 
-    private StatementSpec keyed(String sql, K key) {
-        return client.sql(sql)
+    /** A statement with who is calling bound in it. Nobody is null, which no row is for. */
+    private StatementSpec called(Caller caller, String sql) {
+        return client.sql(sql).param(Statements.CALLER, caller.subject(), Types.VARCHAR);
+    }
+
+    private StatementSpec keyed(Caller caller, String sql, K key) {
+        return called(caller, sql)
                 .param(
                         "key",
                         key instanceof Long ? key : key.toString(),
@@ -324,8 +529,8 @@ public abstract class PostgresRepository<K, R, I> implements Repository<K, R, I>
     }
 
     /** Every parameter that narrows the list, null where the query does not ask for it. */
-    private StatementSpec narrowed(String sql, ListQuery<R> query) {
-        StatementSpec statement = client.sql(sql);
+    private StatementSpec narrowed(Caller caller, String sql, ListQuery<R> query) {
+        StatementSpec statement = called(caller, sql);
 
         for (Column<R> column : resource.columns()) {
             for (Test test : Test.values()) {
@@ -853,6 +1058,13 @@ public final class TestDatabase
     private static final String LINK =
             "conname = :link and connamespace = :schema::regnamespace";
 
+    /** Finds a column by the property it holds, which is the same but for case and underscores. */
+    private static final String NAMED =
+            "replace(attname, '_', '') = lower(regexp_replace(:field, '[^A-Za-z0-9]', '', 'g'))";
+
+    /** A key that a record made here is given, where nothing asks for another. */
+    private static final String ANOTHER = "0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b";
+
     private final String schema = "test_" + UUID.randomUUID().toString().replace("-", "");
     private HikariDataSource source;
 
@@ -894,7 +1106,7 @@ public final class TestDatabase
      * to: that table is some other test's subject.
      */
     @Override
-    public void pointedAt(Links.To link, String key) {
+    public void pointedAt(Links.To link, String key, String subject) {
         allowBlanks("confrelid", link.foreignKey());
         run(
                 "select format('insert into %s (%I) overriding system value values (%L)"
@@ -903,6 +1115,74 @@ public final class TestDatabase
                         + " on attrelid = confrelid and attnum = confkey[1] where "
                         + LINK,
                 Map.of("link", link.foreignKey(), "schema", schema, "key", key));
+        give(link, key, subject);
+    }
+
+    /** Has that record be for a caller, in the field that says so, or in another record's. */
+    private void give(Links.To link, String key, String subject) {
+        if (link.scope() instanceof Scope.By by) {
+            set(link, key, by.field(), "%L", subject);
+        } else if (link.scope() instanceof Scope.Among among) {
+            set(link, key, among.field(), "array[%L]", subject);
+        } else if (link.scope() instanceof Scope.Through through) {
+            String[] next =
+                    client().sql(
+                                    "select next.conname || ' ' || case atttypid"
+                                            + " when 'uuid'::regtype then '"
+                                            + ANOTHER
+                                            + "' else '1' end"
+                                            + " from pg_constraint link join pg_constraint next"
+                                            + " on next.conrelid = link.confrelid"
+                                            + " and next.contype = 'f' join pg_attribute"
+                                            + " on attrelid = next.conrelid"
+                                            + " and attnum = next.conkey[1] where link."
+                                            + LINK.replace("connamespace", "link.connamespace")
+                                            + " and "
+                                            + NAMED)
+                            .params(
+                                    Map.of(
+                                            "link",
+                                            link.foreignKey(),
+                                            "schema",
+                                            schema,
+                                            "field",
+                                            through.field()))
+                            .query(String.class)
+                            .single()
+                            .split(" ");
+
+            pointedAt(
+                    new Links.To(through.field(), through.kind(), "", next[0], through.of()),
+                    next[1],
+                    subject);
+            set(link, key, through.field(), "%L", next[1]);
+        }
+    }
+
+    private void set(Links.To link, String key, String field, String as, String value) {
+        run(
+                "select format('update %s set %I = "
+                        + as
+                        + " where %I = %L', confrelid::regclass, pg_attribute.attname, :value,"
+                        + " own.attname, :key) from pg_constraint"
+                        + " join pg_attribute own on own.attrelid = confrelid"
+                        + " and own.attnum = confkey[1]"
+                        + " join pg_attribute on pg_attribute.attrelid = confrelid"
+                        + " and pg_attribute.attnum > 0 where "
+                        + LINK
+                        + " and "
+                        + NAMED.replace("attname", "pg_attribute.attname"),
+                Map.of(
+                        "link",
+                        link.foreignKey(),
+                        "schema",
+                        schema,
+                        "field",
+                        field,
+                        "value",
+                        value,
+                        "key",
+                        key));
     }
 
     /** Puts a record in the table a foreign key is on, which points at a key and says no more. */
@@ -918,7 +1198,9 @@ public final class TestDatabase
                 "select format('insert into %s (%I, %I) overriding system value values (%L, %L)',"
                         + " conrelid::regclass, own.attname, field.attname,"
                         + " case own.atttypid when 'uuid'::regtype"
-                        + " then '0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b' else '1' end, :key)"
+                        + " then '"
+                        + ANOTHER
+                        + "' else '1' end, :key)"
                         + " from pg_constraint link"
                         + " join pg_index on indrelid = conrelid and indisprimary"
                         + " join pg_attribute own on own.attrelid = conrelid"
@@ -998,6 +1280,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import static %KIT%.Caller.NOBODY;
+
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -1005,6 +1289,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.LockSupport;
 import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.BeforeAll;
@@ -1029,20 +1315,33 @@ class PostgresRepositoryTest extends ListsTest {
         return new Stored();
     }
 
-    private static final class Stored extends PostgresRepository<String, Note, Input> {
+    static final class Stored extends PostgresRepository<String, Note, Input> {
         Stored() {
+            this(Notes.NOTE, NoteStatements.STATEMENTS, DATABASE);
+        }
+
+        Stored(
+                Resource<String, Note, Input> resource,
+                Statements statements,
+                TestDatabase database) {
             super(
-                    Notes.NOTE,
+                    resource,
                     Note.class,
-                    NoteStatements.STATEMENTS,
-                    DATABASE.client(),
-                    DATABASE.transactions());
+                    statements,
+                    database.client(),
+                    database.transactions());
         }
     }
 
     @BeforeAll
     static void makesTheTable() {
-        DATABASE.client().sql(NoteStatements.TABLE).update();
+        makeTheTable(DATABASE);
+    }
+
+    /** In place of the project's own, where it keeps notes too: the schema is this test's alone. */
+    static void makeTheTable(TestDatabase database) {
+        database.client().sql("drop table if exists notes cascade").update();
+        database.client().sql(NoteStatements.TABLE).update();
     }
 
     /** The database stamps a note with its own clock, and the cases go by one moment for all. */
@@ -1066,8 +1365,8 @@ class PostgresRepositoryTest extends ListsTest {
                  "extra": {"b": [1e21, null], "a": ""}, "tags": ["z", "", "a,b"]}
                 """;
         Input input = Json.read(body, Input.class);
-        Note stored = notes.create(input).orElseThrow();
-        Map<String, Object> read = Json.tree(notes.read(input.slug()).orElseThrow());
+        Note stored = notes.create(NOBODY, input).orElseThrow();
+        Map<String, Object> read = Json.tree(notes.read(NOBODY, input.slug()).orElseThrow());
 
         assertEquals(read, Json.tree(stored));
         read.remove("createdAt");
@@ -1084,30 +1383,35 @@ class PostgresRepositoryTest extends ListsTest {
 
     @Test
     void storesNothingOverAKeyThatIsTaken() {
-        Note held = notes.read("a").orElseThrow();
+        Note held = notes.read(NOBODY, "a").orElseThrow();
 
-        assertTrue(notes.create(input("a", 99)).isEmpty());
-        assertEquals(held, notes.read("a").orElseThrow());
+        assertTrue(notes.create(NOBODY, input("a", 99)).isEmpty());
+        assertEquals(held, notes.read(NOBODY, "a").orElseThrow());
     }
 
     @Test
     void revisesOneRecordAndKeepsWhenItWasMade() {
-        Instant made = notes.read("a").orElseThrow().createdAt();
+        Instant made = notes.read(NOBODY, "a").orElseThrow().createdAt();
 
-        assertTrue(notes.revise("none", current -> input("none", 1)).isEmpty());
-        assertEquals(99, notes.revise("a", current -> input("a", 99)).orElseThrow().count());
-        assertEquals(made, notes.read("a").orElseThrow().createdAt());
-        assertEquals(1, notes.read("b").orElseThrow().count());
+        assertTrue(notes.revise(NOBODY, "none", current -> input("none", 1)).isEmpty());
+        assertEquals(
+                99, notes.revise(NOBODY, "a", current -> input("a", 99)).orElseThrow().count());
+        assertEquals(made, notes.read(NOBODY, "a").orElseThrow().createdAt());
+        assertEquals(1, notes.read(NOBODY, "b").orElseThrow().count());
     }
 
     @Test
     void writesNothingWhereItIsToldNotTo() {
-        assertThrows(IllegalStateException.class, () -> notes.revise("a", held -> refused()));
-        assertThrows(IllegalStateException.class, () -> notes.remove("a", held -> refused()));
-        assertEquals(3, notes.read("a").orElseThrow().count());
-        assertFalse(notes.remove("none", held -> refused()));
-        assertTrue(notes.remove("a", held -> assertEquals(3, held.count())));
-        assertTrue(notes.read("a").isEmpty());
+        assertThrows(
+                IllegalStateException.class,
+                () -> notes.revise(NOBODY, "a", held -> refused()));
+        assertThrows(
+                IllegalStateException.class,
+                () -> notes.remove(NOBODY, "a", held -> refused()));
+        assertEquals(3, notes.read(NOBODY, "a").orElseThrow().count());
+        assertFalse(notes.remove(NOBODY, "none", held -> refused()));
+        assertTrue(notes.remove(NOBODY, "a", held -> assertEquals(3, held.count())));
+        assertTrue(notes.read(NOBODY, "a").isEmpty());
     }
 
     /** A write that breaks another rule of the table's is a fault, and no link's. */
@@ -1116,13 +1420,15 @@ class PostgresRepositoryTest extends ListsTest {
         DATABASE.client().sql("alter table notes add constraint few check (count < 50)").update();
         try {
             assertThrows(
-                    DataIntegrityViolationException.class, () -> notes.create(input("e", 99)));
+                    DataIntegrityViolationException.class,
+                    () -> notes.create(NOBODY, input("e", 99)));
             assertNull(ForeignKeys.refusing(new IllegalStateException()));
             // And a key of a table that no schema here knows of.
             DATABASE.client().sql("create table pins (slug text references notes (slug))").update();
             DATABASE.client().sql("insert into pins values ('a')").update();
             assertThrows(
-                    DataIntegrityViolationException.class, () -> notes.remove("a", held -> {}));
+                    DataIntegrityViolationException.class,
+                    () -> notes.remove(NOBODY, "a", held -> {}));
         } finally {
             DATABASE.client().sql("alter table notes drop constraint few").update();
             DATABASE.client().sql("drop table if exists pins").update();
@@ -1138,6 +1444,7 @@ class PostgresRepositoryTest extends ListsTest {
                                         CompletableFuture.runAsync(
                                                 () ->
                                                         notes.revise(
+                                                                NOBODY,
                                                                 "a",
                                                                 held ->
                                                                         input(
@@ -1147,7 +1454,7 @@ class PostgresRepositoryTest extends ListsTest {
                         .toList();
 
         each.forEach(CompletableFuture::join);
-        assertEquals(43, notes.read("a").orElseThrow().count());
+        assertEquals(43, notes.read(NOBODY, "a").orElseThrow().count());
     }
 
     /**
@@ -1166,12 +1473,13 @@ class PostgresRepositoryTest extends ListsTest {
                         .toList();
 
         each.forEach(done -> assertTrue(done.join()));
-        assertEquals("b", notes.read("a").orElseThrow().parent());
-        assertEquals("a", notes.read("b").orElseThrow().parent());
+        assertEquals("b", notes.read(NOBODY, "a").orElseThrow().parent());
+        assertEquals("a", notes.read(NOBODY, "b").orElseThrow().parent());
     }
 
     private boolean pointed(String slug, String parent, CyclicBarrier bothHeld) {
         return notes.revise(
+                        NOBODY,
                         slug,
                         held -> {
                             try {
@@ -1191,8 +1499,8 @@ class PostgresRepositoryTest extends ListsTest {
      */
     @Test
     void tellsTwoRemovesOfNotesThatPointAtEachOtherTheSame() {
-        assertTrue(notes.revise("a", held -> under("a", "b")).isPresent());
-        assertTrue(notes.revise("b", held -> under("b", "a")).isPresent());
+        assertTrue(notes.revise(NOBODY, "a", held -> under("a", "b")).isPresent());
+        assertTrue(notes.revise(NOBODY, "b", held -> under("b", "a")).isPresent());
         CountDownLatch bothHeld = new CountDownLatch(2);
         List<CompletableFuture<String>> each =
                 List.of("a", "b").stream()
@@ -1203,13 +1511,14 @@ class PostgresRepositoryTest extends ListsTest {
                         .toList();
 
         each.forEach(told -> assertTrue(told.join().contains("\"referenced\"")));
-        assertEquals("b", notes.read("a").orElseThrow().parent());
-        assertEquals("a", notes.read("b").orElseThrow().parent());
+        assertEquals("b", notes.read(NOBODY, "a").orElseThrow().parent());
+        assertEquals("a", notes.read(NOBODY, "b").orElseThrow().parent());
     }
 
     /** Waits the first time for the other to hold its note too, and not when it is asked again. */
     private boolean removed(String slug, CountDownLatch bothHeld) {
         return notes.remove(
+                NOBODY,
                 slug,
                 held -> {
                     bothHeld.countDown();
@@ -1219,6 +1528,58 @@ class PostgresRepositoryTest extends ListsTest {
                         throw new IllegalStateException(thrown);
                     }
                 });
+    }
+
+    /**
+     * A note that is not there when a remove looks for it, and is by the time it would delete: each
+     * of a remove's statements sees what is stored as that statement starts. Nothing was held, and
+     * nothing was asked of the note (its version, who may remove it), so nothing goes.
+     *
+     * <p>The other transaction holds the table against a delete and not against a read. A remove
+     * that deletes what it did not hold waits there, and goes on once the note is stored.
+     */
+    @Test
+    void removesNothingItDidNotHold() throws Exception {
+        AtomicBoolean asked = new AtomicBoolean();
+        CompletableFuture<Boolean> removed =
+                DATABASE.transactions()
+                        .execute(
+                                status -> {
+                                    DATABASE.client()
+                                            .sql("lock table notes in share mode")
+                                            .update();
+                                    CompletableFuture<Boolean> going =
+                                            CompletableFuture.supplyAsync(
+                                                    () ->
+                                                            notes.remove(
+                                                                    NOBODY,
+                                                                    "late",
+                                                                    held -> asked.set(true)));
+                                    settled(going);
+                                    assertTrue(notes.create(NOBODY, input("late", 1)).isPresent());
+                                    return going;
+                                });
+
+        assertFalse(removed.get(20, TimeUnit.SECONDS));
+        assertFalse(asked.get());
+        assertTrue(notes.read(NOBODY, "late").isPresent());
+    }
+
+    /** Until a remove has answered or waits for the table, and twenty seconds at most. */
+    private static void settled(CompletableFuture<Boolean> going) {
+        IntStream.range(0, 400)
+                .takeWhile(turn -> !going.isDone() && waiting() == 0)
+                .forEach(turn -> LockSupport.parkNanos(50_000_000L));
+    }
+
+    /** How many are waiting for the table of notes. */
+    private static long waiting() {
+        return DATABASE.client()
+                .sql(
+                        "select count(*) from pg_locks"
+                                + " where relation = 'notes'::regclass and not granted")
+                .query(Long.class)
+                .single();
     }
 
     /** Each would end the text it stands in, if a statement were put together from it. */
@@ -1239,18 +1600,20 @@ class PostgresRepositoryTest extends ListsTest {
         String asked = Texts.encoded(text);
         String cursor = Cursors.text(List.of("slug", text));
 
-        assertEquals(0, notes.list(lists.read("slug=" + asked)).total());
-        assertEquals(0, notes.list(lists.read("colour=" + asked)).total());
-        assertEquals(0, notes.list(lists.read("slug.contains=" + asked)).total());
+        assertEquals(0, notes.list(NOBODY, lists.read("slug=" + asked)).total());
+        assertEquals(0, notes.list(NOBODY, lists.read("colour=" + asked)).total());
+        assertEquals(0, notes.list(NOBODY, lists.read("slug.contains=" + asked)).total());
         assertThrows(Refused.class, () -> lists.read("sort=" + asked));
-        assertEquals(4, notes.list(lists.read("sort=slug&after=" + cursor)).total());
-        assertTrue(notes.read(text).isEmpty());
-        assertFalse(notes.remove(text, held -> {}));
-        assertTrue(notes.revise(text, held -> input("a", 9)).isEmpty());
+        assertEquals(4, notes.list(NOBODY, lists.read("sort=slug&after=" + cursor)).total());
+        assertTrue(notes.read(NOBODY, text).isEmpty());
+        assertFalse(notes.remove(NOBODY, text, held -> {}));
+        assertTrue(notes.revise(NOBODY, text, held -> input("a", 9)).isEmpty());
         // And as the key of the note it hangs under, which is looked up and is not there.
-        assertTrue(refusedWith(() -> notes.create(under("e", text))).contains("There is no note"));
-        assertEquals(0, notes.list(lists.read("parent=" + asked)).total());
-        assertEquals(text, notes.create(input(text, 7)).orElseThrow().slug());
+        assertTrue(
+                refusedWith(() -> notes.create(NOBODY, under("e", text)))
+                        .contains("There is no note"));
+        assertEquals(0, notes.list(NOBODY, lists.read("parent=" + asked)).total());
+        assertEquals(text, notes.create(NOBODY, input(text, 7)).orElseThrow().slug());
         assertEquals(
                 List.of("a3", "b1", "c2", "D2"),
                 DATABASE.client()
@@ -1274,6 +1637,86 @@ class PostgresRepositoryTest extends ListsTest {
 
     private static <T> T refused() {
         throw new IllegalStateException("not this one");
+    }
+}
+`,
+  },
+  {
+    name: "KeepingInPostgresTest",
+    test: true,
+    source: java`package %KIT%;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.extension.RegisterExtension;
+
+import %KIT%.Notes.Input;
+import %KIT%.Notes.Note;
+
+/** The rules about whose a note is, kept by the statements. */
+@EnabledIfEnvironmentVariable(named = TestDatabase.NAMED_BY, matches = ".+")
+class KeepingInPostgresTest extends KeepingTest {
+    @RegisterExtension static final TestDatabase DATABASE = new TestDatabase();
+
+    private final Repository<String, Note, Input> stored = repository();
+
+    @Override
+    Repository<String, Note, Input> repository() {
+        return new PostgresRepositoryTest.Stored(OURS, NoteStatements.GUARDED, DATABASE);
+    }
+
+    @BeforeAll
+    static void makesTheTable() {
+        PostgresRepositoryTest.makeTheTable(DATABASE);
+    }
+
+    /**
+     * Asked of the repository alone, with a caller nobody let in: no rule before it is what keeps
+     * the notes, and nobody is a caller no note is for.
+     */
+    @Test
+    void givesNothingToWhomNoNoteIsFor() {
+        Lists<String, Note> lists = new Lists<>(OURS);
+
+        for (Caller caller : new Caller[] {Caller.NOBODY, Caller.of("eve"), Caller.of("")}) {
+            assertEquals(0, stored.list(caller, lists.read("")).total());
+            assertEquals(0, stored.list(caller, lists.read("")).items().size());
+            assertTrue(stored.read(caller, "a").isEmpty());
+            assertTrue(stored.revise(caller, "a", held -> written()).isEmpty());
+            assertTrue(!stored.remove(caller, "a", held -> {}));
+        }
+        assertEquals(1, stored.list(Caller.of("ann"), lists.read("")).total());
+    }
+
+    /**
+     * A note is taken from its caller between the read and the write, by the change itself: the
+     * statement that writes asks again, and writes nothing.
+     */
+    @Test
+    void asksAgainAsItWrites() {
+        Caller ann = Caller.of("ann");
+
+        // Inside the change, and so inside the transaction that holds the row.
+        assertTrue(
+                stored.revise(
+                                ann,
+                                "a",
+                                held -> {
+                                    DATABASE.client()
+                                            .sql("update notes set tags = '{bob}'")
+                                            .update();
+                                    return written();
+                                })
+                        .isEmpty());
+        assertTrue(stored.read(Caller.of("bob"), "a").isPresent());
+    }
+
+    private static Input written() {
+        return Json.read(Asking.body("a", "ann", ""), Input.class);
     }
 }
 `,

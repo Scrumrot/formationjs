@@ -5,8 +5,10 @@ import {
   foreignKeysOf,
   tableDefinition,
 } from "@formationjs/db-postgres";
-import type { Resource } from "@formationjs/resource";
+import type { OwnScope, Resource } from "@formationjs/resource";
 import { resourceFromForm } from "@formationjs/resource";
+
+import type { Kept } from "@formationjs/server-kit";
 
 import { statementsOf } from "../emit-postgres.js";
 import { javaTextBlock } from "../java.js";
@@ -65,11 +67,25 @@ const tableOf = (table: ReturnType<typeof tableDefinition>): string =>
     ),
   ].join("\n");
 
+/**
+ * The rules `KeepingTest` is run on: a note is for whoever its tags name, and
+ * so is the one it hangs under.
+ */
+const keptFor = (resource: Resource): Kept => {
+  const tagged: OwnScope = { kind: "list-field", field: "tags" };
+
+  return {
+    read: tagged,
+    update: undefined,
+    delete: undefined,
+    seen: [{ field: "parent", to: resource, scope: tagged }],
+    stamps: [],
+  };
+};
+
 const sourceOf = (kit: string, resource: Resource): string =>
   [
     `package ${kit};`,
-    "",
-    "import java.util.List;",
     "",
     "/** The table of {@link Notes}, and what its repository says: made as every resource's are. */",
     "final class NoteStatements {",
@@ -80,6 +96,10 @@ const sourceOf = (kit: string, resource: Resource): string =>
     "",
     "    static final Statements STATEMENTS =",
     ...statementsOf(resource),
+    "",
+    "    /** The same, where a note is for whoever its tags name. */",
+    "    static final Statements GUARDED =",
+    ...statementsOf(resource, keptFor(resource)),
     "",
     "    private NoteStatements() {}",
     "}",

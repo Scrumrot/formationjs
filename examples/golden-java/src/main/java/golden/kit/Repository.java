@@ -10,20 +10,25 @@ import java.util.function.Function;
  * Everything the routes ask of storage. A database's repository implements this, and the routes
  * never learn which one they were given.
  *
+ * <p>Each is asked for a caller. Where records are not for everybody, one that is not for that
+ * caller is no record here, and that is decided in the step that reads or writes it. Whether the
+ * caller may ask at all, and whether a record they are shown is theirs to change, is decided
+ * before: see {@link Intake} and {@link Handlers}.
+ *
  * @param <K> what a record is identified by
  * @param <R> a stored record
  * @param <I> what a client sends to make one
  */
 public interface Repository<K, R, I> {
-    Page<R> list(ListQuery<R> query);
+    Page<R> list(Caller caller, ListQuery<R> query);
 
-    Optional<R> read(K key);
+    Optional<R> read(Caller caller, K key);
 
     /**
      * Stores a new record. Empty where its key is taken, which is an ordinary answer. Throws
      * {@link Refused}, and stores nothing, where a field of it holds the key of no record.
      */
-    Optional<R> create(I input);
+    Optional<R> create(Caller caller, I input);
 
     /**
      * Replaces a record with what a function makes of it as it is held. Empty where there is none.
@@ -32,12 +37,12 @@ public interface Repository<K, R, I> {
      * What the function throws is thrown from here, and then nothing was written. So it is where
      * the record would point at one there is not, as a new one is refused.
      */
-    Optional<R> revise(K key, Function<R, I> change);
+    Optional<R> revise(Caller caller, K key, Function<R, I> change);
 
     /**
      * Removes a record, and says whether there was one. The check is shown it first, as it is
      * held: what the check throws is thrown from here, and then the record is still there. So it
      * is where another record points at this one. Its own field pointing at it holds it to nothing.
      */
-    boolean remove(K key, Consumer<R> check);
+    boolean remove(Caller caller, K key, Consumer<R> check);
 }

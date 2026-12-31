@@ -1,7 +1,7 @@
 --liquibase formatted sql
 
 --changeset formation:0001_create_tables splitStatements:false stripComments:false logicalFilePath:0001_create_tables.sql
--- Migration 0001: creates badges, creates books, creates desks, creates devices, creates members, creates oddities, creates orders, creates products, creates seats, creates tags, creates teams, creates tokens, creates visits.
+-- Migration 0001: creates badges, creates books, creates desks, creates devices, creates members, creates messages, creates notes, creates notices, creates oddities, creates orders, creates products, creates reactions, creates seats, creates shelves, creates tags, creates teams, creates threads, creates tokens, creates visits.
 -- Written once from the difference between two versions of the schema, and
 -- not regenerated. Read it before it runs: correct it here if it is wrong.
 
@@ -48,6 +48,32 @@ create table "members" (
   "mentor_id" uuid,
   "badge_code" text,
   "desk_number" bigint
+);
+
+create table "messages" (
+  "id" uuid primary key default gen_random_uuid(),
+  "thread_id" uuid not null,
+  "body" text not null
+    constraint "messages_body_min_length" check (char_length("body") >= 1),
+  "author" text not null,
+  "created_at" timestamptz not null default now()
+);
+
+create table "notes" (
+  "id" uuid primary key default gen_random_uuid(),
+  "text" text not null
+    constraint "notes_text_min_length" check (char_length("text") >= 1),
+  "editors" text[] not null
+    constraint "notes_editors_max_items" check (cardinality("editors") <= 20),
+  "author" text not null
+);
+
+create table "notices" (
+  "id" uuid primary key default gen_random_uuid(),
+  "title" text not null
+    constraint "notices_title_min_length" check (char_length("title") >= 1),
+  "weight" bigint not null
+    constraint "notices_weight_min" check ("weight" >= 0)
 );
 
 create table "oddities" (
@@ -135,9 +161,26 @@ create table "products" (
   "updated_at" timestamptz not null default now()
 );
 
+create table "reactions" (
+  "id" uuid primary key default gen_random_uuid(),
+  "message_id" uuid not null,
+  "mark" text not null
+    constraint "reactions_mark_in" check ("mark" in ('yes', 'no')),
+  "author" text not null
+);
+
 create table "seats" (
   "number" bigint primary key,
   "label" text
+);
+
+create table "shelves" (
+  "code" text primary key
+    constraint "shelves_code_min_length" check (char_length("code") >= 1)
+    constraint "shelves_code_max_length" check (char_length("code") <= 40),
+  "keepers" text[] not null
+    constraint "shelves_keepers_max_items" check (cardinality("keepers") <= 20),
+  "owner" text not null
 );
 
 create table "tags" (
@@ -151,6 +194,15 @@ create table "teams" (
   "id" uuid primary key default gen_random_uuid(),
   "name" text not null
     constraint "teams_name_min_length" check (char_length("name") >= 1)
+);
+
+create table "threads" (
+  "id" uuid primary key default gen_random_uuid(),
+  "subject" text not null
+    constraint "threads_subject_min_length" check (char_length("subject") >= 1),
+  "members" text[] not null
+    constraint "threads_members_max_items" check (cardinality("members") <= 20),
+  "owner" text not null
 );
 
 create table "tokens" (
@@ -178,3 +230,11 @@ alter table "members" add constraint "members_mentor_id_fkey" foreign key ("ment
 alter table "members" add constraint "members_badge_code_fkey" foreign key ("badge_code") references "badges" ("code") on delete restrict;
 
 alter table "members" add constraint "members_desk_number_fkey" foreign key ("desk_number") references "desks" ("number") on delete restrict;
+
+create index "messages_thread_id_idx" on "messages" ("thread_id");
+
+alter table "messages" add constraint "messages_thread_id_fkey" foreign key ("thread_id") references "threads" ("id") on delete restrict;
+
+create index "reactions_message_id_idx" on "reactions" ("message_id");
+
+alter table "reactions" add constraint "reactions_message_id_fkey" foreign key ("message_id") references "messages" ("id") on delete restrict;

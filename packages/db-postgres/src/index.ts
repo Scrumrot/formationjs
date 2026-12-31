@@ -10,6 +10,7 @@ import { TABLE_FILE, emitTable, tableDefinition } from "./emit-table.js";
 
 export {
   IMPORT_REFUSALS,
+  askedFields,
   POSTGRES_REPOSITORY_MODULE,
   createAllNames,
   createAllSql,
@@ -21,10 +22,13 @@ export {
   sortOrders,
   listWhere,
   listWhereBefore,
+  namesOne,
   narrowingParameters,
   placeParameter,
   postgresRepositoryExports,
   recordExpression,
+  scopeTerm,
+  seenTerm,
   stampExpression,
 } from "./emit-repository.js";
 export { recordJson, sentValue } from "./json-row.js";

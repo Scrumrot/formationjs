@@ -2,12 +2,12 @@
 // edited: code of your own goes in a file beside it.
 package golden.oddities;
 
-import java.util.List;
 import java.util.UUID;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionOperations;
 
+import golden.kit.Kind;
 import golden.kit.PostgresRepository;
 import golden.kit.Statements;
 
@@ -104,68 +104,24 @@ public final class OddityPostgresRepository
                       translate(:letters.contains::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
                       'abcdefghijklmnopqrstuvwxyz')) > 0)
                     """,
-                    new Statements.Ordered(
-                            null, false,
-                            """
-                            "created_on"::date, "id"
-                            """,
-                            """
-                            (:after::jsonb is null or ("created_on"::date >
-                              (:after::jsonb->>'createdOn')::date::date or ("created_on"::date is
-                              null and (:after::jsonb->>'createdOn')::date::date is not null) or
-                              ("created_on"::date is not distinct from
-                              (:after::jsonb->>'createdOn')::date::date and "id" >
-                              (:after::jsonb->>'id')::uuid)))
-                            """),
-                    List.of(
-                            Statements.Ordered.ofKey(
-                                    "id", false, "\"id\"", "(:after::jsonb->>'id')::uuid"),
-                            Statements.Ordered.ofKey(
-                                    "id", true, "\"id\"", "(:after::jsonb->>'id')::uuid"),
+                    Statements.orders(
+                            Statements.field("id", Kind.ID, "\"id\""),
                             new Statements.Ordered(
-                                    "type", false,
+                                    null, false,
                                     """
-                                    "type" collate "C", "id"
+                                    "created_on"::date, "id"
                                     """,
                                     """
-                                    (:after::jsonb is null or ("type" collate "C" >
-                                      (:after::jsonb->>'type')::text collate "C" or ("type" collate
-                                      "C" = (:after::jsonb->>'type')::text collate "C" and "id" >
+                                    (:after::jsonb is null or ("created_on"::date >
+                                      (:after::jsonb->>'createdOn')::date::date or
+                                      ("created_on"::date is null and
+                                      (:after::jsonb->>'createdOn')::date::date is not null) or
+                                      ("created_on"::date is not distinct from
+                                      (:after::jsonb->>'createdOn')::date::date and "id" >
                                       (:after::jsonb->>'id')::uuid)))
                                     """),
-                            new Statements.Ordered(
-                                    "type", true,
-                                    """
-                                    "type" collate "C" desc, "id"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or ("type" collate "C" <
-                                      (:after::jsonb->>'type')::text collate "C" or ("type" collate
-                                      "C" = (:after::jsonb->>'type')::text collate "C" and "id" >
-                                      (:after::jsonb->>'id')::uuid)))
-                                    """),
-                            new Statements.Ordered(
-                                    "path", false,
-                                    """
-                                    "path" collate "C", "id"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or ("path" collate "C" >
-                                      (:after::jsonb->>'path')::text collate "C" or ("path" collate
-                                      "C" = (:after::jsonb->>'path')::text collate "C" and "id" >
-                                      (:after::jsonb->>'id')::uuid)))
-                                    """),
-                            new Statements.Ordered(
-                                    "path", true,
-                                    """
-                                    "path" collate "C" desc, "id"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or ("path" collate "C" <
-                                      (:after::jsonb->>'path')::text collate "C" or ("path" collate
-                                      "C" = (:after::jsonb->>'path')::text collate "C" and "id" >
-                                      (:after::jsonb->>'id')::uuid)))
-                                    """),
+                            Statements.field("type", Kind.TEXT, "\"type\""),
+                            Statements.field("path", Kind.TEXT, "\"path\""),
                             new Statements.Ordered(
                                     "value", false,
                                     """
@@ -218,50 +174,8 @@ public final class OddityPostgresRepository
                                       (:after::jsonb->>'pair')::text collate "C" and "id" >
                                       (:after::jsonb->>'id')::uuid)))
                                     """),
-                            new Statements.Ordered(
-                                    "ratio", false,
-                                    """
-                                    "ratio", "id"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or ("ratio" >
-                                      (:after::jsonb->>'ratio')::double precision or ("ratio" =
-                                      (:after::jsonb->>'ratio')::double precision and "id" >
-                                      (:after::jsonb->>'id')::uuid)))
-                                    """),
-                            new Statements.Ordered(
-                                    "ratio", true,
-                                    """
-                                    "ratio" desc, "id"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or ("ratio" <
-                                      (:after::jsonb->>'ratio')::double precision or ("ratio" =
-                                      (:after::jsonb->>'ratio')::double precision and "id" >
-                                      (:after::jsonb->>'id')::uuid)))
-                                    """),
-                            new Statements.Ordered(
-                                    "level", false,
-                                    """
-                                    "level", "id"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or ("level" >
-                                      (:after::jsonb->>'level')::double precision or ("level" =
-                                      (:after::jsonb->>'level')::double precision and "id" >
-                                      (:after::jsonb->>'id')::uuid)))
-                                    """),
-                            new Statements.Ordered(
-                                    "level", true,
-                                    """
-                                    "level" desc, "id"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or ("level" <
-                                      (:after::jsonb->>'level')::double precision or ("level" =
-                                      (:after::jsonb->>'level')::double precision and "id" >
-                                      (:after::jsonb->>'id')::uuid)))
-                                    """),
+                            Statements.field("ratio", Kind.NUMBER, "\"ratio\""),
+                            Statements.field("level", Kind.NUMBER, "\"level\""),
                             new Statements.Ordered(
                                     "maybe", false,
                                     """
@@ -286,28 +200,7 @@ public final class OddityPostgresRepository
                                       not distinct from (:after::jsonb->>'maybe')::uuid and "id" >
                                       (:after::jsonb->>'id')::uuid)))
                                     """),
-                            new Statements.Ordered(
-                                    "flag", false,
-                                    """
-                                    "flag", "id"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or ("flag" >
-                                      (:after::jsonb->>'flag')::boolean or ("flag" =
-                                      (:after::jsonb->>'flag')::boolean and "id" >
-                                      (:after::jsonb->>'id')::uuid)))
-                                    """),
-                            new Statements.Ordered(
-                                    "flag", true,
-                                    """
-                                    "flag" desc, "id"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or ("flag" <
-                                      (:after::jsonb->>'flag')::boolean or ("flag" =
-                                      (:after::jsonb->>'flag')::boolean and "id" >
-                                      (:after::jsonb->>'id')::uuid)))
-                                    """),
+                            Statements.field("flag", Kind.BOOLEAN, "\"flag\""),
                             new Statements.Ordered(
                                     "-rank", false,
                                     """
@@ -542,34 +435,7 @@ public final class OddityPostgresRepository
                                       (:after::jsonb->>'createdOn')::date::date and "id" >
                                       (:after::jsonb->>'id')::uuid)))
                                     """),
-                            new Statements.Ordered(
-                                    "modifiedAt", false,
-                                    """
-                                    date_trunc('milliseconds', "modified_at"), "id"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or (date_trunc('milliseconds',
-                                      "modified_at") > date_trunc('milliseconds',
-                                      (:after::jsonb->>'modifiedAt')::timestamptz) or
-                                      (date_trunc('milliseconds', "modified_at") =
-                                      date_trunc('milliseconds',
-                                      (:after::jsonb->>'modifiedAt')::timestamptz) and "id" >
-                                      (:after::jsonb->>'id')::uuid)))
-                                    """),
-                            new Statements.Ordered(
-                                    "modifiedAt", true,
-                                    """
-                                    date_trunc('milliseconds', "modified_at") desc, "id"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or (date_trunc('milliseconds',
-                                      "modified_at") < date_trunc('milliseconds',
-                                      (:after::jsonb->>'modifiedAt')::timestamptz) or
-                                      (date_trunc('milliseconds', "modified_at") =
-                                      date_trunc('milliseconds',
-                                      (:after::jsonb->>'modifiedAt')::timestamptz) and "id" >
-                                      (:after::jsonb->>'id')::uuid)))
-                                    """),
+                            Statements.field("modifiedAt", Kind.INSTANT, "\"modified_at\""),
                             new Statements.Ordered(
                                     "wish", false,
                                     """

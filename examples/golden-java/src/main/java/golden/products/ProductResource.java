@@ -13,14 +13,13 @@ import static golden.kit.Rules.required;
 import static golden.kit.Rules.text;
 
 import java.util.List;
-import java.util.Set;
 
 import golden.kit.Column;
 import golden.kit.Column.Use;
 import golden.kit.Format;
+import golden.kit.Guard;
 import golden.kit.KeyType;
 import golden.kit.Kind;
-import golden.kit.Links;
 import golden.kit.Resource;
 import golden.kit.Rule;
 import golden.kit.TextPattern;
@@ -123,20 +122,12 @@ public final class ProductResource {
                             Use.CURSOR));
 
     public static final Resource<String, Product, ProductInput> RESOURCE =
-            new Resource<>(
-                    "Product",
-                    KeyType.TEXT,
-                    "sku",
-                    Product::sku,
-                    true,
-                    ProductInput.class,
-                    INPUT,
-                    Set.of("createdAt", "updatedAt"),
-                    Set.of(),
-                    List.of("releasedOn"),
-                    COLUMNS.stream().filter(each -> List.of("createdAt").contains(each.name())).toList(),
-                    COLUMNS,
-                    Links.NONE);
+            Resource.keyed(KeyType.TEXT, "sku", Product::sku, true)
+                    .named("Product", "products", ProductInput.class, INPUT, COLUMNS)
+                    .owning("createdAt", "updatedAt")
+                    .withDatesIn("releasedOn")
+                    .inOrderOf("createdAt")
+                    .guarded(Guard.OPEN);
 
     private ProductResource() {}
 }

@@ -20,26 +20,21 @@ class HandlersTest {
     /** With no repository: what is refused here is refused before one is asked. */
     private static <K> String created(KeyType<K> type, String name, Rule rule, String key) {
         Resource<K, Note, Input> resource =
-                new Resource<>(
-                        "Note",
-                        type,
-                        name,
-                        note -> null,
-                        true,
-                        Input.class,
-                        Rules.object(Rules.required(name, rule)),
-                        Set.of(),
-                        Set.of(),
-                        List.of(),
-                        List.of(),
-                        List.of(),
-                        Links.NONE);
+                Resource.<K, Note>keyed(type, name, note -> null, true)
+                        .named(
+                                "Note",
+                                "notes",
+                                Input.class,
+                                Rules.object(Rules.required(name, rule)),
+                                List.of())
+                        .guarded(Guard.OPEN);
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/notes");
 
         request.addHeader("Content-Type", "application/json");
         request.setContent(("{\"" + name + "\":" + key + "}").getBytes());
 
-        ResponseEntity<byte[]> answer = new Handlers<>(resource, null).create(request);
+        Intake intake = new Intake(headers -> Caller.NOBODY, entry -> {});
+        ResponseEntity<byte[]> answer = new Handlers<>(resource, null, intake).create(request);
 
         return answer.getStatusCode().value() + " " + new String(answer.getBody());
     }

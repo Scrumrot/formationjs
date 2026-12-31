@@ -26,8 +26,14 @@ public record Links(List<To> to, List<From> from) {
      * @param kind what that record is, by its resource's name
      * @param noun the same in words
      * @param foreignKey what the database calls the rule that holds it to that
+     * @param scope whom that record is for, or null where it is for everybody. To a caller it is
+     *     not for it is no record, and a write that names it is refused in the same words.
      */
-    public record To(String field, String kind, String noun, String foreignKey) {
+    public record To(String field, String kind, String noun, String foreignKey, Scope scope) {
+        public To(String field, String kind, String noun, String foreignKey) {
+            this(field, kind, noun, foreignKey, null);
+        }
+
         Refused astray() {
             String said = "There is no " + noun + " with this key";
 

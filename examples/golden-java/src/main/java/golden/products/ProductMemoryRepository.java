@@ -2,10 +2,9 @@
 // edited: code of your own goes in a file beside it.
 package golden.products;
 
-import java.time.Instant;
-
 import golden.kit.Memory;
 import golden.kit.MemoryRepository;
+import golden.kit.Stamp;
 
 /** Products in memory: for tests, and until a database is chosen. */
 public final class ProductMemoryRepository
@@ -21,7 +20,7 @@ public final class ProductMemoryRepository
     }
 
     @Override
-    protected Product stored(String key, ProductInput input, Product before, Instant now) {
+    protected Product stored(String key, ProductInput input, Product before, Stamp stamp) {
         return new Product(
                 key,
                 input.name(),
@@ -30,7 +29,7 @@ public final class ProductMemoryRepository
                 input.status(),
                 input.tags(),
                 input.releasedOn(),
-                before == null ? now : before.createdAt(),
-                now);
+                before == null ? stamp.now() : before.createdAt(),
+                stamp.now());
     }
 }

@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import golden.kit.Handlers;
+import golden.kit.Intake;
 import golden.kit.Routes;
 
 /** The address tokens are served at, and what can be done there. */
@@ -17,8 +18,8 @@ public class TokenRoutes
         implements Routes.Listed, Routes.Read, Routes.Created, Routes.Updated, Routes.Deleted {
     private final Handlers<UUID, Token, TokenInput> handlers;
 
-    public TokenRoutes(TokenRepository repository) {
-        this.handlers = new Handlers<>(TokenResource.RESOURCE, repository);
+    public TokenRoutes(TokenRepository repository, Intake intake) {
+        this.handlers = new Handlers<>(TokenResource.RESOURCE, repository, intake);
     }
 
     @Override

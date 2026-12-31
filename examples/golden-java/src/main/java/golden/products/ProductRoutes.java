@@ -6,6 +6,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import golden.kit.Handlers;
+import golden.kit.Intake;
 import golden.kit.Routes;
 
 /** The address products are served at, and what can be done there. */
@@ -15,8 +16,8 @@ public class ProductRoutes
         implements Routes.Listed, Routes.Read, Routes.Created, Routes.Updated, Routes.Deleted {
     private final Handlers<String, Product, ProductInput> handlers;
 
-    public ProductRoutes(ProductRepository repository) {
-        this.handlers = new Handlers<>(ProductResource.RESOURCE, repository);
+    public ProductRoutes(ProductRepository repository, Intake intake) {
+        this.handlers = new Handlers<>(ProductResource.RESOURCE, repository, intake);
     }
 
     @Override

@@ -9,13 +9,12 @@ import static golden.kit.Rules.required;
 import static golden.kit.Rules.text;
 
 import java.util.List;
-import java.util.Set;
 
 import golden.kit.Column;
 import golden.kit.Column.Use;
+import golden.kit.Guard;
 import golden.kit.KeyType;
 import golden.kit.Kind;
-import golden.kit.Links;
 import golden.kit.Resource;
 import golden.kit.Rule;
 
@@ -41,20 +40,9 @@ public final class SeatResource {
                     Column.of("label", Kind.TEXT, Seat::label, Use.EQUALS, Use.CONTAINS, Use.SORT));
 
     public static final Resource<Long, Seat, SeatInput> RESOURCE =
-            new Resource<>(
-                    "Seat",
-                    KeyType.WHOLE,
-                    "number",
-                    Seat::number,
-                    true,
-                    SeatInput.class,
-                    INPUT,
-                    Set.of(),
-                    Set.of(),
-                    List.of(),
-                    List.of(),
-                    COLUMNS,
-                    Links.NONE);
+            Resource.keyed(KeyType.WHOLE, "number", Seat::number, true)
+                    .named("Seat", "seats", SeatInput.class, INPUT, COLUMNS)
+                    .guarded(Guard.OPEN);
 
     private SeatResource() {}
 }

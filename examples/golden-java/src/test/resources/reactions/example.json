@@ -1,0 +1,52 @@
+{
+  "create": {
+    "messageId": "11111111-1111-4111-8111-000000000001",
+    "mark": "no"
+  },
+  "replace": {
+    "messageId": "22222222-2222-4222-8222-000000000001",
+    "mark": "yes"
+  },
+  "refused": [
+    {
+      "field": "messageId",
+      "that": "left out"
+    },
+    {
+      "field": "messageId",
+      "that": "null",
+      "value": null
+    },
+    {
+      "field": "messageId",
+      "that": "not a text",
+      "value": 7
+    },
+    {
+      "field": "messageId",
+      "that": "not a uuid",
+      "value": "not one"
+    },
+    {
+      "field": "mark",
+      "that": "left out"
+    },
+    {
+      "field": "mark",
+      "that": "null",
+      "value": null
+    },
+    {
+      "field": "mark",
+      "that": "none of its options",
+      "value": "none of these"
+    }
+  ],
+  "astray": [
+    {
+      "field": "messageId",
+      "key": "0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b",
+      "message": "There is no message with this key"
+    }
+  ]
+}

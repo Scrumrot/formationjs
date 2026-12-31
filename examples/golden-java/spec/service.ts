@@ -8,7 +8,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
 import { Client } from "pg";
-import { onTestFinished } from "vitest";
+import { onTestFinished, vi } from "vitest";
 
 import type { Ask, AskInLines, Storage } from "../../golden-rust/spec/serving";
 
@@ -25,7 +25,14 @@ type Machine = Readonly<{
   tell: (line: string) => void;
   /** The port of the next service it says it started. */
   listening: () => Promise<number>;
+  /** What it put on record of a request, by the id the answer named, once that has arrived. */
+  entry: (request: string) => Promise<Entry | undefined>;
 }>;
+
+/** A line of the service's record, as the JSON it is. */
+export type Entry = Readonly<Record<string, unknown>>;
+
+const AUDITED = '{"log":"audit",';
 
 /**
  * One JVM for a whole run. It is told on its standard input to start a service
@@ -42,6 +49,9 @@ const startMachine = (): Machine => {
   // service at a time, in that order.
   const waiting: Readonly<{ resolve: (port: number) => void; reject: (why: Error) => void }>[] = [];
 
+  // Every line it has put on record, whichever service of it did: a request has an id of its own.
+  const audited = new Map<unknown, Entry>();
+
   child.stderr.pipe(process.stderr);
   child.once("error", (why) => waiting.splice(0).forEach(({ reject }) => reject(why)));
   child.once("exit", (code) =>
@@ -52,7 +62,11 @@ const startMachine = (): Machine => {
 
     // What it logs is printed there too, and is only worth seeing when a case fails.
     if (port !== undefined) waiting.shift()?.resolve(Number(port));
-    else if (process.env["GOLDEN_JAVA_LOG"] !== undefined) console.log(line);
+    else if (line.startsWith(AUDITED)) {
+      const entry = JSON.parse(line) as Entry;
+
+      audited.set(entry["request"], entry);
+    } else if (process.env["GOLDEN_JAVA_LOG"] !== undefined) console.log(line);
   });
 
   return {
@@ -60,6 +74,11 @@ const startMachine = (): Machine => {
       child.stdin.write(`${line}\n`);
     },
     listening: () => new Promise((resolve, reject) => waiting.push({ resolve, reject })),
+    // The line is written before the answer, and comes by another way: so it may come after it.
+    entry: (request) =>
+      vi
+        .waitUntil(() => audited.get(request), { timeout: 5_000, interval: 5 })
+        .catch(() => undefined),
   };
 };
 
@@ -78,7 +97,17 @@ const machine = (): Machine => {
   return started;
 };
 
-export type Heard = Readonly<{ ask: Ask; inLines: AskInLines }>;
+export type Heard = Readonly<{
+  ask: Ask;
+  inLines: AskInLines;
+  entry: Machine["entry"];
+  /** A request in lines, for what the answer called it: its entry goes by that. */
+  requestInLines: (
+    path: string,
+    method: string,
+    lines: readonly (readonly [name: string, value: string])[],
+  ) => Promise<string>;
+}>;
 
 /**
  * The Java golden service on a port of its own with nothing stored, until the
@@ -86,7 +115,7 @@ export type Heard = Readonly<{ ask: Ask; inLines: AskInLines }>;
  * migrated first.
  */
 const started = async (url?: string): Promise<Heard> => {
-  const { tell, listening } = machine();
+  const { tell, listening, entry } = machine();
   const listens = listening();
 
   tell(url === undefined ? "start" : `start ${url}`);
@@ -97,7 +126,11 @@ const started = async (url?: string): Promise<Heard> => {
 
   return {
     ask: (path, init) => fetch(`http://127.0.0.1:${port}${path}`, init),
-    inLines: (path, method, lines, body) => sentInLines(port, path, method, lines, body),
+    inLines: async (path, method, lines, body) =>
+      Number((await headOf(port, path, method, lines, body)).split(" ")[1]),
+    requestInLines: async (path, method, lines) =>
+      /\r\nx-request-id: (\S+)/i.exec(await headOf(port, path, method, lines))?.[1] ?? "none",
+    entry,
   };
 };
 
@@ -161,21 +194,27 @@ export const inPostgres = (url: string): JavaStorage =>
 /** The service over a schema a case made, and so can look in. */
 export const javaServiceOn = async (url: string): Promise<Ask> => (await started(url)).ask;
 
-/** A request in the very header lines given, over a connection of its own: see `AskInLines`. */
-const sentInLines = (
+/** The same, with what it puts on record. */
+export const javaHeardOn = (url: string): Promise<Heard> => started(url);
+
+/**
+ * A request in the very header lines given, over a connection of its own: see
+ * `AskInLines`. What comes back is the start of the answer, as it arrived.
+ */
+const headOf = (
   port: number,
   path: string,
   method: string,
   lines: readonly (readonly [name: string, value: string])[],
   body = "",
-): Promise<number> =>
+): Promise<string> =>
   new Promise((resolve, reject) => {
     const socket = connect(port, "127.0.0.1");
     const sent = Buffer.from(body, "utf8");
 
     socket.once("error", reject);
-    // The status line comes first, and in the first chunk.
-    socket.once("data", (chunk: Buffer) => resolve(Number(chunk.toString("latin1").split(" ")[1])));
+    // The status line and the headers come first, and in the first chunk.
+    socket.once("data", (chunk: Buffer) => resolve(chunk.toString("latin1")));
     socket.write(
       Buffer.concat([
         Buffer.from(

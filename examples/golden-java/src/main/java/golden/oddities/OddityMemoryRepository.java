@@ -2,13 +2,11 @@
 // edited: code of your own goes in a file beside it.
 package golden.oddities;
 
-import java.time.Instant;
-import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.UUID;
 
 import golden.kit.Memory;
 import golden.kit.MemoryRepository;
+import golden.kit.Stamp;
 
 /** Oddities in memory: for tests, and until a database is chosen. */
 public final class OddityMemoryRepository
@@ -24,7 +22,7 @@ public final class OddityMemoryRepository
     }
 
     @Override
-    protected Oddity stored(UUID key, OddityInput input, Oddity before, Instant now) {
+    protected Oddity stored(UUID key, OddityInput input, Oddity before, Stamp stamp) {
         return new Oddity(
                 key,
                 input.type(),
@@ -49,8 +47,8 @@ public final class OddityMemoryRepository
                 input.active(),
                 before == null ? OddityStatus.NEW : before.status(),
                 null,
-                before == null ? LocalDate.ofInstant(now, ZoneOffset.UTC) : before.createdOn(),
-                now,
+                before == null ? stamp.today() : before.createdOn(),
+                stamp.now(),
                 input.valueFrom(),
                 input.wish(),
                 input.sign(),

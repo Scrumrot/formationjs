@@ -2,11 +2,11 @@
 // edited: code of your own goes in a file beside it.
 package golden.tokens;
 
-import java.time.Instant;
 import java.util.UUID;
 
 import golden.kit.Memory;
 import golden.kit.MemoryRepository;
+import golden.kit.Stamp;
 
 /** Tokens in memory: for tests, and until a database is chosen. */
 public final class TokenMemoryRepository
@@ -22,7 +22,7 @@ public final class TokenMemoryRepository
     }
 
     @Override
-    protected Token stored(UUID key, TokenInput input, Token before, Instant now) {
+    protected Token stored(UUID key, TokenInput input, Token before, Stamp stamp) {
         return new Token(key);
     }
 }

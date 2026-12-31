@@ -2,11 +2,11 @@
 // edited: code of your own goes in a file beside it.
 package golden.devices;
 
-import java.time.Instant;
 import java.util.UUID;
 
 import golden.kit.Memory;
 import golden.kit.MemoryRepository;
+import golden.kit.Stamp;
 
 /** Devices in memory: for tests, and until a database is chosen. */
 public final class DeviceMemoryRepository
@@ -22,7 +22,7 @@ public final class DeviceMemoryRepository
     }
 
     @Override
-    protected Device stored(UUID key, DeviceInput input, Device before, Instant now) {
+    protected Device stored(UUID key, DeviceInput input, Device before, Stamp stamp) {
         return new Device(
                 key,
                 input.name(),

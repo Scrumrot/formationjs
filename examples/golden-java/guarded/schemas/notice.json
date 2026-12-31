@@ -1,0 +1,9 @@
+{
+  "title": "Notice",
+  "type": "object",
+  "required": ["title", "weight"],
+  "properties": {
+    "title": { "type": "string", "minLength": 1 },
+    "weight": { "type": "integer", "minimum": 0 }
+  }
+}

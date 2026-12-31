@@ -5,9 +5,12 @@ import { javaString } from "../java.js";
 import { translatePattern } from "../pattern.js";
 import { DATABASE_FILES } from "./database.js";
 import type { KitFile } from "./file.js";
+import { GUARD_FILES } from "./guard.js";
+import { GUARD_TEST_FILES } from "./guard-tests.js";
 import { LIST_FILES } from "./list.js";
 import { noteStatements } from "./notes.js";
 import { RULE_FILES } from "./rules.js";
+import { ordersTest } from "./orders.js";
 import { TEST_FILES } from "./tests.js";
 import { VALUE_FILES } from "./values.js";
 import { WEB_FILES } from "./web.js";
@@ -20,7 +23,9 @@ const FILES: readonly KitFile[] = [
   ...RULE_FILES,
   ...LIST_FILES,
   ...WEB_FILES,
+  ...GUARD_FILES,
   ...TEST_FILES,
+  ...GUARD_TEST_FILES,
 ];
 
 /**
@@ -73,6 +78,7 @@ export const emitKit = (
     : [
         ...files,
         { path: at("NoteStatements", "test"), content: noteStatements(kit) },
+        { path: at("OrdersTest", "test"), content: ordersTest(kit) },
         {
           // Where Spring looks for who explains a failed start.
           path: "src/main/resources/META-INF/spring.factories",

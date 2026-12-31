@@ -8,10 +8,10 @@ import static golden.kit.Rules.optional;
 import static golden.kit.Rules.required;
 
 import java.util.List;
-import java.util.Set;
 
 import golden.kit.Column;
 import golden.kit.Column.Use;
+import golden.kit.Guard;
 import golden.kit.KeyType;
 import golden.kit.Kind;
 import golden.kit.Links;
@@ -51,28 +51,19 @@ public final class DeskResource {
                             Use.CURSOR));
 
     public static final Resource<Long, Desk, DeskInput> RESOURCE =
-            new Resource<>(
-                    "Desk",
-                    KeyType.WHOLE,
-                    "number",
-                    Desk::number,
-                    true,
-                    DeskInput.class,
-                    INPUT,
-                    Set.of(),
-                    Set.of(),
-                    List.of(),
-                    List.of(),
-                    COLUMNS,
-                    new Links(
-                            List.of(),
-                            List.of(
-                                    new Links.From(
-                                            "Member",
-                                            "deskNumber",
-                                            List.of(
-                                                    "members_desk_number_fkey",
-                                                    "members_desk_number_bca535c9_fkey")))));
+            Resource.keyed(KeyType.WHOLE, "number", Desk::number, true)
+                    .named("Desk", "desks", DeskInput.class, INPUT, COLUMNS)
+                    .linked(
+                            new Links(
+                                    List.of(),
+                                    List.of(
+                                            new Links.From(
+                                                    "Member",
+                                                    "deskNumber",
+                                                    List.of(
+                                                            "members_desk_number_fkey",
+                                                            "members_desk_number_bca535c9_fkey")))))
+                    .guarded(Guard.OPEN);
 
     private DeskResource() {}
 }

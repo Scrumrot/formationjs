@@ -297,13 +297,6 @@ describe("where the Java service differs, by name", () => {
     expect(await asked(await javaService())).toEqual(["application/json", null, 415]);
   });
 
-  it("no id on an answer to a write: it is what an audit goes by, and there is none yet", async () => {
-    const id = async (ask: Ask): Promise<boolean> =>
-      (await ask("/orders", { method: "POST" })).headers.has("x-request-id");
-
-    expect([await id(orders.typescript()), await id(await javaService())]).toEqual([true, false]);
-  });
-
   it("an address no route is for: Hono's words, and the service's own", async () => {
     // Those with a semicolon are Spring's own way of reading an address, which
     // drops what follows one. The service refuses them before it is asked.

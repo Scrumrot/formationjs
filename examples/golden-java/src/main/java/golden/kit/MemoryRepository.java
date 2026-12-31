@@ -2,7 +2,6 @@
 // edited: code of your own goes in a file beside it.
 package golden.kit;
 
-import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -33,8 +32,12 @@ public abstract class MemoryRepository<K, R, I> implements Repository<K, R, I> {
     /** These records, as those of another kind ask about them. */
     private final class Asked implements Memory.Kind {
         @Override
-        public boolean has(String key) {
-            return records.keySet().stream().anyMatch(held -> held.toString().equals(key));
+        public Map<String, Object> find(String key) {
+            return records.entrySet().stream()
+                    .filter(entry -> entry.getKey().toString().equals(key))
+                    .map(entry -> Json.tree(entry.getValue()))
+                    .findFirst()
+                    .orElse(null);
         }
 
         @Override
@@ -57,8 +60,9 @@ public abstract class MemoryRepository<K, R, I> implements Repository<K, R, I> {
      * The record an input is stored as.
      *
      * @param before the record it goes over, or null for a new one
+     * @param stamp what the server writes into it by itself
      */
-    protected abstract R stored(K key, I input, R before, Instant now);
+    protected abstract R stored(K key, I input, R before, Stamp stamp);
 
     /** The next of a run of whole numbers, none of them ever given twice. */
     protected long nextNumber() {
@@ -67,10 +71,10 @@ public abstract class MemoryRepository<K, R, I> implements Repository<K, R, I> {
     }
 
     @Override
-    public Page<R> list(ListQuery<R> query) {
+    public Page<R> list(Caller caller, ListQuery<R> query) {
         ListOrder<R> order = query.order();
         List<R> all =
-                held().stream()
+                held(caller).stream()
                         .filter(
                                 record ->
                                         query.where().stream()
@@ -89,11 +93,20 @@ public abstract class MemoryRepository<K, R, I> implements Repository<K, R, I> {
         return new Page<>(items, all.size());
     }
 
-    /** What is held now. No record changes, so all that needs the lock is the list of them. */
-    private List<R> held() {
+    /**
+     * What is held now for a caller. No record changes, so all that needs the lock is the list of
+     * them, and whom each is for, which another kind of record may say.
+     */
+    private List<R> held(Caller caller) {
         synchronized (memory) {
-            return List.copyOf(records.values());
+            return records.values().stream().filter(record -> isFor(caller, record)).toList();
         }
+    }
+
+    private boolean isFor(Caller caller, R record) {
+        Scope scope = resource.guard().keeping().read();
+
+        return scope == null || scope.holds(Json.tree(record), caller.subject(), memory::find);
     }
 
     private ListOrder.Place place(ListOrder<R> order, R record) {
@@ -106,57 +119,69 @@ public abstract class MemoryRepository<K, R, I> implements Repository<K, R, I> {
     }
 
     @Override
-    public Optional<R> read(K key) {
+    public Optional<R> read(Caller caller, K key) {
         synchronized (memory) {
-            return Optional.ofNullable(records.get(key));
+            return Optional.ofNullable(records.get(key)).filter(record -> isFor(caller, record));
         }
     }
 
     @Override
-    public Optional<R> create(I input) {
+    public Optional<R> create(Caller caller, I input) {
         synchronized (memory) {
             K sent = resource.keyIsSent() ? keyFor(input) : null;
 
             if (sent != null && records.containsKey(sent)) {
                 return Optional.empty();
             }
-            check(sent, input);
+            check(caller, sent, input, null);
             // Numbered only once it is to be stored: a refused record takes no number.
-            return Optional.of(put(sent == null ? keyFor(input) : sent, input, null));
+            return Optional.of(put(caller, sent == null ? keyFor(input) : sent, input, null));
         }
     }
 
     @Override
-    public Optional<R> revise(K key, Function<R, I> change) {
+    public Optional<R> revise(Caller caller, K key, Function<R, I> change) {
         synchronized (memory) {
-            return read(key)
+            return read(caller, key)
                     .map(
                             current -> {
                                 I input = change.apply(current);
 
-                                check(key, input);
-                                return put(key, input, current);
+                                check(caller, key, input, current);
+                                return put(caller, key, input, current);
                             });
         }
     }
 
     @Override
-    public boolean remove(K key, Consumer<R> check) {
+    public boolean remove(Caller caller, K key, Consumer<R> check) {
         synchronized (memory) {
-            read(key).ifPresent(check);
+            Optional<R> held = read(caller, key);
+
+            // One that is not for this caller is not there, and nothing more is said of it.
+            if (held.isEmpty()) {
+                return false;
+            }
+            check.accept(held.get());
             memory.checkRemoved(resource, key.toString());
-            return records.remove(key) != null;
+            records.remove(key);
+            return true;
         }
     }
 
-    private void check(K key, I input) {
+    private void check(Caller caller, K key, I input, R before) {
         if (!resource.links().to().isEmpty()) {
-            memory.checkWritten(resource, key == null ? null : key.toString(), Json.tree(input));
+            memory.checkWritten(
+                    resource,
+                    caller.subject(),
+                    key == null ? null : key.toString(),
+                    Json.tree(input),
+                    before == null ? Map.of() : Json.tree(before));
         }
     }
 
-    private R put(K key, I input, R before) {
-        R record = stored(key, input, before, memory.now());
+    private R put(Caller caller, K key, I input, R before) {
+        R record = stored(key, input, before, new Stamp(memory.now(), caller.subject()));
 
         records.put(key, record);
         return record;

@@ -6,6 +6,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import golden.kit.Handlers;
+import golden.kit.Intake;
 import golden.kit.Routes;
 
 /** The address badges are served at, and what can be done there. */
@@ -15,8 +16,8 @@ public class BadgeRoutes
         implements Routes.Listed, Routes.Read, Routes.Created, Routes.Updated, Routes.Deleted {
     private final Handlers<String, Badge, BadgeInput> handlers;
 
-    public BadgeRoutes(BadgeRepository repository) {
-        this.handlers = new Handlers<>(BadgeResource.RESOURCE, repository);
+    public BadgeRoutes(BadgeRepository repository, Intake intake) {
+        this.handlers = new Handlers<>(BadgeResource.RESOURCE, repository, intake);
     }
 
     @Override

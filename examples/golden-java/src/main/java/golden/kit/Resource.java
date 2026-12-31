@@ -5,6 +5,7 @@ package golden.kit;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.stream.Stream;
 
 import golden.kit.Column.Use;
 
@@ -12,6 +13,7 @@ import golden.kit.Column.Use;
  * Everything the kit has to know of one kind of record.
  *
  * @param name what a record of this kind is called, which is how others name it
+ * @param slug where they are served, without the slash
  * @param keyName the field a record is addressed by
  * @param key reads it out of a record
  * @param keyIsSent whether a client says a new record's key, and not the server
@@ -23,9 +25,11 @@ import golden.kit.Column.Use;
  * @param ownOrder what a list is in order of when none is asked for, before the key
  * @param columns the fields a list goes by, the key among them
  * @param links what records of this kind point at, and what points at them
+ * @param guard who may do what, whose each record is, and what is put on record
  */
 public record Resource<K, R, I>(
         String name,
+        String slug,
         KeyType<K> keyType,
         String keyName,
         Function<R, K> key,
@@ -37,7 +41,96 @@ public record Resource<K, R, I>(
         List<String> dates,
         List<Column<R>> ownOrder,
         List<Column<R>> columns,
-        Links links) {
+        Links links,
+        Guard guard) {
+    /** How a record is addressed, which is where the description of one starts. */
+    public static <K, R> Keyed<K, R> keyed(
+            KeyType<K> type, String name, Function<R, K> key, boolean isSent) {
+        return new Keyed<>(type, name, key, isSent);
+    }
+
+    /** The key of a kind of record that has yet to be named. */
+    public record Keyed<K, R>(KeyType<K> type, String name, Function<R, K> key, boolean isSent) {
+        /** Of nothing else than this, and closed to everybody until {@link #guarded} opens it. */
+        public <I> Resource<K, R, I> named(
+                String kind, String slug, Class<I> inputType, Rule input, List<Column<R>> columns) {
+            return new Resource<>(
+                    kind,
+                    slug,
+                    type,
+                    name,
+                    key,
+                    isSent,
+                    inputType,
+                    input,
+                    Set.of(),
+                    Set.of(),
+                    List.of(),
+                    List.of(),
+                    columns,
+                    Links.NONE,
+                    Guard.CLOSED);
+        }
+    }
+
+    private Resource<K, R, I> with(
+            Set<String> hidden,
+            Set<String> blank,
+            List<String> dated,
+            List<Column<R>> order,
+            Links ties,
+            Guard rules) {
+        return new Resource<>(
+                name,
+                slug,
+                keyType,
+                keyName,
+                key,
+                keyIsSent,
+                inputType,
+                input,
+                hidden,
+                blank,
+                dated,
+                order,
+                columns,
+                ties,
+                rules);
+    }
+
+    public Resource<K, R, I> owning(String... fields) {
+        return with(Set.of(fields), nullable, dates, ownOrder, links, guard);
+    }
+
+    public Resource<K, R, I> withNullIn(String... fields) {
+        return with(owned, Set.of(fields), dates, ownOrder, links, guard);
+    }
+
+    public Resource<K, R, I> withDatesIn(String... fields) {
+        return with(owned, nullable, List.of(fields), ownOrder, links, guard);
+    }
+
+    /** Listed in order of these where no order is asked for. Each is one a list goes by. */
+    public Resource<K, R, I> inOrderOf(String... fields) {
+        List<Column<R>> by =
+                Stream.of(fields)
+                        .flatMap(
+                                field ->
+                                        columns.stream()
+                                                .filter(each -> each.name().equals(field)))
+                        .toList();
+
+        return with(owned, nullable, dates, by, links, guard);
+    }
+
+    public Resource<K, R, I> linked(Links to) {
+        return with(owned, nullable, dates, ownOrder, to, guard);
+    }
+
+    public Resource<K, R, I> guarded(Guard by) {
+        return with(owned, nullable, dates, ownOrder, links, by);
+    }
+
     /** Whether a cursor has room for the key, without which no order has a cursor. */
     boolean keyIsPlaced() {
         return columns.stream()

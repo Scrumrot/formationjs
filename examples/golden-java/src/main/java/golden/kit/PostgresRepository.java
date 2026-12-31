@@ -30,6 +30,10 @@ import golden.kit.Condition.Test;
  * database's is passed on as it came, and is a 500 with nothing of it in the answer. The one that
  * is read is a foreign key's: whether a record points at one there is is asked by the statement
  * that writes it, so nothing can go between the asking and the writing.
+ *
+ * <p>Whom a record is for is asked the same way, by each statement that finds or writes one.
+ * Another record may say it, which no lock here holds: so a write asks again as it writes, and a
+ * caller who lost a record between the two writes nothing.
  */
 public abstract class PostgresRepository<K, R, I> implements Repository<K, R, I> {
     /** How often a write the database ended is run again before its fault is passed on. */
@@ -55,33 +59,85 @@ public abstract class PostgresRepository<K, R, I> implements Repository<K, R, I>
     }
 
     @Override
-    public Page<R> list(ListQuery<R> query) {
+    public Page<R> list(Caller caller, ListQuery<R> query) {
         List<R> items =
-                narrowed(statements.list(query.order(), resource.keyName()), query)
+                narrowed(caller, statements.list(query.order(), resource.keyName()), query)
                         .param("limit", query.limit(), Types.BIGINT)
                         .param("offset", query.offset(), Types.BIGINT)
                         .param("after", after(query), Types.VARCHAR)
                         .query(this::record)
                         .list();
-        // Of every record the list has, wherever the page starts.
-        long total = narrowed(statements.count(), query).query(Long.class).single();
+        // Of every record the list has for this caller, wherever the page starts.
+        long total = narrowed(caller, statements.count(), query).query(Long.class).single();
 
         return new Page<>(items, total);
     }
 
     @Override
-    public Optional<R> read(K key) {
-        return keyed(statements.read(), key).query(this::record).optional();
+    public Optional<R> read(Caller caller, K key) {
+        return keyed(caller, statements.read(), key).query(this::record).optional();
     }
 
     @Override
-    public Optional<R> create(I input) {
+    public Optional<R> create(Caller caller, I input) {
         // One statement, and still in a transaction: a pool that a project has told not to
         // commit by itself (spring.datasource.hikari.auto-commit=false) would answer that
         // the record was made and then take it back as the connection is returned.
         return linked(
-                () -> sent(client.sql(statements.written(statements.create())), input),
+                () -> {
+                    Optional<R> made =
+                            sent(called(caller, statements.written(statements.create())), input);
+
+                    if (made.isEmpty() && statements.wanting() != null && !isTaken(caller, input)) {
+                        throw astray(caller, input, Map.of()).orElseGet(this::firstHidden);
+                    }
+                    return made;
+                },
                 resource.links()::astrayBy);
+    }
+
+    /** Whether nothing was stored because the key is taken, which is said before anything else. */
+    private boolean isTaken(Caller caller, I input) {
+        if (!resource.keyIsSent()) {
+            return false;
+        }
+
+        String key = Json.tree(input).get(resource.keyName()).toString();
+
+        return keyed(caller, statements.taken(), resource.keyType().reader().apply(key))
+                .query(Integer.class)
+                .optional()
+                .isPresent();
+    }
+
+    /**
+     * Why a write stored nothing: the first field that names a record there is not, or one its
+     * caller is not given. A field that is left as it was is not among them, since its writer was
+     * shown that key by the record itself.
+     */
+    private Optional<Refused> astray(Caller caller, I input, Map<String, Object> before) {
+        Map<String, Object> written = Json.tree(input);
+        String wanting =
+                called(caller, statements.wanting())
+                        .param("sent", Json.stored(input), Types.VARCHAR)
+                        .query(String.class)
+                        .single();
+        List<?> fields = (List<?>) Json.parse(wanting);
+
+        return resource.links().to().stream()
+                .filter(link -> fields.contains(link.field()))
+                .filter(link -> !written.get(link.field()).equals(before.get(link.field())))
+                .map(Links.To::astray)
+                .findFirst();
+    }
+
+    /** What is said where the record was given to the caller after all, a moment too late. */
+    private Refused firstHidden() {
+        return resource.links().to().stream()
+                .filter(link -> link.scope() != null)
+                .map(Links.To::astray)
+                .findFirst()
+                .orElseThrow();
     }
 
     /**
@@ -94,25 +150,38 @@ public abstract class PostgresRepository<K, R, I> implements Repository<K, R, I>
      * other's records would each wait for the other, and the database would end one of them.
      */
     @Override
-    public Optional<R> revise(K key, Function<R, I> change) {
+    public Optional<R> revise(Caller caller, K key, Function<R, I> change) {
         return linked(
                 () ->
-                        held(key, "for no key update")
-                                .flatMap(current -> write(key, change.apply(current), current)),
+                        held(caller, key, "for no key update")
+                                .flatMap(
+                                        current ->
+                                                write(caller, key, change.apply(current), current)),
                 resource.links()::astrayBy);
     }
 
-    /** The same, from the read to the delete, with the key locked too: it is about to go. */
+    /**
+     * The same, from the read to the delete, with the key locked too: it is about to go.
+     *
+     * <p>Only a row that was held is deleted. The delete is a statement of its own and sees what
+     * is stored as it starts, which can be a row the read did not: one stored in between, or one
+     * the caller was given in between. Nothing was asked of such a row, neither its version nor
+     * who may remove it, and a read that finds no row locks nothing to keep it out.
+     */
     @Override
-    public boolean remove(K key, Consumer<R> check) {
+    public boolean remove(Caller caller, K key, Consumer<R> check) {
         return linked(
-                () -> {
-                    held(key, "for update").ifPresent(check);
-                    return keyed(statements.remove(), key)
-                            .query(Integer.class)
-                            .optional()
-                            .isPresent();
-                },
+                () ->
+                        held(caller, key, "for update")
+                                .map(
+                                        current -> {
+                                            check.accept(current);
+                                            return keyed(caller, statements.remove(), key)
+                                                    .query(Integer.class)
+                                                    .optional()
+                                                    .isPresent();
+                                        })
+                                .orElse(false),
                 resource.links()::heldBy);
     }
 
@@ -147,14 +216,28 @@ public abstract class PostgresRepository<K, R, I> implements Repository<K, R, I>
         }
     }
 
-    private Optional<R> held(K key, String lock) {
-        return keyed(statements.read() + "\n" + lock, key).query(this::record).optional();
+    private Optional<R> held(Caller caller, K key, String lock) {
+        return keyed(caller, statements.read() + "\n" + lock, key).query(this::record).optional();
     }
 
-    private Optional<R> write(K key, I input, R current) {
-        return statements.update() == null
-                ? Optional.of(current)
-                : sent(keyed(statements.written(statements.update()), key), input);
+    private Optional<R> write(Caller caller, K key, I input, R current) {
+        if (statements.update() == null) {
+            return Optional.of(current);
+        }
+
+        Optional<R> written =
+                sent(keyed(caller, statements.written(statements.update()), key), input);
+
+        if (written.isEmpty() && statements.wanting() != null) {
+            astray(caller, input, Json.tree(current))
+                    .ifPresent(
+                            refused -> {
+                                throw refused;
+                            });
+        }
+        // Nothing written, and nothing wrong with what was sent: the row, which is locked, is no
+        // longer for this caller, by a record that is not. To them there is none.
+        return written;
     }
 
     /** A value a statement does not name is not sent: not every one reads the input. */
@@ -165,8 +248,13 @@ public abstract class PostgresRepository<K, R, I> implements Repository<K, R, I>
                 .optional();
     }
 
-    private StatementSpec keyed(String sql, K key) {
-        return client.sql(sql)
+    /** A statement with who is calling bound in it. Nobody is null, which no row is for. */
+    private StatementSpec called(Caller caller, String sql) {
+        return client.sql(sql).param(Statements.CALLER, caller.subject(), Types.VARCHAR);
+    }
+
+    private StatementSpec keyed(Caller caller, String sql, K key) {
+        return called(caller, sql)
                 .param(
                         "key",
                         key instanceof Long ? key : key.toString(),
@@ -174,8 +262,8 @@ public abstract class PostgresRepository<K, R, I> implements Repository<K, R, I>
     }
 
     /** Every parameter that narrows the list, null where the query does not ask for it. */
-    private StatementSpec narrowed(String sql, ListQuery<R> query) {
-        StatementSpec statement = client.sql(sql);
+    private StatementSpec narrowed(Caller caller, String sql, ListQuery<R> query) {
+        StatementSpec statement = called(caller, sql);
 
         for (Column<R> column : resource.columns()) {
             for (Test test : Test.values()) {

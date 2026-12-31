@@ -1,7 +1,16 @@
 import type { GeneratedFile } from "@formationjs/core";
 import { article, splitWords } from "@formationjs/core";
 import { constraintsFrom, foreignKeyFields } from "@formationjs/db-postgres";
-import type { ExampleBodies, Refused, Resource, SortKind } from "@formationjs/resource";
+import type {
+  Access,
+  ExampleBodies,
+  Grant,
+  HiddenScope,
+  Operation,
+  Refused,
+  Resource,
+  SortKind,
+} from "@formationjs/resource";
 import {
   containsFields,
   fieldName,
@@ -14,11 +23,12 @@ import {
   supports,
   inputFields,
 } from "@formationjs/resource";
+import type { Guard, Kept } from "@formationjs/server-kit";
 import { nounOf, pointingFields } from "@formationjs/server-kit";
 
 import { statementsOf } from "./emit-postgres.js";
 import type { Expression } from "./java.js";
-import { call, javaString, javadoc, laidOut, proseLines } from "./java.js";
+import { call, chain, javaString, javadoc, laidOut, proseLines } from "./java.js";
 import { KIT_FOLDER } from "./kit/index.js";
 import type { Component, Declaration, ModelPlan, Names } from "./model.js";
 import { nullableFields } from "./model.js";
@@ -38,6 +48,12 @@ type Emitted = Readonly<{
   basePackage: string;
   /** Where records are kept beside in memory, which they always can be. */
   database: "postgres" | undefined;
+  /** Who may do what, where anything depends on who is calling. A grant for every operation. */
+  guard: Pick<Guard, "access" | "challenge"> | undefined;
+  /** What its records keep of who is calling. */
+  kept: Kept | undefined;
+  /** Whether what only reads is put on record as well. */
+  readsToo: boolean;
 }>;
 
 const packageOf = ({ basePackage, names }: Emitted): string => `${basePackage}.${names.folder}`;
@@ -274,21 +290,119 @@ const RULES: ReadonlySet<string> = new Set([
   "text",
 ]);
 
-const texts = (names: readonly string[]): string => names.map(javaString).join(", ");
+/** How many a list of a record's may hold, or as many as Java can count where nothing says. */
+const mostOf = (resource: Resource, name: string): string => {
+  const shape = resource.fields.find((field) => fieldName(field) === name)?.shape;
+
+  return shape?.kind === "array" && shape.max !== undefined
+    ? String(shape.max.value)
+    : "Integer.MAX_VALUE";
+};
+
+/** Whom a record of a resource is for, or null where it is for every caller. */
+const scopeOf = (scope: HiddenScope | undefined, resource: Resource): Expression => {
+  if (scope === undefined) return "null";
+
+  // No `default`: a new kind of rule has to say what it is in Java.
+  switch (scope.kind) {
+    case "caller-field":
+      return call("new Scope.By", [javaString(scope.field)]);
+    case "list-field":
+      return call("new Scope.Among", [javaString(scope.field), mostOf(resource, scope.field)]);
+    case "through":
+      return call("new Scope.Through", [
+        javaString(scope.field),
+        javaString(scope.to.name),
+        scopeOf(scope.scope, scope.to),
+      ]);
+  }
+};
+
+const grantOf = (grant: Grant): Expression => {
+  switch (grant.kind) {
+    case "anyone":
+      return "Grant.ANYONE";
+    case "signed-in":
+      return "Grant.SIGNED_IN";
+    case "roles":
+      return grant.roles.length === 0
+        ? "Grant.NO_ONE"
+        : call("Grant.roles", grant.roles.map(javaString));
+  }
+};
+
+/** What the kit calls each operation a rule is written for. */
+const OPERATIONS: Readonly<Record<Operation, string>> = {
+  list: "LIST",
+  read: "READ",
+  create: "CREATE",
+  update: "UPDATE",
+  delete: "REMOVE",
+};
+
+/**
+ * Each grant once, with the operations it is for. The emitter hands over a
+ * grant for every operation there is, so one that is closed is seen to be.
+ */
+const openings = (resource: Resource, access: Access): readonly Expression[] => {
+  const granted = resource.operations.flatMap((operation) => {
+    const grant = access[operation];
+
+    return grant === undefined
+      ? []
+      : [{ grant: grantOf(grant), text: JSON.stringify(grant), to: OPERATIONS[operation] }];
+  });
+
+  return granted
+    .filter(({ text }, at) => granted.findIndex((other) => other.text === text) === at)
+    .map(({ grant, text }) =>
+      call("open", [
+        grant,
+        ...granted.filter((other) => other.text === text).map(({ to }) => `Operation.${to}`),
+      ]),
+    );
+};
+
+const guardOf = (emitted: Emitted): Expression => {
+  const { resource, guard, kept, readsToo } = emitted;
+
+  return guard === undefined && !readsToo
+    ? "Guard.OPEN"
+    : call("new Guard", [
+        guard === undefined
+          ? "Access.OPEN"
+          : chain(
+              call("Access.asking", [javaString(guard.challenge)]),
+              openings(resource, guard.access),
+            ),
+        kept === undefined
+          ? "Keeping.EVERYONES"
+          : call("new Keeping", [
+              scopeOf(kept.read, resource),
+              scopeOf(kept.update, resource),
+              scopeOf(kept.delete, resource),
+              String(kept.stamps.length > 0),
+            ]),
+        String(readsToo),
+      ]);
+};
 
 /**
  * What the resource's records point at, and what points at them. A field the
  * server fills is not among the first: a key it gets wrong is the app's
  * mistake and no request's.
  */
-const linksOf = (resource: Resource): Expression => {
+const linksOf = (resource: Resource, kept: Kept | undefined): Expression | undefined => {
   const keys = new Map(foreignKeyFields(resource).map(({ field, name }) => [field, name]));
-  const to = pointingFields(resource).map((reference) =>
-    call("new Links.To", [
+  const to = pointingFields(resource).map((reference) => {
+    const seen = kept?.seen.find((each) => each.field === reference.field);
+
+    return call("new Links.To", [
       ...[reference.field, reference.to.name, nounOf(reference.to)].map(javaString),
       javaString(keys.get(reference.field) ?? ""),
-    ]),
-  );
+      ...(seen === undefined ? [] : [scopeOf(seen.scope, seen.to)]),
+    ]);
+  });
   const from = resource.referencedBy.map((referrer) =>
     call("new Links.From", [
       javaString(referrer.from.name),
@@ -298,7 +412,7 @@ const linksOf = (resource: Resource): Expression => {
   );
 
   return to.length + from.length === 0
-    ? "Links.NONE"
+    ? undefined
     : call("new Links", [call("List.of", to), call("List.of", from)]);
 };
 
@@ -313,8 +427,45 @@ const resourceFile = (emitted: Emitted): GeneratedFile => {
   const own = ownOrderFields(resource).map((field) => field.name);
   const rules = laidOut(call("object", plan.rules), "            ", ";", "            ");
   const columns = laidOut(call("List.of", columnsOf(emitted)), "            ", ";", "            ");
-  const used = (text: string): boolean =>
-    [...rules, ...columns].some((line) => line.includes(text));
+  const links = linksOf(resource, emitted.kept);
+  const start = "            ";
+  const naming = (head: string, fields: readonly string[]): readonly Expression[] =>
+    fields.length === 0 ? [] : [call(head, fields.map(javaString))];
+  // What a resource has nothing of is left out. Its rules never are: one that
+  // is anyone's says so.
+  const said = laidOut(
+    chain(
+      call("Resource.keyed", [
+        plan.keyReads,
+        javaString(resource.key.name),
+        `${names.record}::${plan.key.ident}`,
+        String(resource.key.mintedBy === "client"),
+      ]),
+      [
+        call("named", [
+          javaString(resource.name),
+          javaString(resource.slug),
+          `${names.input}.class`,
+          "INPUT",
+          "COLUMNS",
+        ]),
+        ...naming("owning", owned),
+        ...naming("withNullIn", nullableFields(resource)),
+        ...naming("withDatesIn", dates),
+        ...naming("inOrderOf", own),
+        ...(links === undefined ? [] : [call("linked", [links])]),
+        call("guarded", [guardOf(emitted)]),
+      ],
+    ),
+    start,
+    ";",
+    start,
+  );
+  // Outside every text: a role may be called whatever its author likes.
+  const code = [...rules, ...columns, ...said].map((line) =>
+    line.replace(/"(?:\\.|[^"\\])*"/g, '""'),
+  );
+  const used = (text: string): boolean => code.some((line) => line.includes(text));
 
   return file(
     emitted,
@@ -322,14 +473,17 @@ const resourceFile = (emitted: Emitted): GeneratedFile => {
     [
       ...rulesUsed(rules).map((rule) => `static ${kit}.Rules.${rule}`),
       "java.util.List",
-      "java.util.Set",
       ...typeImports([plan.keyType]),
+      ...["Access", "Grant", "Keeping", "Operation", "Scope"].flatMap((name) =>
+        used(`${name}.`) || used(`new ${name}(`) ? [`${kit}.${name}`] : [],
+      ),
+      `${kit}.Guard`,
       `${kit}.Column`,
       ...(used("Use.") ? [`${kit}.Column.Use`] : []),
       ...(used("Format.") ? [`${kit}.Format`] : []),
       `${kit}.KeyType`,
       ...(used("Kind.") ? [`${kit}.Kind`] : []),
-      `${kit}.Links`,
+      ...(used("Links(") ? [`${kit}.Links`] : []),
       `${kit}.Resource`,
       `${kit}.Rule`,
       ...(used("TextPattern.") ? [`${kit}.TextPattern`] : []),
@@ -346,24 +500,7 @@ const resourceFile = (emitted: Emitted): GeneratedFile => {
       ...columns,
       "",
       `    public static final Resource<${plan.keyType}, ${names.record}, ${names.input}> RESOURCE =`,
-      "            new Resource<>(",
-      ...[
-        javaString(resource.name),
-        plan.keyReads,
-        javaString(resource.key.name),
-        `${names.record}::${plan.key.ident}`,
-        String(resource.key.mintedBy === "client"),
-        `${names.input}.class`,
-        "INPUT",
-        `Set.of(${texts(owned)})`,
-        `Set.of(${texts(nullableFields(resource))})`,
-        `List.of(${texts(dates)})`,
-        own.length === 0
-          ? "List.of()"
-          : `COLUMNS.stream().filter(each -> List.of(${texts(own)}).contains(each.name())).toList()`,
-        "COLUMNS",
-      ].map((argument) => `                    ${argument},`),
-      ...laidOut(linksOf(resource), "                    ", ");", "                    "),
+      ...said,
       "",
       `    private ${names.resource}() {}`,
       "}",
@@ -395,11 +532,11 @@ const memoryFile = (emitted: Emitted): GeneratedFile => {
   const sent = new Set(plan.input.map((component) => component.name));
   const made = new Set(managedWith(resource, "created-at").map((entry) => entry.name));
   const changed = new Set(managedWith(resource, "updated-at").map((entry) => entry.name));
+  const callers = new Set(managedWith(resource, "created-by").map((entry) => entry.name));
   const kept = ({ ident }: Component, value: string): string =>
     `before == null ? ${value} : before.${ident}()`;
-  // A stamp that is a day is the day it is in UTC, whatever clock the machine shows.
   const stamp = (component: Component): string =>
-    component.type === "LocalDate" ? "LocalDate.ofInstant(now, ZoneOffset.UTC)" : "now";
+    component.type === "LocalDate" ? "stamp.today()" : "stamp.now()";
   const values = plan.record.map((component): string =>
     component.name === resource.key.name
       ? "key"
@@ -407,13 +544,15 @@ const memoryFile = (emitted: Emitted): GeneratedFile => {
         ? `input.${component.ident}()`
         : made.has(component.name)
           ? kept(component, stamp(component))
-          : changed.has(component.name)
-            ? stamp(component)
-            : // The server's own: what the schema says it starts as, or else blank until
-              // something here says more.
-              plan.filled.has(component.name)
-              ? kept(component, plan.filled.get(component.name) ?? "null")
-              : "null",
+          : callers.has(component.name)
+            ? kept(component, "stamp.by()")
+            : changed.has(component.name)
+              ? stamp(component)
+              : // The server's own: what the schema says it starts as, or else blank until
+                // something here says more.
+                plan.filled.has(component.name)
+                ? kept(component, plan.filled.get(component.name) ?? "null")
+                : "null",
   );
   const minted =
     resource.key.mintedBy === "client"
@@ -423,19 +562,15 @@ const memoryFile = (emitted: Emitted): GeneratedFile => {
         : resource.key.type === "uuid"
           ? "UUID.randomUUID()"
           : "UUID.randomUUID().toString()";
-  const uses = [...values, minted];
 
   return file(
     emitted,
     names.memoryRepository,
     [
-      "java.time.Instant",
-      ...(uses.some((value) => value.includes("LocalDate."))
-        ? ["java.time.LocalDate", "java.time.ZoneOffset"]
-        : []),
       ...typeImports([plan.keyType, ...(minted.startsWith("UUID") ? ["UUID"] : [])]),
       `${kitOf(emitted)}.Memory`,
       `${kitOf(emitted)}.MemoryRepository`,
+      `${kitOf(emitted)}.Stamp`,
     ],
     [
       // The plural is whatever `--plural` was given: somebody else's prose.
@@ -460,7 +595,7 @@ const memoryFile = (emitted: Emitted): GeneratedFile => {
           `${plan.keyType} key`,
           `${names.input} input`,
           `${names.record} before`,
-          "Instant now",
+          "Stamp stamp",
         ]),
         "    ",
         " {",
@@ -481,10 +616,10 @@ const postgresFile = (emitted: Emitted): GeneratedFile => {
     emitted,
     names.postgresRepository,
     [
-      "java.util.List",
       ...typeImports([plan.keyType]),
       "org.springframework.jdbc.core.simple.JdbcClient",
       "org.springframework.transaction.support.TransactionOperations",
+      `${kit}.Kind`,
       `${kit}.PostgresRepository`,
       `${kit}.Statements`,
     ],
@@ -494,7 +629,7 @@ const postgresFile = (emitted: Emitted): GeneratedFile => {
       `        extends PostgresRepository<${plan.keyType}, ${names.record}, ${names.input}>`,
       `        implements ${names.repository} {`,
       "    private static final Statements STATEMENTS =",
-      ...statementsOf(resource),
+      ...statementsOf(resource, emitted.kept),
       "",
       `    public ${names.postgresRepository}(JdbcClient client, TransactionOperations transactions) {`,
       `        super(${names.resource}.RESOURCE, ${names.record}.class, STATEMENTS, client, transactions);`,
@@ -523,6 +658,7 @@ const routesFile = (emitted: Emitted): GeneratedFile => {
       "org.springframework.web.bind.annotation.RequestMapping",
       "org.springframework.web.bind.annotation.RestController",
       `${kit}.Handlers`,
+      `${kit}.Intake`,
       `${kit}.Routes`,
     ],
     [
@@ -537,8 +673,8 @@ const routesFile = (emitted: Emitted): GeneratedFile => {
       `        implements ${taken.join(", ")} {`,
       `    private final Handlers<${plan.keyType}, ${names.record}, ${names.input}> handlers;`,
       "",
-      `    public ${names.routes}(${names.repository} repository) {`,
-      `        this.handlers = new Handlers<>(${names.resource}.RESOURCE, repository);`,
+      `    public ${names.routes}(${names.repository} repository, Intake intake) {`,
+      `        this.handlers = new Handlers<>(${names.resource}.RESOURCE, repository, intake);`,
       "    }",
       "",
       "    @Override",

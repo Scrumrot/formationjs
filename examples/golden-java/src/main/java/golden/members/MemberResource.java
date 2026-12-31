@@ -11,12 +11,12 @@ import static golden.kit.Rules.required;
 import static golden.kit.Rules.text;
 
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 
 import golden.kit.Column;
 import golden.kit.Column.Use;
 import golden.kit.Format;
+import golden.kit.Guard;
 import golden.kit.KeyType;
 import golden.kit.Kind;
 import golden.kit.Links;
@@ -66,44 +66,41 @@ public final class MemberResource {
                             Use.CURSOR));
 
     public static final Resource<UUID, Member, MemberInput> RESOURCE =
-            new Resource<>(
-                    "Member",
-                    KeyType.ID,
-                    "id",
-                    Member::id,
-                    false,
-                    MemberInput.class,
-                    INPUT,
-                    Set.of("id"),
-                    Set.of("mentorId"),
-                    List.of(),
-                    List.of(),
-                    COLUMNS,
-                    new Links(
-                            List.of(
-                                    new Links.To("teamId", "Team", "team", "members_team_id_fkey"),
-                                    new Links.To(
-                                            "mentorId",
-                                            "Member",
-                                            "member",
-                                            "members_mentor_id_fkey"),
-                                    new Links.To(
-                                            "badgeCode",
-                                            "Badge",
-                                            "badge",
-                                            "members_badge_code_fkey"),
-                                    new Links.To(
-                                            "deskNumber",
-                                            "Desk",
-                                            "desk",
-                                            "members_desk_number_fkey")),
-                            List.of(
-                                    new Links.From(
-                                            "Member",
-                                            "mentorId",
-                                            List.of(
-                                                    "members_mentor_id_fkey",
-                                                    "members_mentor_id_d982b9b1_fkey")))));
+            Resource.keyed(KeyType.ID, "id", Member::id, false)
+                    .named("Member", "members", MemberInput.class, INPUT, COLUMNS)
+                    .owning("id")
+                    .withNullIn("mentorId")
+                    .linked(
+                            new Links(
+                                    List.of(
+                                            new Links.To(
+                                                    "teamId",
+                                                    "Team",
+                                                    "team",
+                                                    "members_team_id_fkey"),
+                                            new Links.To(
+                                                    "mentorId",
+                                                    "Member",
+                                                    "member",
+                                                    "members_mentor_id_fkey"),
+                                            new Links.To(
+                                                    "badgeCode",
+                                                    "Badge",
+                                                    "badge",
+                                                    "members_badge_code_fkey"),
+                                            new Links.To(
+                                                    "deskNumber",
+                                                    "Desk",
+                                                    "desk",
+                                                    "members_desk_number_fkey")),
+                                    List.of(
+                                            new Links.From(
+                                                    "Member",
+                                                    "mentorId",
+                                                    List.of(
+                                                            "members_mentor_id_fkey",
+                                                            "members_mentor_id_d982b9b1_fkey")))))
+                    .guarded(Guard.OPEN);
 
     private MemberResource() {}
 }

@@ -19,15 +19,14 @@ import static golden.kit.Rules.required;
 import static golden.kit.Rules.text;
 
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 
 import golden.kit.Column;
 import golden.kit.Column.Use;
 import golden.kit.Format;
+import golden.kit.Guard;
 import golden.kit.KeyType;
 import golden.kit.Kind;
-import golden.kit.Links;
 import golden.kit.Resource;
 import golden.kit.Rule;
 import golden.kit.TextPattern;
@@ -236,20 +235,12 @@ public final class OddityResource {
                             Use.SORT));
 
     public static final Resource<UUID, Oddity, OddityInput> RESOURCE =
-            new Resource<>(
-                    "Oddity",
-                    KeyType.ID,
-                    "id",
-                    Oddity::id,
-                    false,
-                    OddityInput.class,
-                    INPUT,
-                    Set.of("id", "status", "audit", "createdOn", "modifiedAt"),
-                    Set.of("maybe"),
-                    List.of(),
-                    COLUMNS.stream().filter(each -> List.of("createdOn").contains(each.name())).toList(),
-                    COLUMNS,
-                    Links.NONE);
+            Resource.keyed(KeyType.ID, "id", Oddity::id, false)
+                    .named("Oddity", "oddities", OddityInput.class, INPUT, COLUMNS)
+                    .owning("id", "status", "audit", "createdOn", "modifiedAt")
+                    .withNullIn("maybe")
+                    .inOrderOf("createdOn")
+                    .guarded(Guard.OPEN);
 
     private OddityResource() {}
 }

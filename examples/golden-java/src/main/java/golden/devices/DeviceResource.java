@@ -12,15 +12,14 @@ import static golden.kit.Rules.required;
 import static golden.kit.Rules.text;
 
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 
 import golden.kit.Column;
 import golden.kit.Column.Use;
 import golden.kit.Format;
+import golden.kit.Guard;
 import golden.kit.KeyType;
 import golden.kit.Kind;
-import golden.kit.Links;
 import golden.kit.Resource;
 import golden.kit.Rule;
 
@@ -78,20 +77,11 @@ public final class DeviceResource {
                             Use.CURSOR));
 
     public static final Resource<UUID, Device, DeviceInput> RESOURCE =
-            new Resource<>(
-                    "Device",
-                    KeyType.ID,
-                    "id",
-                    Device::id,
-                    true,
-                    DeviceInput.class,
-                    INPUT,
-                    Set.of(),
-                    Set.of("reading"),
-                    List.of("seenAt"),
-                    List.of(),
-                    COLUMNS,
-                    Links.NONE);
+            Resource.keyed(KeyType.ID, "id", Device::id, true)
+                    .named("Device", "devices", DeviceInput.class, INPUT, COLUMNS)
+                    .withNullIn("reading")
+                    .withDatesIn("seenAt")
+                    .guarded(Guard.OPEN);
 
     private DeviceResource() {}
 }

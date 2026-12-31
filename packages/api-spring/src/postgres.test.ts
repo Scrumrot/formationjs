@@ -4,6 +4,7 @@ import type { Resource, ResourceOptions } from "@formationjs/resource";
 import { resourceFromForm } from "@formationjs/resource";
 import { describe, expect, it } from "vitest";
 
+import { FIELD_KINDS } from "./emit-postgres.js";
 import type { SpringOutput } from "./index.js";
 import {
   MIGRATIONS_FOLDER,
@@ -83,7 +84,7 @@ describe("a repository in Postgres", () => {
     ]);
 
     // The one `$1` left is the property's own name.
-    expect(source).toContain("(:after::jsonb->>'price$1')::double precision");
+    expect(source).toContain(String.raw`Statements.field("price$1", Kind.NUMBER, "\"price_1\"")`);
     expect(source).not.toContain("'price:");
     expect(source.replaceAll("price$1", "")).not.toMatch(/\$\d/);
     expect(source).toContain('(:note::text is null or "note" = :note)');
@@ -114,28 +115,47 @@ describe("a repository in Postgres", () => {
     expect(source.match(/:sent::jsonb/g)).toHaveLength(1);
   });
 
-  it("leaves the order of the key to the kit, in the words it would have written itself", () => {
-    const repository = repositoryOf([field("size", { kind: "number", integer: true })]);
-    const statements = contentOf(
-      emitSpringKit({ basePackage: "com.example.shop", database: "postgres" }).files,
-      "/Statements.java",
-    );
+  it("names the field an order goes by for the kit to write, and writes any other out", () => {
+    const repository = repositoryOf([
+      field("size", { kind: "number", integer: true }),
+      field("price", { kind: "number", integer: false }),
+      field("day", { kind: "date", time: false, encoding: "iso-string" }),
+      field("ready", { kind: "boolean" }),
+      field("at", moment),
+      field("note", text),
+      field("blank", { kind: "number", integer: true }, { optional: true }),
+    ]).replace(/\s+/g, " ");
 
-    expect(repository.match(/Ordered\.ofKey\(/g)).toHaveLength(3);
-    expect(repository.replace(/\s+/g, " ")).toContain(
-      `ofKey( "id", true, "\\"id\\"", "(:after::jsonb->>'id')::uuid")`,
-    );
-    // What the emitter compares with is `afterKey`, in `emit-postgres.ts`.
-    // This is the other half: the same words, in the kit's Java.
-    expect(statements.replace(/\s+/g, " ")).toContain(
+    expect(repository).toContain(
       [
-        String.raw`column + (descending ? " desc\n" : "\n"), `,
-        `"(:after::jsonb is null or " + column + (descending ? " < " : " > ") + held + `,
-        String.raw`")\n");`,
-      ].join(""),
+        String.raw`Statements.orders( Statements.field("id", Kind.ID, "\"id\""),`,
+        String.raw`Statements.field("size", Kind.NUMBER, "\"size\""),`,
+        String.raw`Statements.field("price", Kind.NUMBER, "\"price\""),`,
+        String.raw`Statements.field("day", Kind.DAY, "\"day\""),`,
+        String.raw`Statements.field("ready", Kind.BOOLEAN, "\"ready\""),`,
+        String.raw`Statements.field("at", Kind.INSTANT, "\"at\""),`,
+        String.raw`Statements.field("note", Kind.TEXT, "\"note\""),`,
+        // A blank is put last, which takes more words than the kit has for it.
+        'new Statements.Ordered( "blank", false,',
+      ].join(" "),
     );
-    // Text is compared under a collation, and is written out.
-    expect(repositoryOf([field("code", text)], { key: "code" })).not.toContain("ofKey");
+    expect(repositoryOf([field("code", text)], { key: "code" }).replace(/\s+/g, " ")).toContain(
+      String.raw`Statements.orders( Statements.field("code", Kind.TEXT, "\"code\""))`,
+    );
+  });
+
+  it("asks the kit's own test for each order the words it is compared with here", () => {
+    const orders = contentOf(
+      emitSpringKit({ basePackage: "com.example.shop", database: "postgres" }).files,
+      "/OrdersTest.java",
+    );
+    const kinds = Object.keys(FIELD_KINDS);
+
+    // Every kind the kit's own list of them has: one more there is one to say here.
+    expect(kinds).toHaveLength(7);
+    kinds.forEach((kind) =>
+      expect(orders.split(`said(Statements.field("it's", Kind.${kind}, `)).toHaveLength(2),
+    );
   });
 
   it("writes no update where there is nothing to write", () => {
@@ -159,11 +179,20 @@ describe("a repository in Postgres", () => {
     expect(source).toContain(`'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'`);
   });
 
+  it("refuses a filter by the name a caller is bound as, which would say who is calling", () => {
+    const { files, diagnostics } = emit([field("formation.caller", text)]);
+
+    expect(files).toEqual([]);
+    expect(diagnostics[0]?.message).toContain('a caller is bound as ("formation.caller")');
+  });
+
   it("refuses a filter whose name Spring has no way to write", () => {
     const { files, diagnostics } = emit([field("a}b", text)]);
 
     expect(files).toEqual([]);
-    expect(diagnostics[0]?.message).toContain('a brace or a colon ("a}b")');
+    expect(diagnostics[0]?.message).toContain(
+      'a brace or a colon, or is the one a caller is bound as ("a}b")',
+    );
   });
 });
 
@@ -179,9 +208,12 @@ describe("a name that comes from a schema", () => {
     const statements = source
       .replace(/'[^']*'/g, "''")
       .replace(/:\{[^}]*\}/g, ":name")
-      .replace(/"(?:\\.|[^"\\])*", (?:true|false),/g, "");
+      .replace(/Statements\.field\(\s*"(?:\\.|[^"\\])*",/g, "");
 
     expect(statements).toContain('"x_drop_table_orders"');
+    expect(statements.replace(/\s+/g, " ")).toContain(
+      String.raw`Kind.TEXT, "\"x_drop_table_orders\""`,
+    );
     expect(statements).not.toContain("drop table");
   });
 });
