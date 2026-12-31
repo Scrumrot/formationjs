@@ -7,8 +7,8 @@
 // that is, is said over the test.
 
 use std::pin::Pin;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 
 use axum::body::{Body, Bytes, to_bytes};
@@ -27,16 +27,33 @@ use http_body::Frame;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-/// The teams, with each read of one counted, and each a failure where told.
+/// The teams, with each read of one counted and each list written down as it is
+/// begun and as it is done, and each a failure where told.
 struct Counted {
     held: MemoryTeamRepository,
     reads: Arc<AtomicUsize>,
+    lists: Lists,
     fails: bool,
 }
 
+/// What has been written down of the lists of teams.
+type Lists = Arc<Mutex<Vec<&'static str>>>;
+
 impl TeamRepository for Counted {
-    async fn list(&self, _: TeamListQuery) -> Result<TeamPage, TeamStorageError> {
-        unimplemented!("nothing here lists")
+    async fn list(&self, query: TeamListQuery) -> Result<TeamPage, TeamStorageError> {
+        self.lists.lock().expect("a lock").push("begun");
+        // Gives way, so that another list asked for beside this one would be
+        // begun before this one is done.
+        tokio::task::yield_now().await;
+
+        let page = if self.fails {
+            Err("connection refused for app_user".into())
+        } else {
+            self.held.list(query).await
+        };
+
+        self.lists.lock().expect("a lock").push("done");
+        page
     }
 
     async fn read(&self, key: TeamKey) -> Result<Option<Team>, TeamStorageError> {
@@ -84,11 +101,20 @@ impl TeamRepository for Counted {
 
 /// A graph over some records, and how often a team has been read for it.
 fn counted(held: &MemoryRepositories, fails: bool) -> (Graph, Arc<AtomicUsize>) {
+    let (graph, reads, _) = listed(held, fails);
+
+    (graph, reads)
+}
+
+/// The same, and what was written down of its lists.
+fn listed(held: &MemoryRepositories, fails: bool) -> (Graph, Arc<AtomicUsize>, Lists) {
     let reads = Arc::new(AtomicUsize::new(0));
+    let lists = Lists::default();
     let graph = create_graph(Repositories {
         teams: Counted {
             held: held.teams.clone(),
             reads: Arc::clone(&reads),
+            lists: Arc::clone(&lists),
             fails,
         },
         badges: held.badges.clone(),
@@ -96,7 +122,7 @@ fn counted(held: &MemoryRepositories, fails: bool) -> (Graph, Arc<AtomicUsize>) 
         members: held.members.clone(),
     });
 
-    (graph, reads)
+    (graph, reads, lists)
 }
 
 async fn member(held: &MemoryRepositories, name: &str, team: &str, mentor: Option<&str>) -> String {
@@ -195,6 +221,154 @@ async fn nothing_is_asked_for_a_query_that_is_refused() {
 
         assert!([400, 422].contains(&answer.status), "{text}");
     }
+    assert_eq!(reads.load(Ordering::SeqCst), 0);
+}
+
+async fn team(held: &MemoryRepositories, name: &str) -> String {
+    let input = TeamInput {
+        name: name.to_string(),
+    };
+    let TeamCreated::Created(record) = held.teams.create(input).await.expect("storage");
+
+    record.id
+}
+
+/// Fails with the lists of a query asked for together (each put in a task of its
+/// own, say), and with a page that is wanted twice asked for twice.
+#[tokio::test]
+async fn lists_are_read_one_after_another_and_each_page_once() {
+    let held = memory_repositories();
+
+    team(&held, "Core").await;
+
+    let (graph, _, lists) = listed(&held, false);
+    let answer = graph
+        .answer(query(
+            r#"{
+                a: teams { total }
+                b: teams(limit: 1) { total }
+                c: teams { items { name } }
+                d: teams(offset: 1) { items { name } }
+            }"#,
+        ))
+        .await
+        .expect("an answer");
+
+    assert_eq!(
+        answer.body,
+        json!({ "data": {
+            "a": { "total": 1 },
+            "b": { "total": 1 },
+            "c": { "items": [{ "name": "Core" }] },
+            "d": { "items": [] },
+        } })
+    );
+    // `a` and `c` ask for the same page.
+    assert_eq!(
+        *lists.lock().expect("a lock"),
+        ["begun", "done", "begun", "done", "begun", "done"]
+    );
+}
+
+/// Fails with a record asked for once for each record of a page that points at
+/// it (`all.contains`).
+#[tokio::test]
+async fn a_record_the_whole_of_a_page_points_at_is_read_once() {
+    let held = memory_repositories();
+    let core = team(&held, "Core").await;
+
+    for name in ["Ada", "Bob", "Cyd", "Dot"] {
+        member(&held, name, &core, None).await;
+    }
+
+    let (graph, reads) = counted(&held, false);
+    let answer = graph
+        .answer(query(
+            "{ members(sort: { by: name }) { items { name team { name } } total } }",
+        ))
+        .await
+        .expect("an answer");
+    let items = answer.body["data"]["members"]["items"]
+        .as_array()
+        .expect("a page");
+
+    assert_eq!(items.len(), 4);
+    assert_eq!(
+        items[3],
+        json!({ "name": "Dot", "team": { "name": "Core" } })
+    );
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+}
+
+/// Fails with no limit on lists, with a field of a page's records counted once
+/// and not once a record, with a size counted as less than it is, and with a
+/// filter that narrows by nothing handed on. A query that comes to too many
+/// reads half way through a page has not had the page read.
+#[tokio::test]
+async fn nothing_is_listed_for_a_query_that_asks_too_much_or_narrows_by_nothing() {
+    let held = memory_repositories();
+    let core = team(&held, "Core").await;
+
+    member(&held, "Ada", &core, None).await;
+
+    let (graph, reads, lists) = listed(&held, false);
+    let refused = [
+        // One list more than there may be, one field and one read.
+        format!(
+            "{{ {} }}",
+            (0..11)
+                .map(|at| format!("l{at}: teams(offset: {at}) {{ total }}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        ),
+        format!(
+            "{{ teams(limit: 200) {{ items {{ {} }} }} }}",
+            "id ".repeat(50)
+        ),
+        "{ teams { total } members(limit: 200) { items { team { id } } } }".to_string(),
+        // A page that is not refused, beside a value that does not fit.
+        "query ($n: Int) { teams(limit: $n) { total } l: teams(sort: { by: $n }) { total } }"
+            .to_string(),
+    ];
+
+    for text in refused {
+        let answer = graph.answer(query(&text)).await.expect("an answer");
+
+        assert_eq!(answer.status, 422, "{text}");
+    }
+
+    let answer = graph
+        .answer(query("{ teams(filter: { name: {} }) { total } }"))
+        .await
+        .expect("an answer");
+
+    assert_eq!(answer.status, 200);
+    assert_eq!(
+        answer.body["errors"][0]["extensions"]["issues"][0]["path"],
+        "filter.name"
+    );
+    assert_eq!(reads.load(Ordering::SeqCst), 0);
+    assert_eq!(*lists.lock().expect("a lock"), [""; 0]);
+}
+
+/// Fails with a failure of a list taken for a page with nothing on it, and with
+/// what is after it asked for all the same.
+#[tokio::test]
+async fn nothing_is_asked_after_a_list_that_failed() {
+    let (graph, reads, lists) = listed(&memory_repositories(), true);
+    let failure = graph
+        .answer(query(
+            r#"{
+                a: teams { total }
+                b: teams(limit: 1) { total }
+                c: team(id: "00000000-0000-4000-8000-000000000001") { name }
+            }"#,
+        ))
+        .await
+        .expect_err("a failure");
+
+    assert_eq!(failure.to_string(), "connection refused for app_user");
+    assert_eq!(*lists.lock().expect("a lock"), ["begun", "done"]);
     assert_eq!(reads.load(Ordering::SeqCst), 0);
 }
 

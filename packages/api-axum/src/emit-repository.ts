@@ -1661,6 +1661,9 @@ export const emitRepository = (resource: Resource, names: RustNames, plan: Model
                 `/// \`update\` replaces the whole ${noun} and resolves \`None\` when there is none`,
                 "/// with that key.",
               ]),
+          "/// `revise` shows `change` the record as it is held, and writes what it makes",
+          "/// over that record and no other. It may be asked more than once, where a",
+          "/// database had to begin again, so it decides and does nothing else.",
         ]
       : []),
     ...(supports(resource, "delete")
@@ -1668,7 +1671,8 @@ export const emitRepository = (resource: Resource, names: RustNames, plan: Model
           "///",
           `/// \`remove\` resolves whether there was ${article(noun)} ${noun} to remove. \`remove_if\` shows`,
           "/// `parting` the record as it is held, and removes that record and no other",
-          "/// unless it refuses.",
+          "/// unless it refuses. It may be asked more than once, where a database had to",
+          "/// begin again, so it decides and does nothing else.",
         ]
       : []),
     ...(dangles(resource)
@@ -1720,23 +1724,24 @@ export const emitRepository = (resource: Resource, names: RustNames, plan: Model
       `${capitalize(pluralNoun(resource))} held in memory: for tests, and for running the routes before a`,
     ),
     "/// database is chosen. Nothing here survives a restart.",
+    // Of every resource and not only of one the others ask: each would else be
+    // handed to its routes and gone, and GraphQL beside them could be handed
+    // nothing that holds the same records.
+    "///",
     ...(shared(resource)
       ? [
-          "///",
           "/// A copy is the same records: the app's other repositories ask it what they",
           "/// would ask its table's foreign keys, through copies of it.",
-          "#[derive(Debug, Default, Clone)]",
-          `pub struct ${names.memoryRepository} {`,
-          "held: std::sync::Arc<Mutex<Held>>,",
-          ...(asking(resource) ? [`asks: ${names.asks},`] : []),
-          "}",
         ]
       : [
-          "#[derive(Debug, Default)]",
-          `pub struct ${names.memoryRepository} {`,
-          "held: Mutex<Held>,",
-          "}",
+          "/// A copy is the same records, as a copy of a pool is the same database: what",
+          "/// is handed one reads what is written through another.",
         ]),
+    "#[derive(Debug, Default, Clone)]",
+    `pub struct ${names.memoryRepository} {`,
+    "held: std::sync::Arc<Mutex<Held>>,",
+    ...(asking(resource) ? [`asks: ${names.asks},`] : []),
+    "}",
     "",
     `impl ${names.memoryRepository} {`,
     "pub fn new() -> Self {",

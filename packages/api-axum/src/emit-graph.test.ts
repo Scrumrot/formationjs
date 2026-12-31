@@ -21,7 +21,7 @@ const text: FieldShape = { kind: "string" };
 
 type Entry = Readonly<{ name: string; fields: readonly FieldNode[]; options?: ResourceOptions }>;
 
-const READ: ResourceOptions = { operations: ["read"] };
+const READ: ResourceOptions = { operations: ["list", "read"] };
 
 const resourcesOf = (entries: readonly Entry[]): readonly Resource[] => {
   const forms = entries.map(({ name, fields, options = READ }) => ({
@@ -84,7 +84,8 @@ describe("the files", () => {
 
     expect(file(emit([TEAM, MEMBER]), "schema.rs")).toContain(`: &str = r#"${schema}"#;\n`);
     expect(schema).toContain("type Member");
-    expect(schema).not.toMatch(/Mutation|Page|etag/);
+    expect(schema).toContain("type MemberPage");
+    expect(schema).not.toMatch(/Mutation|etag/);
   });
 
   it("close the schema's literal after it, whatever a description says", () => {
@@ -100,16 +101,24 @@ describe("the files", () => {
     expect(inside).not.toContain(`"${hashes}`);
   });
 
-  it("ask each resource's own read handler, by the type of the record it answers", () => {
+  it("ask each resource's own handlers, by the type of the record each answers", () => {
     const graph = file(emit([TEAM, MEMBER]), "graph.rs");
 
     expect(graph).toContain("use crate::resources::teams::handlers::{self, TeamAnswer};");
     expect(graph).toContain("use crate::resources::members::handlers::{self, MemberAnswer};");
     expect(graph.match(/handlers::read\(&\*repository, &key\)/g)).toHaveLength(2);
+    // With no `Accept`, so that what is answered is JSON and never a file.
+    expect(graph.match(/handlers::list\(&\*repository, &query, None\)/g)).toHaveLength(2);
+    expect(graph).toContain("if let MemberAnswer::Listed(body) = answer {");
     expect(graph).toContain(
       "pub fn create_graph<R1: crate::resources::teams::repository::TeamRepository, R2: crate::resources::members::repository::MemberRepository,>(",
     );
-    expect(graph).toContain('("team", "Team"),\n("member", "Member"),\n];');
+    expect(graph).toContain(
+      'const RECORDS: &[(&str, &str)] = &[\n("team", "Team"),\n("member", "Member"),\n];',
+    );
+    expect(graph).toContain(
+      'const LISTS: &[(&str, &str)] = &[\n("teams", "Team"),\n("members", "Member"),\n];',
+    );
     expect(graph).toContain('(("Member", "team"), ("teamId", "Team")),\n];');
   });
 
@@ -139,11 +148,12 @@ describe("the files", () => {
       Number(new RegExp(`const ${name}: usize = ([0-9_]+);`).exec(graph)?.[1]?.replaceAll("_", ""));
 
     expect(
-      ["DOCUMENT", "DEPTH", "CALLS", "COST", "KEY"].map((name) => limit(`MAX_${name}`)),
+      ["DOCUMENT", "DEPTH", "CALLS", "LISTS", "COST", "KEY"].map((name) => limit(`MAX_${name}`)),
     ).toEqual([
       GRAPH_LIMITS.document,
       GRAPH_LIMITS.depth,
       GRAPH_LIMITS.calls,
+      GRAPH_LIMITS.lists,
       GRAPH_LIMITS.cost,
       GRAPH_LIMITS.key,
     ]);
@@ -190,17 +200,29 @@ describe("what is refused, by name and with nothing written", () => {
   const withOne = (more: Partial<AxumGraphServed>): AxumGraphOutput =>
     emitAxumGraph({ served: servedOf([TEAM]).map((one) => ({ ...one, ...more })) });
 
-  it("a list, and each write", () => {
+  it("each write", () => {
     const said = refusals(emit([TEAM, { ...MEMBER, options: {} }]));
 
-    expect(said).toContain('"Member" was given with "list", "create", "update", "delete" besides');
+    expect(said).toContain('"Member" was given with "create", "update", "delete" besides');
     expect(said).not.toContain('"Team"');
   });
 
-  it("a resource with no read to ask", () => {
-    expect(refusals(emit([{ ...TEAM, options: { operations: ["list"] } }]))).toContain(
-      '"Team" has no "read"',
+  it("a resource with nothing to ask, and not one that can only be listed or only be read", () => {
+    expect(refusals(emit([{ ...TEAM, options: { operations: ["create"] } }]))).toContain(
+      '"Team" has no "read" and no "list"',
     );
+
+    const graph = file(
+      emit([
+        { ...TEAM, options: { operations: ["list"] } },
+        { ...MEMBER, options: { operations: ["read"] } },
+      ]),
+      "graph.rs",
+    );
+
+    expect(graph).toContain('const RECORDS: &[(&str, &str)] = &[\n("member", "Member"),\n];');
+    expect(graph).toContain('const LISTS: &[(&str, &str)] = &[\n("teams", "Team"),\n];');
+    expect(graph.match(/handlers::(read|list)\(/g)).toHaveLength(2);
   });
 
   it("access rules, and not a resource whose rules leave it open", () => {

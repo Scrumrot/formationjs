@@ -89,7 +89,7 @@ describe("a resource that points at nothing", () => {
   const output = emitted(derived("Note", [field("body", text)], {}));
   const repository = fileOf(output, "repository.rs");
 
-  it("has the trait and the in-memory repository it always had", () => {
+  it("has the trait it always had, and an in-memory repository whose copy is the same records", () => {
     expect(repository).toContain(
       "fn update(&self, key: NoteKey, input: NoteInput) -> impl Future<Output = Result<Option<Note>, NoteStorageError>> + Send;",
     );
@@ -97,7 +97,7 @@ describe("a resource that points at nothing", () => {
       "fn remove(&self, key: NoteKey) -> impl Future<Output = Result<bool, NoteStorageError>> + Send;",
     );
     expect(repository).toContain(
-      "#[derive(Debug, Default)]\npub struct MemoryNoteRepository {\nheld: Mutex<Held>,\n}",
+      "#[derive(Debug, Default, Clone)]\npub struct MemoryNoteRepository {\nheld: std::sync::Arc<Mutex<Held>>,\n}",
     );
     expect(repository).not.toMatch(/Dangling|Referenced|NoteAsks|gate|fn has|fn pointing/);
   });
@@ -335,7 +335,7 @@ describe("a record that points at one of its own kind, alone", () => {
   });
 
   it("asks no other repository, and is told nothing by the app", () => {
-    expect(repository).not.toMatch(/NodeAsks|gate|std::sync::Arc/);
+    expect(repository).not.toMatch(/NodeAsks|gate/);
     expect(output.mount?.asks).toBeUndefined();
     expect(output.mount?.shared).toBeUndefined();
   });

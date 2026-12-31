@@ -71,9 +71,9 @@ const writesAsk = (resource: Resource): boolean => asksOthers(resource).holds.le
 const removesAsk = (resource: Resource): boolean => asksOthers(resource).pointedAt;
 
 /**
- * Whether the in-memory repository's records are shared with copies of it:
- * the app's other repositories ask it something. Re-exported so that the
- * app module knows which can be copied.
+ * Whether the app's other repositories ask this one's in-memory repository
+ * something, through a copy of it: a copy of any of them is the same records.
+ * Re-exported so that the app module knows which it has to copy.
  */
 export const shared = (resource: Resource): boolean => asked(resource);
 
@@ -471,7 +471,7 @@ export const referrerCall = (resource: Resource): string =>
 
 /**
  * What the app module is told of a resource's in-memory repository, to wire
- * it to the others: whether a copy of it is the same records, and what it is
+ * it to the others: whether one of them asks it, through a copy, and what it is
  * handed to ask them with. Nothing where nothing is asked, which is most.
  */
 export const mountedLinks = (

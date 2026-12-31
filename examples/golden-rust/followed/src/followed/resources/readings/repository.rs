@@ -355,9 +355,12 @@ fn follows(place: &ReadingPlace, record: &Reading, sort: Option<ReadingSort>) ->
 
 /// Readings held in memory: for tests, and for running the routes before a
 /// database is chosen. Nothing here survives a restart.
-#[derive(Debug, Default)]
+///
+/// A copy is the same records, as a copy of a pool is the same database: what
+/// is handed one reads what is written through another.
+#[derive(Debug, Default, Clone)]
 pub struct MemoryReadingRepository {
-    held: Mutex<Held>,
+    held: std::sync::Arc<Mutex<Held>>,
 }
 
 impl MemoryReadingRepository {

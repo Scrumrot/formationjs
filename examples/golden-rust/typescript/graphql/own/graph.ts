@@ -237,7 +237,8 @@ const RULES = [...specifiedRules, NoSchemaIntrospectionCustomRule];
 /** The resources a record can be read of, and those that can be listed, by their key in `Repositories`. */
 type Readable =
   "orders" | "products" | "devices" | "seats" | "tags" | "oddities" | "visits" | "tokens";
-type Listable = never;
+type Listable =
+  "orders" | "products" | "devices" | "seats" | "tags" | "oddities" | "visits" | "tokens";
 
 /** A field of `Query`: which handler it asks, of which resource, and the type of the record. */
 type Root =
@@ -251,13 +252,21 @@ type Follow = Readonly<{ by: string; of: Readable; type: string }>;
 // names and nowhere else.
 const ROOTS: ReadonlyMap<string, Root> = new Map<string, Root>([
   ["order", { operation: "read", of: "orders", type: "Order" }],
+  ["orders", { operation: "list", of: "orders", type: "Order" }],
   ["product", { operation: "read", of: "products", type: "Product" }],
+  ["products", { operation: "list", of: "products", type: "Product" }],
   ["device", { operation: "read", of: "devices", type: "Device" }],
+  ["devices", { operation: "list", of: "devices", type: "Device" }],
   ["seat", { operation: "read", of: "seats", type: "Seat" }],
+  ["seats", { operation: "list", of: "seats", type: "Seat" }],
   ["tag", { operation: "read", of: "tags", type: "Tag" }],
+  ["tags", { operation: "list", of: "tags", type: "Tag" }],
   ["oddity", { operation: "read", of: "oddities", type: "Oddity" }],
+  ["oddities", { operation: "list", of: "oddities", type: "Oddity" }],
   ["visit", { operation: "read", of: "visits", type: "Visit" }],
+  ["visits", { operation: "list", of: "visits", type: "Visit" }],
   ["token", { operation: "read", of: "tokens", type: "Token" }],
+  ["tokens", { operation: "list", of: "tokens", type: "Token" }],
 ]);
 
 // By the type the field is in, and then by its name.
@@ -1186,6 +1195,18 @@ export const createGraph = (repositories: Repositories) => {
     visits: (key) => handlers.visits.read(key),
     tokens: (key) => handlers.tokens.read(key),
   };
+  // A page of each resource that has a `list`. The query is handed over as the
+  // address a route would have been asked at, and `Accept` as not sent: JSON.
+  const lists: Readonly<Record<Listable, (query: string) => Promise<Answered>>> = {
+    orders: (query) => handlers.orders.list(`/?${query}`, undefined),
+    products: (query) => handlers.products.list(`/?${query}`, undefined),
+    devices: (query) => handlers.devices.list(`/?${query}`, undefined),
+    seats: (query) => handlers.seats.list(`/?${query}`, undefined),
+    tags: (query) => handlers.tags.list(`/?${query}`, undefined),
+    oddities: (query) => handlers.oddities.list(`/?${query}`, undefined),
+    visits: (query) => handlers.visits.list(`/?${query}`, undefined),
+    tokens: (query) => handlers.tokens.list(`/?${query}`, undefined),
+  };
 
   return async (request: GraphRequest): Promise<GraphAnswer> => {
     const { body } = request;
@@ -1296,6 +1317,11 @@ export const createGraph = (repositories: Repositories) => {
     // one entry on record. Kept for this request and no longer: the next one is
     // somebody else's, and is asked again.
     const held = new Map<string, Promise<Answered>>();
+    // The lists of this request, one after another: each waits for the one asked
+    // before it, so a query asks storage for one page and its count at a time, as
+    // a request to a route does. Asked together, the lists of one query took
+    // every connection a pool had. Which was asked last changes as they are.
+    const turn = { last: Promise.resolve() };
     const asking: Asking = {
       read: (of, asked) => {
         const key = keyed(asked);
@@ -1306,9 +1332,17 @@ export const createGraph = (repositories: Repositories) => {
 
         return answer;
       },
-      // No resource of this project has a `list`, so no field of `Query` asks for a
-      // page: `Listable` has no name to be asked by.
-      list: () => Promise.resolve({ status: 404 }),
+      list: (of, query) => {
+        const answer = turn.last.then(() => lists[of](query));
+
+        // Whether it failed is its own field's to say: the next is asked either way.
+        turn.last = answer.then(
+          () => undefined,
+          () => undefined,
+        );
+
+        return answer;
+      },
     };
     const result = await execute({
       schema,

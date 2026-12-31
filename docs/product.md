@@ -2131,14 +2131,18 @@ UI kit (C#, Python, USWDS) is started until the list is done.
    and records, and nothing else to call.
 
    Built for Rust so far: `emitAxumGraph` in `@formationjs/api-axum`, which writes
-   `POST /graphql` for one record read by its key and for the records its fields point
-   at. Each is asked of the resource's own `read` handler. A request that is refused
+   `POST /graphql` for one record read by its key, for a page of a list with the filter,
+   the order and the cursor its route takes, and for the records the fields of either
+   point at. Each is asked of the resource's own `read` or `list` handler. A list that
+   can be followed is listed here, and followed over its route, as in TypeScript. What a
+   query comes to is counted before anything is read, under the TypeScript service's
+   limits, and lists are read one after another. A request that is refused
    before a handler is asked is refused with the status and the body the TypeScript
    service gives, and `examples/golden-rust/spec/graphql.test.ts` compares the two. Where
    a library makes them differ, `graphql-requests.ts` beside it says so case by case.
 
-   Not built for Rust: lists and followed lists, who is calling, access rules and record
-   rules, audit entries, and mutations. The emitter refuses each by name. A project cannot
+   Not built for Rust: who is calling, access rules and record rules, audit entries, and
+   mutations. The emitter refuses each by name. A project cannot
    ask for it yet: the registry still refuses `"graphql"` beside `--api axum`, and does
    until these are built.
 

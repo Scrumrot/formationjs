@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import type { GraphQLObjectType } from "graphql";
-import { buildSchema, getNamedType, isObjectType } from "graphql";
+import type { GraphQLInputField, GraphQLObjectType } from "graphql";
+import { buildSchema, getNamedType, isEnumType, isInputObjectType, isObjectType } from "graphql";
 import { Hono } from "hono";
 import { Client } from "pg";
 import { afterAll, describe, expect, it, onTestFinished } from "vitest";
@@ -40,12 +40,14 @@ import type { Request } from "./graphql-requests";
 import {
   ANSWERED,
   APART,
+  LISTED,
   NO_DOCUMENT,
   NO_FIT,
   NO_REQUEST,
   NO_RUN,
   NO_VALUE,
   nest,
+  OWN,
 } from "./graphql-requests";
 import type { Ask, Storage } from "./serving";
 import {
@@ -59,8 +61,8 @@ import {
   rustServiceHeard,
 } from "./serving";
 
-// GraphQL on Rust, as far as it is built: one record by its key, and the
-// records its fields point at. It is held to the TypeScript service made from
+// GraphQL on Rust, as far as it is built: one record by its key, a page of a
+// list, and the records the fields of either point at. It is held to the TypeScript service made from
 // the same schemas by the same command (`generate.mjs`): both are sent the
 // same requests, and what each answers is compared whole, its body to the
 // character, so that the order of `data` and of `errors` is compared too.
@@ -72,7 +74,7 @@ const quiet: Audit = () => undefined;
 
 const typescript = (repositories: Repositories = memoryRepositories()): Ask => {
   // First, so that it is this graph that is asked and not the app's own,
-  // which has lists and writes besides.
+  // which has writes besides.
   const app = new Hono()
     .route("/graphql", createGraphRoutes(repositories))
     .route("/", createApp(repositories, undefined, undefined, quiet));
@@ -111,6 +113,8 @@ const staffed = async (ask: Ask): Promise<Keys> => {
   await made(ask, "/badges", { code: "B-2" });
   await made(ask, "/badges", { code: "a/b", colour: "both" });
   await made(ask, "/desks", { number: 7, floor: 2 });
+  await made(ask, "/desks", { number: 30, floor: 1 });
+  await made(ask, "/desks", { number: 20 });
 
   const core = await keyOf("/teams", { name: "Core \u{1f600} \u{e9}" });
   const ada = await keyOf("/members", {
@@ -128,7 +132,23 @@ const staffed = async (ask: Ask): Promise<Keys> => {
   });
   const cyd = await keyOf("/members", { name: "Cyd", teamId: core, mentorId: bob });
 
-  return { "<core>": core, "<ada>": ada, "<bob>": bob, "<cyd>": cyd };
+  // Where a page of one desk ends, in each of two orders.
+  const [byNumber = "", byFloor = ""] = await inTurn(["number", "floor"], async (sort) => {
+    const page = await ask(`/desks?limit=1&sort=${sort}`, {});
+
+    return String(((await page.json()) as Readonly<{ next?: string }>).next);
+  });
+
+  expect([byNumber, byFloor].every((cursor) => cursor.length > 10)).toBe(true);
+
+  return {
+    "<core>": core,
+    "<ada>": ada,
+    "<bob>": bob,
+    "<cyd>": cyd,
+    "<by-number>": byNumber,
+    "<by-floor>": byFloor,
+  };
 };
 
 /** What a request was answered: all of it that means anything, its body to the character. */
@@ -181,6 +201,7 @@ const withPlace = (said: Said, { at }: Request): Said => {
 
 const GROUPS: readonly (readonly [string, readonly Request[]])[] = [
   ["a query that is run", ANSWERED],
+  ["a query that asks for a list", LISTED],
   ["a body that is no request", NO_REQUEST],
   ["text that is no document", NO_DOCUMENT],
   ["a document the schema cannot answer", NO_FIT],
@@ -203,11 +224,12 @@ describe("the two schemas", () => {
       readFileSync(fileURLToPath(new URL(file, import.meta.url)), "utf8").replaceAll("\r\n", "\n"),
     )?.[2] ?? "";
 
-  it("are one text, with nothing to write by and no list", () => {
+  it("are one text, with nothing to write by", () => {
     expect(textIn("../linked/src/graphql/schema.rs")).toBe(linkedSchema);
     expect(textIn("../src/graphql/schema.rs")).toBe(ownSchema);
     expect(linkedSchema).toContain("  member(id: ID!): Member\n");
-    expect(linkedSchema + ownSchema).not.toMatch(/Mutation|Page|Filter|Sort|etag/);
+    expect(linkedSchema).toContain("  ): MemberPage\n");
+    expect(linkedSchema + ownSchema).not.toMatch(/Mutation|etag/);
   });
 
   it("are asked under the same limits, which are the ones a project has", () => {
@@ -224,6 +246,7 @@ describe("the two schemas", () => {
       "MAX_DOCUMENT",
       "MAX_DEPTH",
       "MAX_CALLS",
+      "MAX_LISTS",
       "MAX_COST",
       "MAX_KEY",
     ] as const;
@@ -398,37 +421,7 @@ describe.skipIf(!isBuilt())("GraphQL on Rust, asked in lines", () => {
   });
 });
 
-// ---- What needs a database ------------------------------------------------------
-
-/** A Rust service in a schema of a known name, for a test that reaches behind it. */
-const besideIt = async (
-  url: string,
-  app: string,
-): Promise<Readonly<{ ask: Ask; sql: (text: string) => Promise<void> }>> => {
-  const schema = `golden_rust_graphql_${process.pid}_${Date.now()}`;
-  const client = new Client({ connectionString: url });
-
-  await client.connect();
-  onTestFinished(async () => {
-    await client.query(`drop schema if exists "${schema}" cascade`);
-    await client.end();
-  });
-
-  const ask = await rustService({
-    GOLDEN_APP: app,
-    GOLDEN_DATABASE_URL: url,
-    GOLDEN_SCHEMA: schema,
-  });
-
-  await client.query(`set search_path to "${schema}"`);
-
-  return {
-    ask,
-    sql: async (text) => {
-      await client.query(text);
-    },
-  };
-};
+// ---- Eight resources of the crate's own ------------------------------------------
 
 /** Eight resources of this crate's own, in memory, with their graph. */
 const own = (repositories: OwnRepositories): Ask => {
@@ -467,25 +460,58 @@ const whole = (type: GraphQLObjectType): string =>
     })
     .join(" ");
 
-describe.skipIf(!isBuilt() || DATABASE_URL === undefined)("GraphQL on Rust, over Postgres", () => {
-  const url = DATABASE_URL ?? "";
-  // Each field of `Query` with the path its resource's routes are at.
-  const slugs = [
-    ["order", "orders"],
-    ["product", "products"],
-    ["device", "devices"],
-    ["seat", "seats"],
-    ["tag", "tags"],
-    ["oddity", "oddities"],
-    ["visit", "visits"],
-    ["token", "tokens"],
-  ] as const;
+// Each field of `Query` with the path its resource's routes are at.
+const SLUGS = [
+  ["order", "orders"],
+  ["product", "products"],
+  ["device", "devices"],
+  ["seat", "seats"],
+  ["tag", "tags"],
+  ["oddity", "oddities"],
+  ["visit", "visits"],
+  ["token", "tokens"],
+] as const;
 
+/** A page as a query and as a route both answer it, as far as either is read here. */
+type Paged = Readonly<{
+  items: readonly Readonly<Record<string, unknown>>[];
+  total: number;
+  next?: string | null;
+}>;
+
+/** What narrows a list and puts it in order, as a query's variables and as an address's parameters. */
+type Narrowed = Readonly<{
+  variables: Readonly<Record<string, unknown>>;
+  parameters: Readonly<Record<string, string>>;
+}>;
+
+/**
+ * What a route answered, as GraphQL says it: `graphql` writes minus zero as `0`,
+ * and both services do. The routes of the Rust one hand it back as it was sent
+ * where it is kept in memory. Written as JSON here, it is `0` too.
+ */
+const unsigned = <T>(answered: T): T => JSON.parse(JSON.stringify(answered)) as T;
+
+/** The page the route answers, with the fields a query asks of each record, and null for none. */
+const asQueried = (routed: Paged, names: readonly string[], cursors: boolean): Paged => ({
+  items: routed.items.map((record) =>
+    Object.fromEntries(names.map((name) => [name, record[name] ?? null])),
+  ),
+  total: routed.total,
+  ...(cursors ? { next: routed.next ?? null } : {}),
+});
+
+const ownStorages: readonly Storage[] = [
+  inMemoryWith({ GOLDEN_APP: "graphql-own" }),
+  ...(DATABASE_URL === undefined ? [] : [inPostgres(DATABASE_URL, { GOLDEN_APP: "graphql-own" })]),
+];
+
+describe.skipIf(!isBuilt()).each(ownStorages)("GraphQL on Rust, $name", ({ service }) => {
   it("answers every field there is of every kind of record, as TypeScript does and as the record's own route", async () => {
     const schema = buildSchema(ownSchema);
     const roots = schema.getQueryType()?.getFields() ?? {};
 
-    expect(Object.keys(roots)).toEqual(slugs.map(([root]) => root));
+    expect(Object.keys(roots)).toEqual(SLUGS.flat());
 
     // A moment a server stamped is its own.
     const stamped = (text: string): string =>
@@ -493,10 +519,9 @@ describe.skipIf(!isBuilt() || DATABASE_URL === undefined)("GraphQL on Rust, over
         /"(createdAt|updatedAt|createdOn|modifiedAt)":"[^"]+"/g,
         (_, name: string) => `"${name}":"<stamped>"`,
       );
-    const { ask: rust } = await besideIt(url, "graphql-own");
     const [ts = [], fromRust = []] = await Promise.all(
-      [own(ownMemory()), rust].map((ask) =>
-        inTurn(slugs, async ([root, slug]) => {
+      [own(ownMemory()), await service()].map((ask) =>
+        inTurn(SLUGS, async ([root, slug]) => {
           const agreed = RESOURCES.find((one) => one.slug === slug);
           const type = getNamedType(roots[root]?.type);
 
@@ -533,7 +558,7 @@ describe.skipIf(!isBuilt() || DATABASE_URL === undefined)("GraphQL on Rust, over
                   name !== agreed.key && !(value !== null && typeof value === "object"),
               )
               .forEach(([name, value]) => {
-                expect([slug, name, value]).toEqual([slug, name, record[name] ?? null]);
+                expect([slug, name, value]).toEqual([slug, name, unsigned(record[name] ?? null)]);
               });
 
             return { ...said, body: stamped(said.body) };
@@ -547,6 +572,188 @@ describe.skipIf(!isBuilt() || DATABASE_URL === undefined)("GraphQL on Rust, over
     expect(fromRust).toEqual(ts);
   });
 
+  it("answers a list as the routes do, in every order, a page at a time, and narrowed by everything there is to narrow by", async () => {
+    const roots = buildSchema(ownSchema).getQueryType()?.getFields() ?? {};
+    const both = await Promise.all(
+      [own(ownMemory()), await service()].map((ask) =>
+        inTurn(SLUGS, async ([, slug]) => {
+          const agreed = RESOURCES.find((one) => one.slug === slug);
+          const field = roots[slug];
+          const page = getNamedType(field?.type);
+          const type = isObjectType(page) ? getNamedType(page.getFields()["items"]?.type) : page;
+
+          if (agreed === undefined || field === undefined) throw new Error(`no ${slug}`);
+          if (!isObjectType(page) || !isObjectType(type)) throw new Error(`no page of ${slug}`);
+
+          const { create } = agreed.example as Readonly<{ create: Readonly<Record<string, Json>> }>;
+          const records = await inTurn(
+            [create, ...agreed.ordered.map((put) => ({ ...create, ...put }) as Json)],
+            (body) => made(ask, `/${slug}`, body),
+          );
+
+          expect(records.length).toBeGreaterThan(2);
+
+          // A value inside another is held to TypeScript's above.
+          const names = Object.values(type.getFields())
+            .filter((one) => !/[[]/.test(String(one.type)) && !isObjectType(getNamedType(one.type)))
+            .map(({ name }) => name);
+          const cursors = page.getFields()["next"] !== undefined;
+          const takes = field.args.map(({ name, type: taken }) => `$${name}: ${String(taken)}`);
+          const document = `query (${takes.join(", ")}) { ${slug}(${field.args.map(({ name }) => `${name}: $${name}`).join(", ")}) { items { ${names.join(" ")} } total${cursors ? " next" : ""} } }`;
+          const paged = async ({ variables, parameters }: Narrowed): Promise<Paged> => {
+            const said = await asked(ask, {}, JSON.stringify({ query: document, variables }));
+            const routed = await ask(`/${slug}?${new URLSearchParams(parameters).toString()}`, {});
+
+            expect([slug, parameters, routed.status]).toEqual([slug, parameters, 200]);
+
+            const due = unsigned(asQueried((await routed.json()) as Paged, names, cursors));
+
+            expect([slug, parameters, JSON.parse(said.body)]).toEqual([
+              slug,
+              parameters,
+              { data: { [slug]: due } },
+            ]);
+
+            return due;
+          };
+          /** Every page of a list, by its cursors where it has them and by `offset` where it has none. */
+          const through = async (
+            narrowed: Narrowed,
+            seen = 0,
+          ): Promise<readonly Readonly<Record<string, unknown>>[]> => {
+            const { items, total, next } = await paged(narrowed);
+            const offset = seen + items.length;
+            const on =
+              typeof next === "string"
+                ? { variables: { after: next }, parameters: { after: next } }
+                : { variables: { offset }, parameters: { offset: String(offset) } };
+            const { offset: _, after: __, ...asSent } = narrowed.variables;
+            const { offset: ___, after: ____, ...asAsked } = narrowed.parameters;
+
+            return items.length === 0 || offset >= total
+              ? items
+              : items.concat(
+                  await through(
+                    {
+                      variables: { ...asSent, ...on.variables },
+                      parameters: { ...asAsked, ...on.parameters },
+                    },
+                    offset,
+                  ),
+                );
+          };
+          const inputOf = (name: string): readonly GraphQLInputField[] => {
+            const taken = getNamedType(field.args.find((one) => one.name === name)?.type);
+
+            return isInputObjectType(taken) ? Object.values(taken.getFields()) : [];
+          };
+          const by = getNamedType(inputOf("sort").find(({ name }) => name === "by")?.type);
+          const orders = isEnumType(by) ? by.getValues().map(({ name }) => name) : [];
+
+          expect(orders.length).toBeGreaterThan(0);
+
+          const everyOrder = await inTurn(
+            orders.flatMap((name) => [[name, false] as const, [name, true] as const]),
+            ([name, descending]) =>
+              through({
+                variables: { sort: { by: name, descending }, limit: 2 },
+                parameters: { sort: `${descending ? "-" : ""}${name}`, limit: "2" },
+              }),
+          );
+
+          // Each record once, in every order.
+          everyOrder.forEach((items) => {
+            expect(new Set(items.map((record) => record[agreed.key])).size).toBe(records.length);
+          });
+
+          const narrowings = inputOf("filter").flatMap(({ name, type: taken }) => {
+            const ways = getNamedType(taken);
+
+            return (isInputObjectType(ways) ? Object.keys(ways.getFields()) : []).flatMap((way) =>
+              [...new Set(records.map((record) => record[name]).filter((held) => held != null))]
+                .map((held) => (way === "contains" ? [...String(held)].slice(0, 2).join("") : held))
+                .map((value) => ({ name, way, value })),
+            );
+          });
+          const totals = await inTurn(narrowings, async ({ name, way, value }) => {
+            const { total } = await paged({
+              variables: { filter: { [name]: { [way]: value } }, sort: { by: agreed.key } },
+              parameters: {
+                [way === "is" ? name : `${name}.${way}`]: String(value),
+                sort: agreed.key,
+              },
+            });
+
+            // Each value is one that a record holds.
+            expect([slug, name, way, value, total > 0]).toEqual([slug, name, way, value, true]);
+
+            return [name, way, value, total] as const;
+          });
+
+          return totals.filter(([name]) => !agreed.made.includes(name));
+        }),
+      ),
+    );
+
+    expect((both[0] ?? []).flat().length).toBeGreaterThan(50);
+    expect(both[1]).toEqual(both[0]);
+  }, 60_000);
+
+  it("takes a day, a number and one of a few words as the TypeScript service does, and nothing else for one", async () => {
+    const [ts = [], rust = []] = await Promise.all(
+      [own(ownMemory()), await service()].map((ask) =>
+        inTurn(OWN, ({ body }) => asked(ask, {}, body)),
+      ),
+    );
+
+    expect(OWN.length).toBeGreaterThan(40);
+    expect(ts.map(({ status }, at) => [OWN[at]?.said, OWN[at]?.body, status])).toEqual(
+      OWN.map(({ said, body, due }) => [said, body, due]),
+    );
+    expect(OWN.map(({ said, body: sent }, at) => ({ said, sent, ...rust[at] }))).toEqual(
+      OWN.map((request, at) => ({
+        said: request.said,
+        sent: request.body,
+        ...withPlace(ts[at] as Said, request),
+      })),
+    );
+  });
+});
+
+// ---- What needs a database ------------------------------------------------------
+
+/** A Rust service in a schema of a known name, for a test that reaches behind it. */
+const besideIt = async (
+  url: string,
+  app: string,
+): Promise<Readonly<{ ask: Ask; sql: (text: string) => Promise<void> }>> => {
+  const schema = `golden_rust_graphql_${process.pid}_${Date.now()}`;
+  const client = new Client({ connectionString: url });
+
+  await client.connect();
+  onTestFinished(async () => {
+    await client.query(`drop schema if exists "${schema}" cascade`);
+    await client.end();
+  });
+
+  const ask = await rustService({
+    GOLDEN_APP: app,
+    GOLDEN_DATABASE_URL: url,
+    GOLDEN_SCHEMA: schema,
+  });
+
+  await client.query(`set search_path to "${schema}"`);
+
+  return {
+    ask,
+    sql: async (text) => {
+      await client.query(text);
+    },
+  };
+};
+
+describe.skipIf(!isBuilt() || DATABASE_URL === undefined)("GraphQL on Rust, over Postgres", () => {
+  const url = DATABASE_URL ?? "";
   it("refuses a field that holds what the schema says it cannot, and answers those beside it", async () => {
     const { ask, sql } = await besideIt(url, "graphql-own");
     const held = ownMemory();
