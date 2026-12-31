@@ -53,6 +53,7 @@ public interface Rule {
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Predicate;
 
@@ -72,36 +73,51 @@ public final class Rules {
 
     /** A property of an object: its name, its rule, and what may stand in place of a value. */
     public record Property(
-            String name, Rule rule, boolean optional, boolean nullable, Object fallback) {}
+            String name, Rule rule, boolean optional, Null ofNull, Object fallback) {}
+
+    /** What a property makes of null. */
+    enum Null {
+        /** It is a value like any other, for the rule to refuse or not. */
+        IS_READ,
+        /** It is the property's own blank, and is kept. */
+        IS_KEPT,
+        /** It is another way to leave the property out. */
+        IS_LEFT_OUT
+    }
 
     /** A property that has to be there, with a value. */
     public static Property required(String name, Rule rule) {
-        return new Property(name, rule, false, false, null);
+        return new Property(name, rule, false, Null.IS_READ, null);
     }
 
     /** A property that has to be there and may be null. */
     public static Property nullable(String name, Rule rule) {
-        return new Property(name, rule, false, true, null);
+        return new Property(name, rule, false, Null.IS_KEPT, null);
     }
 
     /** A property that may be left out, and may not be null. */
     public static Property optional(String name, Rule rule) {
-        return new Property(name, rule, true, false, null);
+        return new Property(name, rule, true, Null.IS_READ, null);
     }
 
     /** A property that may be left out or null. Storage has one blank, so null is left out too. */
     public static Property blank(String name, Rule rule) {
-        return new Property(name, rule, true, true, null);
+        return new Property(name, rule, true, Null.IS_LEFT_OUT, null);
+    }
+
+    /** The same inside a document, which is kept as it was sent: see {@link Maybe}. */
+    public static Property maybe(String name, Rule rule) {
+        return new Property(name, rule, true, Null.IS_KEPT, null);
     }
 
     /** A property that may be left out, and is then what the schema says it is. */
     public static Property defaulted(String name, Rule rule, Object fallback) {
-        return new Property(name, rule, true, false, fallback);
+        return new Property(name, rule, true, Null.IS_READ, fallback);
     }
 
     /** The same, of a property that may also be null, which leaves it blank. */
     public static Property blankOrDefaulted(String name, Rule rule, Object fallback) {
-        return new Property(name, rule, true, true, fallback);
+        return new Property(name, rule, true, Null.IS_LEFT_OUT, fallback);
     }
 
     /** An object. A property it does not name is left out, and not refused. */
@@ -121,11 +137,9 @@ public final class Rules {
                     if (property.fallback() != null) {
                         read.put(name, property.fallback());
                     }
-                } else if (value == null && property.nullable()) {
-                    if (!property.optional()) {
-                        read.put(name, null);
-                    }
-                } else {
+                } else if (value == null && property.ofNull() == Null.IS_KEPT) {
+                    read.put(name, null);
+                } else if (value != null || property.ofNull() == Null.IS_READ) {
                     read.put(name, property.rule().read(value, Issue.under(path, name), issues));
                 }
             }
@@ -170,7 +184,7 @@ public final class Rules {
     }
 
     public static Text text() {
-        return new Text(null, null, List.of());
+        return new Text(null, null, false, List.of());
     }
 
     /** A number. The message is what anything that is not one at all is answered with. */
@@ -204,17 +218,28 @@ public final class Rules {
     public static final class Text implements Rule {
         private final Format format;
         private final String message;
+        private final boolean lowered;
         private final List<Check<String>> checks;
 
-        private Text(Format format, String message, List<Check<String>> checks) {
+        private Text(
+                Format format, String message, boolean lowered, List<Check<String>> checks) {
             this.format = format;
             this.message = message;
+            this.lowered = lowered;
             this.checks = checks;
         }
 
         /** Text of a format. What is not text at all is told of the format too, as Zod does. */
         public Text format(Format kind, String said) {
-            return new Text(kind, said, checks);
+            return new Text(kind, said, lowered, checks);
+        }
+
+        /**
+         * Kept in lower case. For a uuid in a column of its own: a database holds the number it
+         * is and hands it back so, however it was sent.
+         */
+        public Text lowered() {
+            return new Text(format, message, true, checks);
         }
 
         /** At least so many characters, counted as a person counts them: an emoji is one. */
@@ -231,7 +256,7 @@ public final class Rules {
         }
 
         private Text with(Predicate<String> breaks, String said) {
-            return new Text(format, message, Check.with(checks, breaks, said));
+            return new Text(format, message, lowered, Check.with(checks, breaks, said));
         }
 
         @Override
@@ -249,7 +274,7 @@ public final class Rules {
                 refused(message, path, issues);
             }
             Check.all(checks, read, path, issues);
-            return read;
+            return lowered ? read.toLowerCase(Locale.ROOT) : read;
         }
     }
 

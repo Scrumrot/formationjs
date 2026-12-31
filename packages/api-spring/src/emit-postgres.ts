@@ -122,6 +122,16 @@ const KEY_PARAMETERS = {
   string: ":key",
 } as const;
 
+/** What a key is read back out of a place as. */
+const KEY_TYPES = { uuid: "uuid", integer: "bigint", string: "text" } as const;
+
+const afterKeyValue = (name: string, type: string): string =>
+  `(:after::jsonb->>'${name.replaceAll("'", "''")}')::${type}`;
+
+/** What `Statements.Ordered.ofKey` writes, to the letter: a test holds the two to each other. */
+const afterKey = (column: string, name: string, type: string, descending: boolean): string =>
+  `(:after::jsonb is null or ${column} ${descending ? "<" : ">"} ${afterKeyValue(name, type)})`;
+
 export const statementsOf = (resource: Resource): readonly string[] => {
   const columns = mappedColumns(resource);
   const table = ident(tableName(resource));
@@ -183,12 +193,26 @@ export const statementsOf = (resource: Resource): readonly string[] => {
     }>,
     indent: string,
     end: string,
-  ): readonly string[] => [
-    `${indent}new Statements.Ordered(`,
-    `${indent}        ${name === undefined ? "null" : javaString(name)}, ${String(descending)},`,
-    ...ending(block(listed(order), `${indent}        `), ","),
-    ...ending(block(listed(after), `${indent}        `), `)${end}`),
-  ];
+  ): readonly string[] => {
+    const going = `${name === undefined ? "null" : javaString(name)}, ${String(descending)},`;
+    const type = KEY_TYPES[resource.key.type];
+
+    // The key's own order, up and down, is in every resource and most have it
+    // as their list's own. The kit writes those, in the words it is compared
+    // with here: an order that is any other is written out, whatever it says.
+    return listed(order) === `${keyColumn}${descending ? " desc" : ""}` &&
+      listed(after) === afterKey(keyColumn, resource.key.name, type, descending)
+      ? [
+          `${indent}Statements.Ordered.ofKey(`,
+          `${indent}        ${going} ${javaString(keyColumn)}, ${javaString(afterKeyValue(resource.key.name, type))})${end}`,
+        ]
+      : [
+          `${indent}new Statements.Ordered(`,
+          `${indent}        ${going}`,
+          ...ending(block(listed(order), `${indent}        `), ","),
+          ...ending(block(listed(after), `${indent}        `), `)${end}`),
+        ];
+  };
   const inner = "                    ";
   // A line for each thing a list is narrowed by.
   const narrowing = listed(

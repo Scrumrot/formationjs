@@ -341,6 +341,7 @@ import %KIT%.Column.Use;
 /**
  * Everything the kit has to know of one kind of record.
  *
+ * @param name what a record of this kind is called, which is how others name it
  * @param keyName the field a record is addressed by
  * @param key reads it out of a record
  * @param keyIsSent whether a client says a new record's key, and not the server
@@ -351,8 +352,10 @@ import %KIT%.Column.Use;
  * @param dates the fields of a body that hold a date or a point in time
  * @param ownOrder what a list is in order of when none is asked for, before the key
  * @param columns the fields a list goes by, the key among them
+ * @param links what records of this kind point at, and what points at them
  */
 public record Resource<K, R, I>(
+        String name,
         KeyType<K> keyType,
         String keyName,
         Function<R, K> key,
@@ -363,7 +366,8 @@ public record Resource<K, R, I>(
         Set<String> nullable,
         List<String> dates,
         List<Column<R>> ownOrder,
-        List<Column<R>> columns) {
+        List<Column<R>> columns,
+        Links links) {
     /** Whether a cursor has room for the key, without which no order has a cursor. */
     boolean keyIsPlaced() {
         return columns.stream()
@@ -373,6 +377,72 @@ public record Resource<K, R, I>(
     /** A record as a place in an order. */
     public ListOrder.Place place(ListOrder<R> order, R record) {
         return order.of(keyType.kind().compared(key.apply(record)), record);
+    }
+}
+`,
+  },
+  {
+    name: "Links",
+    source: java`package %KIT%;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
+
+/**
+ * What ties records of one kind to others: a write that points at a record there is not is
+ * refused, and so is the removal of a record that another points at.
+ *
+ * <p>A database keeps both with foreign keys, and says which of them refused. {@link Memory}
+ * keeps them for records that are in none. The answers are made here for the two of them.
+ *
+ * @param to the fields a client writes that hold another record's key, in the schema's order
+ * @param from the fields that hold a key of this kind's: its own first, and then other kinds'
+ */
+public record Links(List<To> to, List<From> from) {
+    public static final Links NONE = new Links(List.of(), List.of());
+
+    /**
+     * A field that holds the key of another record.
+     *
+     * @param kind what that record is, by its resource's name
+     * @param noun the same in words
+     * @param foreignKey what the database calls the rule that holds it to that
+     */
+    public record To(String field, String kind, String noun, String foreignKey) {
+        Refused astray() {
+            String said = "There is no " + noun + " with this key";
+
+            return new Refused(Answer.invalid(List.of(new Issue(field, said))));
+        }
+    }
+
+    /**
+     * A field of some kind of record that holds a key of this one.
+     *
+     * @param foreignKeys what the database may call that rule
+     */
+    public record From(String kind, String field, List<String> foreignKeys) {
+        Refused held() {
+            Map<String, String> by = new LinkedHashMap<>();
+
+            by.put("resource", kind);
+            by.put("field", field);
+            return new Refused(Answer.refusal(409, "referenced", "by", by));
+        }
+    }
+
+    /** Why a write was refused by a foreign key, or nothing where the key is none of these. */
+    Stream<Refused> astrayBy(String foreignKey) {
+        return to.stream().filter(link -> link.foreignKey().equals(foreignKey)).map(To::astray);
+    }
+
+    /** The same of a removal. */
+    Stream<Refused> heldBy(String foreignKey) {
+        return from.stream()
+                .filter(link -> link.foreignKeys().contains(foreignKey))
+                .map(From::held);
     }
 }
 `,
@@ -398,22 +468,113 @@ public interface Repository<K, R, I> {
 
     Optional<R> read(K key);
 
-    /** Stores a new record. Empty where its key is taken, which is an ordinary answer. */
+    /**
+     * Stores a new record. Empty where its key is taken, which is an ordinary answer. Throws
+     * {@link Refused}, and stores nothing, where a field of it holds the key of no record.
+     */
     Optional<R> create(I input);
 
     /**
      * Replaces a record with what a function makes of it as it is held. Empty where there is none.
      *
      * <p>Two at the same moment are applied one after the other, each to what the other left.
-     * What the function throws is thrown from here, and then nothing was written.
+     * What the function throws is thrown from here, and then nothing was written. So it is where
+     * the record would point at one there is not, as a new one is refused.
      */
     Optional<R> revise(K key, Function<R, I> change);
 
     /**
      * Removes a record, and says whether there was one. The check is shown it first, as it is
-     * held: what the check throws is thrown from here, and then the record is still there.
+     * held: what the check throws is thrown from here, and then the record is still there. So it
+     * is where another record points at this one. Its own field pointing at it holds it to nothing.
      */
     boolean remove(K key, Consumer<R> check);
+}
+`,
+  },
+  {
+    name: "Memory",
+    source: java`package %KIT%;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.stream.Stream;
+
+/**
+ * Where an app's records are while it runs with no database. Every repository of one app is made
+ * with the same one of these, which is how each finds the others.
+ *
+ * <p>It is also the one lock they take. A write asks about records of another kind and then
+ * stores its own: nothing may come between the two, and two such writes that each held their own
+ * records and waited for the other's would wait for good.
+ */
+public final class Memory {
+    /** Records of one kind, as the others ask about them: by the key's text. */
+    interface Kind {
+        boolean has(String key);
+
+        /** The keys of the records that hold this key in a field. */
+        Stream<String> holding(String field, String key);
+    }
+
+    private final Clock clock;
+    private final Map<String, Kind> kinds = new HashMap<>();
+
+    public Memory(Clock clock) {
+        this.clock = clock;
+    }
+
+    /** To the millisecond, which is as fine as a record shows a moment. */
+    Instant now() {
+        return clock.instant().truncatedTo(ChronoUnit.MILLIS);
+    }
+
+    void keep(String name, Kind records) {
+        kinds.put(name, records);
+    }
+
+    /**
+     * What foreign keys ask of a write: that each field which holds a key holds one there is. A
+     * blank points at nothing. A record may point at itself, by a key that came with it.
+     */
+    void checkWritten(Resource<?, ?, ?> resource, String key, Map<String, Object> sent) {
+        for (Links.To link : resource.links().to()) {
+            Object held = sent.get(link.field());
+
+            if (held != null
+                    && !(link.kind().equals(resource.name()) && held.toString().equals(key))
+                    && !kind(link.kind()).has(held.toString())) {
+                throw link.astray();
+            }
+        }
+    }
+
+    /** What they ask of a removal: that no record holds the key, but the one that goes. */
+    void checkRemoved(Resource<?, ?, ?> resource, String key) {
+        for (Links.From link : resource.links().from()) {
+            boolean own = link.kind().equals(resource.name());
+
+            if (kind(link.kind())
+                    .holding(link.field(), key)
+                    .anyMatch(holder -> !(own && holder.equals(key)))) {
+                throw link.held();
+            }
+        }
+    }
+
+    /** Nothing asked is not the same as nothing found: a database would have refused the write. */
+    private Kind kind(String name) {
+        Kind records = kinds.get(name);
+
+        if (records == null) {
+            throw new IllegalStateException(
+                    "No repository of " + name + " records was made with this memory");
+        }
+        return records;
+    }
 }
 `,
   },
@@ -421,32 +582,52 @@ public interface Repository<K, R, I> {
     name: "MemoryRepository",
     source: java`package %KIT%;
 
-import java.time.Clock;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.stream.Stream;
 
 /**
  * Records held in memory: for tests, and for running the routes before a database is chosen.
  * Nothing here survives a restart.
  *
- * <p>One request at a time is in it. A revise reads a record, decides and writes, and holds the
- * others out until it has.
+ * <p>One request at a time is in the {@link Memory} it was made with. A revise reads a record,
+ * decides and writes, and holds the others out until it has.
  */
 public abstract class MemoryRepository<K, R, I> implements Repository<K, R, I> {
     private final Resource<K, R, I> resource;
-    private final Clock clock;
+    private final Memory memory;
     private final Map<K, R> records = new LinkedHashMap<>();
     private long numbered;
 
-    protected MemoryRepository(Resource<K, R, I> resource, Clock clock) {
+    protected MemoryRepository(Resource<K, R, I> resource, Memory memory) {
         this.resource = resource;
-        this.clock = clock;
+        this.memory = memory;
+        memory.keep(resource.name(), new Asked());
+    }
+
+    /** These records, as those of another kind ask about them. */
+    private final class Asked implements Memory.Kind {
+        @Override
+        public boolean has(String key) {
+            return records.keySet().stream().anyMatch(held -> held.toString().equals(key));
+        }
+
+        @Override
+        public Stream<String> holding(String field, String key) {
+            return records.entrySet().stream()
+                    .filter(
+                            entry -> {
+                                Object held = Json.tree(entry.getValue()).get(field);
+
+                                return held != null && held.toString().equals(key);
+                            })
+                    .map(entry -> entry.getKey().toString());
+        }
     }
 
     /** The key a new record is stored under: one of the server's own, or the one it came with. */
@@ -466,10 +647,10 @@ public abstract class MemoryRepository<K, R, I> implements Repository<K, R, I> {
     }
 
     @Override
-    public synchronized Page<R> list(ListQuery<R> query) {
+    public Page<R> list(ListQuery<R> query) {
         ListOrder<R> order = query.order();
         List<R> all =
-                records.values().stream()
+                held().stream()
                         .filter(
                                 record ->
                                         query.where().stream()
@@ -488,6 +669,13 @@ public abstract class MemoryRepository<K, R, I> implements Repository<K, R, I> {
         return new Page<>(items, all.size());
     }
 
+    /** What is held now. No record changes, so all that needs the lock is the list of them. */
+    private List<R> held() {
+        synchronized (memory) {
+            return List.copyOf(records.values());
+        }
+    }
+
     private ListOrder.Place place(ListOrder<R> order, R record) {
         return resource.place(order, record);
     }
@@ -498,31 +686,57 @@ public abstract class MemoryRepository<K, R, I> implements Repository<K, R, I> {
     }
 
     @Override
-    public synchronized Optional<R> read(K key) {
-        return Optional.ofNullable(records.get(key));
+    public Optional<R> read(K key) {
+        synchronized (memory) {
+            return Optional.ofNullable(records.get(key));
+        }
     }
 
     @Override
-    public synchronized Optional<R> create(I input) {
-        K key = keyFor(input);
+    public Optional<R> create(I input) {
+        synchronized (memory) {
+            K sent = resource.keyIsSent() ? keyFor(input) : null;
 
-        return records.containsKey(key) ? Optional.empty() : Optional.of(put(key, input, null));
+            if (sent != null && records.containsKey(sent)) {
+                return Optional.empty();
+            }
+            check(sent, input);
+            // Numbered only once it is to be stored: a refused record takes no number.
+            return Optional.of(put(sent == null ? keyFor(input) : sent, input, null));
+        }
     }
 
     @Override
-    public synchronized Optional<R> revise(K key, Function<R, I> change) {
-        return read(key).map(current -> put(key, change.apply(current), current));
+    public Optional<R> revise(K key, Function<R, I> change) {
+        synchronized (memory) {
+            return read(key)
+                    .map(
+                            current -> {
+                                I input = change.apply(current);
+
+                                check(key, input);
+                                return put(key, input, current);
+                            });
+        }
     }
 
     @Override
-    public synchronized boolean remove(K key, Consumer<R> check) {
-        read(key).ifPresent(check);
-        return records.remove(key) != null;
+    public boolean remove(K key, Consumer<R> check) {
+        synchronized (memory) {
+            read(key).ifPresent(check);
+            memory.checkRemoved(resource, key.toString());
+            return records.remove(key) != null;
+        }
+    }
+
+    private void check(K key, I input) {
+        if (!resource.links().to().isEmpty()) {
+            memory.checkWritten(resource, key == null ? null : key.toString(), Json.tree(input));
+        }
     }
 
     private R put(K key, I input, R before) {
-        // To the millisecond, which is as fine as a record shows a moment.
-        R record = stored(key, input, before, clock.instant().truncatedTo(ChronoUnit.MILLIS));
+        R record = stored(key, input, before, memory.now());
 
         records.put(key, record);
         return record;
@@ -538,6 +752,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
 
@@ -671,15 +886,27 @@ public final class Handlers<K, R, I> {
             Map<String, Object> checked = asMap(read);
 
             issues.addAll(Storable.issues(checked, resource.dates()));
-            if (resource.keyIsSent()
-                    && UNADDRESSABLE.contains(checked.get(resource.keyName()).toString())) {
-                issues.add(new Issue(resource.keyName(), "Cannot be the last part of a URL"));
+            if (resource.keyIsSent()) {
+                unaddressable(checked.get(resource.keyName()))
+                        .map(message -> new Issue(resource.keyName(), message))
+                        .ifPresent(issues::add);
             }
         }
         if (!issues.isEmpty()) {
             throw new Refused(Answer.invalid(issues));
         }
         return Json.as(asMap(read), resource.inputType());
+    }
+
+    /** What is wrong with a key that no address could name, if that is so of this one. */
+    private static Optional<String> unaddressable(Object key) {
+        // An address names a number in digits and nothing else.
+        if (key instanceof Number number && number.longValue() < 0) {
+            return Optional.of("Must not be negative");
+        }
+        return UNADDRESSABLE.contains(key.toString())
+                ? Optional.of("Cannot be the last part of a URL")
+                : Optional.empty();
     }
 
     @SuppressWarnings("unchecked")
@@ -902,6 +1129,19 @@ public class KitConfiguration {
      * Answers for an address Tomcat cannot read ({@code %zz}, {@code %00}). It gives up on one
      * before it has found an app for it, so no app's error page is asked, and its own is a page of
      * HTML. No record is at an address that spells nothing, and that is all there is to say.
+     *
+     * <p>And for one that is only read as a route's, and is not written as it: see {@link
+     * #isPlain}. Tomcat and Spring would find the route all the same, and a rule in front that goes
+     * by the address would have been shown another one. So it is refused here, on the address as it
+     * was sent and before anything has read it.
+     *
+     * <p><b>For whoever adds access rules:</b> decide on the handler Spring matched, and never on a
+     * path as text. {@code getRequestURI()} is the address as it was sent, {@code getServletPath()}
+     * is Tomcat's reading of it, and neither is what Spring matched: {@code /tags/%2e%2e} has the
+     * servlet path {@code /}, and runs the route of {@code /tags/{key}} with the key {@code ..}.
+     * This valve does not make up for it. It does not know the routes, so it lets a code through in
+     * a last segment that may be a key. A fixed word there ({@code /auth/login}) is also found by
+     * {@code /auth/%6Cogin}.
      */
     private static final class Unreadable extends ValveBase {
         private static final byte[] NOT_FOUND =
@@ -914,7 +1154,10 @@ public class KitConfiguration {
         @Override
         public void invoke(Request request, Response response)
                 throws IOException, ServletException {
-            if (request.getContext() != null) {
+            // No app was found for an address that cannot be read. The rest goes by the address
+            // as the client wrote it, with nothing decoded and nothing left out.
+            if (request.getContext() != null
+                    && isPlain(request.getRequestURI(), request.getContext().getPath())) {
                 getNext().invoke(request, response);
                 return;
             }
@@ -924,6 +1167,34 @@ public class KitConfiguration {
             response.setContentLength(NOT_FOUND.length);
             response.getOutputStream().write(NOT_FOUND);
             response.finishResponse();
+        }
+
+        /**
+         * Whether an address is written as the route it is read as.
+         *
+         * <p>It has no semicolon. What follows one is a parameter of the segment, which is left
+         * out where a route is looked for: {@code /orders;x=1} would be {@code /orders}. An
+         * encoded one ({@code %3B}) is a character like any other, of a key that has a semicolon
+         * in it, since the address is split before it is decoded.
+         *
+         * <p>It has a character written as its code only where a key can be, which is in the last
+         * of two segments or more. A route's own words need none, and each segment is decoded
+         * before it is compared: {@code /%6Frders} would be {@code /orders}.
+         *
+         * @param app where the app starts ({@code server.servlet.context-path}), or nothing. An
+         *     address has to begin with it as it is set, so one set in characters that have to be
+         *     encoded is never found.
+         */
+        private static boolean isPlain(String address, String app) {
+            if (address.indexOf(';') >= 0 || !address.startsWith(app)) {
+                return false;
+            }
+
+            String path = address.substring(app.length());
+            String before = path.substring(0, Math.max(path.lastIndexOf('/'), 0));
+            boolean alone = before.chars().allMatch(each -> each == '/');
+
+            return (alone ? path : before).indexOf('%') < 0;
         }
     }
 }

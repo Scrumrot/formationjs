@@ -2,6 +2,7 @@
 // edited: code of your own goes in a file beside it.
 package golden.kit;
 
+import java.util.Map;
 import java.util.UUID;
 
 import com.zaxxer.hikari.HikariDataSource;
@@ -23,10 +24,15 @@ import org.springframework.transaction.support.TransactionTemplate;
  * A schema of a test's own in the database {@code TEST_DATABASE_URL} names, with every migration
  * applied: emptied before each test, and dropped after the last. Nothing else there is touched.
  */
-public final class TestDatabase implements BeforeAllCallback, BeforeEachCallback, AfterAllCallback {
+public final class TestDatabase
+        implements Neighbours, BeforeAllCallback, BeforeEachCallback, AfterAllCallback {
     public static final String NAMED_BY = "TEST_DATABASE_URL";
 
     static final String CHANGELOG = "classpath:/db/changelog/db.changelog-master.yaml";
+
+    /** Finds a foreign key by its name, among those of the schema. */
+    private static final String LINK =
+            "conname = :link and connamespace = :schema::regnamespace";
 
     private final String schema = "test_" + UUID.randomUUID().toString().replace("-", "");
     private HikariDataSource source;
@@ -42,17 +48,78 @@ public final class TestDatabase implements BeforeAllCallback, BeforeEachCallback
 
     @Override
     public void beforeEach(ExtensionContext context) {
+        // All in one statement: a table that another points at is not emptied without it.
+        run(
+                """
+                select 'truncate ' || string_agg(format('%I.%I', schemaname, tablename), ', ')
+                from pg_tables
+                where schemaname = :schema and tablename not like 'databasechangelog%'
+                having count(*) > 0
+                """,
+                Map.of("schema", schema));
+    }
+
+    /** Runs each statement another one writes: the names in them are quoted by the database. */
+    private void run(String writing, Map<String, ?> named) {
         client()
-                .sql(
-                        """
-                        select format('truncate %I.%I', schemaname, tablename)
-                        from pg_tables
-                        where schemaname = :schema and tablename not like 'databasechangelog%'
-                        """)
-                .param("schema", schema)
+                .sql(writing)
+                .params(named)
                 .query(String.class)
                 .list()
-                .forEach(empty -> client().sql(empty).update());
+                .forEach(written -> client().sql(written).update());
+    }
+
+    /**
+     * Puts a record in the table a foreign key leads to, with its key and nothing else, so that a
+     * test of what points at it has something there. What else the table asks for it is told not
+     * to: that table is some other test's subject.
+     */
+    @Override
+    public void pointedAt(Links.To link, String key) {
+        allowBlanks("confrelid", link.foreignKey());
+        run(
+                "select format('insert into %s (%I) overriding system value values (%L)"
+                        + " on conflict do nothing', confrelid::regclass, attname, :key)"
+                        + " from pg_constraint join pg_attribute"
+                        + " on attrelid = confrelid and attnum = confkey[1] where "
+                        + LINK,
+                Map.of("link", link.foreignKey(), "schema", schema, "key", key));
+    }
+
+    /** Puts a record in the table a foreign key is on, which points at a key and says no more. */
+    @Override
+    public void pointingAt(Links.From link, String key) {
+        // One of the names is the key's, and the others are nobody's.
+        link.foreignKeys().forEach(each -> pointingAt(each, key));
+    }
+
+    private void pointingAt(String foreignKey, String key) {
+        allowBlanks("conrelid", foreignKey);
+        run(
+                "select format('insert into %s (%I, %I) overriding system value values (%L, %L)',"
+                        + " conrelid::regclass, own.attname, field.attname,"
+                        + " case own.atttypid when 'uuid'::regtype"
+                        + " then '0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b' else '1' end, :key)"
+                        + " from pg_constraint link"
+                        + " join pg_index on indrelid = conrelid and indisprimary"
+                        + " join pg_attribute own on own.attrelid = conrelid"
+                        + " and own.attnum = indkey[0]"
+                        + " join pg_attribute field on field.attrelid = conrelid"
+                        + " and field.attnum = conkey[1] where "
+                        + LINK,
+                Map.of("link", foreignKey, "schema", schema, "key", key));
+    }
+
+    private void allowBlanks(String table, String foreignKey) {
+        run(
+                "select format('alter table %s alter column %I drop not null', attrelid::regclass,"
+                        + " attname) from pg_constraint join pg_attribute on attrelid = "
+                        + table
+                        + " left join pg_index on indrelid = attrelid and indisprimary"
+                        + " where attnum > 0 and attnotnull and not attisdropped"
+                        + " and attnum <> all (coalesce(indkey, '')::int2[]) and "
+                        + LINK,
+                Map.of("link", foreignKey, "schema", schema));
     }
 
     @Override

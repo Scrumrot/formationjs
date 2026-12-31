@@ -38,7 +38,25 @@ public record Statements(
      * @param by what follows {@code order by}
      * @param after the test for the rows that follow a place, or every row where there is none
      */
-    public record Ordered(String name, boolean descending, String by, String after) {}
+    public record Ordered(String name, boolean descending, String by, String after) {
+        /**
+         * The order of the key, which no two rows share and which so needs nothing after it.
+         *
+         * @param column the key's column, quoted
+         * @param held the key in a place, as the column's own type
+         */
+        public static Ordered ofKey(String name, boolean descending, String column, String held) {
+            return new Ordered(
+                    name,
+                    descending,
+                    column + (descending ? " desc\n" : "\n"),
+                    "(:after::jsonb is null or "
+                            + column
+                            + (descending ? " < " : " > ")
+                            + held
+                            + ")\n");
+        }
+    }
 
     String list(ListOrder<?> order, String keyName) {
         Ordered asked = ordered(order, keyName);

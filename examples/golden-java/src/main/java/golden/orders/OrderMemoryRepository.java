@@ -2,18 +2,18 @@
 // edited: code of your own goes in a file beside it.
 package golden.orders;
 
-import java.time.Clock;
 import java.time.Instant;
 import java.util.UUID;
 
+import golden.kit.Memory;
 import golden.kit.MemoryRepository;
 
 /** Orders in memory: for tests, and until a database is chosen. */
 public final class OrderMemoryRepository
         extends MemoryRepository<UUID, Order, OrderInput>
         implements OrderRepository {
-    public OrderMemoryRepository(Clock clock) {
-        super(OrderResource.RESOURCE, clock);
+    public OrderMemoryRepository(Memory memory) {
+        super(OrderResource.RESOURCE, memory);
     }
 
     @Override

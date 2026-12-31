@@ -2,7 +2,6 @@
 // edited: code of your own goes in a file beside it.
 package golden.orders;
 
-import java.time.Clock;
 import java.util.UUID;
 
 import golden.kit.RoutesContract;
@@ -14,7 +13,7 @@ class OrderRoutesTest extends RoutesContract<UUID, Order, OrderInput> {
                 OrderResource.RESOURCE,
                 "/orders",
                 "/orders/example.json",
-                new OrderMemoryRepository(Clock.systemUTC()),
+                OrderMemoryRepository::new,
                 OrderRoutes::new);
     }
 }

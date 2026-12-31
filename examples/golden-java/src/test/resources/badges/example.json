@@ -1,0 +1,36 @@
+{
+  "create": {
+    "code": "first code",
+    "colour": "first colour"
+  },
+  "replace": {
+    "code": "first code",
+    "colour": "second colour"
+  },
+  "refused": [
+    {
+      "field": "code",
+      "that": "left out"
+    },
+    {
+      "field": "code",
+      "that": "null",
+      "value": null
+    },
+    {
+      "field": "code",
+      "that": "not a text",
+      "value": 7
+    },
+    {
+      "field": "code",
+      "that": "shorter than 1",
+      "value": ""
+    },
+    {
+      "field": "colour",
+      "that": "not a text",
+      "value": 7
+    }
+  ]
+}

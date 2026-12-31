@@ -196,9 +196,11 @@ describe("a resource's description", () => {
     const source = fileOf(emit(fields), "openapi.rs");
     const part = describeResource(resource, serverNames(resource), undefined, {
       reviseConflicts: false,
+      files: true,
     });
     const asTypeScript = describeResource(resource, serverNames(resource), undefined, {
       reviseConflicts: true,
+      files: true,
     });
 
     expect(held(source, "TAG")).toEqual(part.tag);

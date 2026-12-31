@@ -114,6 +114,30 @@ describe("a repository in Postgres", () => {
     expect(source.match(/:sent::jsonb/g)).toHaveLength(1);
   });
 
+  it("leaves the order of the key to the kit, in the words it would have written itself", () => {
+    const repository = repositoryOf([field("size", { kind: "number", integer: true })]);
+    const statements = contentOf(
+      emitSpringKit({ basePackage: "com.example.shop", database: "postgres" }).files,
+      "/Statements.java",
+    );
+
+    expect(repository.match(/Ordered\.ofKey\(/g)).toHaveLength(3);
+    expect(repository.replace(/\s+/g, " ")).toContain(
+      `ofKey( "id", true, "\\"id\\"", "(:after::jsonb->>'id')::uuid")`,
+    );
+    // What the emitter compares with is `afterKey`, in `emit-postgres.ts`.
+    // This is the other half: the same words, in the kit's Java.
+    expect(statements.replace(/\s+/g, " ")).toContain(
+      [
+        String.raw`column + (descending ? " desc\n" : "\n"), `,
+        `"(:after::jsonb is null or " + column + (descending ? " < " : " > ") + held + `,
+        String.raw`")\n");`,
+      ].join(""),
+    );
+    // Text is compared under a collation, and is written out.
+    expect(repositoryOf([field("code", text)], { key: "code" })).not.toContain("ofKey");
+  });
+
   it("writes no update where there is nothing to write", () => {
     expect(repositoryOf([field("sku", text)], { key: "sku" })).toMatch(/""",\n\s+null,\n/);
   });
@@ -294,7 +318,7 @@ describe("the kit and the build", () => {
     [...build().files, ...kit().files].forEach(({ path, content }) =>
       expect(content, path).not.toMatch(/liquibase|jdbc|hikari|DATABASE_URL|"memory"/i),
     );
-    expect(build().files).toHaveLength(2);
+    expect(build().files).toHaveLength(3);
   });
 
   it("name the licence of Liquibase where its version is chosen", () => {
@@ -302,7 +326,7 @@ describe("the kit and the build", () => {
 
     expect(gradle).toMatch(/FSL-1\.1-ALv2, which is not an open-source licence/);
     expect(gradle).toContain("'org.springframework.boot:spring-boot-starter-liquibase'");
-    expect(gradle).toContain("runtimeOnly 'org.postgresql:postgresql'");
+    expect(gradle).toContain("implementation 'org.postgresql:postgresql'");
   });
 
   it("migrate only where they are told to, and send Liquibase's maker nothing", () => {

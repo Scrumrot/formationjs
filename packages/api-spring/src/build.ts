@@ -88,7 +88,9 @@ const DATABASE_DEPENDENCIES = `
     // anything but a product that competes with Liquibase, and each release becomes Apache 2.0 two
     // years after it came out. Whoever approves this project's licences has to be asked.
     implementation 'org.springframework.boot:spring-boot-starter-liquibase'
-    runtimeOnly 'org.postgresql:postgresql'
+    // Compiled against for one thing: which foreign key refused a write is on the driver's own
+    // exception, and nowhere in Spring's.
+    implementation 'org.postgresql:postgresql'
 `;
 
 /**
@@ -224,11 +226,23 @@ check {
 }
 ${database === undefined ? "" : DATABASE_TESTS}`;
 
+/** What every service is told, wherever it keeps its records. */
+const SETTINGS = `# No file is served, whatever lies in the jar. Spring Boot would serve what is under static/ or
+# public/ to anyone who asks for its name, and nothing of this service is there to be read.
+spring.web.resources.add-mappings=false
+
+# The service may be put under an address of its own with server.servlet.context-path. Not with
+# spring.mvc.servlet.path: the kit refuses an address with a letter of a route written as its code
+# (/%6Frders), counted from where the app starts, and that setting moves the routes without moving
+# the app.
+`;
+
 /** The settings of a service with a database, one file for each way it is started. */
 const DATABASE_SETTINGS: readonly GeneratedFile[] = [
   {
     path: "src/main/resources/application.properties",
-    content: `# The database is the one DATABASE_URL names. It is not written here, and nor is its password.
+    content: `${SETTINGS}
+# The database is the one DATABASE_URL names. It is not written here, and nor is its password.
 
 # The service does not migrate as it starts, and does not start on a database that is behind. To
 # migrate, start the same jar with --spring.profiles.active=migrate (application-migrate.properties).
@@ -289,7 +303,9 @@ export const emitSpringBuild = ({
         files: [
           { path: "build.gradle", content: buildSource(basePackage, javaRelease, database) },
           { path: "settings.gradle", content: settingsSource(name) },
-          ...(database === undefined ? [] : DATABASE_SETTINGS),
+          ...(database === undefined
+            ? [{ path: "src/main/resources/application.properties", content: SETTINGS }]
+            : DATABASE_SETTINGS),
         ],
         diagnostics: [],
       }

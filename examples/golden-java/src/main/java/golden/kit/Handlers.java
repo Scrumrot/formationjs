@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
 
@@ -139,15 +140,27 @@ public final class Handlers<K, R, I> {
             Map<String, Object> checked = asMap(read);
 
             issues.addAll(Storable.issues(checked, resource.dates()));
-            if (resource.keyIsSent()
-                    && UNADDRESSABLE.contains(checked.get(resource.keyName()).toString())) {
-                issues.add(new Issue(resource.keyName(), "Cannot be the last part of a URL"));
+            if (resource.keyIsSent()) {
+                unaddressable(checked.get(resource.keyName()))
+                        .map(message -> new Issue(resource.keyName(), message))
+                        .ifPresent(issues::add);
             }
         }
         if (!issues.isEmpty()) {
             throw new Refused(Answer.invalid(issues));
         }
         return Json.as(asMap(read), resource.inputType());
+    }
+
+    /** What is wrong with a key that no address could name, if that is so of this one. */
+    private static Optional<String> unaddressable(Object key) {
+        // An address names a number in digits and nothing else.
+        if (key instanceof Number number && number.longValue() < 0) {
+            return Optional.of("Must not be negative");
+        }
+        return UNADDRESSABLE.contains(key.toString())
+                ? Optional.of("Cannot be the last part of a URL")
+                : Optional.empty();
     }
 
     @SuppressWarnings("unchecked")

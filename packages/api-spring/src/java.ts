@@ -158,12 +158,15 @@ const inComment = (text: string): string =>
     .replace(/@/g, "&#64;")
     .replace(/\*\//g, "*&#47;");
 
-/** Prose of a schema's, in lines for a Javadoc comment. */
-export const proseLines = (text: string): readonly string[] =>
+/** Prose of a schema's, in lines for a Javadoc comment, after a tag of the comment's own. */
+export const proseLines = (text: string, tag?: string): readonly string[] =>
   wrapped(
-    inComment(text)
-      .split(/\s+/)
-      .filter((word) => word !== ""),
+    [
+      ...(tag === undefined ? [] : [tag]),
+      ...inComment(text)
+        .split(/\s+/)
+        .filter((word) => word !== ""),
+    ],
     WIDTH - 12,
   );
 

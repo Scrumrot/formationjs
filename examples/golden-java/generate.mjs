@@ -2,16 +2,21 @@
 // writes is committed: a diff in it after a generator change is that change's
 // effect on real output, reviewable as code.
 //
+// Its resources are the golden Rust example's: the nine that service has, and
+// the four that point at each other. What each schema is there to prove is said
+// beside that example's (`examples/golden-rust/generate.mjs`). They are one app
+// here, since a Java project has one kit and one run of migrations.
+//
 // It calls the emitter itself and not the CLI, which every other golden does.
 // The registry lists Spring Boot as planned and the CLI refuses it by name, so
 // there is no command to run yet. What the CLI adds to a file (its header) is
-// added here, in its words.
+// added here, in its words, and its reader of schemas is used as it is.
 //
 // Written by hand, and never touched by this: `src/main/java/golden/*.java`,
 // `src/test/java/golden/*.java`, the wrapper Gradle wrote for itself
 // (`gradlew`, `gradlew.bat`, `gradle/wrapper/`), and the spec. Nor the lock
 // files, which are Gradle's too: `npm run lock` writes them, after this.
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -19,11 +24,14 @@ import {
   emitSpringBuild,
   emitSpringKit,
   emitSpringMigrations,
+  emitSpringOpenApi,
   emitSpringResource,
 } from "@formationjs/api-spring";
-import { fromJsonSchema } from "@formationjs/ingest-json-schema";
-import { resourceFromForm } from "@formationjs/resource";
+import { referrersAmong, resourceFromForm, targetFromForm } from "@formationjs/resource";
 import { format } from "prettier";
+
+// Built before this runs, as for every golden that runs the CLI.
+import { ingestSchema } from "../../packages/cli/dist/index.js";
 
 import { numberTable, patternTable } from "./tables.mjs";
 
@@ -52,12 +60,60 @@ const filesOf = (what, { files, diagnostics }) => {
   return files;
 };
 
-/** A schema of the other goldens', as the resource every target reads. */
-const resourceOf = (schema) => {
-  const document = JSON.parse(readFileSync(new URL(schema, import.meta.url), "utf8"));
-  const form = valueOf(schema, fromJsonSchema(document, { name: document.title }));
+/** The other goldens' own schemas: what they are held to is one schema's meaning. */
+const SCHEMAS = [
+  { schema: "../golden/schemas/order.json" },
+  { schema: "../golden-api/schemas/product.json", key: "sku" },
+  { schema: "../golden-api/schemas/library.yaml", select: "Book" },
+  { schema: "../golden-api/schemas/device.json" },
+  { schema: "../golden-api/schemas/seat.json", key: "number" },
+  { schema: "../golden-api/schemas/tag.json", key: "slug" },
+  { schema: "../golden-rust/schemas/oddity.json" },
+  { schema: "../golden-api/schemas/visit.json" },
+  { schema: "../golden-api/schemas/token.json" },
+  { schema: "../golden-api/linked/schemas/team.json" },
+  { schema: "../golden-api/linked/schemas/badge.json", key: "code" },
+  { schema: "../golden-api/linked/schemas/desk.json", key: "number" },
+  { schema: "../golden-rust/linked/schemas/member.json" },
+];
 
-  return valueOf(schema, resourceFromForm(form));
+/**
+ * Every schema as the resource every target reads. In three goes, as the CLI
+ * has it: what each is to a field that points at it, then each with what it
+ * points at, then each with what points at it.
+ */
+const resourcesOf = async (schemas) => {
+  const read = await Promise.all(
+    schemas.map(async ({ schema, select, ...options }) => ({
+      schema,
+      options,
+      form: valueOf(
+        schema,
+        await ingestSchema({
+          schemaPath: fileURLToPath(new URL(schema, import.meta.url)),
+          schemaLibrary: schema.endsWith(".yaml") ? "openapi" : "json-schema",
+          ...(select === undefined ? {} : { select }),
+        }),
+      ).form,
+    })),
+  );
+  const others = read.flatMap(({ form, options }) => targetFromForm(form, options));
+  const pointing = referrersAmong(
+    read.map(({ schema, form, options }) =>
+      valueOf(schema, resourceFromForm(form, { ...options, others })),
+    ),
+  );
+
+  return read.map(({ schema, form, options }) =>
+    valueOf(
+      schema,
+      resourceFromForm(form, {
+        ...options,
+        others,
+        referrers: pointing.flatMap(({ to, referrer }) => (to === form.name ? [referrer] : [])),
+      }),
+    ),
+  );
 };
 
 const written = async ({ path, content }) =>
@@ -73,39 +129,46 @@ const table = (name, rows) => ({
 });
 
 const generate = async () => {
-  // The golden forms' own order, which the TypeScript and the Rust services
-  // are generated from too: what they are held to is one schema's meaning.
-  const resource = resourceOf("../golden/schemas/order.json");
+  const resources = await resourcesOf(SCHEMAS);
   const files = [
     ...filesOf(
       "build",
       emitSpringBuild({ name: "golden-java", basePackage: BASE, database: DATABASE }),
     ),
     ...filesOf("kit", emitSpringKit({ basePackage: BASE, database: DATABASE })),
+    ...resources.flatMap((resource) =>
+      filesOf(
+        resource.slug,
+        emitSpringResource({
+          resource,
+          schemaOrigin: "generated",
+          basePackage: BASE,
+          database: DATABASE,
+        }),
+      ),
+    ),
     ...filesOf(
-      "orders",
-      emitSpringResource({
-        resource,
-        schemaOrigin: "generated",
-        basePackage: BASE,
-        database: DATABASE,
-      }),
+      "openapi",
+      emitSpringOpenApi({ resources, name: "golden-java", version: "0.0.1", basePackage: BASE }),
     ),
     // From nothing each time, so this example has one migration however often
     // the schema changes. A project's are written once and added to.
     ...filesOf(
       "migrations",
-      emitSpringMigrations({ resources: [resource], previous: undefined, existing: [] }),
+      emitSpringMigrations({ resources, previous: undefined, existing: [] }),
     ),
     table("patterns", patternTable()),
     table("numbers", numberTable()),
   ];
 
-  // Taken away first, so that a file no longer written is no longer there.
+  // Taken away first, so that a file no longer written is no longer there. Every
+  // folder of the package is generated, and what is written by hand is beside them.
   ["main", "test"].forEach((source) => {
-    [`java/${BASE}/kit`, `java/${BASE}/orders`].forEach((folder) =>
-      rmSync(join(here, "src", source, folder), { recursive: true, force: true }),
-    );
+    const java = join(here, "src", source, "java", BASE);
+
+    readdirSync(java, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .forEach((folder) => rmSync(join(java, folder.name), { recursive: true, force: true }));
   });
   ["main", "test"].forEach((source) =>
     rmSync(join(here, "src", source, "resources"), { recursive: true, force: true }),

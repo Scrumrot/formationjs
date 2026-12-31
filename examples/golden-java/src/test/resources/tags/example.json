@@ -1,0 +1,45 @@
+{
+  "create": {
+    "slug": "first slug",
+    "名前": "first 名前",
+    "displayName": "first displayName",
+    "display_name": "first display_name"
+  },
+  "replace": {
+    "slug": "first slug",
+    "名前": "second 名前",
+    "displayName": "second displayName",
+    "display_name": "second display_name"
+  },
+  "refused": [
+    {
+      "field": "slug",
+      "that": "left out"
+    },
+    {
+      "field": "slug",
+      "that": "null",
+      "value": null
+    },
+    {
+      "field": "slug",
+      "that": "not a text",
+      "value": 7
+    },
+    {
+      "field": "名前",
+      "that": "not a text",
+      "value": 7
+    },
+    {
+      "field": "displayName",
+      "that": "not a text",
+      "value": 7
+    },
+    {
+      "field": "display_name",
+      "that": "not a text",
+      "value": 7
+    }
+  ]
+}

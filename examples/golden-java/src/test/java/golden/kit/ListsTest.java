@@ -4,6 +4,7 @@ package golden.kit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -12,6 +13,7 @@ import java.util.Map;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -101,6 +103,41 @@ class ListsTest {
     }
 
     @Test
+    void holdsANoteToTheOnesThereAre() {
+        String astray = "There is no note with this key";
+
+        assertTrue(refusedWith(() -> notes.create(under("e", "none"))).contains(astray));
+        assertTrue(
+                refusedWith(() -> notes.revise("a", held -> under("a", "none"))).contains(astray));
+        assertEquals(4, notes.list(lists.read("")).total());
+        assertTrue(notes.create(under("e", "a")).isPresent());
+        assertEquals(1, notes.list(lists.read("parent=a")).total());
+        // The key is taken, which is said before what the new one points at.
+        assertTrue(notes.create(under("e", "none")).isEmpty());
+        assertEquals(
+                "{\"error\":\"referenced\",\"by\":{\"resource\":\"Note\",\"field\":\"parent\"}}",
+                refusedWith(() -> notes.remove("a", held -> {})));
+        // Under itself, a note holds nothing there but itself.
+        assertTrue(notes.revise("e", held -> under("e", "e")).isPresent());
+        assertTrue(notes.remove("a", held -> {}));
+        assertTrue(notes.remove("e", held -> {}));
+        assertTrue(notes.create(under("f", "f")).isPresent());
+        assertEquals(4, notes.list(lists.read("")).total());
+    }
+
+    static String refusedWith(Executable write) {
+        return Json.text(assertThrows(Refused.class, write).answer().body());
+    }
+
+    static Input under(String slug, String parent) {
+        return Json.read(
+                Notes.BODY
+                        .replace("\"slug\":\"a\"", "\"slug\":" + Json.text(slug))
+                        .replace("\"count\":3", "\"count\":3,\"parent\":" + Json.text(parent)),
+                Input.class);
+    }
+
+    @Test
     void refusesTextLongerThanAnybodyLooksFor() {
         String text = "x".repeat(200);
 
@@ -158,6 +195,7 @@ class ListsTest {
                         null,
                         chosen,
                         about,
+                        null,
                         null,
                         null,
                         null));

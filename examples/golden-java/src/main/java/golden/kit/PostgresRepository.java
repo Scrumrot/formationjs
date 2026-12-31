@@ -12,7 +12,11 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
 
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.core.simple.JdbcClient.StatementSpec;
 import org.springframework.transaction.support.TransactionOperations;
@@ -23,9 +27,14 @@ import golden.kit.Condition.Test;
  * Records in Postgres, in the table the migrations make.
  *
  * <p>It keeps nothing itself: a record is whatever the table says it is. An error of the
- * database's is passed on as it came, and is a 500 with nothing of it in the answer.
+ * database's is passed on as it came, and is a 500 with nothing of it in the answer. The one that
+ * is read is a foreign key's: whether a record points at one there is is asked by the statement
+ * that writes it, so nothing can go between the asking and the writing.
  */
 public abstract class PostgresRepository<K, R, I> implements Repository<K, R, I> {
+    /** How often a write the database ended is run again before its fault is passed on. */
+    private static final int AGAIN = 2;
+
     private final Resource<K, R, I> resource;
     private final Class<R> type;
     private final Statements statements;
@@ -70,36 +79,76 @@ public abstract class PostgresRepository<K, R, I> implements Repository<K, R, I>
         // One statement, and still in a transaction: a pool that a project has told not to
         // commit by itself (spring.datasource.hikari.auto-commit=false) would answer that
         // the record was made and then take it back as the connection is returned.
-        return transactions.execute(
-                status -> sent(client.sql(statements.written(statements.create())), input));
+        return linked(
+                () -> sent(client.sql(statements.written(statements.create())), input),
+                resource.links()::astrayBy);
     }
 
     /**
      * One transaction, and the row locked in it from the read to the write: what the function is
      * shown is what is written over. A revise of the same record that arrives meanwhile waits
      * here, and is shown what this one wrote.
+     *
+     * <p>Locked for all but its key, which a revise does not change. So another record may be
+     * pointed at this one meanwhile: with the whole row locked, two revises that point at each
+     * other's records would each wait for the other, and the database would end one of them.
      */
     @Override
     public Optional<R> revise(K key, Function<R, I> change) {
-        return transactions.execute(
-                status -> held(key).flatMap(current -> write(key, change.apply(current), current)));
+        return linked(
+                () ->
+                        held(key, "for no key update")
+                                .flatMap(current -> write(key, change.apply(current), current)),
+                resource.links()::astrayBy);
     }
 
-    /** The same, from the read to the delete. */
+    /** The same, from the read to the delete, with the key locked too: it is about to go. */
     @Override
     public boolean remove(K key, Consumer<R> check) {
-        return transactions.execute(
-                status -> {
-                    held(key).ifPresent(check);
+        return linked(
+                () -> {
+                    held(key, "for update").ifPresent(check);
                     return keyed(statements.remove(), key)
                             .query(Integer.class)
                             .optional()
                             .isPresent();
-                });
+                },
+                resource.links()::heldBy);
     }
 
-    private Optional<R> held(K key) {
-        return keyed(statements.read() + "\nfor update", key).query(this::record).optional();
+    /**
+     * Runs a write in a transaction, and answers for the foreign key that refused it.
+     *
+     * <p>Two writes can each hold a row the other waits for: two removes of records that point at
+     * each other do, each asking whether anything points at its own. The database ends one of
+     * them (a deadlock, SQLSTATE 40P01) and keeps nothing of it. That one is run again from its
+     * read, so it is answered as if it had come second, and not with a fault for having come at
+     * the same moment.
+     */
+    private <T> T linked(Supplier<T> write, Function<String, Stream<Refused>> why) {
+        return tried(write, why, AGAIN);
+    }
+
+    private <T> T tried(Supplier<T> write, Function<String, Stream<Refused>> why, int again) {
+        try {
+            return transactions.execute(status -> write.get());
+        } catch (PessimisticLockingFailureException ended) {
+            if (again == 0) {
+                throw ended;
+            }
+            return tried(write, why, again - 1);
+        } catch (DataIntegrityViolationException thrown) {
+            // The transaction is given up by now, and nothing of it was kept.
+            throw Stream.ofNullable(ForeignKeys.refusing(thrown))
+                    .flatMap(why)
+                    .map(RuntimeException.class::cast)
+                    .findFirst()
+                    .orElse(thrown);
+        }
+    }
+
+    private Optional<R> held(K key, String lock) {
+        return keyed(statements.read() + "\n" + lock, key).query(this::record).optional();
     }
 
     private Optional<R> write(K key, I input, R current) {

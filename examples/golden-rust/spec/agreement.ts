@@ -1051,12 +1051,14 @@ export const agreesOnRecords = (storage: Storage, resource: Agreed): void => {
         "+",
         "a%20b",
         "a+b",
-      ].flatMap((address) => [
-        { name: `read ${address}`, ask: at(`/${address}`) },
-        { name: `delete ${address}`, ask: at(`/${address}`, "DELETE") },
-        { name: `replace ${address}`, ask: at(`/${address}`, "PUT", example.replace) },
-        { name: `revise ${address}`, ask: at(`/${address}`, "PATCH", example.replace) },
-      ]),
+      ]
+        .filter((address) => !(storage.unread ?? []).includes(address))
+        .flatMap((address) => [
+          { name: `read ${address}`, ask: at(`/${address}`) },
+          { name: `delete ${address}`, ask: at(`/${address}`, "DELETE") },
+          { name: `replace ${address}`, ask: at(`/${address}`, "PUT", example.replace) },
+          { name: `revise ${address}`, ask: at(`/${address}`, "PATCH", example.replace) },
+        ]),
     ];
 
     const lived = async (

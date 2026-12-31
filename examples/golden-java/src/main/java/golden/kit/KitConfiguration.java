@@ -52,6 +52,19 @@ public class KitConfiguration {
      * Answers for an address Tomcat cannot read ({@code %zz}, {@code %00}). It gives up on one
      * before it has found an app for it, so no app's error page is asked, and its own is a page of
      * HTML. No record is at an address that spells nothing, and that is all there is to say.
+     *
+     * <p>And for one that is only read as a route's, and is not written as it: see {@link
+     * #isPlain}. Tomcat and Spring would find the route all the same, and a rule in front that goes
+     * by the address would have been shown another one. So it is refused here, on the address as it
+     * was sent and before anything has read it.
+     *
+     * <p><b>For whoever adds access rules:</b> decide on the handler Spring matched, and never on a
+     * path as text. {@code getRequestURI()} is the address as it was sent, {@code getServletPath()}
+     * is Tomcat's reading of it, and neither is what Spring matched: {@code /tags/%2e%2e} has the
+     * servlet path {@code /}, and runs the route of {@code /tags/{key}} with the key {@code ..}.
+     * This valve does not make up for it. It does not know the routes, so it lets a code through in
+     * a last segment that may be a key. A fixed word there ({@code /auth/login}) is also found by
+     * {@code /auth/%6Cogin}.
      */
     private static final class Unreadable extends ValveBase {
         private static final byte[] NOT_FOUND =
@@ -64,7 +77,10 @@ public class KitConfiguration {
         @Override
         public void invoke(Request request, Response response)
                 throws IOException, ServletException {
-            if (request.getContext() != null) {
+            // No app was found for an address that cannot be read. The rest goes by the address
+            // as the client wrote it, with nothing decoded and nothing left out.
+            if (request.getContext() != null
+                    && isPlain(request.getRequestURI(), request.getContext().getPath())) {
                 getNext().invoke(request, response);
                 return;
             }
@@ -74,6 +90,34 @@ public class KitConfiguration {
             response.setContentLength(NOT_FOUND.length);
             response.getOutputStream().write(NOT_FOUND);
             response.finishResponse();
+        }
+
+        /**
+         * Whether an address is written as the route it is read as.
+         *
+         * <p>It has no semicolon. What follows one is a parameter of the segment, which is left
+         * out where a route is looked for: {@code /orders;x=1} would be {@code /orders}. An
+         * encoded one ({@code %3B}) is a character like any other, of a key that has a semicolon
+         * in it, since the address is split before it is decoded.
+         *
+         * <p>It has a character written as its code only where a key can be, which is in the last
+         * of two segments or more. A route's own words need none, and each segment is decoded
+         * before it is compared: {@code /%6Frders} would be {@code /orders}.
+         *
+         * @param app where the app starts ({@code server.servlet.context-path}), or nothing. An
+         *     address has to begin with it as it is set, so one set in characters that have to be
+         *     encoded is never found.
+         */
+        private static boolean isPlain(String address, String app) {
+            if (address.indexOf(';') >= 0 || !address.startsWith(app)) {
+                return false;
+            }
+
+            String path = address.substring(app.length());
+            String before = path.substring(0, Math.max(path.lastIndexOf('/'), 0));
+            boolean alone = before.chars().allMatch(each -> each == '/');
+
+            return (alone ? path : before).indexOf('%') < 0;
         }
     }
 }

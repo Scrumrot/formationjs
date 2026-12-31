@@ -45,7 +45,9 @@ dependencies {
     // anything but a product that competes with Liquibase, and each release becomes Apache 2.0 two
     // years after it came out. Whoever approves this project's licences has to be asked.
     implementation 'org.springframework.boot:spring-boot-starter-liquibase'
-    runtimeOnly 'org.postgresql:postgresql'
+    // Compiled against for one thing: which foreign key refused a write is on the driver's own
+    // exception, and nowhere in Spring's.
+    implementation 'org.postgresql:postgresql'
 
     testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
 }

@@ -1,5 +1,6 @@
 import type { GeneratedFile } from "@formationjs/core";
 import { article, splitWords } from "@formationjs/core";
+import { constraintsFrom, foreignKeyFields } from "@formationjs/db-postgres";
 import type { ExampleBodies, Refused, Resource, SortKind } from "@formationjs/resource";
 import {
   containsFields,
@@ -13,6 +14,7 @@ import {
   supports,
   inputFields,
 } from "@formationjs/resource";
+import { nounOf, pointingFields } from "@formationjs/server-kit";
 
 import { statementsOf } from "./emit-postgres.js";
 import type { Expression } from "./java.js";
@@ -37,9 +39,6 @@ type Emitted = Readonly<{
   /** Where records are kept beside in memory, which they always can be. */
   database: "postgres" | undefined;
 }>;
-
-/** The resource in words: `purchase order`. */
-const nounOf = (resource: Resource): string => splitWords(resource.name).join(" ").toLowerCase();
 
 const packageOf = ({ basePackage, names }: Emitted): string => `${basePackage}.${names.folder}`;
 
@@ -83,8 +82,8 @@ const file = (
   ].join("\n"),
 });
 
-/** What of Java's own a set of types names. */
-const typeImports = (types: readonly string[]): readonly string[] => {
+/** What of Java's own a set of types names, and of the kit's. */
+const typeImports = (types: readonly string[], kit = ""): readonly string[] => {
   const named = new Set(types.flatMap((type) => type.split(/[<>, ]+/)));
 
   return [
@@ -92,6 +91,7 @@ const typeImports = (types: readonly string[]): readonly string[] => {
     ["LocalDate", "java.time.LocalDate"],
     ["List", "java.util.List"],
     ["UUID", "java.util.UUID"],
+    ["Maybe", `${kit}.Maybe`],
   ].flatMap(([type = "", from = ""]) => (named.has(type) ? [from] : []));
 };
 
@@ -110,11 +110,12 @@ const recordFile = (
   components: readonly Component[],
 ): GeneratedFile => {
   const described = components.flatMap((component) => {
-    const [first, ...rest] = proseLines(component.description ?? "");
+    const [first = "", ...rest] = proseLines(
+      component.description ?? "",
+      `@param ${component.ident}`,
+    );
 
-    return first === undefined
-      ? []
-      : [`@param ${component.ident} ${first}`, ...rest.map((line) => `    ${line}`)];
+    return component.description === undefined ? [] : [first, ...rest.map((line) => `    ${line}`)];
   });
 
   return file(
@@ -125,7 +126,10 @@ const recordFile = (
       ...(components.some((component) => component.ident !== component.name)
         ? ["com.fasterxml.jackson.annotation.JsonProperty"]
         : []),
-      ...typeImports(components.map((component) => component.type)),
+      ...typeImports(
+        components.map((component) => component.type),
+        kitOf(emitted),
+      ),
     ],
     [
       ...javadoc([...said, ...(described.length === 0 ? [] : ["", ...described])]),
@@ -260,6 +264,7 @@ const RULES: ReadonlySet<string> = new Set([
   "dated",
   "defaulted",
   "list",
+  "maybe",
   "nullable",
   "number",
   "object",
@@ -270,6 +275,32 @@ const RULES: ReadonlySet<string> = new Set([
 ]);
 
 const texts = (names: readonly string[]): string => names.map(javaString).join(", ");
+
+/**
+ * What the resource's records point at, and what points at them. A field the
+ * server fills is not among the first: a key it gets wrong is the app's
+ * mistake and no request's.
+ */
+const linksOf = (resource: Resource): Expression => {
+  const keys = new Map(foreignKeyFields(resource).map(({ field, name }) => [field, name]));
+  const to = pointingFields(resource).map((reference) =>
+    call("new Links.To", [
+      ...[reference.field, reference.to.name, nounOf(reference.to)].map(javaString),
+      javaString(keys.get(reference.field) ?? ""),
+    ]),
+  );
+  const from = resource.referencedBy.map((referrer) =>
+    call("new Links.From", [
+      javaString(referrer.from.name),
+      javaString(referrer.field),
+      call("List.of", constraintsFrom(referrer).map(javaString)),
+    ]),
+  );
+
+  return to.length + from.length === 0
+    ? "Links.NONE"
+    : call("new Links", [call("List.of", to), call("List.of", from)]);
+};
 
 const resourceFile = (emitted: Emitted): GeneratedFile => {
   const { resource, names, plan } = emitted;
@@ -298,6 +329,7 @@ const resourceFile = (emitted: Emitted): GeneratedFile => {
       ...(used("Format.") ? [`${kit}.Format`] : []),
       `${kit}.KeyType`,
       ...(used("Kind.") ? [`${kit}.Kind`] : []),
+      `${kit}.Links`,
       `${kit}.Resource`,
       `${kit}.Rule`,
       ...(used("TextPattern.") ? [`${kit}.TextPattern`] : []),
@@ -316,6 +348,7 @@ const resourceFile = (emitted: Emitted): GeneratedFile => {
       `    public static final Resource<${plan.keyType}, ${names.record}, ${names.input}> RESOURCE =`,
       "            new Resource<>(",
       ...[
+        javaString(resource.name),
         plan.keyReads,
         javaString(resource.key.name),
         `${names.record}::${plan.key.ident}`,
@@ -329,10 +362,8 @@ const resourceFile = (emitted: Emitted): GeneratedFile => {
           ? "List.of()"
           : `COLUMNS.stream().filter(each -> List.of(${texts(own)}).contains(each.name())).toList()`,
         "COLUMNS",
-      ].map(
-        (argument, at, all) =>
-          `                    ${argument}${at === all.length - 1 ? ");" : ","}`,
-      ),
+      ].map((argument) => `                    ${argument},`),
+      ...laidOut(linksOf(resource), "                    ", ");", "                    "),
       "",
       `    private ${names.resource}() {}`,
       "}",
@@ -348,7 +379,11 @@ const repositoryFile = (emitted: Emitted): GeneratedFile => {
     names.repository,
     [...typeImports([plan.keyType]), `${kitOf(emitted)}.Repository`],
     [
-      `/** Where ${splitWords(resource.plural).join(" ").toLowerCase()} are kept. The routes ask for a bean of this type. */`,
+      ...javadoc(
+        proseLines(
+          `Where ${splitWords(resource.plural).join(" ").toLowerCase()} are kept. The routes ask for a bean of this type.`,
+        ),
+      ),
       `public interface ${names.repository}`,
       `        extends Repository<${plan.keyType}, ${names.record}, ${names.input}> {}`,
     ],
@@ -360,6 +395,8 @@ const memoryFile = (emitted: Emitted): GeneratedFile => {
   const sent = new Set(plan.input.map((component) => component.name));
   const made = new Set(managedWith(resource, "created-at").map((entry) => entry.name));
   const changed = new Set(managedWith(resource, "updated-at").map((entry) => entry.name));
+  const kept = ({ ident }: Component, value: string): string =>
+    `before == null ? ${value} : before.${ident}()`;
   // A stamp that is a day is the day it is in UTC, whatever clock the machine shows.
   const stamp = (component: Component): string =>
     component.type === "LocalDate" ? "LocalDate.ofInstant(now, ZoneOffset.UTC)" : "now";
@@ -369,11 +406,14 @@ const memoryFile = (emitted: Emitted): GeneratedFile => {
       : sent.has(component.name)
         ? `input.${component.ident}()`
         : made.has(component.name)
-          ? `before == null ? ${stamp(component)} : before.${component.ident}()`
+          ? kept(component, stamp(component))
           : changed.has(component.name)
             ? stamp(component)
-            : // The server's own, and nothing here says what: blank until something does.
-              "null",
+            : // The server's own: what the schema says it starts as, or else blank until
+              // something here says more.
+              plan.filled.has(component.name)
+              ? kept(component, plan.filled.get(component.name) ?? "null")
+              : "null",
   );
   const minted =
     resource.key.mintedBy === "client"
@@ -389,21 +429,24 @@ const memoryFile = (emitted: Emitted): GeneratedFile => {
     emitted,
     names.memoryRepository,
     [
-      "java.time.Clock",
       "java.time.Instant",
       ...(uses.some((value) => value.includes("LocalDate."))
         ? ["java.time.LocalDate", "java.time.ZoneOffset"]
         : []),
       ...typeImports([plan.keyType, ...(minted.startsWith("UUID") ? ["UUID"] : [])]),
+      `${kitOf(emitted)}.Memory`,
       `${kitOf(emitted)}.MemoryRepository`,
     ],
     [
-      `/** ${resource.plural} in memory: for tests, and until a database is chosen. */`,
+      // The plural is whatever `--plural` was given: somebody else's prose.
+      ...javadoc(
+        proseLines(`${resource.plural} in memory: for tests, and until a database is chosen.`),
+      ),
       `public final class ${names.memoryRepository}`,
       `        extends MemoryRepository<${plan.keyType}, ${names.record}, ${names.input}>`,
       `        implements ${names.repository} {`,
-      `    public ${names.memoryRepository}(Clock clock) {`,
-      `        super(${names.resource}.RESOURCE, clock);`,
+      `    public ${names.memoryRepository}(Memory memory) {`,
+      `        super(${names.resource}.RESOURCE, memory);`,
       "    }",
       "",
       "    @Override",
@@ -446,7 +489,7 @@ const postgresFile = (emitted: Emitted): GeneratedFile => {
       `${kit}.Statements`,
     ],
     [
-      `/** ${resource.plural} in Postgres, in the table the migrations make. */`,
+      ...javadoc(proseLines(`${resource.plural} in Postgres, in the table the migrations make.`)),
       `public final class ${names.postgresRepository}`,
       `        extends PostgresRepository<${plan.keyType}, ${names.record}, ${names.input}>`,
       `        implements ${names.repository} {`,
@@ -483,7 +526,11 @@ const routesFile = (emitted: Emitted): GeneratedFile => {
       `${kit}.Routes`,
     ],
     [
-      `/** The address ${splitWords(resource.plural).join(" ").toLowerCase()} are served at, and what can be done there. */`,
+      ...javadoc(
+        proseLines(
+          `The address ${splitWords(resource.plural).join(" ").toLowerCase()} are served at, and what can be done there.`,
+        ),
+      ),
       "@RestController",
       `@RequestMapping(${javaString(`/${resource.slug}`)})`,
       `public class ${names.routes}`,
@@ -529,6 +576,7 @@ const postgresTestFile = (emitted: Emitted, example: string): GeneratedFile => {
       `                ${names.resource}.RESOURCE,`,
       `                ${javaString(`/${resource.slug}`)},`,
       `                ${javaString(`/${example}`)},`,
+      "                DATABASE,",
       `                new ${names.postgresRepository}(DATABASE.client(), DATABASE.transactions()),`,
       `                ${names.routes}::new);`,
       "    }",
@@ -538,6 +586,35 @@ const postgresTestFile = (emitted: Emitted, example: string): GeneratedFile => {
   );
 };
 
+/** A uuid nobody has: what a field is given to point at a record there is not. */
+const NOBODY = "0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b";
+
+/**
+ * For each field that holds another record's key, a key of no record, and what
+ * is said of it. The example's own value is one, since only the test puts a
+ * record under it. A field is passed over where that cannot be: the example
+ * leaves it blank and the key is not a uuid, so nothing here knows a value its
+ * rules take, or another field points at the same record, which is then there.
+ */
+const strayOf = (
+  resource: Resource,
+  { create }: ExampleBodies,
+): readonly Readonly<Record<string, unknown>>[] =>
+  !supports(resource, "create")
+    ? []
+    : pointingFields(resource).flatMap((reference) => {
+        const { field, to } = reference;
+        const key = to.key.type === "uuid" ? NOBODY : create[field];
+        const elsewhere = pointingFields(resource).some(
+          (other) =>
+            other.field !== field && other.to.name === to.name && create[other.field] === key,
+        );
+
+        return key === undefined || key === null || elsewhere
+          ? []
+          : [{ field, key, message: `There is no ${nounOf(to)} with this key` }];
+      });
+
 const testFiles = (
   emitted: Emitted,
   bodies: ExampleBodies,
@@ -545,13 +622,14 @@ const testFiles = (
 ): readonly GeneratedFile[] => {
   const { resource, names, plan } = emitted;
   const example = `${names.folder}/example.json`;
+  const astray = strayOf(resource, bodies);
 
   return [
     ...(emitted.database === undefined ? [] : [postgresTestFile(emitted, example)]),
     file(
       emitted,
       names.test,
-      ["java.time.Clock", ...typeImports([plan.keyType]), `${kitOf(emitted)}.RoutesContract`],
+      [...typeImports([plan.keyType]), `${kitOf(emitted)}.RoutesContract`],
       [
         `/** Takes the example made from the schema through the routes. */`,
         `class ${names.test} extends RoutesContract<${plan.keyType}, ${names.record}, ${names.input}> {`,
@@ -560,7 +638,7 @@ const testFiles = (
         `                ${names.resource}.RESOURCE,`,
         `                ${javaString(`/${resource.slug}`)},`,
         `                ${javaString(`/${example}`)},`,
-        `                new ${names.memoryRepository}(Clock.systemUTC()),`,
+        `                ${names.memoryRepository}::new,`,
         `                ${names.routes}::new);`,
         "    }",
         "}",
@@ -569,7 +647,18 @@ const testFiles = (
     ),
     {
       path: `src/test/resources/${example}`,
-      content: `${JSON.stringify({ create: bodies.create, replace: bodies.replace, refused }, null, 2)}\n`,
+      content: `${JSON.stringify(
+        {
+          create: bodies.create,
+          replace: bodies.replace,
+          // A body of no fields has no rule to break. The contract passes its test over then,
+          // and says so: a test over a list of nothing would pass whatever the routes did.
+          ...(refused.length === 0 ? {} : { refused }),
+          ...(astray.length === 0 ? {} : { astray }),
+        },
+        null,
+        2,
+      )}\n`,
     },
   ];
 };
@@ -602,7 +691,7 @@ export const emitResourceFiles = (
         `What a client sends to create or replace ${article(noun)} ${noun}.`,
         ...(owned === ""
           ? []
-          : ["", ...proseLines(`The server's own are not among it: ${owned}.`)]),
+          : ["", ...proseLines(`The server's own are not among it: ${owned}.`, "<p>")]),
       ],
       plan.input,
     ),

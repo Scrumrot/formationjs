@@ -13,6 +13,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -69,6 +71,25 @@ class ValuesTest {
     @ValueSource(strings = {"", "{", "[1,]", "1 2", "NaN", "{\"a\"}", "'a'"})
     void takesNothingElseForJson(String text) {
         assertThrows(IllegalArgumentException.class, () -> Json.parse(text));
+    }
+
+    /** What a document holds: a value, null, or nothing at all. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record Held(Maybe<Double> size, Maybe<Object> any, Maybe<List<Long>> many) {}
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "{}",
+                "{\"size\":null}",
+                "{\"size\":1.5,\"any\":null}",
+                "{\"any\":{\"a\":[null]},\"many\":[1,2]}"
+            })
+    void tellsNullFromNothingInsideADocument(String text) {
+        Held held = Json.read(text, Held.class);
+
+        assertEquals(text.contains("size"), held.size() != null);
+        assertEquals(text, Json.text(Json.tree(held)));
     }
 
     @Test

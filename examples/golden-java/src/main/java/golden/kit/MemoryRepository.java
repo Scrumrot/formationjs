@@ -2,32 +2,52 @@
 // edited: code of your own goes in a file beside it.
 package golden.kit;
 
-import java.time.Clock;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.stream.Stream;
 
 /**
  * Records held in memory: for tests, and for running the routes before a database is chosen.
  * Nothing here survives a restart.
  *
- * <p>One request at a time is in it. A revise reads a record, decides and writes, and holds the
- * others out until it has.
+ * <p>One request at a time is in the {@link Memory} it was made with. A revise reads a record,
+ * decides and writes, and holds the others out until it has.
  */
 public abstract class MemoryRepository<K, R, I> implements Repository<K, R, I> {
     private final Resource<K, R, I> resource;
-    private final Clock clock;
+    private final Memory memory;
     private final Map<K, R> records = new LinkedHashMap<>();
     private long numbered;
 
-    protected MemoryRepository(Resource<K, R, I> resource, Clock clock) {
+    protected MemoryRepository(Resource<K, R, I> resource, Memory memory) {
         this.resource = resource;
-        this.clock = clock;
+        this.memory = memory;
+        memory.keep(resource.name(), new Asked());
+    }
+
+    /** These records, as those of another kind ask about them. */
+    private final class Asked implements Memory.Kind {
+        @Override
+        public boolean has(String key) {
+            return records.keySet().stream().anyMatch(held -> held.toString().equals(key));
+        }
+
+        @Override
+        public Stream<String> holding(String field, String key) {
+            return records.entrySet().stream()
+                    .filter(
+                            entry -> {
+                                Object held = Json.tree(entry.getValue()).get(field);
+
+                                return held != null && held.toString().equals(key);
+                            })
+                    .map(entry -> entry.getKey().toString());
+        }
     }
 
     /** The key a new record is stored under: one of the server's own, or the one it came with. */
@@ -47,10 +67,10 @@ public abstract class MemoryRepository<K, R, I> implements Repository<K, R, I> {
     }
 
     @Override
-    public synchronized Page<R> list(ListQuery<R> query) {
+    public Page<R> list(ListQuery<R> query) {
         ListOrder<R> order = query.order();
         List<R> all =
-                records.values().stream()
+                held().stream()
                         .filter(
                                 record ->
                                         query.where().stream()
@@ -69,6 +89,13 @@ public abstract class MemoryRepository<K, R, I> implements Repository<K, R, I> {
         return new Page<>(items, all.size());
     }
 
+    /** What is held now. No record changes, so all that needs the lock is the list of them. */
+    private List<R> held() {
+        synchronized (memory) {
+            return List.copyOf(records.values());
+        }
+    }
+
     private ListOrder.Place place(ListOrder<R> order, R record) {
         return resource.place(order, record);
     }
@@ -79,31 +106,57 @@ public abstract class MemoryRepository<K, R, I> implements Repository<K, R, I> {
     }
 
     @Override
-    public synchronized Optional<R> read(K key) {
-        return Optional.ofNullable(records.get(key));
+    public Optional<R> read(K key) {
+        synchronized (memory) {
+            return Optional.ofNullable(records.get(key));
+        }
     }
 
     @Override
-    public synchronized Optional<R> create(I input) {
-        K key = keyFor(input);
+    public Optional<R> create(I input) {
+        synchronized (memory) {
+            K sent = resource.keyIsSent() ? keyFor(input) : null;
 
-        return records.containsKey(key) ? Optional.empty() : Optional.of(put(key, input, null));
+            if (sent != null && records.containsKey(sent)) {
+                return Optional.empty();
+            }
+            check(sent, input);
+            // Numbered only once it is to be stored: a refused record takes no number.
+            return Optional.of(put(sent == null ? keyFor(input) : sent, input, null));
+        }
     }
 
     @Override
-    public synchronized Optional<R> revise(K key, Function<R, I> change) {
-        return read(key).map(current -> put(key, change.apply(current), current));
+    public Optional<R> revise(K key, Function<R, I> change) {
+        synchronized (memory) {
+            return read(key)
+                    .map(
+                            current -> {
+                                I input = change.apply(current);
+
+                                check(key, input);
+                                return put(key, input, current);
+                            });
+        }
     }
 
     @Override
-    public synchronized boolean remove(K key, Consumer<R> check) {
-        read(key).ifPresent(check);
-        return records.remove(key) != null;
+    public boolean remove(K key, Consumer<R> check) {
+        synchronized (memory) {
+            read(key).ifPresent(check);
+            memory.checkRemoved(resource, key.toString());
+            return records.remove(key) != null;
+        }
+    }
+
+    private void check(K key, I input) {
+        if (!resource.links().to().isEmpty()) {
+            memory.checkWritten(resource, key == null ? null : key.toString(), Json.tree(input));
+        }
     }
 
     private R put(K key, I input, R before) {
-        // To the millisecond, which is as fine as a record shows a moment.
-        R record = stored(key, input, before, clock.instant().truncatedTo(ChronoUnit.MILLIS));
+        R record = stored(key, input, before, memory.now());
 
         records.put(key, record);
         return record;

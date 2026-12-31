@@ -1,13 +1,6 @@
 import type { Diagnostic, GeneratedFile } from "@formationjs/core";
 import type { Resource } from "@formationjs/resource";
-import {
-  defaultedFields,
-  exampleOf,
-  managedWith,
-  refusedOf,
-  suppliedFields,
-  supports,
-} from "@formationjs/resource";
+import { exampleOf, managedWith, refusedOf, suppliedFields, supports } from "@formationjs/resource";
 
 import { unboundNames } from "./emit-postgres.js";
 import { emitResourceFiles } from "./emit-resource.js";
@@ -27,6 +20,9 @@ export {
 export { KIT_CLASSES, KIT_FOLDER } from "./kit/index.js";
 export type { SpringMigrationsInput, SpringMigrationsOutput } from "./migrations.js";
 export { CHANGELOG_AUTHOR, MIGRATIONS_FOLDER, emitSpringMigrations } from "./migrations.js";
+export type { SpringOpenApiInput, SpringOpenApiOutput } from "./openapi.js";
+export { emitSpringOpenApi } from "./openapi.js";
+export { folderClashes } from "./model.js";
 export type { Translated } from "./pattern.js";
 export { translatePattern } from "./pattern.js";
 
@@ -43,6 +39,7 @@ export { translatePattern } from "./pattern.js";
  *       OrderPostgresRepository           storage in Postgres, where it is asked for
  *       OrderRoutes                       the controller
  *     src/main/resources/db/changelog/    `emitSpringMigrations`, for all of them at once
+ *     src/main/resources/openapi.json     `emitSpringOpenApi`, the same, with the route that serves it
  *     src/test/...                        a test of each, beside them
  *
  * It answers as the TypeScript adapters' routes do, over the same contract:
@@ -67,7 +64,6 @@ export type SpringInput = Readonly<{
   database?: "postgres";
   /** Read only to be refused, for now, as each of the options after it is. */
   csv?: boolean;
-  openapi?: boolean;
   /** Putting each attempt to change a record on record. */
   audit?: unknown;
   /** Who may do what. */
@@ -130,7 +126,6 @@ const notYet = (input: SpringInput): readonly string[] => {
   const { resource } = input;
   const supplied = suppliedFields(resource).map((entry) => entry.name);
   const stamped = managedWith(resource, "created-by").map((entry) => entry.name);
-  const defaulted = defaultedFields(resource).map((entry) => entry.name);
 
   return [
     ...(input.database === undefined
@@ -140,21 +135,12 @@ const notYet = (input: SpringInput): readonly string[] => {
             `a filter in Postgres by a field whose name holds a brace or a colon ("${name}")`,
         )),
     ...(input.csv === true ? ["lists and files of records as CSV"] : []),
-    ...(input.openapi === true ? ["a description of the routes (--openapi)"] : []),
     ...(input.audit === undefined ? [] : ["an audit of who changed what"]),
     ...(input.access === undefined ? [] : ["access rules"]),
     ...(input.records === undefined
       ? []
       : ['rules for which records a caller is given ("records")']),
     ...(resource.followed === true ? ['a list that can be followed ("follow")'] : []),
-    ...(resource.references.length === 0
-      ? []
-      : [
-          `records that point at each other (${listed(resource.references.map((each) => each.field))}, "x-formation-references")`,
-        ]),
-    ...(resource.referencedBy.length === 0
-      ? []
-      : ["a record that others point at, which a delete has to ask about"]),
     ...(resource.moves === undefined
       ? []
       : [`a state with moves ("${resource.moves.field}", "x-formation-moves")`]),
@@ -164,9 +150,6 @@ const notYet = (input: SpringInput): readonly string[] => {
     ...(supplied.length === 0 || !supports(resource, "create")
       ? []
       : [`a field only the app can fill (${listed(supplied)})`]),
-    ...(defaulted.length === 0
-      ? []
-      : [`a field of the server's own with a default (${listed(defaulted)})`]),
   ];
 };
 
@@ -191,6 +174,13 @@ export const emitSpringResource = (input: SpringInput): SpringOutput => {
           ),
         ]
       : []),
+    ...(isPackage(names.folder)
+      ? []
+      : [
+          unsupported(
+            `"${resource.name}" would be written into the folder "${names.folder}", which cannot be a Java package: it is a word Java keeps, or begins with a digit. Give it another plural with --plural (or "plural" in a project's config).`,
+          ),
+        ]),
     // As in Rust: text with half a pair in it is no text to a database, and a
     // client's JSON library may not be able to send it.
     ...(holdsHalf([resource.fields, resource.examples])
