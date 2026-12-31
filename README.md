@@ -4476,6 +4476,7 @@ pnpm test         # unit tests, straight from source, and the laws
 pnpm laws         # the laws alone: claims held against schemas made at random
 pnpm golden       # build, regenerate examples/golden, typecheck and run every target stack
 pnpm golden:rust  # the Rust target: regenerate, clippy, and compare with the TypeScript service (needs cargo)
+pnpm golden:java  # the Java target: regenerate, lock its dependencies, build and test with Gradle, and compare with the TypeScript service (needs JDK 17 or newer)
 pnpm golden:app:rust  # the Rust project template: recreate it, lint and test it, run the program, and its app in a browser (one step takes openssl, and is skipped without it)
 pnpm check:packages   # every tarball holds what its manifest's exports, bin and files promise
 pnpm check:advisories # no version a template names, or a lock file holds, has a known vulnerability (asks osv.dev)
