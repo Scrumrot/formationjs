@@ -2129,6 +2129,18 @@ UI kit (C#, Python, USWDS) is started until the list is done.
    route and not by the handler, so a resolver is given one generated function that asks
    and records, and nothing else to call.
 
+   Built for Rust so far: `emitAxumGraph` in `@formationjs/api-axum`, which writes
+   `POST /graphql` for one record read by its key and for the records its fields point
+   at. Each is asked of the resource's own `read` handler. A request that is refused
+   before a handler is asked is refused with the status and the body the TypeScript
+   service gives, and `examples/golden-rust/spec/graphql.test.ts` compares the two. Where
+   a library makes them differ, `graphql-requests.ts` beside it says so case by case.
+
+   Not built for Rust: lists and followed lists, who is calling, access rules and record
+   rules, audit entries, and mutations. The emitter refuses each by name. A project cannot
+   ask for it yet: the registry still refuses `"graphql"` beside `--api axum`, and does
+   until these are built.
+
 2. **Java with Spring Boot as a backend option**, moved up at the owner's word: before
    the depth items, and begun the same day. The third language for the service, held to
    the TypeScript service's answers test for test, as Rust is.

@@ -26,6 +26,14 @@ pub mod resources;
 #[path = "../linked/src/app.rs"]
 pub mod app;
 
+#[path = "../linked/src/graphql/mod.rs"]
+pub mod graphql;
+
+// The same over the resources above, which have a field of every kind between
+// them, and point at nothing.
+#[path = "graphql/mod.rs"]
+pub mod own_graphql;
+
 // And a project whose lists can be followed, as `formation sync` wrote it in
 // followed/ (see `generate.mjs`). Its config puts its modules a folder down
 // (`src/followed`), so that they are `crate::followed::...` here and stand

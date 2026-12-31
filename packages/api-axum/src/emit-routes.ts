@@ -340,23 +340,33 @@ const contentTypeOf: readonly string[] = [
   "",
 ];
 
-const bodyOf = (names: RustNames): readonly string[] => [
+/**
+ * What a reader of a JSON body is written for: the type it answers, the module
+ * that declares that type and its limits, and what the doc comment says of
+ * when the body is read, which is the caller's to know.
+ */
+type BodyReader = Readonly<{ body: string; from: string; read: readonly string[] }>;
+
+/**
+ * The functions that read a request's body as JSON: `body_of`, and the two it
+ * asks. A resource's routes and the one route that answers GraphQL
+ * (`emit-graph.ts`) read a body with the same lines, so that a request to
+ * either is refused for the same thing, and a fix to one is a fix to both.
+ */
+export const jsonBodyOf = ({ body, from, read }: BodyReader): readonly string[] => [
   ...contentTypeOf,
   "/// A request body as the handlers take one: read up to the limit they declare",
   "/// and no further, as UTF-8 whatever a header claims of its letters, and",
   "/// parsed as JSON. Whatever is wrong with it is a value, and theirs to answer.",
   "///",
-  "/// Only a body the request says is JSON (`handlers::sends_json`). Any other is",
+  `/// Only a body the request says is JSON (\`${from}::sends_json\`). Any other is`,
   "/// not read at all, and is `Unsupported`: asked first, before a byte of it is",
   "/// taken, so that a body a page of another site had a browser send, which",
   "/// cannot be called JSON, is never parsed. axum's own `Json` asks the same of",
   "/// a request, and answers one it refuses itself, in words of its own. What",
   "/// the request says is its one `Content-Type` line (`content_type_of`).",
   "///",
-  "/// Nothing is read until this is awaited, and a route does not await it: it",
-  "/// hands the handlers the future, and they wait for it only after they have",
-  "/// asked whether the caller may. A caller who may not is told so with what",
-  "/// they sent left unread.",
+  ...read,
   "///",
   "/// A body that could not be read to its end is one of three things. Read past",
   "/// the time the request was given, which whatever serves these routes says",
@@ -368,10 +378,10 @@ const bodyOf = (names: RustNames): readonly string[] => [
   "///",
   "/// The limit is put on the request for axum's `Bytes` extractor to read by,",
   "/// in place of any the app has set for every route: this is the one the",
-  "/// handlers declare.",
-  `async fn body_of(mut request: Request) -> ${names.body} {`,
-  "if !handlers::sends_json(content_type_of(request.headers())) {",
-  `return ${names.body}::Unsupported;`,
+  `/// ${from === "handlers" ? "handlers declare" : `\`${from}\` module declares`}.`,
+  `async fn body_of(mut request: Request) -> ${body} {`,
+  `if !${from}::sends_json(content_type_of(request.headers())) {`,
+  `return ${body}::Unsupported;`,
   "}",
   "",
   "DefaultBodyLimit::max(MAX_BODY_BYTES).apply(&mut request);",
@@ -379,16 +389,16 @@ const bodyOf = (names: RustNames): readonly string[] => [
   "let bytes = match Bytes::from_request(request, &()).await {",
   "Ok(bytes) => bytes,",
   ...unreadArms(
-    `return ${names.body}::TimedOut`,
-    `return ${names.body}::TooLarge`,
-    `return ${names.body}::Malformed`,
+    `return ${body}::TimedOut`,
+    `return ${body}::TooLarge`,
+    `return ${body}::Malformed`,
   ),
   "};",
   "let text = String::from_utf8_lossy(&bytes);",
   "",
   "// A byte order mark is not part of the text it marks.",
   "serde_json::from_str(text.strip_prefix('\\u{FEFF}').unwrap_or(&text))",
-  `.map_or(${names.body}::Malformed, ${names.body}::Json)`,
+  `.map_or(${body}::Malformed, ${body}::Json)`,
   "}",
   "",
   "/// Whether a read failed because the time was up: whether the error, or",
@@ -415,6 +425,19 @@ const bodyOf = (names: RustNames): readonly string[] => [
   "}",
   "",
 ];
+
+/** A resource's: its handlers are handed the body still to be read. */
+const bodyOf = (names: RustNames): readonly string[] =>
+  jsonBodyOf({
+    body: names.body,
+    from: "handlers",
+    read: [
+      "/// Nothing is read until this is awaited, and a route does not await it: it",
+      "/// hands the handlers the future, and they wait for it only after they have",
+      "/// asked whether the caller may. A caller who may not is told so with what",
+      "/// they sent left unread.",
+    ],
+  });
 
 /**
  * What a list reads of a request beside its query, and what it says beside

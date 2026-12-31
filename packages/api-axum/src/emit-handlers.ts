@@ -365,6 +365,35 @@ const answer = (resource: Resource, names: RustNames, guarded: boolean): readonl
   ];
 };
 
+/**
+ * Whether a request says its body is JSON, for a binding to ask before it reads
+ * one. `body` is the type it hands over in place of one it did not read. The
+ * graph's module declares it as a resource's handlers do (`emit-graph.ts`).
+ */
+export const sendsJson = (body: string): readonly string[] => [
+  "/// Whether a request's `Content-Type` says its body is JSON: whether its type is",
+  `/// \`${JSON_MEDIA_TYPE}\`, in any case and whatever parameters follow it. A body is`,
+  "/// read as JSON under that and under nothing else: not under no type at all, not",
+  "/// under one that ends in `+json`, and not under the three a browser will send",
+  "/// for a page of another site without asking the server first (`text/plain`,",
+  "/// `application/x-www-form-urlencoded`, `multipart/form-data`). That is what",
+  "/// this is for: a page of another site cannot have somebody's browser write",
+  "/// here with what the browser holds for this address. The other thing that",
+  "/// refuses such a write is where a request arrives (`src/cross_site.rs`, in a",
+  "/// project).",
+  "///",
+  "/// A binding asks this before it reads a body, and hands over",
+  `/// \`${body}::Unsupported\` in place of one it did not read.`,
+  "pub fn sends_json(content_type: Option<&str>) -> bool {",
+  "content_type.is_some_and(|value| {",
+  "value.split(';').next().unwrap_or_default().trim_matches([' ', '\\t']).eq_ignore_ascii_case(",
+  `${rustString(JSON_MEDIA_TYPE)},`,
+  ")",
+  "})",
+  "}",
+  "",
+];
+
 const body = (names: RustNames, both: boolean): readonly string[] => [
   "/// A request body, as a binding hands it over: the JSON it held, or what was",
   "/// wrong with it. A bad request is an ordinary value, so that it is answered",
@@ -396,27 +425,7 @@ const body = (names: RustNames, both: boolean): readonly string[] => [
   "/// whatever binds these handlers refuses at the same size.",
   `pub const MAX_BODY_BYTES: usize = ${MAX_BODY_BYTES.toLocaleString("en-US").replace(/,/g, "_")};`,
   "",
-  "/// Whether a request's `Content-Type` says its body is JSON: whether its type is",
-  `/// \`${JSON_MEDIA_TYPE}\`, in any case and whatever parameters follow it. A body is`,
-  "/// read as JSON under that and under nothing else: not under no type at all, not",
-  "/// under one that ends in `+json`, and not under the three a browser will send",
-  "/// for a page of another site without asking the server first (`text/plain`,",
-  "/// `application/x-www-form-urlencoded`, `multipart/form-data`). That is what",
-  "/// this is for: a page of another site cannot have somebody's browser write",
-  "/// here with what the browser holds for this address. The other thing that",
-  "/// refuses such a write is where a request arrives (`src/cross_site.rs`, in a",
-  "/// project).",
-  "///",
-  "/// A binding asks this before it reads a body, and hands over",
-  `/// \`${names.body}::Unsupported\` in place of one it did not read.`,
-  "pub fn sends_json(content_type: Option<&str>) -> bool {",
-  "content_type.is_some_and(|value| {",
-  "value.split(';').next().unwrap_or_default().trim_matches([' ', '\\t']).eq_ignore_ascii_case(",
-  `${rustString(JSON_MEDIA_TYPE)},`,
-  ")",
-  "})",
-  "}",
-  "",
+  ...sendsJson(names.body),
   "/// What a body that was not read for what it was called is told (415).",
   `const NOT_SAID_JSON: &str = ${rustString(unsupportedMessage(both))};`,
   "",

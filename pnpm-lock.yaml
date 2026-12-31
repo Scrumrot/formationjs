@@ -1396,6 +1396,9 @@ importers:
 
   examples/golden-rust:
     dependencies:
+      graphql:
+        specifier: ^16.15.0
+        version: 16.15.0
       hono:
         specifier: ^4.13.26
         version: 4.13.27
@@ -1406,9 +1409,21 @@ importers:
       '@formationjs/api-axum':
         specifier: workspace:*
         version: link:../../packages/api-axum
+      '@formationjs/api-hono':
+        specifier: workspace:*
+        version: link:../../packages/api-hono
       '@formationjs/cli':
         specifier: workspace:*
         version: link:../../packages/cli
+      '@formationjs/ingest-json-schema':
+        specifier: workspace:*
+        version: link:../../packages/ingest-json-schema
+      '@formationjs/resource':
+        specifier: workspace:*
+        version: link:../../packages/resource
+      '@formationjs/server-kit':
+        specifier: workspace:*
+        version: link:../../packages/server-kit
       '@types/node':
         specifier: ^22.20.7
         version: 22.20.7
@@ -1418,6 +1433,9 @@ importers:
       pg:
         specifier: ^8.23.1
         version: 8.23.1
+      prettier:
+        specifier: ^3.6.2
+        version: 3.9.6
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
