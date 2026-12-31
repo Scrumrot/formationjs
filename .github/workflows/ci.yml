@@ -395,7 +395,7 @@ jobs:
           CARGO_INCREMENTAL: "0"
 
       - name: Rust golden project is up to date
-        run: git diff --exit-code -- examples/golden-rust/src examples/golden-rust/linked examples/golden-rust/followed examples/golden-rust/typescript examples/golden-rust/web examples/golden/src/generated/zustand-mui9-axum examples/golden-rust/Cargo.lock
+        run: git diff --exit-code -- examples/golden-rust/src examples/golden-rust/linked examples/golden-rust/followed examples/golden-rust/guarded examples/golden-rust/typescript examples/golden-rust/web examples/golden/src/generated/zustand-mui9-axum examples/golden-rust/Cargo.lock
 
   # The Java target and the project made from its template, in a job of their
   # own for the reason Rust has one: a toolchain nothing else here needs.

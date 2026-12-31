@@ -1,0 +1,45 @@
+{
+  "server": {
+    "api": "axum",
+    "db": "postgres",
+    "auth": "oidc",
+    "out": "src/guarded/resources",
+    "app": "src/guarded/app.rs",
+    "migrations": "migrations",
+    "audit": "reads-and-writes"
+  },
+  "resources": [
+    {
+      "schema": "../../golden-api/linked/schemas/team.json",
+      "access": {
+        "list": ["clerk"],
+        "read": ["auditor"],
+        "write": "signed-in"
+      }
+    },
+    {
+      "schema": "../../golden-api/linked/schemas/badge.json",
+      "key": "code",
+      "access": {
+        "read": "anyone",
+        "write": "anyone"
+      }
+    },
+    {
+      "schema": "../../golden-api/linked/schemas/desk.json",
+      "key": "number",
+      "access": {
+        "read": "signed-in",
+        "write": "signed-in"
+      }
+    },
+    {
+      "schema": "../linked/schemas/member.json",
+      "access": {
+        "list": "anyone",
+        "read": ["clerk", "auditor"],
+        "write": "signed-in"
+      }
+    }
+  ]
+}

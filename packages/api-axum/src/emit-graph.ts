@@ -16,11 +16,13 @@ import {
 } from "@formationjs/server-kit";
 
 import type { AccessSource } from "./emit-access.js";
-import { guards } from "./emit-access.js";
+import { guards, sentOnce } from "./emit-access.js";
+import type { AuditSource } from "./emit-audit.js";
 import { keepsReads } from "./emit-audit.js";
 import { sendsJson } from "./emit-handlers.js";
-import { jsonBodyOf } from "./emit-routes.js";
-import { GRAPH_ANSWERED, GRAPH_IMPORTS, GRAPH_SHAPES, GRAPH_WORK } from "./graph-module.js";
+import { arriving, jsonBodyOf } from "./emit-routes.js";
+import type { GraphHandling } from "./graph-module.js";
+import { GRAPH_IMPORTS, graphAnswered, graphShapes, graphWork } from "./graph-module.js";
 import type { AxumLogs } from "./logs.js";
 import { DEFAULT_AXUM_LOGS, sayFailed } from "./logs.js";
 import { namesFor } from "./names.js";
@@ -38,7 +40,14 @@ import { rustString } from "./rust.js";
  * What is built is what a query reads: one record by its key, a page of a
  * list, and through either the records their fields point at. A field asks the
  * `read` or the `list` handler the resource's own route asks, so a rule added
- * to a route holds here with nothing written twice.
+ * to a route holds here with nothing written twice: who may read what is the
+ * handler's to say, and the graph hands it the caller, whom it finds out once
+ * for a request in the way the app was told to.
+ *
+ * What a query reads goes on record where the project keeps its reads. In this
+ * service it is a resource's route that writes the entry and not its handler
+ * (`handlers::recorded`), so what a field asks is one function that does both,
+ * as the route does, and there is nothing else for a field to ask.
  *
  * A list that can be followed is a list here like any other. Nothing is
  * followed over GraphQL, in this service or in the TypeScript one.
@@ -56,7 +65,7 @@ export type AxumGraphServed = Readonly<{
   resource: Resource;
   /** Its generated module, as a path from the crate: `crate::resources::orders`. */
   module: string;
-  /** Who may do what to it, where the project says. Read only to be refused, for now. */
+  /** Who may do what to it, where the project says: what its module was generated with. */
   access?: AccessSource;
   /** Which of its records a caller is given, where the project says. Read only to be refused, for now. */
   records?: RecordScopes;
@@ -64,8 +73,10 @@ export type AxumGraphServed = Readonly<{
 
 export type AxumGraphInput = Readonly<{
   served: readonly AxumGraphServed[];
-  /** What is put on record, where the project says. Reads that are kept are refused, for now. */
+  /** What is put on record, where the project says: what the resources' modules were generated with. */
   audited?: Audited;
+  /** Where the audit types are declared: the app module, in a project. Needed where reads are kept. */
+  audit?: AuditSource;
   /** How the route says why it answered 500, as `emitAxumResource` takes it. */
   logs?: AxumLogs;
 }>;
@@ -87,7 +98,7 @@ const refusal = (message: string): Diagnostic => ({
 const listed = (words: readonly string[]): string => words.map((word) => `"${word}"`).join(", ");
 
 /** What a resource asks of the graph that is not built, each in a sentence of its own. */
-const refusalsOf = ({ resource, access, records }: AxumGraphServed): readonly Diagnostic[] => {
+const refusalsOf = ({ resource, records }: AxumGraphServed): readonly Diagnostic[] => {
   const others = resource.operations.filter(
     (operation) => operation !== "read" && operation !== "list",
   );
@@ -111,13 +122,7 @@ const refusalsOf = ({ resource, access, records }: AxumGraphServed): readonly Di
         ]),
     // Refused and not written without it, for the reason a resource's own
     // refusals give: it would hand every caller what the rules keep from some.
-    ...(guards(access)
-      ? [
-          refusal(
-            `The GraphQL written for axum does not ask who is calling yet, and "${resource.name}" has access rules.`,
-          ),
-        ]
-      : []),
+    // No Rust service has rules about one record yet, its routes included.
     ...(records === undefined
       ? []
       : [
@@ -207,9 +212,13 @@ type Named = Readonly<{
   answer: string;
   repository: string;
   operations: Resource["operations"];
+  /** What it is called on record: the path its routes are under. */
+  slug: string;
+  /** Whether its handlers ask who is calling, and so take a caller first. */
+  guarded: boolean;
 }>;
 
-const namedOf = ({ resource, module }: AxumGraphServed, index: number): Named => {
+const namedOf = ({ resource, module, access }: AxumGraphServed, index: number): Named => {
   const names = namesFor(resource);
 
   return {
@@ -220,39 +229,74 @@ const namedOf = ({ resource, module }: AxumGraphServed, index: number): Named =>
     answer: names.answer,
     repository: names.repository,
     operations: resource.operations,
+    slug: resource.slug,
+    guarded: guards(access),
   };
 };
 
 /** What each handler that is asked takes, and the answer that holds what it was asked for. */
 const ASKED = {
-  read: { given: "key: String", passed: "&key", found: "Found", as: "Reader" },
-  list: { given: "query: Query", passed: "&query, None", found: "Listed", as: "Lister" },
+  read: {
+    given: "key: String",
+    passed: "&key",
+    found: "Found",
+    as: "Reader",
+    entry: "Read",
+    named: "Some(&key)",
+  },
+  list: {
+    given: "query: Query",
+    passed: "&query, None",
+    found: "Listed",
+    as: "Lister",
+    entry: "List",
+    named: "None",
+  },
 } as const;
 
-/** One handler of a resource, as `Handlers` holds it. A list is asked for as JSON: with no `Accept`. */
+/**
+ * One handler of a resource, as `Handlers` holds it. A list is asked for as
+ * JSON: with no `Accept`.
+ *
+ * Where reads are kept the entry is written here, by the lines a route writes
+ * one by, once the handler has answered: a refusal and a failure are on record
+ * as much as a page is.
+ */
 const handlerOf = (
   operation: keyof typeof ASKED,
-  { type, parameter, module, answer }: Named,
+  { type, parameter, module, answer, guarded }: Named,
+  { identifies, keeps }: GraphHandling,
 ): readonly string[] => {
-  const { given, passed, found, as } = ASKED[operation];
+  const { given, passed, found, as, entry, named } = ASKED[operation];
+  const by = guarded || keeps ? "by" : "_by";
+  const handed = identifies || keeps ? `${given}, ${by}: By` : given;
+  const caller = guarded ? "&by.caller, " : "";
+  const challenge = guarded ? "Some(handlers::CHALLENGE)" : "None";
 
   return [
     `(${rustString(type)}, {`,
     `use ${module}::handlers::{self, ${answer}};`,
     "",
     `let repository = Arc::clone(&${parameter.toLowerCase()});`,
+    ...(keeps ? ["let audit = audit.clone();"] : []),
     "",
-    `Box::new(move |${given}| {`,
+    `Box::new(move |${handed}| {`,
     "let repository = Arc::clone(&repository);",
+    ...(keeps ? ["let audit = audit.clone();"] : []),
     "",
     "Box::pin(async move {",
-    `let answer = handlers::${operation}(&*repository, ${passed}).await?;`,
+    ...(keeps
+      ? [
+          `let answer = handlers::${operation}(${caller}&*repository, ${passed}).await;`,
+          `let answer = handlers::recorded(&audit, AuditOperation::${entry}, ${caller}${named}, &by.arrived, answer).await?;`,
+        ]
+      : [`let answer = handlers::${operation}(${caller}&*repository, ${passed}).await?;`]),
     "let status = answer.status();",
     "",
     `if let ${answer}::${found}(body) = answer {`,
     "found(&body)",
     `} else if let ${answer}::Refused(problem) = answer {`,
-    "refusal(status, &problem)",
+    identifies ? `refusal(status, &problem, ${challenge})` : "refusal(status, &problem)",
     "} else {",
     `Err(unread(${rustString(type)}))`,
     "}",
@@ -262,7 +306,22 @@ const handlerOf = (
   ];
 };
 
-const graphSource = (schema: GraphSchema, served: readonly Named[]): string => {
+/** What the module takes from where a project declares who is calling and what is put on record. */
+const takenFrom = (from: string | undefined, { identifies, keeps }: GraphHandling) =>
+  from === undefined
+    ? []
+    : [
+        `use ${from}::{${[...(keeps ? ["Arrived", "Audit", "AuditEntry", "AuditError", "AuditOperation"] : []), ...(identifies ? ["Caller"] : [])].join(", ")}};`,
+        "",
+      ];
+
+const graphSource = (
+  schema: GraphSchema,
+  served: readonly Named[],
+  handling: GraphHandling,
+  from: string | undefined,
+): string => {
+  const { identifies, keeps } = handling;
   const bounds = served.map(
     ({ parameter, module, repository }) => `${parameter}: ${module}::repository::${repository},`,
   );
@@ -273,6 +332,8 @@ const graphSource = (schema: GraphSchema, served: readonly Named[]): string => {
     schema.query
       .filter(({ operation }) => operation === asked)
       .map(({ name, resource }) => `(${rustString(name)}, ${rustString(resource)}),`);
+  // A graph that puts what it reads on record takes where to, as the routes do.
+  const generics = [...bounds, ...(keeps ? ["A: Audit,"] : [])].join(" ");
   const storage = `Repositories<${served.map(({ parameter }) => parameter).join(", ")}>`;
 
   return [
@@ -282,11 +343,14 @@ const graphSource = (schema: GraphSchema, served: readonly Named[]): string => {
     "//!",
     "//! A field that answers a record or a page asks the handler its own route asks.",
     "",
-    ...GRAPH_IMPORTS,
+    // The app's names among the module's own. The list ends with a blank line.
+    ...GRAPH_IMPORTS.slice(0, -1),
+    ...takenFrom(from, handling),
+    ...(from === undefined ? [""] : []),
     ...limits,
-    ...GRAPH_SHAPES,
+    ...graphShapes(handling),
     ...sendsJson("GraphBody"),
-    ...GRAPH_ANSWERED,
+    ...graphAnswered(handling),
     "/// The storage the fields read, one repository for each resource, by the name",
     "/// of its module.",
     `pub struct ${storage} {`,
@@ -296,7 +360,15 @@ const graphSource = (schema: GraphSchema, served: readonly Named[]): string => {
     "/// The handlers the fields ask, by the type of the records each answers. A",
     "/// handler of one resource and a handler of another are different types to Rust,",
     "/// and what asks them here is one function, so each is put behind the same one.",
-    `fn handlers<${bounds.join(" ")}>(repositories: ${storage}) -> Handlers {`,
+    ...(keeps
+      ? [
+          "///",
+          "/// Each puts what it was asked on record before it answers, by the function the",
+          "/// resource's own routes do that by. A field has no other way to ask, so none can",
+          "/// read what is on record nowhere.",
+        ]
+      : []),
+    `fn handlers<${generics}>(repositories: ${storage}${keeps ? ", audit: A" : ""}) -> Handlers {`,
     // Named by number, as the parameters are: a resource's own name could be
     // `repositories`.
     ...served.map(
@@ -305,11 +377,20 @@ const graphSource = (schema: GraphSchema, served: readonly Named[]): string => {
     "",
     "Handlers {",
     "read: HashMap::from([",
-    ...having("read").flatMap((one) => handlerOf("read", one)),
+    ...having("read").flatMap((one) => handlerOf("read", one, handling)),
     "]),",
     "list: HashMap::from([",
-    ...having("list").flatMap((one) => handlerOf("list", one)),
+    ...having("list").flatMap((one) => handlerOf("list", one, handling)),
     "]),",
+    ...(keeps
+      ? [
+          "record: Box::new(move |entry| {",
+          "let audit = audit.clone();",
+          "",
+          "Box::pin(async move { audit.record(entry).await })",
+          "}),",
+        ]
+      : []),
     "}",
     "}",
     "",
@@ -323,6 +404,35 @@ const graphSource = (schema: GraphSchema, served: readonly Named[]): string => {
     ...roots("list"),
     "];",
     "",
+    ...(identifies
+      ? [
+          "/// The types whose records' handlers ask who is calling. It decides nothing of who",
+          "/// may read them, which is theirs to say: only whether the request has to be asked",
+          "/// who sent it.",
+          "const GUARDED: &[&str] = &[",
+          ...served.filter(({ guarded }) => guarded).map(({ type }) => `${rustString(type)},`),
+          "];",
+          "",
+        ]
+      : []),
+    ...(keeps
+      ? [
+          "/// What each type's records are called on record: the path their routes are under.",
+          "const SLUGS: &[(&str, &str)] = &[",
+          ...served.map(({ type, slug }) => `(${rustString(type)}, ${rustString(slug)}),`),
+          "];",
+          "",
+          "/// Every field of `Query` in the schema's order, with the handler it asks and the",
+          "/// type of the records it asks for: what a request that is refused is on record as.",
+          "const ROOTS: &[(&str, AuditOperation, &str)] = &[",
+          ...schema.query.map(
+            ({ name, operation, resource }) =>
+              `(${rustString(name)}, AuditOperation::${ASKED[operation].entry}, ${rustString(resource)}),`,
+          ),
+          "];",
+          "",
+        ]
+      : []),
     "/// A field that answers the record another field points at: the type it is in",
     "/// and what it is called there, and then the field beside it that holds the",
     "/// key and the type of the record it answers.",
@@ -335,46 +445,123 @@ const graphSource = (schema: GraphSchema, served: readonly Named[]): string => {
     ),
     "];",
     "",
-    ...GRAPH_WORK,
+    ...graphWork(handling),
     "/// A graph over an app's storage. Hand it the repositories the routes are",
     "/// handed: a copy of one is the same records.",
-    `pub fn create_graph<${bounds.join(" ")}>(repositories: ${storage}) -> Graph {`,
-    "Graph::over(handlers(repositories))",
+    ...(keeps
+      ? [
+          "///",
+          "/// `audit` is where what a query reads is put on record, and what a request that",
+          "/// is refused asked for: hand it the one the routes are handed.",
+        ]
+      : []),
+    `pub fn create_graph<${generics}>(repositories: ${storage}${keeps ? ", audit: A" : ""}) -> Graph {`,
+    `Graph::over(handlers(repositories${keeps ? ", audit" : ""}))`,
     "}",
     "",
   ].join("\n");
 };
 
-const routesSource = (logs: AxumLogs): string =>
-  [
+/**
+ * The axum binding. Who is asking and how the request arrived are read off it
+ * by the functions a resource's routes read them by: the same text, written
+ * into this module as it is into each of those (`sentOnce`, `arriving`).
+ */
+const routesSource = (
+  logs: AxumLogs,
+  { identifies, keeps }: GraphHandling,
+  from: string | undefined,
+): string => {
+  const reads = identifies || keeps;
+
+  return [
+    ...(keeps ? ["use std::net::SocketAddr;"] : []),
     "use std::sync::Arc;",
     "",
     "use axum::body::Bytes;",
     "use axum::extract::rejection::{BytesRejection, FailedToBufferBody};",
-    "use axum::extract::{DefaultBodyLimit, FromRequest, Request, State};",
-    "use axum::http::{HeaderMap, HeaderValue, StatusCode, header};",
+    `use axum::extract::{${keeps ? "ConnectInfo, " : ""}DefaultBodyLimit, FromRequest, Request, State};`,
+    `use axum::http::{HeaderMap, ${keeps ? "HeaderName, " : ""}HeaderValue, StatusCode, header};`,
     "use axum::response::{IntoResponse, Response};",
     "use axum::routing::post;",
-    "use axum::{Json, Router};",
+    `use axum::{${keeps ? "Extension, " : ""}Json, Router};`,
     "",
+    ...(from === undefined
+      ? []
+      : [
+          `use ${from}::{${[...(keeps ? ["Arrived"] : []), ...(identifies ? ["Identify"] : [])].join(", ")}};`,
+          "",
+        ]),
     "use super::graph::{self, Graph, GraphBody, MAX_BODY_BYTES};",
     "",
     ...jsonBodyOf({
       body: "GraphBody",
       from: "graph",
-      read: [
-        "/// Nothing here asks who is calling, so there is nobody to turn away before",
-        "/// the body is read.",
-      ],
+      read: identifies
+        ? [
+            "/// It is read before anybody is asked who is calling, where a resource's route",
+            "/// asks first: whether a request has to be asked is in the query it holds.",
+          ]
+        : [
+            "/// Nothing here asks who is calling, so there is nobody to turn away before",
+            "/// the body is read.",
+          ],
     }),
+    // A header is read for the two things a resource's routes read one for.
+    ...(reads ? sentOnce : []),
+    ...(keeps ? arriving : []),
     "/// The one route. An answer is one caller's and one moment's, and a cache",
     "/// between here and there is told to keep none.",
-    "async fn answer(State(graph): State<Arc<Graph>>, request: Request) -> Response {",
-    "let mut response = match graph.answer(body_of(request).await).await {",
-    "Ok(answer) => (",
-    "StatusCode::from_u16(answer.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),",
-    "Json(answer.body),",
-    ").into_response(),",
+    ...(reads
+      ? [
+          `async fn answer${identifies ? "<I: Identify>" : ""}(`,
+          identifies
+            ? "State((graph, identify)): State<(Arc<Graph>, I)>,"
+            : "State(graph): State<Arc<Graph>>,",
+          "headers: HeaderMap,",
+          ...(keeps ? ["peer: Option<Extension<ConnectInfo<SocketAddr>>>,"] : []),
+          "request: Request,",
+          ") -> Response {",
+          ...(keeps ? ["let arrived = arrived_of(&headers, peer);"] : []),
+          "let body = body_of(request).await;",
+          ...(identifies
+            ? [
+                "// Asked where the graph waits for it, and at no other time.",
+                "let who = async {",
+                "let named = |name: &str| sent_once(&headers, name);",
+                "",
+                "identify.identify(&named).await",
+                "};",
+              ]
+            : []),
+          `let mut response = match graph.answer(${["body", ...(keeps ? ["arrived.clone()"] : []), ...(identifies ? ["who"] : [])].join(", ")}).await {`,
+        ]
+      : [
+          "async fn answer(State(graph): State<Arc<Graph>>, request: Request) -> Response {",
+          "let mut response = match graph.answer(body_of(request).await).await {",
+        ]),
+    ...(identifies
+      ? [
+          "Ok(answer) => {",
+          "let mut response = (",
+          "StatusCode::from_u16(answer.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),",
+          "Json(answer.body),",
+          ").into_response();",
+          "",
+          "// What to come back with, where a handler could not tell who was asking.",
+          "if let Some(challenge) = answer.challenge {",
+          "response.headers_mut().insert(header::WWW_AUTHENTICATE, HeaderValue::from_static(challenge));",
+          "}",
+          "",
+          "response",
+          "}",
+        ]
+      : [
+          "Ok(answer) => (",
+          "StatusCode::from_u16(answer.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),",
+          "Json(answer.body),",
+          ").into_response(),",
+        ]),
     "// What failed is for whoever runs the service, and never for the caller.",
     "Err(failure) => {",
     sayFailed(logs, `${GRAPH_FOLDER}: {failure}`),
@@ -384,7 +571,7 @@ const routesSource = (logs: AxumLogs): string =>
     "",
     'response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));',
     "",
-    "response",
+    keeps ? "naming(&arrived, response)" : "response",
     "}",
     "",
     "/// Any method but a POST. A query in an address would be kept by whatever",
@@ -395,20 +582,48 @@ const routesSource = (logs: AxumLogs): string =>
     "}",
     "",
     "/// The route, to nest where the graph lives:",
-    '/// `Router::new().nest("/graphql", graph_routes(graph))`.',
-    "pub fn graph_routes(graph: Graph) -> Router {",
-    "Router::new()",
-    '.route("/", post(answer).fallback(no_such_route))',
-    ".with_state(Arc::new(graph))",
+    `/// \`Router::new().nest("/graphql", graph_routes(graph${identifies ? ", identify" : ""}))\`.`,
+    ...(identifies
+      ? [
+          "///",
+          "/// `identify` is how to find out who sent a request: hand it the one the routes",
+          "/// are handed. It is asked once for a request, where the query reaches a resource",
+          "/// that asks who is calling, and what it says is handed to every handler the",
+          "/// query asks.",
+          "pub fn graph_routes<I: Identify>(graph: Graph, identify: I) -> Router {",
+          "Router::new()",
+          '.route("/", post(answer::<I>).fallback(no_such_route))',
+          ".with_state((Arc::new(graph), identify))",
+        ]
+      : [
+          "pub fn graph_routes(graph: Graph) -> Router {",
+          "Router::new()",
+          '.route("/", post(answer).fallback(no_such_route))',
+          ".with_state(Arc::new(graph))",
+        ]),
     "}",
     "",
   ].join("\n");
+};
 
 export const emitAxumGraph = ({
   served,
   audited,
+  audit,
   logs = DEFAULT_AXUM_LOGS,
 }: AxumGraphInput): AxumGraphOutput => {
+  const handling: GraphHandling = {
+    identifies: served.some(({ access }) => guards(access)),
+    keeps: keepsReads(audited),
+  };
+  // A Rust type is its name: a caller one module declares is no caller to the
+  // handlers that take another's, and the same goes for an entry.
+  const declaring = [
+    ...new Set([
+      ...served.flatMap(({ access }) => (guards(access) ? [access.from] : [])),
+      ...(handling.keeps && audit !== undefined ? [audit.from] : []),
+    ]),
+  ];
   const refusals = [
     ...(served.length === 0
       ? [refusal("There is no resource for GraphQL to answer for, and a schema needs one.")]
@@ -416,10 +631,17 @@ export const emitAxumGraph = ({
     ...served.flatMap(refusalsOf),
     // A read that a project keeps on record and GraphQL does not would be the
     // way to read without leaving a trace.
-    ...(keepsReads(audited)
+    ...(handling.keeps && audit === undefined
       ? [
           refusal(
-            'The GraphQL written for axum puts nothing on record yet, and this project keeps its reads ("audit": "reads-and-writes").',
+            'This project keeps its reads ("audit": "reads-and-writes"), and nothing says where an entry is declared. Resources generated on their own each declare one, and one graph has one record to put what it reads on: hand over "audit", the module they all take it from.',
+          ),
+        ]
+      : []),
+    ...(declaring.length > 1
+      ? [
+          refusal(
+            `Who is calling and what is put on record are declared in more than one module (${listed(declaring)}), and one graph hands every resource the same caller and the same entries.`,
           ),
         ]
       : []),
@@ -437,8 +659,11 @@ export const emitAxumGraph = ({
     folder: GRAPH_FOLDER,
     files: [
       { path: "mod.rs", content: moduleSource },
-      { path: `${GRAPH_MODULE}.rs`, content: graphSource(schema.value, served.map(namedOf)) },
-      { path: `${GRAPH_ROUTES_MODULE}.rs`, content: routesSource(logs) },
+      {
+        path: `${GRAPH_MODULE}.rs`,
+        content: graphSource(schema.value, served.map(namedOf), handling, declaring[0]),
+      },
+      { path: `${GRAPH_ROUTES_MODULE}.rs`, content: routesSource(logs, handling, declaring[0]) },
       { path: `${GRAPH_SCHEMA_MODULE}.rs`, content: schemaSource(schema.value) },
     ],
     diagnostics: schema.diagnostics,

@@ -81,7 +81,7 @@ import { rustString } from "./rust.js";
  * `into_make_service_with_connect_info::<SocketAddr>()`, or what a project's
  * `src/listen.rs` does as it accepts each connection.
  */
-const arriving: readonly string[] = [
+export const arriving: readonly string[] = [
   "/// How a request arrived, to go on record with what it is answered: the id",
   "/// this service gives it, the address it came from, and what its headers",
   "/// said of either (`Arrived`, where the handlers are).",

@@ -234,9 +234,11 @@ async fn team(held: &MemoryRepositories, name: &str) -> String {
 }
 
 /// Fails with the lists of a query asked for together (each put in a task of its
-/// own, say), and with a page that is wanted twice asked for twice.
+/// own, say), and with one page read for two fields that ask for the same one:
+/// the TypeScript service reads it for each, and where reads are kept both are on
+/// record.
 #[tokio::test]
-async fn lists_are_read_one_after_another_and_each_page_once() {
+async fn lists_are_read_one_after_another_and_once_for_each_field() {
     let held = memory_repositories();
 
     team(&held, "Core").await;
@@ -266,7 +268,9 @@ async fn lists_are_read_one_after_another_and_each_page_once() {
     // `a` and `c` ask for the same page.
     assert_eq!(
         *lists.lock().expect("a lock"),
-        ["begun", "done", "begun", "done", "begun", "done"]
+        [
+            "begun", "done", "begun", "done", "begun", "done", "begun", "done"
+        ]
     );
 }
 

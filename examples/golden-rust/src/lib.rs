@@ -43,3 +43,8 @@ pub mod own_graphql;
 // given inside braces is read from a folder named for the module, which this
 // crate does not have: Windows finds the file all the same, and Linux does not.
 pub mod followed;
+
+// And the linked project again, asking who is calling and putting what is read
+// on record, with a graph that does both, in guarded/. In a file of its own for
+// the same reason.
+pub mod guarded;
