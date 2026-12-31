@@ -417,7 +417,7 @@ const arrival = (c: Context): Arrived => {
  *
  *     app.route("/graphql", createGraphRoutes(repositories, identify, audit));
  *
- *   POST /  one query, as JSON: 200 with `data`, and `errors` for each field a
+ *   POST /  one request, as JSON: 200 with `data`, and `errors` for each field a
  *           handler refused; 400, 408, 413, 415 or 422 for a request that was
  *           not run, as a route answers the same refusal
  *
@@ -429,9 +429,10 @@ const arrival = (c: Context): Arrived => {
  * for a request, where the query reaches anything that asks, and what it
  * says is handed to every handler the query asks.
  *
- * `audit` is where what a query reads is put on record: an entry for each
- * handler it asks, all under the one request, as a route writes them. Left
- * out, nothing is, which is for a test and not for a server.
+ * `audit` is where what a request asks is put on record, by the handlers it
+ * asks, all under the one request: what a route would have put there and
+ * nothing else. Left out, nothing is, which is for a test and not for a
+ * server.
  */
 export const createGraphRoutes = (
   repositories: Repositories,

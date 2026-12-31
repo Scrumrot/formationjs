@@ -52,6 +52,9 @@ const ASKED_WHO = authentication !== undefined;
  */
 type Kept = AuditEntry & Readonly<{ returned?: number }>;
 
+/** The handlers that only read: as text, since a project that keeps no read has no entry of one to compare with. */
+const READING: readonly string[] = ["read", "list"];
+
 type Answer = Readonly<{
   status: number;
   headers: Readonly<Record<string, string | readonly string[] | undefined>>;
@@ -286,6 +289,118 @@ describe("GraphQL, in the project as it is served", () => {
     expect(entries.length).toBe(before.entries);
   });
 
+  it("refuses a mutation a page of another site had a browser send, and stores nothing", async () => {
+    const { ask, bearer, entries, identified } = await started();
+    const who = await bearer();
+    const send = (site: readonly string[]) =>
+      ask("/graphql", {
+        lines: ["Content-Type", "application/json", ...site, ...who],
+        body: JSON.stringify({
+          query: `mutation { createTask(input: { title: "Forged" }) { title } }`,
+        }),
+      });
+    const total = async (): Promise<unknown> =>
+      ((await ask("/tasks", { method: "GET", lines: who })).body as Readonly<{ total: unknown }>)
+        .total;
+    const refused = [
+      await send(["Origin", "https://elsewhere.example", "Sec-Fetch-Site", "cross-site"]),
+      await send(["Sec-Fetch-Site", "same-site"]),
+    ];
+
+    expect(refused.map((answer) => [answer.status, answer.body])).toEqual([
+      [403, REFUSED],
+      [403, REFUSED],
+    ]);
+    // Before the app heard of either: nobody was asked who it was from.
+    expect([identified.times, entries.length]).toEqual([0, 0]);
+    expect(await total()).toBe(0);
+    // The same request from a page of the app's own is what it was refused.
+    expect((await send(["Sec-Fetch-Site", "same-origin"])).body).toEqual({
+      data: { createTask: { title: "Forged" } },
+    });
+    expect(await total()).toBe(1);
+  });
+
+  it("writes for whom the routes write, and puts a write on record as they do, in every project", async () => {
+    const { ask, bearer, entries, query } = await started();
+    const who = await bearer();
+    const writes = (written: readonly Kept[]): readonly Kept[] =>
+      written.filter(({ operation }) => !READING.includes(operation));
+    const said = ({ request: _under, key: _which, ...entry }: Kept): unknown => entry;
+    const sent = ["Content-Type", "application/json", ...who];
+    const taskIn = (answer: Answer): Readonly<Record<string, unknown>> =>
+      answer.body as Readonly<Record<string, unknown>>;
+
+    // The routes first: made, changed, held to a version it is not at, removed.
+    const routed = taskIn(
+      await ask("/tasks", { lines: sent, body: JSON.stringify({ title: "Routed" }) }),
+    );
+    const at = `/tasks/${String(routed["id"])}`;
+
+    await ask(at, { method: "PATCH", lines: sent, body: JSON.stringify({ title: "Changed" }) });
+    await ask(at, {
+      method: "PATCH",
+      lines: [...sent, "If-Match", '"0000000000000000"'],
+      body: JSON.stringify({ title: "Late" }),
+    });
+    await ask(at, { method: "DELETE", lines: who });
+
+    const byRoutes = writes(entries.splice(0));
+    const made = await query(
+      `mutation { createTask(input: { title: "Graphed" }) { id title etag } }`,
+      who,
+    );
+    const task = (
+      made.body as Readonly<{ data: Readonly<{ createTask: Readonly<Record<string, unknown>> }> }>
+    ).data.createTask;
+    const id = JSON.stringify(task["id"]);
+    const held = await ask(`/tasks/${String(task["id"])}`, { method: "GET", lines: who });
+    const changed = await query(
+      `mutation {
+        reviseTask(id: ${id}, input: { title: "Changed" }) { title }
+        late: reviseTask(id: ${id}, input: { title: "Late" }, ifMatch: "0") { title }
+        deleteTask(id: ${id})
+      }`,
+      who,
+    );
+    const byGraph = writes(entries.splice(0));
+
+    expect(held.body).toMatchObject({ id: task["id"], title: "Graphed" });
+    expect(held.headers["etag"]).toBe(task["etag"]);
+    expect(changed.body).toMatchObject({
+      data: { reviseTask: { title: "Changed" }, late: null, deleteTask: true },
+      errors: [{ path: ["late"], extensions: { error: "changed" } }],
+    });
+    expect((await ask(`/tasks/${String(task["id"])}`, { method: "GET", lines: who })).status).toBe(
+      404,
+    );
+    expect(byRoutes.map(({ operation, status }) => [operation, status])).toEqual([
+      ["create", 201],
+      ["revise", 200],
+      ["revise", 412],
+      ["remove", 204],
+    ]);
+    expect(byGraph.map(said)).toEqual(byRoutes.map(said));
+    // The three of one request are under the id it was answered with.
+    expect(byGraph.slice(1).map((entry) => entry.request)).toEqual(
+      Array.from({ length: 3 }, () => changed.headers["x-request-id"]),
+    );
+
+    // And nobody the project does not know writes anything.
+    const unsigned = await query(`mutation { createTask(input: { title: "Whose" }) { id } }`);
+    const { total } = (await ask("/tasks", { method: "GET", lines: who })).body as Readonly<{
+      total: unknown;
+    }>;
+
+    expect(unsigned.status).toBe(200);
+    expect(unsigned.body).toMatchObject(
+      ASKED_WHO
+        ? { data: { createTask: null }, errors: [{ extensions: { error: "unauthenticated" } }] }
+        : { data: { createTask: { id: expect.any(String) as unknown } } },
+    );
+    expect(total).toBe(ASKED_WHO ? 0 : 1);
+  });
+
   it("reads no body that is not said to be JSON, which is all a page of another site can send unasked", async () => {
     const { ask, bearer, identified } = await started();
     const who = await bearer();
@@ -343,11 +458,13 @@ describe("GraphQL, in the project as it is served", () => {
     expect(answer.body).toMatchObject({ data: { tasks: { total: 1 }, task: { id } } });
 
     if (!READS_KEPT) {
-      // Nothing is written, and so there is no id to join it to: a read on
-      // the routes of such a project is given none either.
+      // Nothing is written. A read on the routes of such a project is given
+      // no id. A query is given one all the same: it is told before the body
+      // is read, which may as well have held a mutation, and that has entries.
       expect(routed).toEqual([]);
       expect(written).toEqual([]);
-      expect(given).toBeUndefined();
+      expect(listed.headers["x-request-id"]).toBeUndefined();
+      expect(given).toMatch(/^[0-9a-f-]{36}$/);
 
       return;
     }

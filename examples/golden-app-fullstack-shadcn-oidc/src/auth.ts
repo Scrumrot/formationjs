@@ -247,7 +247,9 @@ const tokenAtFault = (cause: unknown): boolean =>
  * such a character in it to begin with.)
  */
 const bearerOf = (authorization: string | undefined): string | undefined =>
-  /^Bearer +([^ ]+)$/i.exec((authorization ?? "").replace(/^[ \t]+|[ \t]+$/g, ""))?.[1];
+  /^Bearer +([^ ]+)$/i.exec(
+    (authorization ?? "").replace(/^[ \t]+/, "").replace(/([^ \t])[ \t]+$/, "$1"),
+  )?.[1];
 
 /**
  * What a token holds at a path, going down by one name at a time.

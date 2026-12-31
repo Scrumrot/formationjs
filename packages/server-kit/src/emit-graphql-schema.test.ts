@@ -48,11 +48,17 @@ const listOf = (of: FieldShape): FieldShape => ({ kind: "array", of });
 
 type Stated = Readonly<{ name: string; fields: readonly FieldNode[]; options?: ResourceOptions }>;
 
+/**
+ * What a resource is held to where a case says nothing of it: reads. What a
+ * write adds to a schema is asked of the resources that name their writes.
+ */
+const READS: ResourceOptions = { operations: ["list", "read"] };
+
 /** Several schemas as the resources of one project, each told of the others as a project tells it. */
 const resourcesOf = (...stated: readonly Stated[]): readonly Resource[] => {
   const forms = stated.map(({ name, fields, options }) => ({
     form: { name, fields, diagnostics: [] },
-    options: options ?? {},
+    options: { ...READS, ...options },
   }));
   const others = forms.flatMap(({ form, options }) => targetFromForm(form, options));
 
@@ -230,6 +236,12 @@ input MessageSort {
   descending: Boolean = false
 }
 
+"A whole message, as it is sent. What each field may hold is checked when it is written, as the routes check it."
+input MessageInput {
+  threadId: ID!
+  body: String!
+}
+
 type Query {
   "One thread, by its id. Null where there is none of that key, and where there is one that is not the caller's to read."
   thread(id: ID!): Thread
@@ -260,13 +272,23 @@ type Query {
     after: String
   ): MessagePage
 }
+
+"Each field is a write of its own, in a transaction of its own, and they are made one after another in the order they are asked for. A request with several is not atomic: one that is refused leaves the ones before it made, and the ones after it are made too. A request that fails (a status of 500) makes none after the one that failed, and those before it stand."
+type Mutation {
+  "Creates a message, and answers it as it was stored."
+  createMessage(input: MessageInput!): Message
+}
 `);
   });
 
-  it("is reads only: no type to write through, and none to be told of changes by", () => {
+  it("has no type to be told of changes by, and none to write through where nothing can be written", () => {
     const { text: document, schema } = written(resources);
+    const { text: unwritten, schema: reads } = written(order([field("title", text)]));
 
-    expect(document).not.toMatch(/^type (Mutation|Subscription)\b/m);
+    expect(document).not.toMatch(/^type Subscription\b/m);
+    expect(unwritten).not.toMatch(/^type Mutation\b/m);
+    expect([reads.mutation, reads.versions]).toEqual([[], []]);
+    expect(unwritten).not.toMatch(/^input Order(Input|Changes)\b/m);
     expect(document).not.toContain("_version");
     expect(schema.definitions.map((one) => one.name)).not.toContain("Query");
   });
@@ -1425,5 +1447,243 @@ describe("a name GraphQL can say", () => {
     expect(
       ["", "1a", "a-b", "a.b", "a b", "__a", "__", "naïve", "a$", "*"].filter(isGraphName),
     ).toEqual([]);
+  });
+});
+
+describe("what a resource is written by", () => {
+  const WRITES: ResourceOptions = { operations: ["read", "create", "update", "delete"] };
+  const union: FieldShape = { kind: "union", variants: [text, whole] };
+  /** The fields of `Mutation` a schema has, by name. */
+  const mutations = (made: Written): readonly string[] =>
+    made.schema.mutation.map((one) => one.name);
+
+  it("is one field of Mutation for each write its handlers take, and none for one it lacks", () => {
+    const of = (...operations: readonly Operation[]) =>
+      written(
+        order([field("title", text)], { operations: ["read", ...operations] }),
+      ).schema.mutation.map((one) => [one.name, one.operation]);
+
+    expect(of("create", "update", "delete")).toEqual([
+      ["createOrder", "create"],
+      ["replaceOrder", "update"],
+      ["reviseOrder", "revise"],
+      ["deleteOrder", "remove"],
+    ]);
+    expect(of("create")).toEqual([["createOrder", "create"]]);
+    expect(of("update")).toEqual([
+      ["replaceOrder", "update"],
+      ["reviseOrder", "revise"],
+    ]);
+    expect(of("delete")).toEqual([["deleteOrder", "remove"]]);
+  });
+
+  it("answers the record, or yes for a delete, and each may be null", () => {
+    const made = written(order([field("title", text)], WRITES));
+
+    expect(made.schema.mutation.map((one) => one.type)).toEqual([
+      { kind: "named", name: "Order", required: false },
+      { kind: "named", name: "Order", required: false },
+      { kind: "named", name: "Order", required: false },
+      { kind: "named", name: "Boolean", required: false },
+    ]);
+    expect(
+      made.schema.mutation.map((one) => one.arguments.map((argument) => argument.name)),
+    ).toEqual([
+      ["input"],
+      ["id", "input", "ifMatch"],
+      ["id", "input", "ifMatch"],
+      ["id", "ifMatch"],
+    ]);
+  });
+
+  it("takes what a write accepts: every field a body has, required as a body is held to it", () => {
+    const { text: document, said } = written(
+      order(
+        [
+          field("title", text),
+          field("note", text, { optional: true }),
+          field("due", { kind: "date", time: false, encoding: "iso-string" }, { nullable: true }),
+          field("state", choice("open", "closed")),
+          field("lines", listOf(group(within(["lines", "*", "price"], whole)))),
+          field(
+            "placedAt",
+            { kind: "date", time: true, encoding: "iso-string" },
+            { readOnly: true },
+          ),
+        ],
+        WRITES,
+      ),
+    );
+
+    expect(said).toEqual([]);
+    // The server's own fields are in the type and in neither input.
+    expect(definition(document, "input OrderInput")).toBe(
+      `"A whole order, as it is sent. What each field may hold is checked when it is written, as the routes check it."
+input OrderInput {
+  title: String!
+  note: String
+  "Has to be sent, and may be null."
+  due: Date
+  state: OrderState!
+  lines: [OrderLineInput!]!
+}`,
+    );
+    expect(definition(document, "input OrderChanges")).toBe(
+      `"What to change of an order. A field left out is kept, and one sent as null is blanked. A nested value is replaced whole."
+input OrderChanges {
+  title: String
+  note: String
+  due: Date
+  state: OrderState
+  lines: [OrderLineInput!]
+}`,
+    );
+    // A nested value is one input, whichever of the two it is sent in.
+    expect(definition(document, "input OrderLineInput")).toBe(`input OrderLineInput {
+  "A whole number."
+  price: Float!
+}`);
+  });
+
+  it("leaves a field it cannot say out of both inputs, and says which a replace takes away", () => {
+    const made = written(
+      order([field("title", text), field("either", union, { optional: true })], WRITES),
+    );
+
+    // Said once, where it was left out of the type.
+    expect(codes(made.said)).toEqual([["graphql/field-left-out", "either"]]);
+    expect(definition(made.text, "input OrderInput")).not.toContain("either");
+    expect(definition(made.text, "input OrderChanges")).not.toContain("either");
+    expect(made.schema.mutation.find((one) => one.name === "replaceOrder")?.description).toContain(
+      "and so is what the record held in `either`, which this schema cannot say: `reviseOrder` keeps",
+    );
+  });
+
+  it("has no mutation that could never succeed: one that has to be sent what cannot be said", () => {
+    const made = written(order([field("title", text), field("either", union)], WRITES));
+
+    // A revise is sent only what changes, so it asks for no such field.
+    expect(mutations(made)).toEqual(["reviseOrder", "deleteOrder"]);
+    expect(made.text).not.toMatch(/^input OrderInput\b/m);
+    expect(made.said.map((one) => one.message)).toEqual([
+      expect.stringContaining('"either" of Order'),
+      expect.stringContaining(
+        'no mutation to create Order: it has to be sent "either", which the schema cannot say',
+      ),
+      expect.stringContaining('no mutation to replace Order: it has to be sent "either"'),
+    ]);
+  });
+
+  it("leaves a nested value out of the inputs where something in it has to be sent and cannot be", () => {
+    const nested = (optional: boolean) =>
+      written(
+        order(
+          [
+            field("title", text),
+            field("ship", group(within(["ship", "to"], text), within(["ship", "either"], union)), {
+              optional,
+            }),
+          ],
+          WRITES,
+        ),
+      );
+    const made = nested(true);
+
+    // Read all the same, less the field: what is held can be shown.
+    expect(definition(made.text, "type OrderShip")).toContain("to: String");
+    expect(definition(made.text, "input OrderInput")).not.toContain("ship");
+    expect(codes(made.said)).toEqual([
+      ["graphql/field-left-out", "ship.either"],
+      ["graphql/input-left-out", "ship"],
+    ]);
+    expect(mutations(made)).toHaveLength(4);
+    // And where the record cannot be without it, neither can a whole one be sent.
+    expect(mutations(nested(false))).toEqual(["reviseOrder", "deleteOrder"]);
+  });
+
+  it("has no mutation that takes an input where no field can be sent", () => {
+    const made = written(
+      order([field("placedBy", text, { readOnly: true, caller: "creator" })], {
+        operations: ["read", "create", "update", "delete"],
+      }),
+    );
+
+    expect(mutations(made)).toEqual(["deleteOrder"]);
+    expect(codes(made.said).map(([code]) => code)).toEqual([
+      "graphql/mutation-left-out",
+      "graphql/mutation-left-out",
+      "graphql/mutation-left-out",
+    ]);
+  });
+
+  it("takes no name from what is read: an input that would is left out, and the run goes on", () => {
+    // `OrderInput` is the type of the field `input` already.
+    const made = written(
+      order([field("title", text), field("input", group(within(["input", "a"], text)))], WRITES),
+    );
+
+    expect(definition(made.text, "type OrderInput")).toBe("type OrderInput {\n  a: String\n}");
+    expect(made.text).not.toMatch(/^input OrderInput\b/m);
+    expect(mutations(made)).toEqual(["reviseOrder", "deleteOrder"]);
+    expect(made.said.map((one) => one.message)).toEqual([
+      expect.stringContaining('its input would be called "OrderInput", a name the schema has'),
+      expect.stringContaining('its input would be called "OrderInput", a name the schema has'),
+    ]);
+  });
+
+  it("leaves a nested value out where its input would take the name of a type that is read", () => {
+    // `ship.input` is read as an OrderShipInput, which `ship` would be sent as.
+    const made = written(
+      order(
+        [
+          field("title", text),
+          field(
+            "ship",
+            group(within(["ship", "input"], group(within(["ship", "input", "a"], text)))),
+            {
+              optional: true,
+            },
+          ),
+        ],
+        WRITES,
+      ),
+    );
+
+    expect(definition(made.text, "type OrderShipInput")).toContain("a: String");
+    expect(made.text).not.toMatch(/^input OrderShipInput\b/m);
+    expect(definition(made.text, "input OrderInput")).not.toContain("ship");
+    expect(codes(made.said)).toEqual([["graphql/input-left-out", "ship"]]);
+    expect(mutations(made)).toHaveLength(4);
+  });
+
+  it("answers a record's version beside its fields where something can be held to one", () => {
+    const of = (...operations: readonly Operation[]) =>
+      written(order([field("title", text)], { operations: ["read", ...operations] }));
+
+    expect(definition(of("update").text, "type Order")).toContain("\n  etag: String!\n}");
+    expect(of("delete").schema.versions).toEqual([{ type: "Order", name: "etag" }]);
+    // Nothing to hold to a version: a field nobody could use.
+    expect(of("create").schema.versions).toEqual([]);
+    expect(of("create").text).not.toContain("etag");
+  });
+
+  it("leaves a record its own field called etag, and says where the version is then", () => {
+    const made = written(order([field("etag", text)], WRITES));
+
+    expect(definition(made.text, "type Order")).toBe("type Order {\n  id: ID!\n  etag: String!\n}");
+    expect(made.schema.versions).toEqual([]);
+    expect(codes(made.said)).toEqual([["graphql/version-unnamed", ""]]);
+    expect(made.text).toContain("which is what a record's `ETag` on the routes said");
+  });
+
+  it("says that the key of a body names nothing, where a body has one", () => {
+    const made = written(
+      order([field("code", text), field("title", text)], { ...WRITES, key: "code" }),
+    );
+
+    expect(definition(made.text, "input OrderInput")).toContain("code: ID!");
+    expect(made.schema.mutation.find((one) => one.name === "replaceOrder")?.description).toContain(
+      "The record written is the one `id` names, whatever `code` the input holds.",
+    );
   });
 });

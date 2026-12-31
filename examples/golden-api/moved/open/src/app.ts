@@ -23,6 +23,7 @@ import {
   stageInputSchema,
 } from "./stages";
 import type { SqlClient } from "./parcels";
+import { createGraphRoutes } from "./graphql/routes";
 
 /** One repository per resource: everything the app asks of storage. */
 export type Repositories = Readonly<{
@@ -430,6 +431,10 @@ export const openApi = (info: ApiInfo) => {
  * takes one for the same reason: whoever stops this process says so once, and
  * the line is right on the day a list is followed.
  *
+ * It answers GraphQL at `POST /graphql` too, over the same storage and
+ * through the same handlers as the routes, so what a caller may read and
+ * write there is what they may read and write here.
+ *
  * It also serves its own description at `/openapi.json`, under the name and
  * version it is given here.
  */
@@ -463,6 +468,7 @@ export const createApp = (
   app.get("/openapi.json", (c) => c.json(openApi(info)));
   app.route("/parcels", createParcelRoutes(repositories.parcels, audit));
   app.route("/stages", createStageRoutes(repositories.stages, audit));
+  app.route("/graphql", createGraphRoutes(repositories, audit));
 
   return app;
 };

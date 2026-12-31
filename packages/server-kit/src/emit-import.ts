@@ -155,7 +155,7 @@ export const MAX_CSV_BYTES = ${MAX_CSV_BYTES};
 export const sendsCsv = (contentType: string | undefined): boolean =>
 contentType !== undefined &&
 /^[\t\x20-\x7e]*$/.test(contentType) &&
-(contentType.split(";")[0] ?? "").replace(/^[ \t]+|[ \t]+$/g, "").toLowerCase() === "text/csv";
+/^[ \t]*text\/csv[ \t]*$/i.test(contentType.split(";")[0] ?? "");
 `.split("\n");
 
 /**

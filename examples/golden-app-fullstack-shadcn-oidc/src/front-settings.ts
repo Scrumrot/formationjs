@@ -261,7 +261,7 @@ const MORE = "API_FORWARD_HEADERS";
 const added = (settings: Settings): readonly Named[] =>
   (said(settings, MORE) ?? "")
     .split(",")
-    .map((name) => name.replace(/^[ \t]+|[ \t]+$/g, ""))
+    .map((name) => name.replace(/^[ \t]+/, "").replace(/([^ \t])[ \t]+$/, "$1"))
     .filter((name) => name !== "")
     .map((name) => ({ name, by: MORE }));
 

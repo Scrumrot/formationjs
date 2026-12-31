@@ -1867,6 +1867,24 @@ const revising = (
 };
 
 /**
+ * `versionOf`, as a module declares it for a record of one type. Exported for
+ * the module that answers GraphQL, which says the version of each record of a
+ * list and has only the record to make it from: a tag made there by any other
+ * lines would be one the handlers refuse.
+ */
+export const versionLines = (recordType: string): readonly string[] => [
+  `const versionOf = (record: ${recordType}): string =>`,
+  '  `"${new TextEncoder()',
+  "    .encode(JSON.stringify(record))",
+  "    .reduce(",
+  "      (hash, byte) => BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n),",
+  "      0xcbf29ce484222325n,",
+  "    )",
+  "    .toString(16)",
+  '    .padStart(16, "0")}"`;',
+];
+
+/**
  * A record's version, and what holds a write to one.
  *
  * The version is made from the record as it is answered and is kept nowhere.
@@ -1898,15 +1916,7 @@ const versioning = (resource: Resource, names: ServerNames): readonly string[] =
         " * record's JSON, 64 bits: enough to tell a record from what it was, and not",
         " * a secret.)",
         " */",
-        `const versionOf = (record: ${names.recordType}): string =>`,
-        '  `"${new TextEncoder()',
-        "    .encode(JSON.stringify(record))",
-        "    .reduce(",
-        "      (hash, byte) => BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n),",
-        "      0xcbf29ce484222325n,",
-        "    )",
-        "    .toString(16)",
-        '    .padStart(16, "0")}"`;',
+        ...versionLines(names.recordType),
         "",
       ]
     : []),
@@ -1939,7 +1949,11 @@ const versioning = (resource: Resource, names: ServerNames): readonly string[] =
         // empty list being one of nothing and `includes` then taking nothing.
         `const matches = (ifMatch: string, record: ${names.recordType}): boolean => {`,
         "if (!/^[\\t\\x20-\\x7e]*$/.test(ifMatch)) return false;",
-        'if (ifMatch.replace(/^[ \\t]+|[ \\t]+$/g, "") === "*") return true;',
+        // One pattern from the start of the header, and not the header with its
+        // blanks taken off and then compared: a pattern for the blanks at an end
+        // is tried from every blank of a run of them, which for the sixteen
+        // thousand a header may hold was a seventh of a second of one request.
+        "if (/^[ \\t]*\\*[ \\t]*$/.test(ifMatch)) return true;",
         'if (!/^[ \\t]*(?:W\\/)?"[^"]*"[ \\t]*(?:,[ \\t]*(?:W\\/)?"[^"]*"[ \\t]*)*$/.test(ifMatch)) return false;',
         "",
         "const version = versionOf(record);",
@@ -2081,7 +2095,10 @@ export const csvHelpers = (resource: Resource, names: ServerNames): readonly str
     "// first is the type, and `;text/csv` names none. Left out, the empty piece",
     "// made the parameter after it the type.",
     'const [type = "", ...parameters] = (`;${entry}`.match(/;(?:[^";]|"(?:[^"\\\\]|\\\\.)*")*/g) ?? []).map(',
-    '(part) => part.slice(1).replace(/^[ \\t]+|[ \\t]+$/g, ""),',
+    "// The blanks at its end are asked for after a character that is not one. Asked",
+    "// for alone they are looked for from every blank of a run, and that took time",
+    "// that grew as the square of a long run's length.",
+    '(part) => part.slice(1).replace(/^[ \\t]+/, "").replace(/([^ \\t])[ \\t]+$/, "$1"),',
     ");",
     "// The least of the weights an entry states, and 1 where it states none. One",
     "// weight is all HTTP gives an entry: of two, a weight of nothing is the one",
@@ -3076,8 +3093,10 @@ export const sendsJsonLines: readonly string[] = [
   "export const sendsJson = (contentType: string | undefined): boolean =>",
   "contentType !== undefined &&",
   String.raw`/^[\t\x20-\x7e]*$/.test(contentType) &&`,
-  String.raw`(contentType.split(";")[0] ?? "").replace(/^[ \t]+|[ \t]+$/g, "").toLowerCase() ===`,
-  `"${JSON_MEDIA_TYPE}";`,
+  // One pattern from the start of the type, for the reason `matches` asks for its
+  // `*` so: taking the blanks off an end first took time that grew as the square
+  // of a run of them.
+  String.raw`/^[ \t]*${JSON_MEDIA_TYPE.replace("/", "\\/")}[ \t]*$/i.test(contentType.split(";")[0] ?? "");`,
 ];
 
 /** Binds `id` from the text in the URL, answering 404 first when it cannot be a key. */

@@ -1580,7 +1580,35 @@ question the registry already asks, and is listed there as `planned` before it i
   not install. A `Host` that is no host name is that server's 400 and is held by no
   test.
 
-  Not built: mutations, typed unions, the subgraph, and Rust.
+  Built, the fourth slice: mutations, beside the same three frameworks. `Mutation` has a
+  field for each write a resource's handlers take (`createTask`, `replaceTask`,
+  `reviseTask`, `deleteTask`: the four `operationId`s of the OpenAPI document), and each
+  hands its input to the handler the route asks through the function that would have read
+  the body. So validation, access, record rules, moves and the audit entry stay where they
+  were. An input is read off what a write accepts, and what GraphQL cannot say is left out
+  and reported: a nested value, or a whole mutation where it has to be sent such a field.
+  A name that was in the schema before keeps its meaning. A project that had an
+  `OrderInput` type loses the mutations that would have wanted the name and not the run.
+  A record's version is a field, `etag`, made by the lines the handlers make it by, since
+  a query answers many records and has no header for each. A mutation takes it back as
+  `ifMatch`. A request has ten writes at the most, made one after another and each in its
+  own transaction, so it is not atomic, and the schema says so to whoever reads it. After
+  a failure nothing more is written: the answer is a 500, and a client told that must not
+  find later writes made.
+
+  Held by `examples/golden-api/src/graphql-writes.test.ts` (the three `moved/` projects,
+  in memory and in Postgres, each case asking what was stored), by `laws/surfaces.test.ts` (every
+  handler that writes has one field or is reported, every field a write accepts is in the
+  input or reported, and in projects made at random each write is made twice, by a route
+  and by the graph, for four callers, with the same answer, the same record stored and the
+  same entry), by `project-graphql-compiles.test.ts` for the projects that write some of it
+  or none, and by the journeys of the three created apps, where a mutation from a page of
+  another site is refused.
+
+  Known and not closed: a write by the graph does not wake a followed list, which finds it
+  at its next look (two seconds), as it does one made through the tools for an agent.
+
+  Not built: typed unions, the subgraph, and Rust.
   `/graphql` is not in the OpenAPI document. Left as it was: a resource's routes on
   Express still read a body with Express's parser, so they inflate one and obey its
   charset, and Express finds their paths in any case. That is pinned in

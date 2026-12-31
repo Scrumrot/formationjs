@@ -611,7 +611,7 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
           .string()
           .optional()
           .describe(
-            'A second surface beside the routes: none (default: the routes are the one surface) or graph (reads answered at POST /graphql through the handlers the routes ask, so the same access rules hold). It is written as "graphql" under "server" in the config, the package is listed in package.json, and src/graphql/ is generated and mounted. Refused beside an api no graph is built for yet, in the registry\'s words, which name the ones it is built for. See describe for the list.',
+            'A second surface beside the routes: none (default: the routes are the one surface) or graph (queries and mutations answered at POST /graphql through the handlers the routes ask, so the same access rules hold). It is written as "graphql" under "server" in the config, the package is listed in package.json, and src/graphql/ is generated and mounted. Refused beside an api no graph is built for yet, in the registry\'s words, which name the ones it is built for. See describe for the list.',
           ),
         mcp: z
           .string()

@@ -96,7 +96,12 @@ const NOTE = {
   },
 };
 
-const SCHEMAS: Readonly<Record<string, unknown>> = { log: LOG, note: NOTE };
+const SCHEMAS: Readonly<Record<string, unknown>> = {
+  log: LOG,
+  note: NOTE,
+  // A field called as the version would be, which then has none.
+  tagged: { title: "Tagged", type: "object", required: ["etag"], properties: { etag: text } },
+};
 
 type Stated = Readonly<{
   /** Each resource by the name of its schema, with the operations it has, or all five. */
@@ -109,6 +114,11 @@ type Stated = Readonly<{
 
 const LISTED = ["list", "create"] as const;
 const READ = ["read", "create", "update", "delete"] as const;
+// Nothing written, so nothing of `Mutation` in the module, and one write each.
+const SEEN = ["list"] as const;
+const GOT = ["read"] as const;
+const DROPPED = ["read", "delete"] as const;
+const REVISED = ["list", "update"] as const;
 
 /**
  * Every shape of project in which one of the two tables the module looks its
@@ -144,6 +154,20 @@ const PROJECTS: Readonly<Record<string, Stated>> = {
       ["note", LISTED],
     ],
   },
+  "listed-unwritten": { resources: [["log", SEEN]] },
+  "read-unwritten-on-record": { resources: [["log", GOT]], reads: true },
+  "listed-unwritten-guarded": { resources: [["log", SEEN]], guarded: true },
+  "only-deleted": { resources: [["log", DROPPED]], guarded: true },
+  "only-revised": { resources: [["log", REVISED]], reads: true },
+  // One is written and the other is not, which are handed different things.
+  "one-written": {
+    resources: [
+      ["log", READ],
+      ["note", SEEN],
+    ],
+    guarded: true,
+  },
+  "its-own-etag": { resources: [["tagged", undefined]] },
   everything: {
     resources: [
       ["log", undefined],

@@ -277,7 +277,7 @@ export const buildProgram = (): Command => {
     )
     .option(
       "--graphql <id>",
-      'a second surface beside the routes, for an API a graph is built beside (none, graph): reads answered at POST /graphql, written as "graphql" under "server" in the config, with its package listed in package.json. Left out, or none, the routes are the one surface',
+      'a second surface beside the routes, for an API a graph is built beside (none, graph): queries and mutations answered at POST /graphql, written as "graphql" under "server" in the config, with its package listed in package.json. Left out, or none, the routes are the one surface',
     )
     .option(
       "--mcp <id>",

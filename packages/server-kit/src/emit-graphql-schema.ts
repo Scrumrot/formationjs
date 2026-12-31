@@ -1,6 +1,7 @@
 import type { Diagnostic, FieldNode, FieldShape, Outcome } from "@formationjs/core";
 import {
   INDEX_SEGMENT,
+  article,
   camelCase,
   failed,
   jsonText,
@@ -19,6 +20,7 @@ import {
   fieldName,
   filterFields,
   holdsNull,
+  inputFields,
   isInstant,
   rangeFields,
   requiredInRecord,
@@ -26,7 +28,7 @@ import {
   supports,
 } from "@formationjs/resource";
 
-import { DEFAULT_LIMIT, MAX_LIMIT } from "./emit-handlers.js";
+import { DEFAULT_LIMIT, MAX_LIMIT, readsBody } from "./emit-handlers.js";
 import { offsetOnlyNotes } from "./emit-openapi.js";
 import { nounOf } from "./names.js";
 
@@ -42,7 +44,12 @@ import { nounOf } from "./names.js";
  * what is put on record are decided in one place for both surfaces. So this
  * schema says what the handlers can be asked, and nothing they cannot.
  *
- * Reads only: one record and a list. There is no `Mutation` type.
+ * A field of `Query` for one record and for a list, and a field of `Mutation`
+ * for each write a resource's handlers take: a create, a replace, a revise
+ * and a delete. A write's input is typed by what the write accepts, and its
+ * values are the handler's to judge, as a JSON body's are. A file of records
+ * (the CSV import) has no field: its body is a file, and GraphQL has no type
+ * for one.
  *
  * The rule for what the schema cannot say is that it is left out and said,
  * never approximated. A field GraphQL has no type for (a value that may be
@@ -86,11 +93,21 @@ export type GraphDefinition =
       fields: readonly GraphInputField[];
     }>;
 
-/** The handlers a root field can stand for, while the schema is reads only. */
+/** The handlers a field of `Query` can stand for. */
 export type GraphOperation = "read" | "list";
+
+/**
+ * The handlers a field of `Mutation` can stand for, by the names the handlers
+ * and an entry on record have for them. `update` replaces a whole record, and
+ * `revise` the fields it is sent.
+ */
+export type GraphWrite = "create" | "update" | "revise" | "remove";
 
 /** A field of `Query`, with the handler it asks: one for each, and none for an operation a resource lacks. */
 export type GraphRootField = GraphField & Readonly<{ resource: string; operation: GraphOperation }>;
+
+/** A field of `Mutation`, with the handler it asks: one for each write, and none for one a resource lacks. */
+export type GraphMutationField = GraphField & Readonly<{ resource: string; operation: GraphWrite }>;
 
 /** Why a field is not in its type. */
 export type FieldLeftOutWhy =
@@ -121,6 +138,24 @@ export type EnumAsTextWhy =
   | "type-unnamed"
   | "type-name-taken"
   | "type-name-shared";
+
+/** Why a nested value that is read here cannot be sent here. */
+export type InputLeftOutWhy =
+  /** Its input would have a name the schema keeps, or one a type that is read already has. */
+  | "type-name-taken"
+  /** Something in it has to be sent and cannot be said, so no value of it could be accepted. */
+  | "requires"
+  /** Nothing inside it can be sent. */
+  | "nothing-inside";
+
+/** Why a write a resource's handlers take has no field of `Mutation`. */
+export type MutationLeftOutWhy =
+  /** Its input would have a name something else in the schema has. */
+  | "type-name-taken"
+  /** A field it has to be sent is one its input cannot hold, so it could never succeed. */
+  | "requires"
+  /** No field of the resource can be sent, and an input has to have a field. */
+  | "nothing-to-send";
 
 /**
  * Something that would declare a type by a name: the type of a nested value,
@@ -180,7 +215,32 @@ export type GraphOmission =
       /** The names the field for the record itself could have had, each taken. */
       tried: readonly string[];
     }>
-  | Readonly<{ kind: "resource"; resource: string; why: "name" | "no-fields" }>;
+  | Readonly<{ kind: "resource"; resource: string; why: "name" | "no-fields" }>
+  | Readonly<{
+      /** A nested value that is in its type and in no input. One that is not in its type is a `field`. */
+      kind: "input";
+      resource: string;
+      path: readonly string[];
+      why: InputLeftOutWhy;
+      typeName?: string;
+      /** The fields inside it that have to be sent and cannot be said, where that is why. */
+      needs?: readonly (readonly string[])[];
+    }>
+  | Readonly<{
+      kind: "mutation";
+      resource: string;
+      operation: GraphWrite;
+      why: MutationLeftOutWhy;
+      typeName?: string;
+      /** The fields it has to be sent and cannot be, where that is why. */
+      needs?: readonly (readonly string[])[];
+    }>
+  | Readonly<{
+      kind: "version";
+      resource: string;
+      /** The name the field for a record's version would have had, which the record's own fields have. */
+      field: string;
+    }>;
 
 /**
  * A field that answers the record another field points at: which type it is
@@ -200,11 +260,22 @@ export type GraphFollow = Readonly<{
   resource: string;
 }>;
 
+/**
+ * A field that answers a record's version: which type it is in, and what it
+ * is called there. Said as data for the reason a `GraphFollow` is: it is no
+ * field of the record, and whatever serves the schema makes it.
+ */
+export type GraphVersion = Readonly<{ type: string; name: string }>;
+
 export type GraphSchema = Readonly<{
-  /** Every definition but `Query`, in the order the document has them. */
+  /** Every definition but `Query` and `Mutation`, in the order the document has them. */
   definitions: readonly GraphDefinition[];
   /** The fields of `Query`: at least one. */
   query: readonly GraphRootField[];
+  /** The fields of `Mutation`. None, and the document has no such type, where nothing in it can be written. */
+  mutation: readonly GraphMutationField[];
+  /** Every field that answers a record's version, in the order the document has them. */
+  versions: readonly GraphVersion[];
   /** Every field that answers the record another points at, in the order the document has them. */
   follows: readonly GraphFollow[];
   omissions: readonly GraphOmission[];
@@ -246,6 +317,49 @@ const resourceNames = (
   sort: `${resource.name}Sort`,
   sortField: `${resource.name}SortField`,
 });
+
+/**
+ * The names of the two inputs a resource is written by: a whole record, which
+ * a create and a replace take, and the changes to one, which a revise takes.
+ *
+ * Apart from `resourceNames`, and not held as those are. A name in there is
+ * one no nested value may have for its type, and two resources that meet in
+ * one stop the run. These came later, to projects that were already served a
+ * schema: held as strictly, they would have taken a type a client was reading
+ * (an order with a field called `input` has an `OrderInput`), or stopped the
+ * run of a project with an `Order` and an `OrderInput` that had asked for
+ * nothing new. So where one of these meets a name that is read, what is read
+ * keeps it, and the writes that would have taken the input are left out and
+ * said.
+ */
+const writeNames = (
+  resource: Pick<Resource, "name">,
+): Readonly<{ input: string; changes: string }> => ({
+  input: `${resource.name}Input`,
+  changes: `${resource.name}Changes`,
+});
+
+/** The input a nested value is sent as: its type's name with `Input` after it. */
+const inputNameOf = (typeName: string): string => `${typeName}Input`;
+
+/**
+ * The fields of `Mutation` a resource is written by, in the words its
+ * description has for the same four (`operationId` in `emit-openapi.ts`). A
+ * replace is not called an update: in most graphs an update keeps what it is
+ * not sent, and this one does not.
+ *
+ * No two resources come to one of these: a resource's name is in it as it is
+ * written, and no two resources have one name.
+ */
+const mutationNames = (resource: Pick<Resource, "name">): Readonly<Record<GraphWrite, string>> => ({
+  create: `create${resource.name}`,
+  update: `replace${resource.name}`,
+  revise: `revise${resource.name}`,
+  remove: `delete${resource.name}`,
+});
+
+/** What a record's version is called: the word the routes send it under. */
+const VERSION_FIELD = "etag";
 
 /**
  * The fields of `Query` a resource is asked by: one record by its name, the
@@ -452,6 +566,9 @@ type Context = Readonly<{
   resource: Resource;
   standing: (name: string) => Standing;
 }>;
+
+/** The same, with whether a name is one something that is read has, or could have: see `writeNames`. */
+type InputContext = Context & Readonly<{ isRead: (name: string) => boolean }>;
 
 const samePath = (left: readonly string[], right: readonly string[]): boolean =>
   left.length === right.length && left.every((segment, at) => segment === right[at]);
@@ -934,6 +1051,407 @@ const followed = (own: Own, graphed: readonly Resource[]): Followed => {
     );
 };
 
+// ---- What a write takes -----------------------------------------------------------
+
+/**
+ * What a value is sent as: a type, with the inputs it declares, or that it
+ * cannot be. `lost` is what cannot be said of it, by path: what a write that
+ * replaces the value takes away.
+ *
+ * `omissions` holds only what is said nowhere else. A field that is not in
+ * the type that is read is not in the input either, for the same reason, and
+ * was said when it was left out of the type.
+ */
+type Sendable =
+  | Readonly<{
+      kind: "typed";
+      type: GraphType;
+      definitions: readonly GraphDefinition[];
+      omissions: readonly GraphOmission[];
+      lost: readonly (readonly string[])[];
+      note?: string;
+    }>
+  | Readonly<{ kind: "left-out"; omissions: readonly GraphOmission[] }>;
+
+/** One field of an input, or that it is in none, with whether a write has to be sent it. */
+type SentField = Readonly<{ field: FieldNode; sent: Sendable }>;
+
+/** Whether a write has to hold the field at all, be it as null. */
+const hasToBeSent = (field: FieldNode): boolean => !field.optional;
+
+/**
+ * What is said of a field that has to be sent and may be null, which is the
+ * one thing GraphQL has no way to say: a type there is either never null or
+ * may be left out.
+ */
+const NULLABLE_NOTE = "Has to be sent, and may be null.";
+
+/** Fields as an input's own, each required where `held` says it is as a write is checked. */
+const inputFieldsOf = (fields: readonly SentField[], whole: boolean): readonly GraphInputField[] =>
+  fields.flatMap(({ field, sent }) => {
+    const asked = whole && hasToBeSent(field);
+
+    return sent.kind === "left-out"
+      ? []
+      : [
+          {
+            name: fieldName(field),
+            type: { ...sent.type, required: asked && !holdsNull(field) },
+            ...describedBy(
+              field.description,
+              sent.note,
+              asked && holdsNull(field) ? NULLABLE_NOTE : undefined,
+            ),
+          },
+        ];
+  });
+
+/** The fields that have to be sent and that no input holds, by path. */
+const neededBy = (fields: readonly SentField[]): readonly (readonly string[])[] =>
+  fields.flatMap(({ field, sent }) =>
+    sent.kind === "left-out" && hasToBeSent(field) ? [field.path] : [],
+  );
+
+/** What a write that replaces these fields takes away, since it cannot be said here. */
+const lostIn = (fields: readonly SentField[]): readonly (readonly string[])[] =>
+  fields.flatMap(({ field, sent }) => (sent.kind === "left-out" ? [field.path] : sent.lost));
+
+/**
+ * What a value at a place is sent as. A value that is not an object is sent
+ * as the type it is read as. An object is an input of its own, since GraphQL
+ * has no type that is both.
+ */
+// No `default` arm: a new shape has to say here how it is sent, or fail to compile.
+const sendableOf = (
+  context: InputContext,
+  shape: FieldShape,
+  place: Place,
+  path: readonly string[],
+): Sendable => {
+  switch (shape.kind) {
+    case "string":
+    case "number":
+    case "boolean":
+    case "date":
+    case "enum": {
+      const typed = typeOf(context, shape, place, path);
+
+      // Its enum is declared beside the type that is read, and what was said
+      // of it was said there.
+      return typed.kind === "left-out"
+        ? { kind: "left-out", omissions: [] }
+        : { ...typed, definitions: [], omissions: [], lost: [] };
+    }
+    case "array": {
+      const item = sendableOf(context, shape.of, [...place, INDEX_SEGMENT], path);
+
+      return item.kind === "left-out"
+        ? item
+        : {
+            ...item,
+            type: {
+              kind: "list",
+              of: { ...item.type, required: shape.nullableItems !== true },
+              required: false,
+            },
+          };
+    }
+    case "object": {
+      const { resource, isRead } = context;
+      const read = typeOf(context, shape, place, path);
+      const typeName = typeNameAt(resource, place);
+
+      if (read.kind === "left-out" || typeName === undefined) {
+        return { kind: "left-out", omissions: [] };
+      }
+
+      const name = inputNameOf(typeName);
+      const leftOutFor = (
+        omission: Readonly<{
+          why: InputLeftOutWhy;
+          typeName?: string;
+          needs?: readonly (readonly string[])[];
+        }>,
+        within: readonly GraphOmission[] = [],
+      ): Sendable => ({
+        kind: "left-out",
+        omissions: [{ kind: "input", resource: resource.name, path, ...omission }, ...within],
+      });
+
+      // No two nested values come to one input: they would have had one type,
+      // and a type two would have is left to neither.
+      if (isRead(name)) return leftOutFor({ why: "type-name-taken", typeName: name });
+
+      const inside = shape.fields.map((field) => sentWithin(context, field, place));
+      const omissions = inside.flatMap(({ sent }) => sent.omissions);
+      const needs = neededBy(inside);
+      const fields = inputFieldsOf(inside, true);
+
+      // A value one of whose fields has to be there and cannot be said is one
+      // no handler would take. Offered without that field it would be a write
+      // that is refused each time it is sent.
+      if (needs.length > 0) return leftOutFor({ why: "requires", needs }, omissions);
+      if (fields.length === 0) return leftOutFor({ why: "nothing-inside" }, omissions);
+
+      return {
+        kind: "typed",
+        type: named(name),
+        definitions: [
+          { kind: "input", name, fields },
+          ...inside.flatMap(({ sent }) => (sent.kind === "typed" ? sent.definitions : [])),
+        ],
+        omissions,
+        lost: lostIn(inside),
+      };
+    }
+    case "union":
+    case "file":
+    case "unsupported":
+      return { kind: "left-out", omissions: [] };
+  }
+};
+
+/** A field inside a nested value, as it is sent. */
+const sentWithin = (context: InputContext, field: FieldNode, within: Place): SentField => {
+  const name = fieldName(field);
+
+  return {
+    field,
+    sent: isGraphName(name)
+      ? sendableOf(context, field.shape, [...within, name], field.path)
+      : { kind: "left-out", omissions: [] },
+  };
+};
+
+/** One of the record's own fields, as it is sent: a key as it is read, which is how it was handed out. */
+const sentOwn = (context: InputContext, field: FieldNode): SentField => {
+  const { resource } = context;
+  const name = fieldName(field);
+  const pointed = resource.references.find((reference) => reference.field === name);
+  const key =
+    name === resource.key.name
+      ? resource.key.type
+      : pointed === undefined
+        ? undefined
+        : pointed.to.key.type;
+
+  if (!isGraphName(name) || key === undefined) return sentWithin(context, field, []);
+
+  const typed = keyTyped(key, field.shape);
+
+  return {
+    field,
+    sent:
+      typed.kind === "left-out"
+        ? { kind: "left-out", omissions: [] }
+        : { ...typed, definitions: [], omissions: [], lost: [] },
+  };
+};
+
+type Written = Readonly<{
+  definitions: readonly GraphDefinition[];
+  mutation: readonly GraphMutationField[];
+  omissions: readonly GraphOmission[];
+}>;
+
+const WROTE_NOTHING: Written = { definitions: [], mutation: [], omissions: [] };
+
+const mutationLeftOut = (
+  resource: Resource,
+  operation: GraphWrite,
+  why: MutationLeftOutWhy,
+  more: Readonly<{ typeName?: string; needs?: readonly (readonly string[])[] }> = {},
+): Written => ({
+  ...WROTE_NOTHING,
+  omissions: [{ kind: "mutation", resource: resource.name, operation, why, ...more }],
+});
+
+/** Paths as a description lists them: `notes`, `lines.price`. */
+const pathsSaid = (paths: readonly (readonly string[])[]): string =>
+  sentence(paths.map((path) => `\`${legible(path.join("."))}\``));
+
+const ID_ARGUMENT: GraphArgument = { name: "id", type: named("ID", true) };
+
+/**
+ * The argument a write is held to one version of a record by, handed to the
+ * handler as the header of the same name would be.
+ */
+const ifMatchArgument = (versioned: boolean): GraphArgument => ({
+  name: "ifMatch",
+  type: named("String"),
+  description: `Writes only over the version this names, which is what a record's ${versioned ? `\`${VERSION_FIELD}\`` : "`ETag` on the routes"} said when it was read. Where somebody has written to the record since, nothing is written and the error says \`changed\`. Left out or null, whatever is there is written over.`,
+});
+
+/** What a write answers where there is no such record, in the words a read has for it. */
+const missingNote = (whose: "change" | "delete"): string =>
+  `Null where there is no record of that key, and where there is one that is not the caller's to read. One that is theirs to read and not to ${whose} is an error.`;
+
+/**
+ * What a resource is written by: a field of `Mutation` for each write its
+ * handlers take, and the inputs those take.
+ *
+ * An input is what the write accepts, read off the fields a body has
+ * (`inputFields`): never a field the server owns. A field no input can hold
+ * is left out. Where a create or a replace has to be sent that field, there
+ * is no such mutation, since it could never succeed. A revise asks for no
+ * field, so it is there for whatever can be said.
+ *
+ * What a replace takes away without being asked is said where it is
+ * described. A whole record is what it is sent, so a field this schema cannot
+ * say is blanked by every replace that is sent here.
+ */
+const writesOf = (own: Own, context: InputContext, versioned: boolean): Written => {
+  const { resource } = own;
+  const noun = nounOf(resource);
+  const names = writeNames(resource);
+  const called = mutationNames(resource);
+  const sent = inputFields(resource).map((field) => sentOwn(context, field));
+  const needs = neededBy(sent);
+  const lost = lostIn(sent);
+  const within = sent.flatMap((one) => (one.sent.kind === "typed" ? one.sent.definitions : []));
+  const nested = sent.flatMap((one) => (one.sent.kind === "typed" ? one.sent.lost : []));
+  const sendable = sent.some((one) => one.sent.kind === "typed");
+  const revisable = supports(resource, "update");
+  // Where a body holds the key too, the routes write the record the address
+  // names, whatever the body says, and `id` is the address here.
+  const addressed = inputFields(resource).some((field) => fieldName(field) === resource.key.name)
+    ? `The record written is the one \`id\` names, whatever \`${resource.key.name}\` the input holds. `
+    : "";
+  const root = (
+    operation: GraphWrite,
+    description: string,
+    args: readonly GraphArgument[],
+  ): Written => ({
+    ...WROTE_NOTHING,
+    mutation: [
+      {
+        resource: resource.name,
+        operation,
+        name: called[operation],
+        type: named(operation === "remove" ? "Boolean" : resource.name),
+        description,
+        arguments: args,
+      },
+    ],
+  });
+  /** A write that takes an input, where the input can be declared. */
+  const taking = (operation: Exclude<GraphWrite, "remove">, typeName: string, made: Written) =>
+    !sendable
+      ? mutationLeftOut(resource, operation, "nothing-to-send")
+      : operation !== "revise" && needs.length > 0
+        ? mutationLeftOut(resource, operation, "requires", { needs })
+        : context.isRead(typeName)
+          ? mutationLeftOut(resource, operation, "type-name-taken", { typeName })
+          : made;
+  const whole = (typeName: string): GraphArgument => ({
+    name: "input",
+    type: named(typeName, true),
+  });
+  const create = supports(resource, "create")
+    ? taking(
+        "create",
+        names.input,
+        root("create", `Creates ${article(noun)} ${noun}, and answers it as it was stored.`, [
+          whole(names.input),
+        ]),
+      )
+    : WROTE_NOTHING;
+  const update = revisable
+    ? taking(
+        "update",
+        names.input,
+        root(
+          "update",
+          `Replaces a whole ${noun}, and answers it as it was stored. A field left out is blanked, or holds its default, and is not kept${
+            lost.length === 0
+              ? ""
+              : `, and so is what the record held in ${pathsSaid(lost)}, which this schema cannot say`
+          }: \`${called.revise}\` keeps what it is not sent. ${addressed}${missingNote("change")}`,
+          [ID_ARGUMENT, whole(names.input), ifMatchArgument(versioned)],
+        ),
+      )
+    : WROTE_NOTHING;
+  const revise = revisable
+    ? taking(
+        "revise",
+        names.changes,
+        root(
+          "revise",
+          `Replaces the fields it is sent and keeps the rest, and answers the ${noun} as it was stored. ${addressed}${missingNote("change")}`,
+          [ID_ARGUMENT, whole(names.changes), ifMatchArgument(versioned)],
+        ),
+      )
+    : WROTE_NOTHING;
+  const remove = supports(resource, "delete")
+    ? root(
+        "remove",
+        `Deletes ${article(noun)} ${noun}, and answers true where it did. ${missingNote("delete")}`,
+        [ID_ARGUMENT, ifMatchArgument(versioned)],
+      )
+    : WROTE_NOTHING;
+  const parts = [create, update, revise, remove];
+  const mutation = parts.flatMap((one) => one.mutation);
+  const takesWhole = create.mutation.length + update.mutation.length > 0;
+  const takesChanges = revise.mutation.length > 0;
+
+  return {
+    mutation,
+    definitions: [
+      ...(takesWhole
+        ? [
+            {
+              kind: "input" as const,
+              name: names.input,
+              description: `A whole ${noun}, as it is sent. What each field may hold is checked when it is written, as the routes check it.`,
+              fields: inputFieldsOf(sent, true),
+            },
+          ]
+        : []),
+      ...(takesChanges
+        ? [
+            {
+              kind: "input" as const,
+              name: names.changes,
+              description: `What to change of ${article(noun)} ${noun}. A field left out is kept, and one sent as null is blanked.${
+                within.length === 0
+                  ? ""
+                  : ` A nested value is replaced whole${
+                      nested.length === 0
+                        ? ""
+                        : `, and what it held in ${pathsSaid(nested)}, which this schema cannot say, is gone`
+                    }.`
+              }`,
+              fields: inputFieldsOf(sent, false),
+            },
+          ]
+        : []),
+      ...(takesWhole || takesChanges ? within : []),
+    ],
+    // What was found of the fields is said only of a resource that is sent
+    // them: one that is only read and deleted takes no input to leave one out of.
+    omissions: [
+      ...(readsBody(resource) ? sent.flatMap((one) => one.sent.omissions) : []),
+      ...parts.flatMap((one) => one.omissions),
+    ],
+  };
+};
+
+/**
+ * The field that answers a record's version, where something can be held to
+ * one: `etag`, beside the record's own fields. The routes send a version as a
+ * header, and a query has no header for each record it answers.
+ *
+ * Only in the type of a resource with a mutation that takes `ifMatch`, since
+ * nothing else reads one. A record's own field of that name, or the field for
+ * a record it points at, keeps it, and the run says so.
+ */
+const versionFieldOf = (resource: Resource): GraphField => ({
+  name: VERSION_FIELD,
+  type: named("String", true),
+  description: `Which version of the ${nounOf(resource)} this is, as the routes send it in \`ETag\`. Sent back as \`ifMatch\`, it holds a write to the ${nounOf(resource)} as it was read here.`,
+  arguments: [],
+});
+
 // ---- A list -----------------------------------------------------------------------
 
 /** "PurchaseOrders" as the words of a sentence: "purchase orders". */
@@ -1401,6 +1919,42 @@ const ARGUMENT_WHYS: Readonly<
     "the fields a list is sorted by are an enum there, and an enum cannot have a value called true, false or null.",
 };
 
+// Exhaustive on purpose: a new reason a value cannot be sent has to say here
+// what a person is told.
+const INPUT_WHYS: Readonly<
+  Record<
+    InputLeftOutWhy,
+    (said: Readonly<{ typeName?: string; needs?: readonly (readonly string[])[] }>) => string
+  >
+> = {
+  "type-name-taken": ({ typeName }) =>
+    `its input would be called "${typeName ?? ""}", a name the schema has for something else`,
+  requires: ({ needs = [] }) =>
+    `it has to hold ${sentence(needs.map(quoted))}, which the schema cannot say`,
+  "nothing-inside": () => "nothing inside it can be sent",
+};
+
+/** What each write is called where a person is told of it. */
+const WRITE_WORDS: Readonly<Record<GraphWrite, string>> = {
+  create: "create",
+  update: "replace",
+  revise: "revise",
+  remove: "delete",
+};
+
+const MUTATION_WHYS: Readonly<
+  Record<
+    MutationLeftOutWhy,
+    (said: Readonly<{ typeName?: string; needs?: readonly (readonly string[])[] }>) => string
+  >
+> = {
+  "type-name-taken": ({ typeName }) =>
+    `its input would be called "${typeName ?? ""}", a name the schema has for something else`,
+  requires: ({ needs = [] }) =>
+    `it has to be sent ${sentence(needs.map(quoted))}, which the schema cannot say, so it could never succeed`,
+  "nothing-to-send": () => "no field of it can be sent, and an input has to have a field",
+};
+
 /** What a person is told of one thing the schema does not say. */
 // No `default` arm: a new kind of omission has to say here what is told.
 export const graphDiagnostic = (omission: GraphOmission): Diagnostic => {
@@ -1441,6 +1995,25 @@ export const graphDiagnostic = (omission: GraphOmission): Diagnostic => {
           omission.why === "name"
             ? `${omission.resource} is left out of the GraphQL schema: its name is not one GraphQL can say. ${STILL_SERVED}`
             : `${omission.resource} is left out of the GraphQL schema: not one of its fields can be said there, and a type has to have a field. ${STILL_SERVED}`,
+      };
+    case "input":
+      return {
+        severity: "warning",
+        code: "graphql/input-left-out",
+        message: `${quoted(omission.path)} of ${omission.resource} is read in the GraphQL schema and cannot be sent there: ${INPUT_WHYS[omission.why](omission)}. ${STILL_SERVED}`,
+        path: omission.path,
+      };
+    case "mutation":
+      return {
+        severity: "warning",
+        code: "graphql/mutation-left-out",
+        message: `The GraphQL schema has no mutation to ${WRITE_WORDS[omission.operation]} ${omission.resource}: ${MUTATION_WHYS[omission.why](omission)}. ${STILL_SERVED}`,
+      };
+    case "version":
+      return {
+        severity: "warning",
+        code: "graphql/version-unnamed",
+        message: `The GraphQL schema has no field for the version of ${omission.resource}: "${omission.field}" is taken by the record's own fields. A mutation still takes \`ifMatch\`, and the version to send is the \`ETag\` the routes answer the record with.`,
       };
   }
 };
@@ -1517,6 +2090,12 @@ export const graphSchemaOf = (resources: readonly Resource[]): Outcome<GraphSche
         : { kind: "shared", by };
   };
 
+  // What a write's input would be called is asked after all of that, and takes
+  // nothing from it: a name that is read is one a client may be reading by
+  // now (`writeNames`).
+  const read: ReadonlySet<string> = new Set([...kept, ...wanted.map((one) => one.name)]);
+  const isRead = (name: string): boolean => read.has(name);
+
   const owned = resources.map((resource) => ownOf(resource, standing));
   const graphed = owned.filter((own) => unsaid(own).length === 0);
   const built = graphed.map((own) => {
@@ -1526,6 +2105,19 @@ export const graphSchemaOf = (resources: readonly Resource[]): Outcome<GraphSche
       graphed.map((one) => one.resource),
     );
     const list = supports(resource, "list") ? [listOf(own, standing)] : [];
+    // The version of a record has a field where nothing else in its type is
+    // called that, one the schema left out among them: the word is then its.
+    const called = [
+      resource.key.name,
+      ...resource.fields.map(fieldName),
+      ...[...follows.fields.values()].map((field) => field.name),
+    ];
+    const versionable = !called.includes(VERSION_FIELD);
+    const writes = writesOf(own, { resource, standing, isRead }, versionable);
+    const conditional = writes.mutation.some((field) =>
+      field.arguments.some((argument) => argument.name === "ifMatch"),
+    );
+    const versioned = conditional && versionable;
 
     return {
       definitions: [
@@ -1535,15 +2127,21 @@ export const graphSchemaOf = (resources: readonly Resource[]): Outcome<GraphSche
           ...describedBy(resource.description),
           // The record a field points at, straight after the field that
           // holds its key.
-          fields: fieldsOf(own).flatMap((field) => {
-            const follow = follows.fields.get(field.name);
+          fields: [
+            ...fieldsOf(own).flatMap((field) => {
+              const follow = follows.fields.get(field.name);
 
-            return follow === undefined ? [field] : [field, follow];
-          }),
+              return follow === undefined ? [field] : [field, follow];
+            }),
+            ...(versioned ? [versionFieldOf(resource)] : []),
+          ],
         },
         ...own.drafted.flatMap((one) => one.definitions),
         ...list.flatMap((one) => one.definitions),
+        ...writes.definitions,
       ],
+      mutation: writes.mutation,
+      versions: versioned ? [{ type: resource.name, name: VERSION_FIELD }] : [],
       query: [
         ...(supports(resource, "read") ? [readOf(resource)] : []),
         ...list.map((one) => one.root),
@@ -1558,10 +2156,15 @@ export const graphSchemaOf = (resources: readonly Resource[]): Outcome<GraphSche
         ...own.drafted.flatMap((one) => one.omissions),
         ...follows.omissions,
         ...list.flatMap((one) => one.omissions),
+        ...writes.omissions,
+        ...(conditional && !versionable
+          ? [{ kind: "version" as const, resource: resource.name, field: VERSION_FIELD }]
+          : []),
       ],
     };
   });
   const query = built.flatMap((one) => one.query);
+  const mutation = built.flatMap((one) => one.mutation);
   const omissions = [...owned.flatMap(unsaid), ...built.flatMap((one) => one.omissions)];
 
   if (query.length === 0) {
@@ -1586,7 +2189,7 @@ export const graphSchemaOf = (resources: readonly Resource[]): Outcome<GraphSche
   const definitions = built.flatMap((one) => one.definitions);
   const used = new Set([
     ...definitions.flatMap(namesUsed),
-    ...query.flatMap((field) => [
+    ...[...query, ...mutation].flatMap((field) => [
       namedIn(field.type),
       ...field.arguments.map((argument) => namedIn(argument.type)),
     ]),
@@ -1596,6 +2199,8 @@ export const graphSchemaOf = (resources: readonly Resource[]): Outcome<GraphSche
     {
       definitions: [...SCALARS.filter(({ name }) => used.has(name)), ...definitions],
       query,
+      mutation,
+      versions: built.flatMap((one) => one.versions),
       follows: built.flatMap((one) => one.follows),
       omissions,
     },
@@ -1695,23 +2300,41 @@ const definitionLines = (definition: GraphDefinition): readonly string[] => {
   }
 };
 
+/** The fields of a root type as the document has them: without the handler each asks. */
+const rootFields = (fields: readonly GraphField[]): readonly GraphField[] =>
+  fields.map(({ name, type, description, arguments: asked }) => ({
+    name,
+    type,
+    ...(description === undefined ? {} : { description }),
+    arguments: asked,
+  }));
+
+/**
+ * What the document says of `Mutation`: the one thing a client may take for
+ * granted of several writes in one request, and may not.
+ */
+const MUTATION_NOTE =
+  "Each field is a write of its own, in a transaction of its own, and they are made one after another in the order they are asked for. A request with several is not atomic: one that is refused leaves the ones before it made, and the ones after it are made too. A request that fails (a status of 500) makes none after the one that failed, and those before it stand.";
+
 /**
  * A schema as the text of a schema document: each definition in the order
- * the schema has them, and `Query` last.
+ * the schema has them, then `Query`, and `Mutation` last where anything can
+ * be written.
  */
 export const graphSchemaText = (schema: GraphSchema): string =>
   `${[
     ...schema.definitions,
-    {
-      kind: "type" as const,
-      name: "Query",
-      fields: schema.query.map(({ name, type, description, arguments: asked }) => ({
-        name,
-        type,
-        ...(description === undefined ? {} : { description }),
-        arguments: asked,
-      })),
-    },
+    { kind: "type" as const, name: "Query", fields: rootFields(schema.query) },
+    ...(schema.mutation.length === 0
+      ? []
+      : [
+          {
+            kind: "type" as const,
+            name: "Mutation",
+            description: MUTATION_NOTE,
+            fields: rootFields(schema.mutation),
+          },
+        ]),
   ]
     .map((definition) => definitionLines(definition).join("\n"))
     .join("\n\n")}\n`;

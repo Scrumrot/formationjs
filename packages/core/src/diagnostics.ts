@@ -150,7 +150,8 @@ export type DiagnosticCode =
   // ask for. The rest are said beside a schema that was written, and are
   // what it does not say that the routes do: a field, a whole resource, a
   // choice held as plain text or a number, something a list is narrowed or
-  // sorted by, and the record a field points at.
+  // sorted by, the record a field points at, a nested value that can be read
+  // and not sent, a write, and a record's version.
   | "graphql/name-taken"
   | "graphql/nothing-to-ask"
   | "graphql/field-left-out"
@@ -158,6 +159,9 @@ export type DiagnosticCode =
   | "graphql/enum-as-text"
   | "graphql/argument-left-out"
   | "graphql/reference-unnamed"
+  | "graphql/input-left-out"
+  | "graphql/mutation-left-out"
+  | "graphql/version-unnamed"
   // And one said beside a project that serves its schema: the package the
   // generated modules import is not among the project's dependencies.
   | "graphql/package-missing"

@@ -2,6 +2,8 @@
 type Team {
   id: ID!
   name: String!
+  "Which version of the team this is, as the routes send it in `ETag`. Sent back as `ifMatch`, it holds a write to the team as it was read here."
+  etag: String!
 }
 
 "A page of teams."
@@ -37,10 +39,22 @@ input TeamSort {
   descending: Boolean = false
 }
 
+"A whole team, as it is sent. What each field may hold is checked when it is written, as the routes check it."
+input TeamInput {
+  name: String!
+}
+
+"What to change of a team. A field left out is kept, and one sent as null is blanked."
+input TeamChanges {
+  name: String
+}
+
 "A door badge, known by the code printed on it: a key that is text, and the client's to choose."
 type Badge {
   code: ID!
   colour: String
+  "Which version of the badge this is, as the routes send it in `ETag`. Sent back as `ifMatch`, it holds a write to the badge as it was read here."
+  etag: String!
 }
 
 "A page of badges."
@@ -82,12 +96,26 @@ input BadgeSort {
   descending: Boolean = false
 }
 
+"A whole badge, as it is sent. What each field may hold is checked when it is written, as the routes check it."
+input BadgeInput {
+  code: ID!
+  colour: String
+}
+
+"What to change of a badge. A field left out is kept, and one sent as null is blanked."
+input BadgeChanges {
+  code: ID
+  colour: String
+}
+
 "A desk, known by its number: a key that is a whole number."
 type Desk {
   "A whole number."
   number: Float!
   "A whole number."
   floor: Float
+  "Which version of the desk this is, as the routes send it in `ETag`. Sent back as `ifMatch`, it holds a write to the desk as it was read here."
+  etag: String!
 }
 
 "A page of desks."
@@ -135,6 +163,22 @@ input DeskSort {
   descending: Boolean = false
 }
 
+"A whole desk, as it is sent. What each field may hold is checked when it is written, as the routes check it."
+input DeskInput {
+  "A whole number."
+  number: Float!
+  "A whole number."
+  floor: Float
+}
+
+"What to change of a desk. A field left out is kept, and one sent as null is blanked."
+input DeskChanges {
+  "A whole number."
+  number: Float
+  "A whole number."
+  floor: Float
+}
+
 type Member {
   id: ID!
   name: String!
@@ -152,6 +196,8 @@ type Member {
   deskNumber: Float
   "The desk that \"deskNumber\" points at. Null where it points at none, and where the one it points at is not the caller's to read."
   deskNumberRecord: Desk
+  "Which version of the member this is, as the routes send it in `ETag`. Sent back as `ifMatch`, it holds a write to the member as it was read here."
+  etag: String!
 }
 
 "A page of members."
@@ -221,6 +267,28 @@ input MemberSort {
   descending: Boolean = false
 }
 
+"A whole member, as it is sent. What each field may hold is checked when it is written, as the routes check it."
+input MemberInput {
+  name: String!
+  teamId: ID!
+  "The member who shows this one around.\n\nHas to be sent, and may be null."
+  mentorId: ID
+  badgeCode: ID
+  "A whole number."
+  deskNumber: Float
+}
+
+"What to change of a member. A field left out is kept, and one sent as null is blanked."
+input MemberChanges {
+  name: String
+  teamId: ID
+  "The member who shows this one around."
+  mentorId: ID
+  badgeCode: ID
+  "A whole number."
+  deskNumber: Float
+}
+
 type Query {
   "One team, by its id. Null where there is none of that key, and where there is one that is not the caller's to read."
   team(id: ID!): Team
@@ -280,4 +348,96 @@ type Query {
     "Where to read on from: the `next` a page of this list answered, handed back as it came. Refused under a `sort` by `name` or `badgeCode`: no page in that order gives a cursor, and it is read on by `offset`."
     after: String
   ): MemberPage
+}
+
+"Each field is a write of its own, in a transaction of its own, and they are made one after another in the order they are asked for. A request with several is not atomic: one that is refused leaves the ones before it made, and the ones after it are made too. A request that fails (a status of 500) makes none after the one that failed, and those before it stand."
+type Mutation {
+  "Creates a team, and answers it as it was stored."
+  createTeam(input: TeamInput!): Team
+  "Replaces a whole team, and answers it as it was stored. A field left out is blanked, or holds its default, and is not kept: `reviseTeam` keeps what it is not sent. Null where there is no record of that key, and where there is one that is not the caller's to read. One that is theirs to read and not to change is an error."
+  replaceTeam(
+    id: ID!
+    input: TeamInput!
+    "Writes only over the version this names, which is what a record's `etag` said when it was read. Where somebody has written to the record since, nothing is written and the error says `changed`. Left out or null, whatever is there is written over."
+    ifMatch: String
+  ): Team
+  "Replaces the fields it is sent and keeps the rest, and answers the team as it was stored. Null where there is no record of that key, and where there is one that is not the caller's to read. One that is theirs to read and not to change is an error."
+  reviseTeam(
+    id: ID!
+    input: TeamChanges!
+    "Writes only over the version this names, which is what a record's `etag` said when it was read. Where somebody has written to the record since, nothing is written and the error says `changed`. Left out or null, whatever is there is written over."
+    ifMatch: String
+  ): Team
+  "Deletes a team, and answers true where it did. Null where there is no record of that key, and where there is one that is not the caller's to read. One that is theirs to read and not to delete is an error."
+  deleteTeam(
+    id: ID!
+    "Writes only over the version this names, which is what a record's `etag` said when it was read. Where somebody has written to the record since, nothing is written and the error says `changed`. Left out or null, whatever is there is written over."
+    ifMatch: String
+  ): Boolean
+  "Creates a badge, and answers it as it was stored."
+  createBadge(input: BadgeInput!): Badge
+  "Replaces a whole badge, and answers it as it was stored. A field left out is blanked, or holds its default, and is not kept: `reviseBadge` keeps what it is not sent. The record written is the one `id` names, whatever `code` the input holds. Null where there is no record of that key, and where there is one that is not the caller's to read. One that is theirs to read and not to change is an error."
+  replaceBadge(
+    id: ID!
+    input: BadgeInput!
+    "Writes only over the version this names, which is what a record's `etag` said when it was read. Where somebody has written to the record since, nothing is written and the error says `changed`. Left out or null, whatever is there is written over."
+    ifMatch: String
+  ): Badge
+  "Replaces the fields it is sent and keeps the rest, and answers the badge as it was stored. The record written is the one `id` names, whatever `code` the input holds. Null where there is no record of that key, and where there is one that is not the caller's to read. One that is theirs to read and not to change is an error."
+  reviseBadge(
+    id: ID!
+    input: BadgeChanges!
+    "Writes only over the version this names, which is what a record's `etag` said when it was read. Where somebody has written to the record since, nothing is written and the error says `changed`. Left out or null, whatever is there is written over."
+    ifMatch: String
+  ): Badge
+  "Deletes a badge, and answers true where it did. Null where there is no record of that key, and where there is one that is not the caller's to read. One that is theirs to read and not to delete is an error."
+  deleteBadge(
+    id: ID!
+    "Writes only over the version this names, which is what a record's `etag` said when it was read. Where somebody has written to the record since, nothing is written and the error says `changed`. Left out or null, whatever is there is written over."
+    ifMatch: String
+  ): Boolean
+  "Creates a desk, and answers it as it was stored."
+  createDesk(input: DeskInput!): Desk
+  "Replaces a whole desk, and answers it as it was stored. A field left out is blanked, or holds its default, and is not kept: `reviseDesk` keeps what it is not sent. The record written is the one `id` names, whatever `number` the input holds. Null where there is no record of that key, and where there is one that is not the caller's to read. One that is theirs to read and not to change is an error."
+  replaceDesk(
+    id: ID!
+    input: DeskInput!
+    "Writes only over the version this names, which is what a record's `etag` said when it was read. Where somebody has written to the record since, nothing is written and the error says `changed`. Left out or null, whatever is there is written over."
+    ifMatch: String
+  ): Desk
+  "Replaces the fields it is sent and keeps the rest, and answers the desk as it was stored. The record written is the one `id` names, whatever `number` the input holds. Null where there is no record of that key, and where there is one that is not the caller's to read. One that is theirs to read and not to change is an error."
+  reviseDesk(
+    id: ID!
+    input: DeskChanges!
+    "Writes only over the version this names, which is what a record's `etag` said when it was read. Where somebody has written to the record since, nothing is written and the error says `changed`. Left out or null, whatever is there is written over."
+    ifMatch: String
+  ): Desk
+  "Deletes a desk, and answers true where it did. Null where there is no record of that key, and where there is one that is not the caller's to read. One that is theirs to read and not to delete is an error."
+  deleteDesk(
+    id: ID!
+    "Writes only over the version this names, which is what a record's `etag` said when it was read. Where somebody has written to the record since, nothing is written and the error says `changed`. Left out or null, whatever is there is written over."
+    ifMatch: String
+  ): Boolean
+  "Creates a member, and answers it as it was stored."
+  createMember(input: MemberInput!): Member
+  "Replaces a whole member, and answers it as it was stored. A field left out is blanked, or holds its default, and is not kept: `reviseMember` keeps what it is not sent. Null where there is no record of that key, and where there is one that is not the caller's to read. One that is theirs to read and not to change is an error."
+  replaceMember(
+    id: ID!
+    input: MemberInput!
+    "Writes only over the version this names, which is what a record's `etag` said when it was read. Where somebody has written to the record since, nothing is written and the error says `changed`. Left out or null, whatever is there is written over."
+    ifMatch: String
+  ): Member
+  "Replaces the fields it is sent and keeps the rest, and answers the member as it was stored. Null where there is no record of that key, and where there is one that is not the caller's to read. One that is theirs to read and not to change is an error."
+  reviseMember(
+    id: ID!
+    input: MemberChanges!
+    "Writes only over the version this names, which is what a record's `etag` said when it was read. Where somebody has written to the record since, nothing is written and the error says `changed`. Left out or null, whatever is there is written over."
+    ifMatch: String
+  ): Member
+  "Deletes a member, and answers true where it did. Null where there is no record of that key, and where there is one that is not the caller's to read. One that is theirs to read and not to delete is an error."
+  deleteMember(
+    id: ID!
+    "Writes only over the version this names, which is what a record's `etag` said when it was read. Where somebody has written to the record since, nothing is written and the error says `changed`. Left out or null, whatever is there is written over."
+    ifMatch: String
+  ): Boolean
 }

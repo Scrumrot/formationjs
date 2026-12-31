@@ -2296,6 +2296,23 @@ describe("whether If-Match names the record as it is held", () => {
     expect(matches(" \t* \t", {})).toBe(true);
     expect(matches('\t"held" ', {})).toBe(true);
   });
+
+  it("reads a long run of blanks in the time it takes to pass over it once", () => {
+    // The blanks were taken off the header's ends by a pattern that was tried
+    // from every blank of a run: a seventh of a second for the sixteen
+    // thousand characters a header may be, of one request, before anything
+    // was known of its sender. Ten times that length took the old lines a
+    // quarter of a minute, and takes these no time anybody can measure.
+    const { matches } = matching();
+    const blanks = " ".repeat(160_000);
+    const from = performance.now();
+
+    expect(matches(`x${blanks}x`, {})).toBe(false);
+    expect(matches(`${blanks}x${blanks}x`, {})).toBe(false);
+    expect(matches(`"other"${blanks},${blanks}"held"${blanks}`, {})).toBe(true);
+    expect(matches(`${blanks}*${blanks}`, {})).toBe(true);
+    expect(performance.now() - from).toBeLessThan(2_000);
+  });
 });
 
 describe("a resource whose state has moves", () => {

@@ -162,7 +162,7 @@ describe("resolving the server half of a stack", () => {
     // it does there, so the way on is in the message. Each of the three is a
     // value of the one flag, so they are joined by "or".
     expect(messages({ api: "axum", graphql: "graph" })).toEqual([
-      'graphql "graph" is built beside --api hono, express or fastify, where it answers reads and the record a reference points at. Beside --api axum it is on the roadmap but not implemented yet.',
+      'graphql "graph" is built beside --api hono, express or fastify, where it answers queries and mutations. Beside --api axum it is on the roadmap but not implemented yet.',
     ]);
     expect(messages({ api: "axum", database: "postgres", graphql: "graph" })).toEqual(
       messages({ api: "axum", graphql: "graph" }),

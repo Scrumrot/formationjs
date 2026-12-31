@@ -245,7 +245,7 @@ formation create my-api                    # on Hono
 formation create my-api --api express      # or on Express
 formation create my-api --api fastify      # or on Fastify
 formation create my-api --auth oidc        # with its routes closed to callers it cannot identify
-formation create my-api --graphql graph    # answering reads at POST /graphql as well
+formation create my-api --graphql graph    # answering GraphQL at POST /graphql as well
 formation create my-api --mcp tools        # with tools for an agent at POST /mcp
 formation create my-api --template rust-service   # or in Rust, on axum
 formation create my-app --template fullstack --ui shadcn          # its app drawn with shadcn/ui
@@ -298,7 +298,7 @@ Three things a project can have from its first run are asked for by name (from 0
   through ([One cache for the pages](#one-cache-for-the-pages)). It goes with every
   template that has a web app (`fullstack`, `rust-fullstack`, `rust-fullstack-single`,
   or one of your own whose config has `web`).
-- `--graphql graph` has the service answer reads at `POST /graphql` as well
+- `--graphql graph` has the service answer GraphQL at `POST /graphql` as well
   ([GraphQL beside the routes](#graphql-beside-the-routes)).
 - `--mcp tools` gives the service its own MCP endpoint at `POST /mcp`, with a tool to
   list, read and create for each resource
@@ -1779,8 +1779,9 @@ Around the routes:
   resource whose example holds its own key has one record to ask, which is walked as far
   as the moves lead, and the tests say so by name. `scripts/golden-app.mjs` plants seven
   faults in the handlers and requires those cases to fail.
-- **GraphQL and the tools for an agent** are as they were: the graph only reads, and a
-  tool only lists, reads and creates.
+- **GraphQL and the tools for an agent** ask the same handlers. A mutation that changes
+  a state (from 0.9.0) is held to the moves as the routes are, and a tool only lists,
+  reads and creates.
 
 In the browser, with `--list page` (from 0.8.0):
 
@@ -2498,7 +2499,7 @@ A new project is created with all of that: `formation create my-api --graphql gr
 its `package.json` at that range, and writes the three modules in the same run. Beside
 an API the graph is not built for, it is refused before anything is written.
 
-It reads, and nothing else: one record by its key, a list with the filters, the sort, the
+A query reads one record by its key, a list with the filters, the sort, the
 `limit`, the `offset` and the cursor its route has, and the record a field points at
 (`x-formation-references`), which the routes have no way to give in the same request.
 
@@ -2517,6 +2518,74 @@ It reads, and nothing else: one record by its key, a list with the filters, the 
 }
 ```
 
+**Mutations** (from 0.9.0) write. A resource has one for each write among its
+`operations`:
+
+| Mutation                                                    | Route it stands for | What it does                                                               |
+| ----------------------------------------------------------- | ------------------- | -------------------------------------------------------------------------- |
+| `createTask(input: TaskInput!)`                             | `POST /tasks`       | creates a record                                                           |
+| `replaceTask(id: ID!, input: TaskInput!, ifMatch: String)`  | `PUT /tasks/:id`    | replaces a whole record: a field left out is blanked, or holds its default |
+| `reviseTask(id: ID!, input: TaskChanges!, ifMatch: String)` | `PATCH /tasks/:id`  | replaces the fields it is sent and keeps the rest                          |
+| `deleteTask(id: ID!, ifMatch: String)`                      | `DELETE /tasks/:id` | deletes a record                                                           |
+
+```graphql
+mutation {
+  reviseTask(
+    id: "0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b"
+    input: { status: done }
+    ifMatch: "\"9c1f5a0e7d3b2468\""
+  ) {
+    id
+    status
+    etag
+  }
+}
+```
+
+A project that has `"graphql": "graph"` gains them at its next `sync`, under the access
+rules its routes have. There is no key to turn them on or off. A resource whose
+`operations` have no write has none, and a project where no resource has one has no
+`Mutation` type.
+
+- **Input types.** `TaskInput` is what a create and a replace accept, and `TaskChanges` is
+  the same fields with none required, for a revise. The input is handed to the handler the
+  route asks, which validates it as it validates a JSON body. So the rules of the schema,
+  who may write (`"access"`), which records are a caller's (`"records"`), which move a
+  state may make and the entry put on record are decided once, for both. A field that is
+  required and may be null is not marked `!`, since GraphQL cannot say that: its
+  description says that it has to be sent. An input is held to the size of a route's body
+  (102,400 characters) after its variables are written in, since a document may name one
+  variable many times: one that is more is the route's 413.
+- **Answers.** A create, a replace and a revise answer the record as it was stored, and a
+  delete answers `true`. A record that is not there, or is not the caller's to read, is
+  `null` with no error, as it is a 404 on the routes. A 401, a 403, a 409, a 412, a 413 and
+  a 422 are `null` with an error whose `extensions` are the route's own body: a 422 has its
+  `issues` there, and a move that is not allowed says which are.
+- **Optimistic concurrency.** A write takes `ifMatch`, which does what the `If-Match`
+  header does on the routes: it writes only over the version it names, and otherwise
+  writes nothing and says `changed`. A record's version is its field `etag`, the same text
+  as the route's `ETag`. Left out or null, whatever is there is written over. A resource
+  with a field of its own called `etag` keeps it, and the run says to take the version
+  from the route (`graphql/version-unnamed`).
+- **Not atomic.** The fields of one mutation are made one after another, in the order they
+  are written, each in a transaction of its own. A field that is refused leaves the ones
+  before it stored, and the ones after it are made too. Where the service fails, nothing
+  after the failure is written, what came before it stays, and the answer is a 500 that
+  does not say how far it got. Send writes that belong together as one record, or read
+  back what was stored before sending them again. A request that runs out of time (408), or
+  whose sender has gone, is not stopped either: the writes it had not begun are still made,
+  and each is on record.
+- **What is read after a write** is read again. A record a query points at several times
+  is read once, and nothing read before a write is used after it.
+- **Left out and reported.** What GraphQL cannot say is not in the input. A create or a
+  replace that has to be sent such a field could never succeed, so there is no mutation
+  for it (`graphql/mutation-left-out`). A replace takes away what the input cannot say,
+  and its description names those fields: use the revise. A file of records (CSV) has no
+  mutation.
+
+A followed list (`"follow"`) is woken by a write on the routes. One made by a mutation
+reaches it at its next look, which is within two seconds.
+
 The schema is `src/graphql/schema.ts`: the document as text, and what is executed is built
 from that text and from nothing else. What GraphQL cannot say of a resource is left out of
 it and reported by the run, never approximated.
@@ -2533,9 +2602,11 @@ ask (`"access"`), which records are a caller's (`"records"`) and what is put on 
   is sent with it. The other fields are answered.
 - Who is calling is found out once for a request, as the routes find it out, and only where
   the query reaches something that asks.
-- Where reads are put on record, each handler a query asks writes the entry its route
-  writes, all under one request id, which comes back as `X-Request-Id`. A record that
-  several fields point at is read once, and is one entry.
+- Each write is put on record as its route puts it, and so is each read in a project that
+  keeps its reads. The entries of one request are all under one request id, which comes
+  back as `X-Request-Id`. A record that several fields point at is read once, and is one
+  entry. Where a project keeps its writes alone, a query is sent an id too, and no entry
+  has it.
 - A value that is held and is not what the schema says its field holds, a state outside
   its `enum` or nothing where there is always something, is `null` with an error at that
   field and `{ "error": "unfit" }` under `extensions`. A route hands such a value over as
@@ -2555,17 +2626,18 @@ ask (`"access"`), which records are a caller's (`"records"`) and what is put on 
   before any handler is asked.
 
 What a request has to be is held before any handler is asked, and refused as the routes
-refuse it. One query, as JSON, in a POST: `query`, with `variables` and `operationName`
-where they are wanted. A body not sent as `application/json` is a 415 and is not read, so a
-form or a script on another site cannot have a browser send one unasked, and in a created
-project the rule about other sites is in front of this route as it is in front of every
-write. A body over 102,400 bytes is a 413, and one that is not JSON a 400. A list of queries
-is refused: one request is one query. So are a mutation and a subscription, which the
-schema does not have. A GET is not answered. The answer is `application/json` and is never
-cached. A name a request does not have (`variable` for `variables`) is a 422 that says
-which: the first eight such names, and then only how many more there were. An answer is
-then at most twice the names it says back and under 2,000 bytes more, where a body of
-nothing but short names had been answered with ten times what was sent.
+refuse it. One query or mutation, as JSON, in a POST: `query`, with `variables` and
+`operationName` where they are wanted. A body not sent as `application/json` is a 415 and
+is not read, so a form or a script on another site cannot have a browser send one unasked,
+and in a created project the rule about other sites is in front of this route as it is in
+front of every write. A body over 102,400 bytes is a 413, and one that is not JSON a 400.
+A list of queries is refused: one request is one query. So is a subscription, which the
+schema does not have, and a mutation where nothing can be written. A GET is not answered.
+The answer is `application/json` and is never cached. A name a request does not have
+(`variable` for `variables`) is a 422 that says which: the first eight such names, and
+then only how many more there were. An answer is then at most twice the names it says back
+and under 2,000 bytes more, where a body of nothing but short names had been answered with
+ten times what was sent.
 
 The three frameworks answer the same. One module, `graph.ts`, decides what a request is
 answered, and it has no framework in it. `routes.ts` is the framework's own few lines: they
@@ -2651,7 +2723,8 @@ handler, after it has asked who is calling: a caller who may not list is told th
 the route, and not what was wrong with the filter. A key over 16,384 characters names
 nothing, since no route could be sent one that long (Node reads that many bytes of a
 request's first lines): its handler answers as it does for a record that is not there,
-storage is not asked, and no more of the key than that is put on record.
+storage is not asked, and no more of the key than that is put on record. An `ifMatch` over
+1,024 characters names no version, so nothing is written.
 
 The schema does not describe itself. `__schema` and `__type` are refused, and a query that
 does not fit the schema is told where and nothing more: no field is suggested, and no type
@@ -2659,7 +2732,7 @@ is named. `__typename` is answered. Give a client the schema from `src/graphql/s
 A document the check cannot follow to its end, as one that hands a field a value nested
 hundreds deep, is refused the same way, and is on record as a refusal where reads are.
 
-What one request may ask for has five limits. They are fixed, they are the same in every
+What one request may ask for has six limits. They are fixed, they are the same in every
 project, and each is counted from the query and its variables before anything is read:
 
 | Limit    | Is                | Because                                                                                                                |
@@ -2668,7 +2741,11 @@ project, and each is counted from the query and its variables before anything is
 | Depth    | 12 fields         | a list is two deep before a record's own fields, and each record another points at is one more                         |
 | Reads    | 201 handler calls | the largest page the routes give, 200, and one record each of its records points at                                    |
 | Lists    | 10 of those calls | a list is a page and a count, and either may read a whole table: a query asks for few, and for one at a time           |
+| Writes   | 10 of those calls | each is a transaction of its own, made after the one before it: the writes of one screen, and no import                |
 | Cost     | 10,000            | the most records one request to the routes is handed, a list as a file: 50 fields of each record of the largest page   |
+
+Each `etag` counts as a read, for every record it is asked of: the version is made from the
+whole record, as it is when the route answers one.
 
 Depth counts fields. A fragment written where it stands (`... { }`) is not a field, so
 those have the same number of their own: 12 inside one another with no field between
@@ -2676,26 +2753,28 @@ them, and a thirteenth is a 422. A document has room for about 1,600 of them, an
 everything that follows a document goes a call deeper for each.
 
 Cost counts every field and every fragment spread once for each record it is asked of, and
-a list counts each record of its page besides, asked for or not. So a field asked for twice
-costs twice, through a fragment too. The count is one walk of the document that stops at
-the limit: it visits 10,001 selections at the most, however far the fragments of a document
-would unfold. A request over a limit is a 422 that says which, and where reads are put on
-record it is an entry, as a refusal is on the routes. A client that needs more reads on
-with `after`, or asks the routes, where a list as a file gives up to 10,000 records.
+a list counts each record of its page besides, asked for or not. So a field asked for
+twice costs twice, through a fragment too. The count is one walk of the document that
+stops at the limit: it visits 10,001 selections at the most, however far the fragments of
+a document would unfold. A request over a limit is a 422 that says which, and where reads
+are put on record it is an entry, as a refusal is on the routes. A mutation over one is an
+entry in every project. A client that needs more reads on with `after`, or asks the
+routes, where a list as a file gives up to 10,000 records.
 
 The lists of one query are read one after another, so at any moment a query asks the
 database for what one request to a list's route asks: a page and its count. Records are
 read by their keys as the query comes to them.
 
-A field below `Query` may not be given another name (an alias): it takes no argument, so
-under another name it could only be the same value again. A field of `Query` may, since
-two of one name with different arguments are two questions. So one record can be asked
-for under as many names as a request has reads, 201, and is then answered 201 times,
-though it is read once and is one entry on record. That is not refused, because refusing it
-would bound nothing: a page of 200 records that all point at one record answers that record
-200 times with no name changed, and a page on the routes is 200 records. What is bounded is
-how many times, 201, and how many fields in all, 10,000. How many bytes an answer is has no
-limit of its own, here or on the routes: it is what the records hold.
+A field below `Query` or `Mutation` may not be given another name (an alias): it takes no
+argument, so under another name it could only be the same value again. A field of either
+may, since two of one name with different arguments are two questions. So one record can
+be asked for under as many names as a request has reads, 201, and is then answered 201
+times, though it is read once and is one entry on record. That is not refused, because
+refusing it would bound nothing: a page of 200 records that all point at one record
+answers that record 200 times with no name changed, and a page on the routes is 200
+records. What is bounded is how many times, 201, and how many fields in all, 10,000. How
+many bytes an answer is has no limit of its own, here or on the routes: it is what the
+records hold.
 
 Measured on this repository's own example (`examples/golden-api`, the embedded Postgres,
 one machine): the largest query that passes is a page of 200 records with the record each
@@ -2727,7 +2806,7 @@ a time as one of them does, and the record beside it is answered in 4 ms. Record
 held to a turn: a page of 200 and the record each points at are 202 statements, 200 of
 them asked together, done in 66 ms, and a record by its key beside them waited 29 ms.
 
-Not built: writes (mutations), a list that is followed (subscriptions), Rust (Axum), and
+Not built: a list that is followed (subscriptions), Rust (Axum), and
 what a gateway needs to join several services (`"subgraph"`, which is refused).
 `/graphql` is not in the OpenAPI document.
 

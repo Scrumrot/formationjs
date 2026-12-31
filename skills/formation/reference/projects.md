@@ -9,7 +9,7 @@ formation create my-api                    # an HTTP API on Hono and Postgres, w
 formation create my-api --api express      # the same project on Express 5
 formation create my-api --api fastify      # the same project on Fastify 5
 formation create my-api --auth oidc        # with routes that ask who is calling (any --api)
-formation create my-api --graphql graph    # answering reads at POST /graphql as well (from 0.8.0)
+formation create my-api --graphql graph    # answering GraphQL at POST /graphql as well (from 0.8.0)
 formation create my-api --mcp tools        # with its own MCP endpoint at POST /mcp, a tool to list, read and create for each resource (from 0.8.0)
 formation create my-api --template rust-service   # the same API as a Rust crate, on axum
 formation create my-app --template fullstack      # the service, and a React app in front of it (Vite, MUI; any --api)

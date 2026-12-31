@@ -855,9 +855,9 @@ const headerOf = (c: Context): ((name: string) => string | undefined) => {
  * process is about to stop, on which each of them is closed in order, and the
  * time, for a test. All of it may be left out.
  *
- * It answers GraphQL at `POST /graphql` too: reads, over the same storage and
- * through the same handlers as the routes, so what a caller may read there
- * is what they may read here.
+ * It answers GraphQL at `POST /graphql` too, over the same storage and
+ * through the same handlers as the routes, so what a caller may read and
+ * write there is what they may read and write here.
  *
  * It also serves its own description at `/openapi.json`, under the name and
  * version it is given here.

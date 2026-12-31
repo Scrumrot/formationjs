@@ -3230,6 +3230,10 @@ const GRAPH_NOTICES = {
   record:
     "puts what a query read on record as the routes do, under the request the server gave an id",
   refusal: "puts a query refused for what it asks on record as a refusal, and asks storage nothing",
+  elsewhereWrites:
+    "refuses a mutation a page of another site had a browser send, and stores nothing",
+  writes:
+    "writes for whom the routes write, and puts a write on record as they do, in every project",
 };
 
 /**
@@ -3265,6 +3269,9 @@ const GRAPH_BINDINGS = {
 /** What the route is handed in an app that asks who is calling and keeps every read. */
 const ALL_HANDED = "repositories, identify, audit";
 
+/** And in one that asks nobody and keeps its writes alone, which a mutation makes too. */
+const BARE_HANDED = "repositories, audit";
+
 /**
  * The faults in the route alone, which any app that answers GraphQL can have:
  * `how` is the framework's entry in `GRAPH_BINDINGS`, and `handed` what the app
@@ -3298,14 +3305,14 @@ const graphHandedFaults = (how) => [
     file: "src/app.ts",
     from: how.mounted("/graphql", ALL_HANDED),
     to: how.mounted("/graphql", `repositories, async () => (${SOMEBODY}), audit`),
-    caught: [GRAPH_NOTICES.who],
+    caught: [GRAPH_NOTICES.who, GRAPH_NOTICES.writes],
   },
   {
     name: "what a query reads kept off the record the app was given",
     file: "src/app.ts",
     from: how.mounted("/graphql", ALL_HANDED),
     to: how.mounted("/graphql", "repositories, identify"),
-    caught: [GRAPH_NOTICES.record, GRAPH_NOTICES.refusal],
+    caught: [GRAPH_NOTICES.record, GRAPH_NOTICES.refusal, GRAPH_NOTICES.writes],
   },
   {
     name: "a query whose caller is never told the id its entries are under",
@@ -3326,6 +3333,19 @@ const graphHandedFaults = (how) => [
 ];
 
 /**
+ * What a mutation writes left off the record of an app that keeps its writes
+ * alone, as every template's does. No read is on record there, so no test of
+ * a query notices.
+ */
+const graphWriteFault = (how) => ({
+  name: "what a mutation writes kept off the record the app was given",
+  file: "src/app.ts",
+  from: how.mounted("/graphql", BARE_HANDED),
+  to: how.mounted("/graphql", "repositories"),
+  caught: [GRAPH_NOTICES.writes],
+});
+
+/**
  * The rule against a query from another site, left off what the service
  * listens with: in the app on Hono, which no other list of faults is made in
  * with that rule in mind. Under Express and Fastify it is `arrivingFaults`'
@@ -3337,7 +3357,7 @@ const graphListenerFault = {
   file: "src/listen.ts",
   from: "    refusingElsewhere(server);\n",
   to: "    void refusingElsewhere;\n",
-  caught: [GRAPH_NOTICES.elsewhere],
+  caught: [GRAPH_NOTICES.elsewhere, GRAPH_NOTICES.elsewhereWrites],
 };
 
 // ---- A call of a tool, in the project as it is served ------------------------------
@@ -4209,12 +4229,14 @@ BY_FRAMEWORK.filter(chosen).forEach((directory) =>
 GRAPH_BARE.filter(chosen).forEach((directory, at) => {
   const how = GRAPH_BINDINGS[directory];
   const first = 320 + 20 * at;
-  const bare = graphRouteFaults(how, "repositories");
+  const bare = graphRouteFaults(how, BARE_HANDED);
+  const handed = graphHandedFaults(how);
 
   bare.forEach((fault, position) => checkFault(directory, fault, first + position));
-  graphHandedFaults(how).forEach((fault, position) =>
+  handed.forEach((fault, position) =>
     checkFault(directory, fault, first + bare.length + position, askingAndKeeping),
   );
+  checkFault(directory, graphWriteFault(how), first + bare.length + handed.length);
 });
 // And in the app whose pages read through a cache, as it was created: see
 // the note over `cacheFaults`. Numbered from four hundred.
@@ -4240,7 +4262,10 @@ BY_FRAMEWORK.filter(chosen).forEach((directory) =>
   arrivingFaults(ARRIVES[directory])
     .map((fault) =>
       fault.file === "src/listen.ts" && GRAPH_BARE.includes(directory)
-        ? { ...fault, caught: [...fault.caught, GRAPH_NOTICES.elsewhere] }
+        ? {
+            ...fault,
+            caught: [...fault.caught, GRAPH_NOTICES.elsewhere, GRAPH_NOTICES.elsewhereWrites],
+          }
         : fault,
     )
     .forEach((fault, position) => checkFault(directory, fault, 200 + position)),

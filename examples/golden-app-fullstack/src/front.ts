@@ -472,7 +472,12 @@ const readsGzip = (request: IncomingMessage): boolean => {
     .filter((line) => /^[\t\x20-\x7e]*$/.test(line))
     .flatMap((line) => line.split(","))
     .map((coding) =>
-      coding.split(";").map((part) => part.replace(/^[ \t]+|[ \t]+$/g, "").toLowerCase()),
+      coding.split(";").map((part) =>
+        part
+          .replace(/^[ \t]+/, "")
+          .replace(/([^ \t])[ \t]+$/, "$1")
+          .toLowerCase(),
+      ),
     )
     .filter(([name]) => name === "gzip");
 
