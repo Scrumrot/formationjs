@@ -4,7 +4,7 @@ description: Every command of the formation command-line tool, as the tool itsel
 ---
 
 What follows is what `npx formation --help` and each command's own `--help` print, for
-version 0.8.1. Nobody wrote this page: `scripts/check-docs.mjs --write` did, from the
+version 0.8.2. Nobody wrote this page: `scripts/check-docs.mjs --write` did, from the
 tool, and the site's checks fail when the two differ.
 
 ## `formation`
@@ -316,8 +316,8 @@ Options:
                        replacing files of the same name (default: false)
   --dry-run            run the whole pipeline and report, but write nothing
                        (default: false)
-  --verbose            list the files that are as they were too, which are
-                       otherwise counted, and every note (default: false)
+  --verbose            list every file that was written, which are otherwise
+                       counted, and every note (default: false)
   --json               print one JSON document describing the run (files
                        included) and nothing else (default: false)
   -h, --help           display help for command

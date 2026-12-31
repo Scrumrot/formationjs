@@ -149,7 +149,9 @@ formation does not have. From 0.8.0 it also finds what `create` would stop at, s
 file that does not parse or a folder that is no option. From 0.8.1 it refuses a template
 that could write outside its project or have a program run: a file named `..` or `HEAD`,
 a `.git` by any spelling, a Rust toolchain named by its path
-([Projects](/formationjs/guides/projects/#a-template-of-your-own) has the list). It writes
+([Projects](/formationjs/guides/projects/#a-template-of-your-own) has the list). From 0.8.2
+it refuses two files whose paths differ only by case, which are one file on Windows and
+on a Mac. It writes
 nothing and compiles nothing.
 
 ```bash

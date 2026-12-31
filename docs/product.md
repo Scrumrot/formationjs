@@ -2077,6 +2077,57 @@ MongoDB and DynamoDB were raised and set aside for now. What would decide them i
 list: narrowing by a value or a range and ordering by a column are one `WHERE` and one
 `ORDER BY` in Postgres, and in DynamoDB are indexes chosen ahead of time.
 
+And the order of work after 0.8.2, which the owner settled on 2026-12-30. Another model
+reviewed `main` as 0.8.2 was being released and named five weaknesses. Each was checked
+against the source before it was taken. The order is GraphQL first, because it is begun,
+and then depth before breadth, with one exception. The same day the owner asked for
+Java with Spring Boot to move up, and it is item 4. No other new language, database or
+UI kit (C#, Python, USWDS) is started until the list is done.
+
+1. **GraphQL mutations**, on the TypeScript adapters that answer queries today. Then
+   **GraphQL on Rust** (axum), which brings two crates, `async-graphql` and
+   `async-graphql-axum`, to be named to the owner before they are added. Then the
+   **federated subgraph**, which the owner asked to have before the rest and not after.
+2. **Constraints in the data model.** A unique constraint on one column or on several
+   together, an exact decimal (`numeric`) where a schema holds money, and a choice of
+   referential action on delete (`restrict`, `cascade`, `set null`). Today no field can be
+   unique, a number is a float, and `on delete restrict` is the only rule.
+3. **An extension point for a project's own server logic.** A documented place for a
+   handler that formation does not write, with a database transaction it can take part
+   in. Today the way out is a hand-written route beside the generated ones, and nothing
+   says how it shares a transaction with a generated write.
+4. **Java with Spring Boot as a backend option.** The third language for the service,
+   held to the TypeScript service's answers test for test, as Rust is by
+   `examples/golden-rust`. It stands after 2 and 3 because each of those changes what
+   every service must answer, and a rule that exists before Java is begun is written
+   for Java once. The owner asked for it to move up and has not yet said how far: this
+   place is a proposal. It brings a build tool (Maven or Gradle) and Spring Boot's own
+   dependencies, each to be named to the owner before it is added. A third language is
+   also when the Rust emitters are split into a kit and a binding.
+   What the projects that would use it require, as the owner gave it: the code has tests,
+   and it passes a SonarQube analysis with code coverage of at least 80%. So a created
+   Spring Boot project has its tests from the start, writes a JaCoCo coverage report
+   that SonarQube reads, and is created above that line and held there by a golden
+   example. SonarQube also reports code smells and duplicated code, so the generated
+   Java is written to pass its default quality gate and not only the coverage figure.
+   Database migrations there are run by Liquibase, which those projects use to manage a
+   schema. formation already writes each migration as SQL from the schemas, and Liquibase
+   takes a changelog in SQL (a "formatted SQL" changelog, where a comment line names each
+   changeset). So the first design to try is the same SQL formation writes today, with
+   those comment lines, and not a second way of working a migration out.
+   It answers GraphQL as the other services do, as an option and beside the routes: the
+   same schema document, queries and mutations, held to the same tests. Spring has a
+   GraphQL project of its own (Spring for GraphQL), which is the first to look at.
+   The Spring Boot version is not yet known and is asked before the work begins.
+5. **A shared runtime kit in the project.** What every resource's files repeat moves into
+   one project-local module, the client first. Two generated `client.ts` files of about
+   1,190 lines differ in 42 once the resource's name is set aside.
+6. **Form state per mount.** A generated form holds its state in one store created when
+   the module loads, so two of the same form on a page share it. The store is to be made
+   per mounted form.
+7. **The README split.** A short front door, with the reference moved to the docs site
+   and written in technical English (`docs/brand.md`).
+
 ## 10. Known gaps in the server slice
 
 Stated here so nobody discovers them in production. Each is either a later milestone or a

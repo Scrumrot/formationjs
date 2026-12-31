@@ -132,6 +132,11 @@ has been written to since, and nothing was saved
   label, true or false shows Yes or No, and a date is written in the reader's locale.
 - **No column** for a field one line of text cannot show: a list, a map, a union, a file,
   a group that may be absent. Nor for a password. The run says which were left out.
+- **No column for a generated primary key** (from 0.8.2). A UUID key the service generates
+  (`readOnly`, `"format": "uuid"`) has no column where nobody chose the columns and the
+  record has another field to show. The row is still keyed by it, and the record's own
+  page still shows it. To have the column, name the key in
+  [`layout.list`](/formationjs/guides/projects/#layout-where-a-resources-fields-go).
 - **Buttons** are drawn only where the table is handed something to call. Leave `onEdit`
   or `onRemove` out and there is no button to find. Hiding a button is not what stops a
   caller: the routes' rules are.
@@ -162,6 +167,10 @@ What the page does:
   asks for the list as they stand, and Clear empties them.
 - **A box of text finds what contains it.** `milk` typed into Title finds the titles with
   milk in them, and not only a title that is exactly `milk`.
+- **A long text field has a contains filter** (from 0.8.2). A field of several lines
+  (`"format": "multiline"`, or long enough for a paragraph) has a box where the routes take
+  `<field>.contains`, and the box asks for that and never for the whole text. Before 0.8.2
+  it had no filter. A password has none.
 - **A field that points at another record is picked by that record's name** (from 0.8.0, in
   a project), with the same [combobox as the form's](#a-record-that-points-at-another).
   Pick a thread over the messages, and Apply shows that thread's. Where it cannot be
@@ -174,6 +183,13 @@ What the page does:
 - **It narrows to a range.** There is a "from" and a "to" for each field the routes take a
   range of. A number is typed. A day is picked from the browser's own date input, and so
   is a point in time, as the day of whoever is looking.
+- **Filters stay on one row** (from 0.8.2). A field's filter counts as one box and a range
+  as two. The first four boxes' worth stay over the table with Apply and Clear. The rest
+  are behind a third button, "More filters", which shows them under the row and hides them
+  again ("Fewer filters", with `aria-expanded`). Hidden filters still apply, and the button
+  counts the ones that hold a value: "More filters (2)". If Apply is refused for a hidden
+  filter, they are shown, so that its error can be read. A list with no more than four
+  boxes' worth has no such button.
 - **A heading sorts.** The heading of a column the routes sort by is a button. One press
   sorts from the smallest, a second from the largest, and a third puts the list back in
   its own order.
@@ -254,6 +270,93 @@ nothing follows, there is no group.
 A button asks for no confirmation and takes no note. A row of the list has none, and
 several records are not moved at once.
 
+### A field that is a union
+
+From 0.8.2 this page shows a union field (`oneOf`). The form could already fill one in,
+and `<Name>Details` left it out.
+
+- **A discriminated union** (`oneOf` with a `discriminator`, `z.discriminatedUnion`) is
+  shown under the field's name: which variant the value is, in the words of the form's
+  picker, then that variant's fields.
+- **A word or a list** shows the word beside the field's name, or the list under it.
+- **A list of either** is shown item by item.
+
+A union that is absent or null is "Not set", or is left out under
+`"detailsBlank": "hide"`. A union with nothing to tell its variants apart has no picker in
+the form, and is still left out of the page. A table has no column for a union. The next
+`sync` writes `<Name>Details.tsx` again, so a view of the field that you wrote beside the
+component now shows it twice.
+
+### Related records under a record
+
+From 0.8.2, in a project, a record's page can list the records whose foreign key points at
+it: the replies to a notice, the purchases from a supplier. Say which in the resource's
+[`layout`](/formationjs/reference/configuration/#layout), with `under`:
+
+```json
+{
+  "schema": "schemas/notice.json",
+  "layout": { "under": [{ "list": "replies", "by": "noticeId" }] }
+}
+```
+
+`list` is the other resource, by its path. `by` is the foreign key field of its records
+(`x-formation-references`) that holds this record's key. The page of one notice then has
+the replies' own list page under the notice, filtered to that notice.
+
+- **Its filters narrow the list further and never widen it.** `noticeId` has no filter and
+  no column there.
+- **Export and a followed list are held to the same records.**
+- **New makes a record that points at this one.** A form that is
+  [given](/formationjs/guides/forms/#a-form-that-is-given-a-value) the foreign key gets it
+  from the page. A form that asks for it opens with it filled in. A form that is given any
+  other field has no New here, since the page does not know that value.
+- **There is no Import.** Each row of a file names its own parent.
+- **Access control is the routes'.** The list is drawn for whoever `access` lets list the
+  replies, and for nobody else.
+
+It needs `app` under `web`. On a screen of your own, hand the list page the record:
+`<ReplyListPage client={replies} under={{ noticeId }} />`. An entry is refused with
+`project/config-invalid` where `list` is not a resource that can be listed, where `by` is
+not a foreign key to this resource that the list can be filtered by, and where this
+resource has no page for one record.
+
+### A stream under a record
+
+With `"as": "stream"` (from 0.8.2) the related records are drawn as a live feed: the
+messages of a room, the comments on a ticket.
+
+```json
+{
+  "schema": "schemas/room.json",
+  "layout": { "under": [{ "list": "messages", "by": "roomId", "as": "stream" }] }
+}
+```
+
+The other resource needs
+[`"follow": true`](/formationjs/guides/resources/#a-list-that-is-followed): the stream
+reads it over server-sent events (SSE). An entry that asks for a stream without it is
+refused.
+
+- **Oldest first, newest at the bottom,** in a box that scrolls. It starts with the newest
+  twenty, and a button over the box loads the ones before them.
+- **A new record appears as it is stored,** whoever stored it, with nothing to press. A
+  reader at the end stays at the end. A reader who has scrolled up is left where they are.
+- **A changed record is updated in place,** where its schema has an `updatedAt`.
+- **Each record shows who made it and when:** the field with
+  `"x-formation-caller": "creator"`, and "You" for the viewer. Then comes its first plain
+  text field, with no label, and its other fields by name. Empty fields are left out.
+  `details` on the other resource chooses the fields and their order.
+- **The form is under the box, always open.** What is sent is in the stream at once, and
+  the form is empty again with the focus left in it.
+- **It says when it cannot follow:** signed out, or the service unreachable.
+
+There is no table there, and no filter, Export, Edit or Remove: the page of all the
+messages has those. A deleted record stays in the stream until the page is opened again.
+On a screen of your own it is
+`<MessageStream client={client} under={{ roomId }} me={subject} />`, and its logic is the
+hook `useMessageStream`.
+
 ## A record that points at another
 
 This needs a project, where one resource's field can hold the key of another's record
@@ -268,6 +371,9 @@ key.
 - **A list and a record's page** show the label, linked to that record's own page.
   `src/web/pages.tsx`, the generated module that lists the pages, hands each page the
   clients of the resources its records point at.
+- **The field is labelled by the record** (from 0.8.2). A foreign key field with no
+  `title` in its schema drops the `Id`: `roomId` is "Room" in the form, the filter and the
+  column heading, where it was "Room Id". A `title` is kept as written.
 - **The form picks the record from a list**, from 0.6.0, so nobody has to know a key. The
   control is a combobox: a box that shows the label of the record held, and drops a list
   that narrows as somebody types.
@@ -350,8 +456,10 @@ const following = useMessageFollow({
   20,000 changed last as well. In 0.8.0 it kept the key of every record since the page
   was opened.
 
-Outside React, call the client's `follow` yourself. It reads with `fetch`, so it works in
-Node too. One call is one connection. A reply of `ended` or `cut` carries `after`, the place
+Outside React, call the client's `followOn` (from 0.8.2). It reconnects by itself and
+delivers each state of a record once
+([Resources](/formationjs/guides/resources/#reading-it)). `follow` is one connection, for
+code that manages its own. Both read with `fetch`, so they work in Node too. A reply of `ended` or `cut` carries `after`, the place
 to go on from: hand it to the next call. A reply of `busy` says how many seconds to wait
 (`retryAfter`). Keep the records by key, since after a reconnect one can come again.
 
@@ -401,4 +509,5 @@ npx formation resource schemas/order.json --api axum --db postgres --out service
 - A search for a record whose label is not text. Past 200 records, where the label is a
   number or a choice or there is none, the key is typed.
 - New records put among the rows by themselves. The page says how many there are, and
-  shows them when it is told to.
+  shows them when it is told to. A [stream under a record](#a-stream-under-a-record) does put them there
+  (from 0.8.2).
