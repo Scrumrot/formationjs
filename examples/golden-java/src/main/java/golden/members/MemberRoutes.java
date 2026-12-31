@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import golden.kit.Handlers;
+import golden.kit.Intake;
 import golden.kit.Routes;
 
 /** The address members are served at, and what can be done there. */
@@ -17,8 +18,8 @@ public class MemberRoutes
         implements Routes.Listed, Routes.Read, Routes.Created, Routes.Updated, Routes.Deleted {
     private final Handlers<UUID, Member, MemberInput> handlers;
 
-    public MemberRoutes(MemberRepository repository) {
-        this.handlers = new Handlers<>(MemberResource.RESOURCE, repository);
+    public MemberRoutes(MemberRepository repository, Intake intake) {
+        this.handlers = new Handlers<>(MemberResource.RESOURCE, repository, intake);
     }
 
     @Override

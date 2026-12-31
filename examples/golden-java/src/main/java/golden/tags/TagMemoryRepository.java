@@ -2,10 +2,9 @@
 // edited: code of your own goes in a file beside it.
 package golden.tags;
 
-import java.time.Instant;
-
 import golden.kit.Memory;
 import golden.kit.MemoryRepository;
+import golden.kit.Stamp;
 
 /** Tags in memory: for tests, and until a database is chosen. */
 public final class TagMemoryRepository
@@ -21,7 +20,7 @@ public final class TagMemoryRepository
     }
 
     @Override
-    protected Tag stored(String key, TagInput input, Tag before, Instant now) {
+    protected Tag stored(String key, TagInput input, Tag before, Stamp stamp) {
         return new Tag(key, input.field(), input.displayName(), input.displayName2());
     }
 }

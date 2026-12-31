@@ -20,8 +20,11 @@ public class ErrorAnswers implements ErrorController {
     ResponseEntity<byte[]> answer(HttpServletRequest request) {
         Object status = request.getAttribute(RequestDispatcher.ERROR_STATUS_CODE);
 
+        Object named = request.getAttribute(Arrival.REQUEST_ID);
+
         // Asked for by its address and not by a failure, this is no route either.
-        return answer(status == null ? 404 : (int) status).response();
+        return answer(status == null ? 404 : (int) status)
+                .response(named == null ? null : named.toString());
     }
 
     private static Answer answer(int status) {

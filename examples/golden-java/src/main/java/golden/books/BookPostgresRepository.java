@@ -2,11 +2,10 @@
 // edited: code of your own goes in a file beside it.
 package golden.books;
 
-import java.util.List;
-
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionOperations;
 
+import golden.kit.Kind;
 import golden.kit.PostgresRepository;
 import golden.kit.Statements;
 
@@ -43,57 +42,10 @@ public final class BookPostgresRepository
                       translate(:isbn.contains::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
                       'abcdefghijklmnopqrstuvwxyz')) > 0)
                     """,
-                    Statements.Ordered.ofKey(
-                            null, false, "\"id\"", "(:after::jsonb->>'id')::bigint"),
-                    List.of(
-                            Statements.Ordered.ofKey(
-                                    "id", false, "\"id\"", "(:after::jsonb->>'id')::bigint"),
-                            Statements.Ordered.ofKey(
-                                    "id", true, "\"id\"", "(:after::jsonb->>'id')::bigint"),
-                            new Statements.Ordered(
-                                    "title", false,
-                                    """
-                                    "title" collate "C", "id"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or ("title" collate "C" >
-                                      (:after::jsonb->>'title')::text collate "C" or ("title"
-                                      collate "C" = (:after::jsonb->>'title')::text collate "C" and
-                                      "id" > (:after::jsonb->>'id')::bigint)))
-                                    """),
-                            new Statements.Ordered(
-                                    "title", true,
-                                    """
-                                    "title" collate "C" desc, "id"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or ("title" collate "C" <
-                                      (:after::jsonb->>'title')::text collate "C" or ("title"
-                                      collate "C" = (:after::jsonb->>'title')::text collate "C" and
-                                      "id" > (:after::jsonb->>'id')::bigint)))
-                                    """),
-                            new Statements.Ordered(
-                                    "isbn", false,
-                                    """
-                                    "isbn" collate "C", "id"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or ("isbn" collate "C" >
-                                      (:after::jsonb->>'isbn')::text collate "C" or ("isbn" collate
-                                      "C" = (:after::jsonb->>'isbn')::text collate "C" and "id" >
-                                      (:after::jsonb->>'id')::bigint)))
-                                    """),
-                            new Statements.Ordered(
-                                    "isbn", true,
-                                    """
-                                    "isbn" collate "C" desc, "id"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or ("isbn" collate "C" <
-                                      (:after::jsonb->>'isbn')::text collate "C" or ("isbn" collate
-                                      "C" = (:after::jsonb->>'isbn')::text collate "C" and "id" >
-                                      (:after::jsonb->>'id')::bigint)))
-                                    """),
+                    Statements.orders(
+                            Statements.field("id", Kind.WHOLE, "\"id\""),
+                            Statements.field("title", Kind.TEXT, "\"title\""),
+                            Statements.field("isbn", Kind.TEXT, "\"isbn\""),
                             new Statements.Ordered(
                                     "pages", false,
                                     """

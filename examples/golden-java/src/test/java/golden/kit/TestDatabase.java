@@ -34,6 +34,13 @@ public final class TestDatabase
     private static final String LINK =
             "conname = :link and connamespace = :schema::regnamespace";
 
+    /** Finds a column by the property it holds, which is the same but for case and underscores. */
+    private static final String NAMED =
+            "replace(attname, '_', '') = lower(regexp_replace(:field, '[^A-Za-z0-9]', '', 'g'))";
+
+    /** A key that a record made here is given, where nothing asks for another. */
+    private static final String ANOTHER = "0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b";
+
     private final String schema = "test_" + UUID.randomUUID().toString().replace("-", "");
     private HikariDataSource source;
 
@@ -75,7 +82,7 @@ public final class TestDatabase
      * to: that table is some other test's subject.
      */
     @Override
-    public void pointedAt(Links.To link, String key) {
+    public void pointedAt(Links.To link, String key, String subject) {
         allowBlanks("confrelid", link.foreignKey());
         run(
                 "select format('insert into %s (%I) overriding system value values (%L)"
@@ -84,6 +91,74 @@ public final class TestDatabase
                         + " on attrelid = confrelid and attnum = confkey[1] where "
                         + LINK,
                 Map.of("link", link.foreignKey(), "schema", schema, "key", key));
+        give(link, key, subject);
+    }
+
+    /** Has that record be for a caller, in the field that says so, or in another record's. */
+    private void give(Links.To link, String key, String subject) {
+        if (link.scope() instanceof Scope.By by) {
+            set(link, key, by.field(), "%L", subject);
+        } else if (link.scope() instanceof Scope.Among among) {
+            set(link, key, among.field(), "array[%L]", subject);
+        } else if (link.scope() instanceof Scope.Through through) {
+            String[] next =
+                    client().sql(
+                                    "select next.conname || ' ' || case atttypid"
+                                            + " when 'uuid'::regtype then '"
+                                            + ANOTHER
+                                            + "' else '1' end"
+                                            + " from pg_constraint link join pg_constraint next"
+                                            + " on next.conrelid = link.confrelid"
+                                            + " and next.contype = 'f' join pg_attribute"
+                                            + " on attrelid = next.conrelid"
+                                            + " and attnum = next.conkey[1] where link."
+                                            + LINK.replace("connamespace", "link.connamespace")
+                                            + " and "
+                                            + NAMED)
+                            .params(
+                                    Map.of(
+                                            "link",
+                                            link.foreignKey(),
+                                            "schema",
+                                            schema,
+                                            "field",
+                                            through.field()))
+                            .query(String.class)
+                            .single()
+                            .split(" ");
+
+            pointedAt(
+                    new Links.To(through.field(), through.kind(), "", next[0], through.of()),
+                    next[1],
+                    subject);
+            set(link, key, through.field(), "%L", next[1]);
+        }
+    }
+
+    private void set(Links.To link, String key, String field, String as, String value) {
+        run(
+                "select format('update %s set %I = "
+                        + as
+                        + " where %I = %L', confrelid::regclass, pg_attribute.attname, :value,"
+                        + " own.attname, :key) from pg_constraint"
+                        + " join pg_attribute own on own.attrelid = confrelid"
+                        + " and own.attnum = confkey[1]"
+                        + " join pg_attribute on pg_attribute.attrelid = confrelid"
+                        + " and pg_attribute.attnum > 0 where "
+                        + LINK
+                        + " and "
+                        + NAMED.replace("attname", "pg_attribute.attname"),
+                Map.of(
+                        "link",
+                        link.foreignKey(),
+                        "schema",
+                        schema,
+                        "field",
+                        field,
+                        "value",
+                        value,
+                        "key",
+                        key));
     }
 
     /** Puts a record in the table a foreign key is on, which points at a key and says no more. */
@@ -99,7 +174,9 @@ public final class TestDatabase
                 "select format('insert into %s (%I, %I) overriding system value values (%L, %L)',"
                         + " conrelid::regclass, own.attname, field.attname,"
                         + " case own.atttypid when 'uuid'::regtype"
-                        + " then '0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b' else '1' end, :key)"
+                        + " then '"
+                        + ANOTHER
+                        + "' else '1' end, :key)"
                         + " from pg_constraint link"
                         + " join pg_index on indrelid = conrelid and indisprimary"
                         + " join pg_attribute own on own.attrelid = conrelid"

@@ -1,6 +1,13 @@
 import type { Diagnostic, GeneratedFile } from "@formationjs/core";
 import type { Resource } from "@formationjs/resource";
-import { componentNames, describeResource, serverNames } from "@formationjs/server-kit";
+import { closedWhereUnstated, isGuarded } from "@formationjs/resource";
+import type { Guard } from "@formationjs/server-kit";
+import {
+  SECURITY_SCHEME,
+  componentNames,
+  describeResource,
+  serverNames,
+} from "@formationjs/server-kit";
 
 import { javaString } from "./java.js";
 import { java } from "./kit/file.js";
@@ -32,7 +39,22 @@ export type SpringOpenApiInput = Readonly<{
   basePackage: string;
   /** Where it is served. */
   path?: string;
+  /** The rules each resource was generated with, by its slug. One that is not here is open. */
+  guards?: Readonly<Record<string, Guard>>;
+  /** How a caller proves who they are, as an OpenAPI Security Scheme Object. */
+  securityScheme?: unknown;
 }>;
+
+/** The rules a resource's routes are described with: the ones it was generated with, or none. */
+const guardOf = ({ guards = {} }: SpringOpenApiInput, resource: Resource): Guard | undefined => {
+  const guard = Object.hasOwn(guards, resource.slug) ? guards[resource.slug] : undefined;
+
+  if (guard === undefined) return undefined;
+
+  const access = closedWhereUnstated(guard.access, resource.operations);
+
+  return isGuarded(access) ? { ...guard, access } : undefined;
+};
 
 export type SpringOpenApiOutput = Readonly<{
   files: readonly GeneratedFile[];
@@ -40,11 +62,12 @@ export type SpringOpenApiOutput = Readonly<{
 }>;
 
 /** The document, as data. */
-const documentOf = ({ resources, name, version }: SpringOpenApiInput): unknown => {
+const documentOf = (input: SpringOpenApiInput): unknown => {
+  const { resources, name, version, securityScheme } = input;
   const parts = resources.map((resource) => ({
     slug: resource.slug,
     // A write holds its record while it decides, and so never loses a race.
-    part: describeResource(resource, serverNames(resource), undefined, {
+    part: describeResource(resource, serverNames(resource), guardOf(input, resource), {
       reviseConflicts: false,
       files: false,
     }),
@@ -62,6 +85,10 @@ const documentOf = ({ resources, name, version }: SpringOpenApiInput): unknown =
     ),
     components: {
       schemas: Object.fromEntries(parts.flatMap(({ part }) => Object.entries(part.schemas))),
+      // Declared only where an operation points at it, as the other targets do.
+      ...(resources.some((resource) => guardOf(input, resource) !== undefined)
+        ? { securitySchemes: { [SECURITY_SCHEME]: securityScheme } }
+        : {}),
     },
   };
 };
@@ -162,9 +189,22 @@ const clashes = (resources: readonly Resource[]): readonly Diagnostic[] => {
   });
 };
 
+/** A guarded operation says it takes a scheme, and a document that does not say which is no use. */
+const unproven = (input: SpringOpenApiInput): readonly Diagnostic[] =>
+  input.securityScheme !== undefined
+    ? []
+    : input.resources
+        .filter((resource) => guardOf(input, resource) !== undefined)
+        .slice(0, 1)
+        .map((resource) => ({
+          severity: "error" as const,
+          code: "emit/capability-unsupported" as const,
+          message: `"${resource.name}" asks who is calling, and the document is not told how a caller proves it. Give it a "securityScheme".`,
+        }));
+
 export const emitSpringOpenApi = (input: SpringOpenApiInput): SpringOpenApiOutput => {
   const { resources, basePackage, path = `/${DOCUMENT}` } = input;
-  const diagnostics = [...folderClashes(resources), ...clashes(resources)];
+  const diagnostics = [...folderClashes(resources), ...clashes(resources), ...unproven(input)];
   const kit = `${basePackage}.${KIT_FOLDER}`;
   const at = (source: "main" | "test", name: string): string =>
     `src/${source}/java/${kit.replaceAll(".", "/")}/${name}.java`;

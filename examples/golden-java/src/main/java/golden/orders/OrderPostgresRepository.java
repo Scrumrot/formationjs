@@ -2,12 +2,12 @@
 // edited: code of your own goes in a file beside it.
 package golden.orders;
 
-import java.util.List;
 import java.util.UUID;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionOperations;
 
+import golden.kit.Kind;
 import golden.kit.PostgresRepository;
 import golden.kit.Statements;
 
@@ -59,35 +59,9 @@ public final class OrderPostgresRepository
                       translate(:reference.contains::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
                       'abcdefghijklmnopqrstuvwxyz')) > 0)
                     """,
-                    Statements.Ordered.ofKey(
-                            null, false, "\"id\"", "(:after::jsonb->>'id')::uuid"),
-                    List.of(
-                            Statements.Ordered.ofKey(
-                                    "id", false, "\"id\"", "(:after::jsonb->>'id')::uuid"),
-                            Statements.Ordered.ofKey(
-                                    "id", true, "\"id\"", "(:after::jsonb->>'id')::uuid"),
-                            new Statements.Ordered(
-                                    "currency", false,
-                                    """
-                                    "currency" collate "C", "id"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or ("currency" collate "C" >
-                                      (:after::jsonb->>'currency')::text collate "C" or ("currency"
-                                      collate "C" = (:after::jsonb->>'currency')::text collate "C"
-                                      and "id" > (:after::jsonb->>'id')::uuid)))
-                                    """),
-                            new Statements.Ordered(
-                                    "currency", true,
-                                    """
-                                    "currency" collate "C" desc, "id"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or ("currency" collate "C" <
-                                      (:after::jsonb->>'currency')::text collate "C" or ("currency"
-                                      collate "C" = (:after::jsonb->>'currency')::text collate "C"
-                                      and "id" > (:after::jsonb->>'id')::uuid)))
-                                    """),
+                    Statements.orders(
+                            Statements.field("id", Kind.ID, "\"id\""),
+                            Statements.field("currency", Kind.TEXT, "\"currency\""),
                             new Statements.Ordered(
                                     "priority", false,
                                     """
@@ -114,34 +88,7 @@ public final class OrderPostgresRepository
                                       (:after::jsonb->>'priority')::double precision and "id" >
                                       (:after::jsonb->>'id')::uuid)))
                                     """),
-                            new Statements.Ordered(
-                                    "placedAt", false,
-                                    """
-                                    date_trunc('milliseconds', "placed_at"), "id"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or (date_trunc('milliseconds',
-                                      "placed_at") > date_trunc('milliseconds',
-                                      (:after::jsonb->>'placedAt')::timestamptz) or
-                                      (date_trunc('milliseconds', "placed_at") =
-                                      date_trunc('milliseconds',
-                                      (:after::jsonb->>'placedAt')::timestamptz) and "id" >
-                                      (:after::jsonb->>'id')::uuid)))
-                                    """),
-                            new Statements.Ordered(
-                                    "placedAt", true,
-                                    """
-                                    date_trunc('milliseconds', "placed_at") desc, "id"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or (date_trunc('milliseconds',
-                                      "placed_at") < date_trunc('milliseconds',
-                                      (:after::jsonb->>'placedAt')::timestamptz) or
-                                      (date_trunc('milliseconds', "placed_at") =
-                                      date_trunc('milliseconds',
-                                      (:after::jsonb->>'placedAt')::timestamptz) and "id" >
-                                      (:after::jsonb->>'id')::uuid)))
-                                    """),
+                            Statements.field("placedAt", Kind.INSTANT, "\"placed_at\""),
                             new Statements.Ordered(
                                     "deliverBy", false,
                                     """
@@ -170,28 +117,7 @@ public final class OrderPostgresRepository
                                       (:after::jsonb->>'deliverBy')::date::date and "id" >
                                       (:after::jsonb->>'id')::uuid)))
                                     """),
-                            new Statements.Ordered(
-                                    "express", false,
-                                    """
-                                    "express", "id"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or ("express" >
-                                      (:after::jsonb->>'express')::boolean or ("express" =
-                                      (:after::jsonb->>'express')::boolean and "id" >
-                                      (:after::jsonb->>'id')::uuid)))
-                                    """),
-                            new Statements.Ordered(
-                                    "express", true,
-                                    """
-                                    "express" desc, "id"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or ("express" <
-                                      (:after::jsonb->>'express')::boolean or ("express" =
-                                      (:after::jsonb->>'express')::boolean and "id" >
-                                      (:after::jsonb->>'id')::uuid)))
-                                    """),
+                            Statements.field("express", Kind.BOOLEAN, "\"express\""),
                             new Statements.Ordered(
                                     "discount", false,
                                     """

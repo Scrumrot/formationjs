@@ -20,7 +20,8 @@ import java.util.stream.Stream;
 public final class Memory {
     /** Records of one kind, as the others ask about them: by the key's text. */
     interface Kind {
-        boolean has(String key);
+        /** The record as its JSON, or null where there is none. */
+        Map<String, Object> find(String key);
 
         /** The keys of the records that hold this key in a field. */
         Stream<String> holding(String field, String key);
@@ -43,19 +44,41 @@ public final class Memory {
     }
 
     /**
-     * What foreign keys ask of a write: that each field which holds a key holds one there is. A
-     * blank points at nothing. A record may point at itself, by a key that came with it.
+     * What foreign keys ask of a write: that each field which holds a key holds one there is, and
+     * one that its writer is given. A blank points at nothing. A record may point at itself, by a
+     * key that came with it. A field that is left as it was names nothing new, and is not asked
+     * about: its writer was shown that key by the record itself.
+     *
+     * @param before the record it goes over, which is empty for a new one
      */
-    void checkWritten(Resource<?, ?, ?> resource, String key, Map<String, Object> sent) {
+    void checkWritten(
+            Resource<?, ?, ?> resource,
+            String subject,
+            String key,
+            Map<String, Object> sent,
+            Map<String, Object> before) {
         for (Links.To link : resource.links().to()) {
             Object held = sent.get(link.field());
 
             if (held != null
+                    && !held.equals(before.get(link.field()))
                     && !(link.kind().equals(resource.name()) && held.toString().equals(key))
-                    && !kind(link.kind()).has(held.toString())) {
+                    && !isGiven(link, held.toString(), subject)) {
                 throw link.astray();
             }
         }
+    }
+
+    private boolean isGiven(Links.To link, String key, String subject) {
+        Map<String, Object> found = find(link.kind(), key);
+
+        return found != null
+                && (link.scope() == null || link.scope().holds(found, subject, this::find));
+    }
+
+    /** A record of some kind by its key, for a rule that goes by what another record holds. */
+    Map<String, Object> find(String kind, String key) {
+        return kind(kind).find(key);
     }
 
     /** What they ask of a removal: that no record holds the key, but the one that goes. */

@@ -6,6 +6,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import golden.kit.Handlers;
+import golden.kit.Intake;
 import golden.kit.Routes;
 
 /** The address books are served at, and what can be done there. */
@@ -15,8 +16,8 @@ public class BookRoutes
         implements Routes.Listed, Routes.Read, Routes.Created, Routes.Updated, Routes.Deleted {
     private final Handlers<Long, Book, BookInput> handlers;
 
-    public BookRoutes(BookRepository repository) {
-        this.handlers = new Handlers<>(BookResource.RESOURCE, repository);
+    public BookRoutes(BookRepository repository, Intake intake) {
+        this.handlers = new Handlers<>(BookResource.RESOURCE, repository, intake);
     }
 
     @Override

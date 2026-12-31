@@ -2,10 +2,9 @@
 // edited: code of your own goes in a file beside it.
 package golden.badges;
 
-import java.time.Instant;
-
 import golden.kit.Memory;
 import golden.kit.MemoryRepository;
+import golden.kit.Stamp;
 
 /** Badges in memory: for tests, and until a database is chosen. */
 public final class BadgeMemoryRepository
@@ -21,7 +20,7 @@ public final class BadgeMemoryRepository
     }
 
     @Override
-    protected Badge stored(String key, BadgeInput input, Badge before, Instant now) {
+    protected Badge stored(String key, BadgeInput input, Badge before, Stamp stamp) {
         return new Badge(key, input.colour());
     }
 }

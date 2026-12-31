@@ -2,10 +2,9 @@
 // edited: code of your own goes in a file beside it.
 package golden.desks;
 
-import java.time.Instant;
-
 import golden.kit.Memory;
 import golden.kit.MemoryRepository;
+import golden.kit.Stamp;
 
 /** Desks in memory: for tests, and until a database is chosen. */
 public final class DeskMemoryRepository
@@ -21,7 +20,7 @@ public final class DeskMemoryRepository
     }
 
     @Override
-    protected Desk stored(Long key, DeskInput input, Desk before, Instant now) {
+    protected Desk stored(Long key, DeskInput input, Desk before, Stamp stamp) {
         return new Desk(key, input.floor());
     }
 }

@@ -6,6 +6,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import golden.kit.Handlers;
+import golden.kit.Intake;
 import golden.kit.Routes;
 
 /** The address visits are served at, and what can be done there. */
@@ -15,8 +16,8 @@ public class VisitRoutes
         implements Routes.Listed, Routes.Read, Routes.Created, Routes.Updated, Routes.Deleted {
     private final Handlers<Long, Visit, VisitInput> handlers;
 
-    public VisitRoutes(VisitRepository repository) {
-        this.handlers = new Handlers<>(VisitResource.RESOURCE, repository);
+    public VisitRoutes(VisitRepository repository, Intake intake) {
+        this.handlers = new Handlers<>(VisitResource.RESOURCE, repository, intake);
     }
 
     @Override

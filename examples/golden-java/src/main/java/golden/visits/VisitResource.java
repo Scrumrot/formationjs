@@ -5,13 +5,12 @@ package golden.visits;
 import static golden.kit.Rules.object;
 
 import java.util.List;
-import java.util.Set;
 
 import golden.kit.Column;
 import golden.kit.Column.Use;
+import golden.kit.Guard;
 import golden.kit.KeyType;
 import golden.kit.Kind;
-import golden.kit.Links;
 import golden.kit.Resource;
 import golden.kit.Rule;
 
@@ -41,20 +40,11 @@ public final class VisitResource {
                             Use.CURSOR));
 
     public static final Resource<Long, Visit, VisitInput> RESOURCE =
-            new Resource<>(
-                    "Visit",
-                    KeyType.WHOLE,
-                    "id",
-                    Visit::id,
-                    false,
-                    VisitInput.class,
-                    INPUT,
-                    Set.of("id", "createdAt", "updatedAt"),
-                    Set.of(),
-                    List.of(),
-                    COLUMNS.stream().filter(each -> List.of("createdAt").contains(each.name())).toList(),
-                    COLUMNS,
-                    Links.NONE);
+            Resource.keyed(KeyType.WHOLE, "id", Visit::id, false)
+                    .named("Visit", "visits", VisitInput.class, INPUT, COLUMNS)
+                    .owning("id", "createdAt", "updatedAt")
+                    .inOrderOf("createdAt")
+                    .guarded(Guard.OPEN);
 
     private VisitResource() {}
 }

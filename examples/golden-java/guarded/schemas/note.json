@@ -1,0 +1,23 @@
+{
+  "title": "Note",
+  "type": "object",
+  "required": ["text", "editors", "author"],
+  "properties": {
+    "text": {
+      "type": "string",
+      "minLength": 1
+    },
+    "editors": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 20
+    },
+    "author": {
+      "type": "string",
+      "readOnly": true,
+      "x-formation-caller": "creator"
+    }
+  }
+}

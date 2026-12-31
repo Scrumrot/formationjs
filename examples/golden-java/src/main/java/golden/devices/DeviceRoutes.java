@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import golden.kit.Handlers;
+import golden.kit.Intake;
 import golden.kit.Routes;
 
 /** The address devices are served at, and what can be done there. */
@@ -17,8 +18,8 @@ public class DeviceRoutes
         implements Routes.Listed, Routes.Read, Routes.Created, Routes.Updated, Routes.Deleted {
     private final Handlers<UUID, Device, DeviceInput> handlers;
 
-    public DeviceRoutes(DeviceRepository repository) {
-        this.handlers = new Handlers<>(DeviceResource.RESOURCE, repository);
+    public DeviceRoutes(DeviceRepository repository, Intake intake) {
+        this.handlers = new Handlers<>(DeviceResource.RESOURCE, repository, intake);
     }
 
     @Override

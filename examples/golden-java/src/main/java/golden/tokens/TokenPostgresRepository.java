@@ -2,12 +2,12 @@
 // edited: code of your own goes in a file beside it.
 package golden.tokens;
 
-import java.util.List;
 import java.util.UUID;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionOperations;
 
+import golden.kit.Kind;
 import golden.kit.PostgresRepository;
 import golden.kit.Statements;
 
@@ -24,13 +24,8 @@ public final class TokenPostgresRepository
                     """,
                     "\"tokens\"",
                     "",
-                    Statements.Ordered.ofKey(
-                            null, false, "\"id\"", "(:after::jsonb->>'id')::uuid"),
-                    List.of(
-                            Statements.Ordered.ofKey(
-                                    "id", false, "\"id\"", "(:after::jsonb->>'id')::uuid"),
-                            Statements.Ordered.ofKey(
-                                    "id", true, "\"id\"", "(:after::jsonb->>'id')::uuid")),
+                    Statements.orders(
+                            Statements.field("id", Kind.ID, "\"id\"")),
                     """
                     with
                     "row" as (

@@ -66,13 +66,14 @@ const idAt = (location: string | null): string => location?.split("/").at(-1) ??
 const GOLDEN = "../../golden-api/src/generated";
 const RUST = "../../golden-rust/typescript";
 
-/** Where the TypeScript projects say what each table is: one at a time, and the four that are tied together at once. */
+/** Where the TypeScript projects say what each table is: one at a time, and those of a project that ties or guards its own at once. */
 const TABLES: readonly string[] = [
   ...["orders", "products", "books", "devices", "seats", "tags"].map(
     (slug) => `${GOLDEN}/${slug}/table.sql`,
   ),
   ...["oddities", "visits", "tokens"].map((slug) => `${RUST}/${slug}/table.sql`),
   "../../golden-api/linked/migrations/0001_create_tables.sql",
+  "../guarded/migrations/0001_create_tables.sql",
 ];
 
 const tablesOf = (path: string): string => readFileSync(new URL(path, import.meta.url), "utf8");
@@ -180,9 +181,9 @@ describe.skipIf(DATABASE_URL === undefined)("in Postgres, the Java service", () 
       indexes: readonly unknown[];
     }>;
 
-    expect(new Set(made.columns.map((column) => column.table_name)).size).toBe(13);
-    expect(made.rules.filter(({ rule }) => rule.startsWith("FOREIGN KEY"))).toHaveLength(4);
-    expect(made.indexes.length).toBeGreaterThan(13);
+    expect(new Set(made.columns.map((column) => column.table_name)).size).toBe(19);
+    expect(made.rules.filter(({ rule }) => rule.startsWith("FOREIGN KEY"))).toHaveLength(6);
+    expect(made.indexes.length).toBeGreaterThan(19);
     expect(made).toEqual(await shape(typescript.url));
   });
 

@@ -2,11 +2,10 @@
 // edited: code of your own goes in a file beside it.
 package golden.badges;
 
-import java.util.List;
-
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionOperations;
 
+import golden.kit.Kind;
 import golden.kit.PostgresRepository;
 import golden.kit.Statements;
 
@@ -35,34 +34,8 @@ public final class BadgePostgresRepository
                       translate(:colour.contains::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
                       'abcdefghijklmnopqrstuvwxyz')) > 0)
                     """,
-                    new Statements.Ordered(
-                            null, false,
-                            """
-                            "code" collate "C"
-                            """,
-                            """
-                            (:after::jsonb is null or "code" collate "C" >
-                              (:after::jsonb->>'code')::text collate "C")
-                            """),
-                    List.of(
-                            new Statements.Ordered(
-                                    "code", false,
-                                    """
-                                    "code" collate "C"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or "code" collate "C" >
-                                      (:after::jsonb->>'code')::text collate "C")
-                                    """),
-                            new Statements.Ordered(
-                                    "code", true,
-                                    """
-                                    "code" collate "C" desc
-                                    """,
-                                    """
-                                    (:after::jsonb is null or "code" collate "C" <
-                                      (:after::jsonb->>'code')::text collate "C")
-                                    """),
+                    Statements.orders(
+                            Statements.field("code", Kind.TEXT, "\"code\""),
                             new Statements.Ordered(
                                     "colour", false,
                                     """

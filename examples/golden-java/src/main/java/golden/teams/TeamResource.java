@@ -7,11 +7,11 @@ import static golden.kit.Rules.required;
 import static golden.kit.Rules.text;
 
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 
 import golden.kit.Column;
 import golden.kit.Column.Use;
+import golden.kit.Guard;
 import golden.kit.KeyType;
 import golden.kit.Kind;
 import golden.kit.Links;
@@ -31,28 +31,20 @@ public final class TeamResource {
                     Column.of("name", Kind.TEXT, Team::name, Use.EQUALS, Use.CONTAINS, Use.SORT));
 
     public static final Resource<UUID, Team, TeamInput> RESOURCE =
-            new Resource<>(
-                    "Team",
-                    KeyType.ID,
-                    "id",
-                    Team::id,
-                    false,
-                    TeamInput.class,
-                    INPUT,
-                    Set.of("id"),
-                    Set.of(),
-                    List.of(),
-                    List.of(),
-                    COLUMNS,
-                    new Links(
-                            List.of(),
-                            List.of(
-                                    new Links.From(
-                                            "Member",
-                                            "teamId",
-                                            List.of(
-                                                    "members_team_id_fkey",
-                                                    "members_team_id_3c35d421_fkey")))));
+            Resource.keyed(KeyType.ID, "id", Team::id, false)
+                    .named("Team", "teams", TeamInput.class, INPUT, COLUMNS)
+                    .owning("id")
+                    .linked(
+                            new Links(
+                                    List.of(),
+                                    List.of(
+                                            new Links.From(
+                                                    "Member",
+                                                    "teamId",
+                                                    List.of(
+                                                            "members_team_id_fkey",
+                                                            "members_team_id_3c35d421_fkey")))))
+                    .guarded(Guard.OPEN);
 
     private TeamResource() {}
 }

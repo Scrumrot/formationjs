@@ -8,10 +8,10 @@ import static golden.kit.Rules.required;
 import static golden.kit.Rules.text;
 
 import java.util.List;
-import java.util.Set;
 
 import golden.kit.Column;
 import golden.kit.Column.Use;
+import golden.kit.Guard;
 import golden.kit.KeyType;
 import golden.kit.Kind;
 import golden.kit.Links;
@@ -37,28 +37,19 @@ public final class BadgeResource {
                             Use.SORT));
 
     public static final Resource<String, Badge, BadgeInput> RESOURCE =
-            new Resource<>(
-                    "Badge",
-                    KeyType.TEXT,
-                    "code",
-                    Badge::code,
-                    true,
-                    BadgeInput.class,
-                    INPUT,
-                    Set.of(),
-                    Set.of(),
-                    List.of(),
-                    List.of(),
-                    COLUMNS,
-                    new Links(
-                            List.of(),
-                            List.of(
-                                    new Links.From(
-                                            "Member",
-                                            "badgeCode",
-                                            List.of(
-                                                    "members_badge_code_fkey",
-                                                    "members_badge_code_b30914dd_fkey")))));
+            Resource.keyed(KeyType.TEXT, "code", Badge::code, true)
+                    .named("Badge", "badges", BadgeInput.class, INPUT, COLUMNS)
+                    .linked(
+                            new Links(
+                                    List.of(),
+                                    List.of(
+                                            new Links.From(
+                                                    "Member",
+                                                    "badgeCode",
+                                                    List.of(
+                                                            "members_badge_code_fkey",
+                                                            "members_badge_code_b30914dd_fkey")))))
+                    .guarded(Guard.OPEN);
 
     private BadgeResource() {}
 }

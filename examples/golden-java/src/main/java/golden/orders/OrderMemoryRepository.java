@@ -2,11 +2,11 @@
 // edited: code of your own goes in a file beside it.
 package golden.orders;
 
-import java.time.Instant;
 import java.util.UUID;
 
 import golden.kit.Memory;
 import golden.kit.MemoryRepository;
+import golden.kit.Stamp;
 
 /** Orders in memory: for tests, and until a database is chosen. */
 public final class OrderMemoryRepository
@@ -22,7 +22,7 @@ public final class OrderMemoryRepository
     }
 
     @Override
-    protected Order stored(UUID key, OrderInput input, Order before, Instant now) {
+    protected Order stored(UUID key, OrderInput input, Order before, Stamp stamp) {
         return new Order(
                 key,
                 input.customer(),

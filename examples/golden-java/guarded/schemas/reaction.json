@@ -1,0 +1,10 @@
+{
+  "title": "Reaction",
+  "type": "object",
+  "required": ["messageId", "mark", "author"],
+  "properties": {
+    "messageId": { "type": "string", "format": "uuid", "x-formation-references": "Message" },
+    "mark": { "enum": ["yes", "no"] },
+    "author": { "type": "string", "readOnly": true, "x-formation-caller": "creator" }
+  }
+}

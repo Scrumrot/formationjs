@@ -8,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import static golden.kit.Caller.NOBODY;
+
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -15,6 +17,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.LockSupport;
 import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.BeforeAll;
@@ -39,20 +43,33 @@ class PostgresRepositoryTest extends ListsTest {
         return new Stored();
     }
 
-    private static final class Stored extends PostgresRepository<String, Note, Input> {
+    static final class Stored extends PostgresRepository<String, Note, Input> {
         Stored() {
+            this(Notes.NOTE, NoteStatements.STATEMENTS, DATABASE);
+        }
+
+        Stored(
+                Resource<String, Note, Input> resource,
+                Statements statements,
+                TestDatabase database) {
             super(
-                    Notes.NOTE,
+                    resource,
                     Note.class,
-                    NoteStatements.STATEMENTS,
-                    DATABASE.client(),
-                    DATABASE.transactions());
+                    statements,
+                    database.client(),
+                    database.transactions());
         }
     }
 
     @BeforeAll
     static void makesTheTable() {
-        DATABASE.client().sql(NoteStatements.TABLE).update();
+        makeTheTable(DATABASE);
+    }
+
+    /** In place of the project's own, where it keeps notes too: the schema is this test's alone. */
+    static void makeTheTable(TestDatabase database) {
+        database.client().sql("drop table if exists notes cascade").update();
+        database.client().sql(NoteStatements.TABLE).update();
     }
 
     /** The database stamps a note with its own clock, and the cases go by one moment for all. */
@@ -76,8 +93,8 @@ class PostgresRepositoryTest extends ListsTest {
                  "extra": {"b": [1e21, null], "a": ""}, "tags": ["z", "", "a,b"]}
                 """;
         Input input = Json.read(body, Input.class);
-        Note stored = notes.create(input).orElseThrow();
-        Map<String, Object> read = Json.tree(notes.read(input.slug()).orElseThrow());
+        Note stored = notes.create(NOBODY, input).orElseThrow();
+        Map<String, Object> read = Json.tree(notes.read(NOBODY, input.slug()).orElseThrow());
 
         assertEquals(read, Json.tree(stored));
         read.remove("createdAt");
@@ -94,30 +111,35 @@ class PostgresRepositoryTest extends ListsTest {
 
     @Test
     void storesNothingOverAKeyThatIsTaken() {
-        Note held = notes.read("a").orElseThrow();
+        Note held = notes.read(NOBODY, "a").orElseThrow();
 
-        assertTrue(notes.create(input("a", 99)).isEmpty());
-        assertEquals(held, notes.read("a").orElseThrow());
+        assertTrue(notes.create(NOBODY, input("a", 99)).isEmpty());
+        assertEquals(held, notes.read(NOBODY, "a").orElseThrow());
     }
 
     @Test
     void revisesOneRecordAndKeepsWhenItWasMade() {
-        Instant made = notes.read("a").orElseThrow().createdAt();
+        Instant made = notes.read(NOBODY, "a").orElseThrow().createdAt();
 
-        assertTrue(notes.revise("none", current -> input("none", 1)).isEmpty());
-        assertEquals(99, notes.revise("a", current -> input("a", 99)).orElseThrow().count());
-        assertEquals(made, notes.read("a").orElseThrow().createdAt());
-        assertEquals(1, notes.read("b").orElseThrow().count());
+        assertTrue(notes.revise(NOBODY, "none", current -> input("none", 1)).isEmpty());
+        assertEquals(
+                99, notes.revise(NOBODY, "a", current -> input("a", 99)).orElseThrow().count());
+        assertEquals(made, notes.read(NOBODY, "a").orElseThrow().createdAt());
+        assertEquals(1, notes.read(NOBODY, "b").orElseThrow().count());
     }
 
     @Test
     void writesNothingWhereItIsToldNotTo() {
-        assertThrows(IllegalStateException.class, () -> notes.revise("a", held -> refused()));
-        assertThrows(IllegalStateException.class, () -> notes.remove("a", held -> refused()));
-        assertEquals(3, notes.read("a").orElseThrow().count());
-        assertFalse(notes.remove("none", held -> refused()));
-        assertTrue(notes.remove("a", held -> assertEquals(3, held.count())));
-        assertTrue(notes.read("a").isEmpty());
+        assertThrows(
+                IllegalStateException.class,
+                () -> notes.revise(NOBODY, "a", held -> refused()));
+        assertThrows(
+                IllegalStateException.class,
+                () -> notes.remove(NOBODY, "a", held -> refused()));
+        assertEquals(3, notes.read(NOBODY, "a").orElseThrow().count());
+        assertFalse(notes.remove(NOBODY, "none", held -> refused()));
+        assertTrue(notes.remove(NOBODY, "a", held -> assertEquals(3, held.count())));
+        assertTrue(notes.read(NOBODY, "a").isEmpty());
     }
 
     /** A write that breaks another rule of the table's is a fault, and no link's. */
@@ -126,13 +148,15 @@ class PostgresRepositoryTest extends ListsTest {
         DATABASE.client().sql("alter table notes add constraint few check (count < 50)").update();
         try {
             assertThrows(
-                    DataIntegrityViolationException.class, () -> notes.create(input("e", 99)));
+                    DataIntegrityViolationException.class,
+                    () -> notes.create(NOBODY, input("e", 99)));
             assertNull(ForeignKeys.refusing(new IllegalStateException()));
             // And a key of a table that no schema here knows of.
             DATABASE.client().sql("create table pins (slug text references notes (slug))").update();
             DATABASE.client().sql("insert into pins values ('a')").update();
             assertThrows(
-                    DataIntegrityViolationException.class, () -> notes.remove("a", held -> {}));
+                    DataIntegrityViolationException.class,
+                    () -> notes.remove(NOBODY, "a", held -> {}));
         } finally {
             DATABASE.client().sql("alter table notes drop constraint few").update();
             DATABASE.client().sql("drop table if exists pins").update();
@@ -148,6 +172,7 @@ class PostgresRepositoryTest extends ListsTest {
                                         CompletableFuture.runAsync(
                                                 () ->
                                                         notes.revise(
+                                                                NOBODY,
                                                                 "a",
                                                                 held ->
                                                                         input(
@@ -157,7 +182,7 @@ class PostgresRepositoryTest extends ListsTest {
                         .toList();
 
         each.forEach(CompletableFuture::join);
-        assertEquals(43, notes.read("a").orElseThrow().count());
+        assertEquals(43, notes.read(NOBODY, "a").orElseThrow().count());
     }
 
     /**
@@ -176,12 +201,13 @@ class PostgresRepositoryTest extends ListsTest {
                         .toList();
 
         each.forEach(done -> assertTrue(done.join()));
-        assertEquals("b", notes.read("a").orElseThrow().parent());
-        assertEquals("a", notes.read("b").orElseThrow().parent());
+        assertEquals("b", notes.read(NOBODY, "a").orElseThrow().parent());
+        assertEquals("a", notes.read(NOBODY, "b").orElseThrow().parent());
     }
 
     private boolean pointed(String slug, String parent, CyclicBarrier bothHeld) {
         return notes.revise(
+                        NOBODY,
                         slug,
                         held -> {
                             try {
@@ -201,8 +227,8 @@ class PostgresRepositoryTest extends ListsTest {
      */
     @Test
     void tellsTwoRemovesOfNotesThatPointAtEachOtherTheSame() {
-        assertTrue(notes.revise("a", held -> under("a", "b")).isPresent());
-        assertTrue(notes.revise("b", held -> under("b", "a")).isPresent());
+        assertTrue(notes.revise(NOBODY, "a", held -> under("a", "b")).isPresent());
+        assertTrue(notes.revise(NOBODY, "b", held -> under("b", "a")).isPresent());
         CountDownLatch bothHeld = new CountDownLatch(2);
         List<CompletableFuture<String>> each =
                 List.of("a", "b").stream()
@@ -213,13 +239,14 @@ class PostgresRepositoryTest extends ListsTest {
                         .toList();
 
         each.forEach(told -> assertTrue(told.join().contains("\"referenced\"")));
-        assertEquals("b", notes.read("a").orElseThrow().parent());
-        assertEquals("a", notes.read("b").orElseThrow().parent());
+        assertEquals("b", notes.read(NOBODY, "a").orElseThrow().parent());
+        assertEquals("a", notes.read(NOBODY, "b").orElseThrow().parent());
     }
 
     /** Waits the first time for the other to hold its note too, and not when it is asked again. */
     private boolean removed(String slug, CountDownLatch bothHeld) {
         return notes.remove(
+                NOBODY,
                 slug,
                 held -> {
                     bothHeld.countDown();
@@ -229,6 +256,58 @@ class PostgresRepositoryTest extends ListsTest {
                         throw new IllegalStateException(thrown);
                     }
                 });
+    }
+
+    /**
+     * A note that is not there when a remove looks for it, and is by the time it would delete: each
+     * of a remove's statements sees what is stored as that statement starts. Nothing was held, and
+     * nothing was asked of the note (its version, who may remove it), so nothing goes.
+     *
+     * <p>The other transaction holds the table against a delete and not against a read. A remove
+     * that deletes what it did not hold waits there, and goes on once the note is stored.
+     */
+    @Test
+    void removesNothingItDidNotHold() throws Exception {
+        AtomicBoolean asked = new AtomicBoolean();
+        CompletableFuture<Boolean> removed =
+                DATABASE.transactions()
+                        .execute(
+                                status -> {
+                                    DATABASE.client()
+                                            .sql("lock table notes in share mode")
+                                            .update();
+                                    CompletableFuture<Boolean> going =
+                                            CompletableFuture.supplyAsync(
+                                                    () ->
+                                                            notes.remove(
+                                                                    NOBODY,
+                                                                    "late",
+                                                                    held -> asked.set(true)));
+                                    settled(going);
+                                    assertTrue(notes.create(NOBODY, input("late", 1)).isPresent());
+                                    return going;
+                                });
+
+        assertFalse(removed.get(20, TimeUnit.SECONDS));
+        assertFalse(asked.get());
+        assertTrue(notes.read(NOBODY, "late").isPresent());
+    }
+
+    /** Until a remove has answered or waits for the table, and twenty seconds at most. */
+    private static void settled(CompletableFuture<Boolean> going) {
+        IntStream.range(0, 400)
+                .takeWhile(turn -> !going.isDone() && waiting() == 0)
+                .forEach(turn -> LockSupport.parkNanos(50_000_000L));
+    }
+
+    /** How many are waiting for the table of notes. */
+    private static long waiting() {
+        return DATABASE.client()
+                .sql(
+                        "select count(*) from pg_locks"
+                                + " where relation = 'notes'::regclass and not granted")
+                .query(Long.class)
+                .single();
     }
 
     /** Each would end the text it stands in, if a statement were put together from it. */
@@ -249,18 +328,20 @@ class PostgresRepositoryTest extends ListsTest {
         String asked = Texts.encoded(text);
         String cursor = Cursors.text(List.of("slug", text));
 
-        assertEquals(0, notes.list(lists.read("slug=" + asked)).total());
-        assertEquals(0, notes.list(lists.read("colour=" + asked)).total());
-        assertEquals(0, notes.list(lists.read("slug.contains=" + asked)).total());
+        assertEquals(0, notes.list(NOBODY, lists.read("slug=" + asked)).total());
+        assertEquals(0, notes.list(NOBODY, lists.read("colour=" + asked)).total());
+        assertEquals(0, notes.list(NOBODY, lists.read("slug.contains=" + asked)).total());
         assertThrows(Refused.class, () -> lists.read("sort=" + asked));
-        assertEquals(4, notes.list(lists.read("sort=slug&after=" + cursor)).total());
-        assertTrue(notes.read(text).isEmpty());
-        assertFalse(notes.remove(text, held -> {}));
-        assertTrue(notes.revise(text, held -> input("a", 9)).isEmpty());
+        assertEquals(4, notes.list(NOBODY, lists.read("sort=slug&after=" + cursor)).total());
+        assertTrue(notes.read(NOBODY, text).isEmpty());
+        assertFalse(notes.remove(NOBODY, text, held -> {}));
+        assertTrue(notes.revise(NOBODY, text, held -> input("a", 9)).isEmpty());
         // And as the key of the note it hangs under, which is looked up and is not there.
-        assertTrue(refusedWith(() -> notes.create(under("e", text))).contains("There is no note"));
-        assertEquals(0, notes.list(lists.read("parent=" + asked)).total());
-        assertEquals(text, notes.create(input(text, 7)).orElseThrow().slug());
+        assertTrue(
+                refusedWith(() -> notes.create(NOBODY, under("e", text)))
+                        .contains("There is no note"));
+        assertEquals(0, notes.list(NOBODY, lists.read("parent=" + asked)).total());
+        assertEquals(text, notes.create(NOBODY, input(text, 7)).orElseThrow().slug());
         assertEquals(
                 List.of("a3", "b1", "c2", "D2"),
                 DATABASE.client()

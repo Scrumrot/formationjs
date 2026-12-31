@@ -6,6 +6,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import golden.kit.Handlers;
+import golden.kit.Intake;
 import golden.kit.Routes;
 
 /** The address seats are served at, and what can be done there. */
@@ -15,8 +16,8 @@ public class SeatRoutes
         implements Routes.Listed, Routes.Read, Routes.Created, Routes.Updated, Routes.Deleted {
     private final Handlers<Long, Seat, SeatInput> handlers;
 
-    public SeatRoutes(SeatRepository repository) {
-        this.handlers = new Handlers<>(SeatResource.RESOURCE, repository);
+    public SeatRoutes(SeatRepository repository, Intake intake) {
+        this.handlers = new Handlers<>(SeatResource.RESOURCE, repository, intake);
     }
 
     @Override

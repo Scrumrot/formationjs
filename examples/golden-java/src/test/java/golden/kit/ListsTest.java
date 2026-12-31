@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import static golden.kit.Caller.NOBODY;
+
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -67,7 +69,7 @@ class ListsTest {
                 "createdAt.from=9999-12-31T23:59:59.99999999Z|''|0"
             })
     void answersWithTheRecordsAskedFor(String query, String found, long total) {
-        Page<Note> page = notes.list(lists.read(query));
+        Page<Note> page = notes.list(NOBODY, lists.read(query));
 
         assertEquals(found, String.join(",", page.items().stream().map(Note::slug).toList()));
         assertEquals(total, page.total());
@@ -106,23 +108,24 @@ class ListsTest {
     void holdsANoteToTheOnesThereAre() {
         String astray = "There is no note with this key";
 
-        assertTrue(refusedWith(() -> notes.create(under("e", "none"))).contains(astray));
+        assertTrue(refusedWith(() -> notes.create(NOBODY, under("e", "none"))).contains(astray));
         assertTrue(
-                refusedWith(() -> notes.revise("a", held -> under("a", "none"))).contains(astray));
-        assertEquals(4, notes.list(lists.read("")).total());
-        assertTrue(notes.create(under("e", "a")).isPresent());
-        assertEquals(1, notes.list(lists.read("parent=a")).total());
+                refusedWith(() -> notes.revise(NOBODY, "a", held -> under("a", "none")))
+                        .contains(astray));
+        assertEquals(4, notes.list(NOBODY, lists.read("")).total());
+        assertTrue(notes.create(NOBODY, under("e", "a")).isPresent());
+        assertEquals(1, notes.list(NOBODY, lists.read("parent=a")).total());
         // The key is taken, which is said before what the new one points at.
-        assertTrue(notes.create(under("e", "none")).isEmpty());
+        assertTrue(notes.create(NOBODY, under("e", "none")).isEmpty());
         assertEquals(
                 "{\"error\":\"referenced\",\"by\":{\"resource\":\"Note\",\"field\":\"parent\"}}",
-                refusedWith(() -> notes.remove("a", held -> {})));
+                refusedWith(() -> notes.remove(NOBODY, "a", held -> {})));
         // Under itself, a note holds nothing there but itself.
-        assertTrue(notes.revise("e", held -> under("e", "e")).isPresent());
-        assertTrue(notes.remove("a", held -> {}));
-        assertTrue(notes.remove("e", held -> {}));
-        assertTrue(notes.create(under("f", "f")).isPresent());
-        assertEquals(4, notes.list(lists.read("")).total());
+        assertTrue(notes.revise(NOBODY, "e", held -> under("e", "e")).isPresent());
+        assertTrue(notes.remove(NOBODY, "a", held -> {}));
+        assertTrue(notes.remove(NOBODY, "e", held -> {}));
+        assertTrue(notes.create(NOBODY, under("f", "f")).isPresent());
+        assertEquals(4, notes.list(NOBODY, lists.read("")).total());
     }
 
     static String refusedWith(Executable write) {
@@ -141,7 +144,7 @@ class ListsTest {
     void refusesTextLongerThanAnybodyLooksFor() {
         String text = "x".repeat(200);
 
-        assertEquals(0, notes.list(lists.read("slug.contains=" + text)).total());
+        assertEquals(0, notes.list(NOBODY, lists.read("slug.contains=" + text)).total());
         assertThrows(Refused.class, () -> lists.read("slug.contains=x" + text));
     }
 
@@ -150,14 +153,14 @@ class ListsTest {
         for (String sort :
                 List.of("", "sort=slug&", "sort=-count&", "sort=score&", "sort=-colour&")) {
             List<String> whole =
-                    notes.list(lists.read(sort)).items().stream().map(Note::slug).toList();
+                    notes.list(NOBODY, lists.read(sort)).items().stream().map(Note::slug).toList();
             List<String> read = new ArrayList<>();
             String after = "";
 
             while (after != null) {
                 ListQuery<Note> query = lists.read(sort + "limit=1" + after);
                 Map<String, Object> page =
-                        lists.answer(query, notes.list(Lists.andOneMore(query)));
+                        lists.answer(query, notes.list(NOBODY, Lists.andOneMore(query)));
                 Object next = page.get("next");
 
                 read.add(((Map<?, ?>) ((List<?>) page.get("items")).get(0)).get("slug").toString());
@@ -171,7 +174,7 @@ class ListsTest {
     void takesNoCursorOfAnotherOrder() {
         String after = "after=" + Cursors.text(List.of("count", "a", 3));
 
-        assertEquals(0, notes.list(lists.read("sort=count&" + after)).items().size());
+        assertEquals(0, notes.list(NOBODY, lists.read("sort=count&" + after)).items().size());
         assertThrows(Refused.class, () -> lists.read("sort=-count&" + after));
         assertThrows(
                 Refused.class,
@@ -185,6 +188,7 @@ class ListsTest {
                         : colour.equals("red") ? Notes.Colour.RED : Notes.Colour.SKY_BLUE;
 
         notes.create(
+                NOBODY,
                 new Input(
                         slug,
                         count,

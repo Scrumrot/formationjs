@@ -2,12 +2,12 @@
 // edited: code of your own goes in a file beside it.
 package golden.devices;
 
-import java.util.List;
 import java.util.UUID;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionOperations;
 
+import golden.kit.Kind;
 import golden.kit.PostgresRepository;
 import golden.kit.Statements;
 
@@ -45,35 +45,9 @@ public final class DevicePostgresRepository
                       translate(:name.contains::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
                       'abcdefghijklmnopqrstuvwxyz')) > 0)
                     """,
-                    Statements.Ordered.ofKey(
-                            null, false, "\"id\"", "(:after::jsonb->>'id')::uuid"),
-                    List.of(
-                            Statements.Ordered.ofKey(
-                                    "id", false, "\"id\"", "(:after::jsonb->>'id')::uuid"),
-                            Statements.Ordered.ofKey(
-                                    "id", true, "\"id\"", "(:after::jsonb->>'id')::uuid"),
-                            new Statements.Ordered(
-                                    "name", false,
-                                    """
-                                    "name" collate "C", "id"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or ("name" collate "C" >
-                                      (:after::jsonb->>'name')::text collate "C" or ("name" collate
-                                      "C" = (:after::jsonb->>'name')::text collate "C" and "id" >
-                                      (:after::jsonb->>'id')::uuid)))
-                                    """),
-                            new Statements.Ordered(
-                                    "name", true,
-                                    """
-                                    "name" collate "C" desc, "id"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or ("name" collate "C" <
-                                      (:after::jsonb->>'name')::text collate "C" or ("name" collate
-                                      "C" = (:after::jsonb->>'name')::text collate "C" and "id" >
-                                      (:after::jsonb->>'id')::uuid)))
-                                    """),
+                    Statements.orders(
+                            Statements.field("id", Kind.ID, "\"id\""),
+                            Statements.field("name", Kind.TEXT, "\"name\""),
                             new Statements.Ordered(
                                     "frequency", false,
                                     """

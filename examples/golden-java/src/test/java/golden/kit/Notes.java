@@ -116,86 +116,107 @@ final class Notes {
                     List.of(new Links.To("parent", "Note", "note", "notes_parent_fkey")),
                     List.of(new Links.From("Note", "parent", List.of("notes_parent_fkey"))));
 
-    private static final Column<Note> MADE =
-            Column.of("createdAt", Kind.INSTANT, Note::createdAt, Use.RANGE, Use.SORT, Use.CURSOR);
+    private static final List<Column<Note>> COLUMNS =
+            List.of(
+                    Column.of(
+                        "slug",
+                        Kind.TEXT,
+                        Note::slug,
+                        Use.EQUALS,
+                        Use.CONTAINS,
+                        Use.SORT,
+                        Use.CURSOR),
+                    Column.of(
+                        "count",
+                        Kind.WHOLE,
+                        Note::count,
+                        Use.EQUALS,
+                        Use.RANGE,
+                        Use.SORT,
+                        Use.CURSOR),
+                    Column.of(
+                        "score",
+                        Kind.NUMBER,
+                        Note::score,
+                        Use.RANGE,
+                        Use.SORT,
+                        Use.CURSOR),
+                    Column.of(
+                        "done",
+                        Kind.BOOLEAN,
+                        Note::done,
+                        Use.EQUALS,
+                        Use.SORT,
+                        Use.CURSOR),
+                    Column.of("on", Kind.DAY, Note::on, Use.RANGE, Use.SORT, Use.CURSOR),
+                    Column.of(
+                        "colour",
+                        Kind.TEXT,
+                        Note::colour,
+                        Use.EQUALS,
+                        Use.SORT,
+                        Use.CURSOR),
+                    Column.of(
+                        "about",
+                        Kind.TEXT,
+                        Note::about,
+                        Use.EQUALS,
+                        Use.CONTAINS,
+                        Use.SORT),
+                    Column.of("at", Kind.INSTANT, Note::at, Use.RANGE),
+                    Column.of("site", Kind.TEXT, Note::site, Use.EQUALS, Use.CONTAINS),
+                    Column.of(
+                        "parent",
+                        Kind.TEXT,
+                        Note::parent,
+                        Use.EQUALS,
+                        Use.CONTAINS,
+                        Use.SORT),
+                    Column.of(
+                            "createdAt",
+                            Kind.INSTANT,
+                            Note::createdAt,
+                            Use.RANGE,
+                            Use.SORT,
+                            Use.CURSOR));
 
     static final Resource<String, Note, Input> NOTE =
-            new Resource<>(
-                    "Note",
-                    KeyType.TEXT,
-                    "slug",
-                    Note::slug,
-                    true,
-                    Input.class,
-                    RULES,
-                    Set.of("createdAt"),
-                    Set.of("about"),
-                    List.of("at", "on"),
-                    List.of(MADE),
-                    List.of(
-                            Column.of(
-                                    "slug",
-                                    Kind.TEXT,
-                                    Note::slug,
-                                    Use.EQUALS,
-                                    Use.CONTAINS,
-                                    Use.SORT,
-                                    Use.CURSOR),
-                            Column.of(
-                                    "count",
-                                    Kind.WHOLE,
-                                    Note::count,
-                                    Use.EQUALS,
-                                    Use.RANGE,
-                                    Use.SORT,
-                                    Use.CURSOR),
-                            Column.of(
-                                    "score",
-                                    Kind.NUMBER,
-                                    Note::score,
-                                    Use.RANGE,
-                                    Use.SORT,
-                                    Use.CURSOR),
-                            Column.of(
-                                    "done",
-                                    Kind.BOOLEAN,
-                                    Note::done,
-                                    Use.EQUALS,
-                                    Use.SORT,
-                                    Use.CURSOR),
-                            Column.of("on", Kind.DAY, Note::on, Use.RANGE, Use.SORT, Use.CURSOR),
-                            Column.of(
-                                    "colour",
-                                    Kind.TEXT,
-                                    Note::colour,
-                                    Use.EQUALS,
-                                    Use.SORT,
-                                    Use.CURSOR),
-                            Column.of(
-                                    "about",
-                                    Kind.TEXT,
-                                    Note::about,
-                                    Use.EQUALS,
-                                    Use.CONTAINS,
-                                    Use.SORT),
-                            Column.of("at", Kind.INSTANT, Note::at, Use.RANGE),
-                            Column.of("site", Kind.TEXT, Note::site, Use.EQUALS, Use.CONTAINS),
-                            Column.of(
-                                    "parent",
-                                    Kind.TEXT,
-                                    Note::parent,
-                                    Use.EQUALS,
-                                    Use.CONTAINS,
-                                    Use.SORT),
-                            MADE),
-                    LINKS);
+            Resource.keyed(KeyType.TEXT, "slug", Note::slug, true)
+                    .named("Note", "notes", Input.class, RULES, COLUMNS)
+                    .owning("createdAt")
+                    .withNullIn("about")
+                    .withDatesIn("at", "on")
+                    .inOrderOf("createdAt")
+                    .linked(LINKS)
+                    .guarded(Guard.OPEN);
 
     private Notes() {}
+
+    /** The same notes under some rule, and with whom the one that another hangs under is for. */
+    static Resource<String, Note, Input> guarded(Guard guard, Scope parent) {
+        Links.To to = LINKS.to().get(0);
+
+        return NOTE.linked(
+                        new Links(
+                                List.of(
+                                        new Links.To(
+                                                to.field(),
+                                                to.kind(),
+                                                to.noun(),
+                                                to.foreignKey(),
+                                                parent)),
+                                LINKS.from()))
+                .guarded(guard);
+    }
 
     /** Notes in memory, all of them made at one moment. */
     static final class Memory extends MemoryRepository<String, Note, Input> {
         Memory() {
-            super(NOTE, new golden.kit.Memory(Clock.fixed(NOW, ZoneOffset.UTC)));
+            this(NOTE);
+        }
+
+        Memory(Resource<String, Note, Input> resource) {
+            super(resource, new golden.kit.Memory(Clock.fixed(NOW, ZoneOffset.UTC)));
         }
 
         @Override
@@ -204,7 +225,7 @@ final class Notes {
         }
 
         @Override
-        protected Note stored(String key, Input input, Note before, Instant now) {
+        protected Note stored(String key, Input input, Note before, Stamp stamp) {
             return new Note(
                     key,
                     input.count(),
@@ -219,7 +240,7 @@ final class Notes {
                     input.extra(),
                     input.tags(),
                     input.parent(),
-                    before == null ? now : before.createdAt());
+                    before == null ? stamp.now() : before.createdAt());
         }
     }
 
@@ -231,8 +252,8 @@ final class Notes {
             implements Routes.Listed, Routes.Read, Routes.Created, Routes.Updated, Routes.Deleted {
         private final Handlers<String, Note, Input> handlers;
 
-        NoteRoutes(Repository<String, Note, Input> repository) {
-            this.handlers = new Handlers<>(NOTE, repository);
+        NoteRoutes(Repository<String, Note, Input> repository, Intake intake) {
+            this.handlers = new Handlers<>(NOTE, repository, intake);
         }
 
         @Override

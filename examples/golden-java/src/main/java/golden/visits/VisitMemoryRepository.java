@@ -2,10 +2,9 @@
 // edited: code of your own goes in a file beside it.
 package golden.visits;
 
-import java.time.Instant;
-
 import golden.kit.Memory;
 import golden.kit.MemoryRepository;
+import golden.kit.Stamp;
 
 /** Visits in memory: for tests, and until a database is chosen. */
 public final class VisitMemoryRepository
@@ -21,7 +20,7 @@ public final class VisitMemoryRepository
     }
 
     @Override
-    protected Visit stored(Long key, VisitInput input, Visit before, Instant now) {
-        return new Visit(key, before == null ? now : before.createdAt(), now);
+    protected Visit stored(Long key, VisitInput input, Visit before, Stamp stamp) {
+        return new Visit(key, before == null ? stamp.now() : before.createdAt(), stamp.now());
     }
 }

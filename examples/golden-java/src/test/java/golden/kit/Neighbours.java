@@ -2,23 +2,31 @@
 // edited: code of your own goes in a file beside it.
 package golden.kit;
 
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
 
 /** Records of other kinds beside the one a test is about, as far as a link to or from it goes. */
 public interface Neighbours {
-    /** Has a record there that a field of the tested one may point at. */
-    void pointedAt(Links.To link, String key);
+    /** Has a record there that a field of the tested one may point at, for one caller. */
+    void pointedAt(Links.To link, String key, String subject);
 
     /** Has a record there that points at the tested one. */
     void pointingAt(Links.From link, String key);
 
     /** In the memory the tested repository is made with, in place of the other repositories. */
     final class InMemory implements Neighbours {
-        private final Set<String> there = new HashSet<>();
+        private final Map<String, Map<String, Object>> there = new HashMap<>();
+        private final Set<String> pointing = new HashSet<>();
+        private final String tested;
+        private final Memory memory;
 
         InMemory(Resource<?, ?, ?> resource, Memory memory) {
+            this.tested = resource.name();
+            this.memory = memory;
             Stream.concat(
                             resource.links().to().stream().map(Links.To::kind),
                             resource.links().from().stream().map(Links.From::kind))
@@ -26,13 +34,31 @@ public interface Neighbours {
         }
 
         @Override
-        public void pointedAt(Links.To link, String key) {
-            there.add(link.kind() + " " + key);
+        public void pointedAt(Links.To link, String key, String subject) {
+            put(link.kind(), key, link.scope(), subject);
+        }
+
+        /** With what says whom it is for, and with the record that says it where another does. */
+        private void put(String kind, String key, Scope scope, String subject) {
+            Map<String, Object> record = new HashMap<>();
+
+            if (scope instanceof Scope.By by) {
+                record.put(by.field(), subject);
+            } else if (scope instanceof Scope.Among among) {
+                record.put(among.field(), List.of(subject));
+            } else if (scope instanceof Scope.Through through) {
+                record.put(through.field(), key);
+                if (!through.kind().equals(tested)) {
+                    memory.keep(through.kind(), new Kind(through.kind()));
+                }
+                put(through.kind(), key, through.of(), subject);
+            }
+            there.put(kind + " " + key, record);
         }
 
         @Override
         public void pointingAt(Links.From link, String key) {
-            there.add(link.kind() + "." + link.field() + " " + key);
+            pointing.add(link.kind() + "." + link.field() + " " + key);
         }
 
         private final class Kind implements Memory.Kind {
@@ -43,13 +69,13 @@ public interface Neighbours {
             }
 
             @Override
-            public boolean has(String key) {
-                return there.contains(name + " " + key);
+            public Map<String, Object> find(String key) {
+                return there.get(name + " " + key);
             }
 
             @Override
             public Stream<String> holding(String field, String key) {
-                return there.contains(name + "." + field + " " + key)
+                return pointing.contains(name + "." + field + " " + key)
                         ? Stream.of("another")
                         : Stream.empty();
             }

@@ -1,0 +1,72 @@
+{
+  "create": {
+    "subject": "first subject",
+    "members": ["first members"]
+  },
+  "replace": {
+    "subject": "second subject",
+    "members": ["second members"]
+  },
+  "refused": [
+    {
+      "field": "subject",
+      "that": "left out"
+    },
+    {
+      "field": "subject",
+      "that": "null",
+      "value": null
+    },
+    {
+      "field": "subject",
+      "that": "not a text",
+      "value": 7
+    },
+    {
+      "field": "subject",
+      "that": "shorter than 1",
+      "value": ""
+    },
+    {
+      "field": "members",
+      "that": "left out"
+    },
+    {
+      "field": "members",
+      "that": "null",
+      "value": null
+    },
+    {
+      "field": "members",
+      "that": "not a list",
+      "value": "none of these"
+    },
+    {
+      "field": "members",
+      "that": "more than 20",
+      "value": [
+        "first members",
+        "first members",
+        "first members",
+        "first members",
+        "first members",
+        "first members",
+        "first members",
+        "first members",
+        "first members",
+        "first members",
+        "first members",
+        "first members",
+        "first members",
+        "first members",
+        "first members",
+        "first members",
+        "first members",
+        "first members",
+        "first members",
+        "first members",
+        "first members"
+      ]
+    }
+  ]
+}

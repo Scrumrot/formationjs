@@ -8,7 +8,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.Supplier;
+import java.util.function.BiFunction;
+import java.util.function.UnaryOperator;
 
 import jakarta.servlet.http.HttpServletRequest;
 
@@ -17,8 +18,12 @@ import org.springframework.http.ResponseEntity;
 /**
  * What each operation on a resource answers.
  *
- * <p>Asked in one order throughout: whether the address names a key at all, then what the body
- * is, then the storage. A body is not read for a record that could not be there.
+ * <p>Asked in one order throughout: whether the caller may ask at all, then whether the address
+ * names a key, then what the body is, then the storage. A body is not read for a record that could
+ * not be there, nor for a caller who may not send one.
+ *
+ * <p>Every one of these goes through the {@link Intake} and names its own operation there. That is
+ * where the rules are kept, and there is no way to a repository here that is not behind it.
  */
 public final class Handlers<K, R, I> {
     /** What cannot be the last segment of an address: a record so named could never be read. */
@@ -26,130 +31,203 @@ public final class Handlers<K, R, I> {
 
     private final Resource<K, R, I> resource;
     private final Repository<K, R, I> repository;
+    private final Intake intake;
     private final Lists<K, R> lists;
 
-    public Handlers(Resource<K, R, I> resource, Repository<K, R, I> repository) {
+    public Handlers(
+            Resource<K, R, I> resource, Repository<K, R, I> repository, Intake intake) {
         this.resource = resource;
         this.repository = repository;
+        this.intake = intake;
         this.lists = new Lists<>(resource);
     }
 
     ResponseEntity<byte[]> list(HttpServletRequest request) {
-        return answered(
-                () -> {
+        return intake.answered(
+                resource,
+                Operation.LIST,
+                null,
+                request,
+                caller -> {
                     ListQuery<R> query = lists.read(request.getQueryString());
                     boolean cursors = query.order().cursors();
-                    Page<R> page = repository.list(cursors ? Lists.andOneMore(query) : query);
+                    Page<R> page =
+                            repository.list(caller, cursors ? Lists.andOneMore(query) : query);
+                    int shown = (int) Math.min(page.items().size(), query.limit());
 
-                    return new Answer(200, lists.answer(query, page), Map.of());
+                    return new Answer(200, lists.answer(query, page), Map.of(), null, shown);
                 });
     }
 
     ResponseEntity<byte[]> read(HttpServletRequest request) {
-        return answered(
-                () -> repository.read(key(request)).map(this::found).orElse(Answer.NOT_FOUND));
+        return onOne(
+                Operation.READ,
+                request,
+                (caller, key) ->
+                        repository.read(caller, key).map(this::found).orElse(Answer.NOT_FOUND));
     }
 
     ResponseEntity<byte[]> create(HttpServletRequest request) {
-        return answered(
-                () ->
-                        repository
-                                .create(input(Bodies.read(request)))
-                                .map(record -> created(request, record))
-                                .orElse(Answer.CONFLICT));
+        return intake.answered(
+                resource,
+                Operation.CREATE,
+                null,
+                request,
+                caller -> {
+                    Map<String, Object> read = valid(Bodies.read(request));
+                    Map<String, Object> made = keeping().including(caller, read);
+                    List<Issue> issues = new ArrayList<>(unstorable(read));
+
+                    issues.addAll(keeping().overfull(made));
+                    refuse(issues);
+                    return repository
+                            .create(caller, input(made))
+                            .map(record -> created(request, record))
+                            .orElse(Answer.CONFLICT);
+                });
     }
 
     ResponseEntity<byte[]> replace(HttpServletRequest request) {
-        return answered(
-                () -> {
-                    K key = key(request);
-                    I input = input(keyed(key, Bodies.read(request)));
+        return onOne(
+                Operation.UPDATE,
+                request,
+                (caller, key) -> {
+                    Map<String, Object> sent = valid(keyed(key, Bodies.read(request)));
                     String asked = Versions.asked(request);
 
-                    return repository
-                            .revise(
-                                    key,
-                                    current -> {
-                                        check(asked, current);
-                                        return input;
-                                    })
-                            .map(this::found)
-                            .orElse(Answer.NOT_FOUND);
+                    refuse(unstorable(sent));
+                    return written(
+                            caller,
+                            key,
+                            held -> {
+                                check(caller, keeping().update(), asked, held);
+                                refuse(keeping().lost(caller, held, sent));
+                                return sent;
+                            });
                 });
     }
 
     ResponseEntity<byte[]> revise(HttpServletRequest request) {
-        return answered(
-                () -> {
-                    K key = key(request);
+        return onOne(
+                Operation.REVISE,
+                request,
+                (caller, key) -> {
                     Object body = Bodies.read(request);
                     String asked = Versions.asked(request);
 
-                    return repository
-                            .revise(
-                                    key,
-                                    current -> {
-                                        check(asked, current);
-                                        return input(keyed(key, revised(current, body)));
-                                    })
-                            .map(this::found)
-                            .orElse(Answer.NOT_FOUND);
+                    return written(
+                            caller,
+                            key,
+                            held -> {
+                                check(caller, keeping().update(), asked, held);
+
+                                Map<String, Object> made = valid(keyed(key, revised(held, body)));
+
+                                refuse(keeping().lost(caller, held, made));
+                                refuse(unstorable(made));
+                                return made;
+                            });
                 });
     }
 
     ResponseEntity<byte[]> remove(HttpServletRequest request) {
-        return answered(
-                () -> {
+        return onOne(
+                Operation.REMOVE,
+                request,
+                (caller, key) -> {
                     String asked = Versions.asked(request);
                     boolean removed =
-                            repository.remove(key(request), current -> check(asked, current));
+                            repository.remove(
+                                    caller,
+                                    key,
+                                    current ->
+                                            check(
+                                                    caller,
+                                                    keeping().remove(),
+                                                    asked,
+                                                    Json.tree(current)));
 
                     return removed ? new Answer(204, null, Map.of()) : Answer.NOT_FOUND;
                 });
     }
 
-    private static ResponseEntity<byte[]> answered(Supplier<Answer> asked) {
-        try {
-            return asked.get().response();
-        } catch (Refused refused) {
-            return refused.answer().response();
-        }
+    /**
+     * Answers what is asked of one record, by the key its address names: the last segment. Taken
+     * from the address as it was sent, so that an encoded slash is part of the key and not the end
+     * of it. A caller who may not ask is not told whether it is a key.
+     */
+    private ResponseEntity<byte[]> onOne(
+            Operation operation, HttpServletRequest request, BiFunction<Caller, K, Answer> made) {
+        String address = request.getRequestURI();
+        String segment = Texts.decoded(address.substring(address.lastIndexOf('/') + 1));
+
+        return intake.answered(
+                resource,
+                operation,
+                segment,
+                request,
+                caller -> {
+                    K key = resource.keyType().reader().apply(segment);
+
+                    return key == null ? Answer.NOT_FOUND : made.apply(caller, key);
+                });
+    }
+
+    /** Writes over a record what is made of it as it is held. Both are its JSON. */
+    private Answer written(Caller caller, K key, UnaryOperator<Map<String, Object>> made) {
+        return repository
+                .revise(caller, key, current -> input(made.apply(Json.tree(current))))
+                .map(this::found)
+                .orElse(Answer.NOT_FOUND);
+    }
+
+    private Keeping keeping() {
+        return resource.guard().keeping();
     }
 
     /**
-     * The key an address names, which is its last segment. Taken from the address as it was sent,
-     * so that an encoded slash is part of the key and not the end of it.
+     * Refuses a write over a record as it is held: where the record is not its caller's to change,
+     * and then where it is not the version the caller named. In this order, so that nobody learns
+     * of a record they may not change whether they guessed its version.
      */
-    private K key(HttpServletRequest request) {
-        String address = request.getRequestURI();
-        String segment = address.substring(address.lastIndexOf('/') + 1);
-        K key = resource.keyType().reader().apply(Texts.decoded(segment));
-
-        if (key == null) {
-            throw new Refused(Answer.NOT_FOUND);
+    private void check(Caller caller, Scope scope, String asked, Map<String, Object> held) {
+        if (!Keeping.allows(scope, caller, held)) {
+            throw new Refused(resource.guard().access().notTheirs(caller));
         }
-        return key;
+        if (asked != null && !Versions.matches(asked, held)) {
+            throw new Refused(Answer.CHANGED);
+        }
     }
 
-    /** A body as the record's input, or refused with everything that is wrong with it. */
-    private I input(Object body) {
-        List<Issue> issues = new ArrayList<>();
-        Object read = resource.input().read(body, "", issues);
-
-        if (issues.isEmpty()) {
-            Map<String, Object> checked = asMap(read);
-
-            issues.addAll(Storable.issues(checked, resource.dates()));
-            if (resource.keyIsSent()) {
-                unaddressable(checked.get(resource.keyName()))
-                        .map(message -> new Issue(resource.keyName(), message))
-                        .ifPresent(issues::add);
-            }
-        }
+    private static void refuse(List<Issue> issues) {
         if (!issues.isEmpty()) {
             throw new Refused(Answer.invalid(issues));
         }
-        return Json.as(asMap(read), resource.inputType());
+    }
+
+    /** A body as the rules leave it, or refused with everything that is wrong with it. */
+    private Map<String, Object> valid(Object body) {
+        List<Issue> issues = new ArrayList<>();
+        Object read = resource.input().read(body, "", issues);
+
+        refuse(issues);
+        return asMap(read);
+    }
+
+    /** What is wrong with a valid body that nothing could store, or no address could name. */
+    private List<Issue> unstorable(Map<String, Object> body) {
+        List<Issue> issues = new ArrayList<>(Storable.issues(body, resource.dates()));
+
+        if (resource.keyIsSent()) {
+            unaddressable(body.get(resource.keyName()))
+                    .map(message -> new Issue(resource.keyName(), message))
+                    .ifPresent(issues::add);
+        }
+        return issues;
+    }
+
+    private I input(Map<String, Object> body) {
+        return Json.as(body, resource.inputType());
     }
 
     /** What is wrong with a key that no address could name, if that is so of this one. */
@@ -181,12 +259,12 @@ public final class Handlers<K, R, I> {
     }
 
     /** A record with the fields a body names put in place of its own, where null blanks one. */
-    private Object revised(R current, Object body) {
+    private Object revised(Map<String, Object> held, Object body) {
         if (!(body instanceof Map<?, ?>)) {
             return body;
         }
 
-        Map<String, Object> revised = Json.tree(current);
+        Map<String, Object> revised = new LinkedHashMap<>(held);
 
         revised.keySet().removeAll(resource.owned());
         revised.putAll(asMap(body));
@@ -198,12 +276,6 @@ public final class Handlers<K, R, I> {
         return revised;
     }
 
-    private void check(String asked, R current) {
-        if (asked != null && !Versions.matches(asked, Json.tree(current))) {
-            throw new Refused(Answer.CHANGED);
-        }
-    }
-
     private Answer found(R record) {
         Map<String, Object> tree = Json.tree(record);
 
@@ -212,11 +284,14 @@ public final class Handlers<K, R, I> {
 
     private Answer created(HttpServletRequest request, R record) {
         Map<String, Object> tree = Json.tree(record);
-        String key = Texts.encoded(resource.key().apply(record).toString());
+        String key = resource.key().apply(record).toString();
+        String address = request.getRequestURI() + "/" + Texts.encoded(key);
 
         return new Answer(
                 201,
                 tree,
-                Map.of("ETag", Versions.of(tree), "Location", request.getRequestURI() + "/" + key));
+                Map.of("ETag", Versions.of(tree), "Location", address),
+                key,
+                null);
     }
 }

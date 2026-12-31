@@ -4,6 +4,8 @@ package golden.kit;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Optional;
 
 import jakarta.servlet.ServletException;
 
@@ -13,6 +15,7 @@ import org.apache.catalina.connector.Response;
 import org.apache.catalina.valves.ValveBase;
 import org.apache.tomcat.util.buf.EncodedSolidusHandling;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.tomcat.servlet.TomcatServletWebServerFactory;
 import org.springframework.boot.web.server.WebServerFactoryCustomizer;
 import org.springframework.context.annotation.Bean;
@@ -38,6 +41,38 @@ public class KitConfiguration {
     }
 
     /**
+     * What every resource's routes send a request through, with the project's own way to find out
+     * who is calling and its own place for entries. Where it has neither, every caller is nobody,
+     * which leaves closed what is not open to anyone, and an entry is a line of the output. Where
+     * it has two of either, the service does not start: which of them is meant is not guessed.
+     */
+    @Bean
+    Intake intake(ObjectProvider<Identify> identify, ObjectProvider<Audit> audit) {
+        return new Intake(
+                only(identify, "Identify").orElse(headers -> Caller.NOBODY),
+                only(audit, "Audit").orElseGet(ToOutput::new));
+    }
+
+    /**
+     * The one bean of a kind, or none. Asked for the one that is available, Spring chooses among
+     * several and says nothing: the one marked as preferred, or the one named as the parameter
+     * here is. Who is calling is not left to a name.
+     */
+    private static <T> Optional<T> only(ObjectProvider<T> found, String kind) {
+        List<T> all = found.stream().toList();
+
+        if (all.size() > 1) {
+            throw new IllegalStateException(
+                    "There are "
+                            + all.size()
+                            + " beans of "
+                            + kind
+                            + ", and one is meant. Which of them is not guessed: leave one.");
+        }
+        return all.stream().findFirst();
+    }
+
+    /**
      * A key may hold a slash or a backslash, encoded. Tomcat answers such an address itself,
      * where these routes read the key out of the address as it was sent.
      */
@@ -58,13 +93,17 @@ public class KitConfiguration {
      * by the address would have been shown another one. So it is refused here, on the address as it
      * was sent and before anything has read it.
      *
-     * <p><b>For whoever adds access rules:</b> decide on the handler Spring matched, and never on a
-     * path as text. {@code getRequestURI()} is the address as it was sent, {@code getServletPath()}
-     * is Tomcat's reading of it, and neither is what Spring matched: {@code /tags/%2e%2e} has the
-     * servlet path {@code /}, and runs the route of {@code /tags/{key}} with the key {@code ..}.
-     * This valve does not make up for it. It does not know the routes, so it lets a code through in
-     * a last segment that may be a key. A fixed word there ({@code /auth/login}) is also found by
-     * {@code /auth/%6Cogin}.
+     * <p><b>For whoever adds a rule of their own:</b> decide in the handler Spring matched, as
+     * {@link Intake} does, and never on a path as text. {@code getRequestURI()} is the address as
+     * it was sent, {@code getServletPath()} is Tomcat's reading of it, and neither is what Spring
+     * matched: {@code /tags/%2e%2e} has the servlet path {@code /}, and runs the route of {@code
+     * /tags/{key}} with the key {@code ..}. This valve does not make up for it. It does not know
+     * the routes, so it lets a code through in a last segment that may be a key. A fixed word there
+     * ({@code /auth/login}) is also found by {@code /auth/%6Cogin}.
+     *
+     * <p>It also leaves the address at the other end of the connection where {@link Arrival} finds
+     * it. A setting ({@code server.forward-headers-strategy}) puts what a header claims in place
+     * of the one the request gives.
      */
     private static final class Unreadable extends ValveBase {
         private static final byte[] NOT_FOUND =
@@ -79,6 +118,7 @@ public class KitConfiguration {
                 throws IOException, ServletException {
             // No app was found for an address that cannot be read. The rest goes by the address
             // as the client wrote it, with nothing decoded and nothing left out.
+            request.setAttribute(Arrival.PEER, request.getPeerAddr());
             if (request.getContext() != null
                     && isPlain(request.getRequestURI(), request.getContext().getPath())) {
                 getNext().invoke(request, response);

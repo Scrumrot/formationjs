@@ -24,14 +24,25 @@ import org.springframework.http.ResponseEntity;
  * An answer, as data: its status, its body as a tree of JSON, and its headers.
  *
  * @param body the JSON, or null for an answer that has none
+ * @param madeKey the key of the record it made, or null. For what is put on record of it.
+ * @param returned how many records are in it, or null. Likewise.
  */
-public record Answer(int status, Object body, Map<String, String> headers) {
+public record Answer(
+        int status,
+        Object body,
+        Map<String, String> headers,
+        String madeKey,
+        Integer returned) {
     static final Answer MALFORMED = refusal(400, "malformed");
     static final Answer NOT_FOUND = refusal(404, "not_found");
     static final Answer TIMED_OUT = refusal(408, "timed_out");
     static final Answer CONFLICT = refusal(409, "conflict");
     static final Answer CHANGED = refusal(412, "changed");
     static final Answer TOO_LARGE = refusal(413, "too_large");
+
+    public Answer(int status, Object body, Map<String, String> headers) {
+        this(status, body, headers, null, null);
+    }
 
     /** An answer that says in one word why a request was refused. */
     static Answer refusal(int status, String error) {
@@ -55,11 +66,18 @@ public record Answer(int status, Object body, Map<String, String> headers) {
         return refusal(422, "invalid", "issues", issues.stream().map(Json::tree).toList());
     }
 
-    /** The answer for Spring to send, as bytes: no converter has a say in how it is spelled. */
-    ResponseEntity<byte[]> response() {
+    /**
+     * The answer for Spring to send, as bytes: no converter has a say in how it is spelled.
+     *
+     * @param request what the request is called where it is on record, or null where it is not
+     */
+    ResponseEntity<byte[]> response(String request) {
         HttpHeaders sent = new HttpHeaders();
 
         headers.forEach(sent::set);
+        if (request != null) {
+            sent.set(Arrival.REQUEST_ID, request);
+        }
         if (body == null) {
             return ResponseEntity.status(status).headers(sent).build();
         }
@@ -335,6 +353,7 @@ final class Versions {
 import java.util.List;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.stream.Stream;
 
 import %KIT%.Column.Use;
 
@@ -342,6 +361,7 @@ import %KIT%.Column.Use;
  * Everything the kit has to know of one kind of record.
  *
  * @param name what a record of this kind is called, which is how others name it
+ * @param slug where they are served, without the slash
  * @param keyName the field a record is addressed by
  * @param key reads it out of a record
  * @param keyIsSent whether a client says a new record's key, and not the server
@@ -353,9 +373,11 @@ import %KIT%.Column.Use;
  * @param ownOrder what a list is in order of when none is asked for, before the key
  * @param columns the fields a list goes by, the key among them
  * @param links what records of this kind point at, and what points at them
+ * @param guard who may do what, whose each record is, and what is put on record
  */
 public record Resource<K, R, I>(
         String name,
+        String slug,
         KeyType<K> keyType,
         String keyName,
         Function<R, K> key,
@@ -367,7 +389,96 @@ public record Resource<K, R, I>(
         List<String> dates,
         List<Column<R>> ownOrder,
         List<Column<R>> columns,
-        Links links) {
+        Links links,
+        Guard guard) {
+    /** How a record is addressed, which is where the description of one starts. */
+    public static <K, R> Keyed<K, R> keyed(
+            KeyType<K> type, String name, Function<R, K> key, boolean isSent) {
+        return new Keyed<>(type, name, key, isSent);
+    }
+
+    /** The key of a kind of record that has yet to be named. */
+    public record Keyed<K, R>(KeyType<K> type, String name, Function<R, K> key, boolean isSent) {
+        /** Of nothing else than this, and closed to everybody until {@link #guarded} opens it. */
+        public <I> Resource<K, R, I> named(
+                String kind, String slug, Class<I> inputType, Rule input, List<Column<R>> columns) {
+            return new Resource<>(
+                    kind,
+                    slug,
+                    type,
+                    name,
+                    key,
+                    isSent,
+                    inputType,
+                    input,
+                    Set.of(),
+                    Set.of(),
+                    List.of(),
+                    List.of(),
+                    columns,
+                    Links.NONE,
+                    Guard.CLOSED);
+        }
+    }
+
+    private Resource<K, R, I> with(
+            Set<String> hidden,
+            Set<String> blank,
+            List<String> dated,
+            List<Column<R>> order,
+            Links ties,
+            Guard rules) {
+        return new Resource<>(
+                name,
+                slug,
+                keyType,
+                keyName,
+                key,
+                keyIsSent,
+                inputType,
+                input,
+                hidden,
+                blank,
+                dated,
+                order,
+                columns,
+                ties,
+                rules);
+    }
+
+    public Resource<K, R, I> owning(String... fields) {
+        return with(Set.of(fields), nullable, dates, ownOrder, links, guard);
+    }
+
+    public Resource<K, R, I> withNullIn(String... fields) {
+        return with(owned, Set.of(fields), dates, ownOrder, links, guard);
+    }
+
+    public Resource<K, R, I> withDatesIn(String... fields) {
+        return with(owned, nullable, List.of(fields), ownOrder, links, guard);
+    }
+
+    /** Listed in order of these where no order is asked for. Each is one a list goes by. */
+    public Resource<K, R, I> inOrderOf(String... fields) {
+        List<Column<R>> by =
+                Stream.of(fields)
+                        .flatMap(
+                                field ->
+                                        columns.stream()
+                                                .filter(each -> each.name().equals(field)))
+                        .toList();
+
+        return with(owned, nullable, dates, by, links, guard);
+    }
+
+    public Resource<K, R, I> linked(Links to) {
+        return with(owned, nullable, dates, ownOrder, to, guard);
+    }
+
+    public Resource<K, R, I> guarded(Guard by) {
+        return with(owned, nullable, dates, ownOrder, links, by);
+    }
+
     /** Whether a cursor has room for the key, without which no order has a cursor. */
     boolean keyIsPlaced() {
         return columns.stream()
@@ -409,8 +520,14 @@ public record Links(List<To> to, List<From> from) {
      * @param kind what that record is, by its resource's name
      * @param noun the same in words
      * @param foreignKey what the database calls the rule that holds it to that
+     * @param scope whom that record is for, or null where it is for everybody. To a caller it is
+     *     not for it is no record, and a write that names it is refused in the same words.
      */
-    public record To(String field, String kind, String noun, String foreignKey) {
+    public record To(String field, String kind, String noun, String foreignKey, Scope scope) {
+        public To(String field, String kind, String noun, String foreignKey) {
+            this(field, kind, noun, foreignKey, null);
+        }
+
         Refused astray() {
             String said = "There is no " + noun + " with this key";
 
@@ -459,20 +576,25 @@ import java.util.function.Function;
  * Everything the routes ask of storage. A database's repository implements this, and the routes
  * never learn which one they were given.
  *
+ * <p>Each is asked for a caller. Where records are not for everybody, one that is not for that
+ * caller is no record here, and that is decided in the step that reads or writes it. Whether the
+ * caller may ask at all, and whether a record they are shown is theirs to change, is decided
+ * before: see {@link Intake} and {@link Handlers}.
+ *
  * @param <K> what a record is identified by
  * @param <R> a stored record
  * @param <I> what a client sends to make one
  */
 public interface Repository<K, R, I> {
-    Page<R> list(ListQuery<R> query);
+    Page<R> list(Caller caller, ListQuery<R> query);
 
-    Optional<R> read(K key);
+    Optional<R> read(Caller caller, K key);
 
     /**
      * Stores a new record. Empty where its key is taken, which is an ordinary answer. Throws
      * {@link Refused}, and stores nothing, where a field of it holds the key of no record.
      */
-    Optional<R> create(I input);
+    Optional<R> create(Caller caller, I input);
 
     /**
      * Replaces a record with what a function makes of it as it is held. Empty where there is none.
@@ -481,14 +603,14 @@ public interface Repository<K, R, I> {
      * What the function throws is thrown from here, and then nothing was written. So it is where
      * the record would point at one there is not, as a new one is refused.
      */
-    Optional<R> revise(K key, Function<R, I> change);
+    Optional<R> revise(Caller caller, K key, Function<R, I> change);
 
     /**
      * Removes a record, and says whether there was one. The check is shown it first, as it is
      * held: what the check throws is thrown from here, and then the record is still there. So it
      * is where another record points at this one. Its own field pointing at it holds it to nothing.
      */
-    boolean remove(K key, Consumer<R> check);
+    boolean remove(Caller caller, K key, Consumer<R> check);
 }
 `,
   },
@@ -514,7 +636,8 @@ import java.util.stream.Stream;
 public final class Memory {
     /** Records of one kind, as the others ask about them: by the key's text. */
     interface Kind {
-        boolean has(String key);
+        /** The record as its JSON, or null where there is none. */
+        Map<String, Object> find(String key);
 
         /** The keys of the records that hold this key in a field. */
         Stream<String> holding(String field, String key);
@@ -537,19 +660,41 @@ public final class Memory {
     }
 
     /**
-     * What foreign keys ask of a write: that each field which holds a key holds one there is. A
-     * blank points at nothing. A record may point at itself, by a key that came with it.
+     * What foreign keys ask of a write: that each field which holds a key holds one there is, and
+     * one that its writer is given. A blank points at nothing. A record may point at itself, by a
+     * key that came with it. A field that is left as it was names nothing new, and is not asked
+     * about: its writer was shown that key by the record itself.
+     *
+     * @param before the record it goes over, which is empty for a new one
      */
-    void checkWritten(Resource<?, ?, ?> resource, String key, Map<String, Object> sent) {
+    void checkWritten(
+            Resource<?, ?, ?> resource,
+            String subject,
+            String key,
+            Map<String, Object> sent,
+            Map<String, Object> before) {
         for (Links.To link : resource.links().to()) {
             Object held = sent.get(link.field());
 
             if (held != null
+                    && !held.equals(before.get(link.field()))
                     && !(link.kind().equals(resource.name()) && held.toString().equals(key))
-                    && !kind(link.kind()).has(held.toString())) {
+                    && !isGiven(link, held.toString(), subject)) {
                 throw link.astray();
             }
         }
+    }
+
+    private boolean isGiven(Links.To link, String key, String subject) {
+        Map<String, Object> found = find(link.kind(), key);
+
+        return found != null
+                && (link.scope() == null || link.scope().holds(found, subject, this::find));
+    }
+
+    /** A record of some kind by its key, for a rule that goes by what another record holds. */
+    Map<String, Object> find(String kind, String key) {
+        return kind(kind).find(key);
     }
 
     /** What they ask of a removal: that no record holds the key, but the one that goes. */
@@ -582,7 +727,6 @@ public final class Memory {
     name: "MemoryRepository",
     source: java`package %KIT%;
 
-import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -613,8 +757,12 @@ public abstract class MemoryRepository<K, R, I> implements Repository<K, R, I> {
     /** These records, as those of another kind ask about them. */
     private final class Asked implements Memory.Kind {
         @Override
-        public boolean has(String key) {
-            return records.keySet().stream().anyMatch(held -> held.toString().equals(key));
+        public Map<String, Object> find(String key) {
+            return records.entrySet().stream()
+                    .filter(entry -> entry.getKey().toString().equals(key))
+                    .map(entry -> Json.tree(entry.getValue()))
+                    .findFirst()
+                    .orElse(null);
         }
 
         @Override
@@ -637,8 +785,9 @@ public abstract class MemoryRepository<K, R, I> implements Repository<K, R, I> {
      * The record an input is stored as.
      *
      * @param before the record it goes over, or null for a new one
+     * @param stamp what the server writes into it by itself
      */
-    protected abstract R stored(K key, I input, R before, Instant now);
+    protected abstract R stored(K key, I input, R before, Stamp stamp);
 
     /** The next of a run of whole numbers, none of them ever given twice. */
     protected long nextNumber() {
@@ -647,10 +796,10 @@ public abstract class MemoryRepository<K, R, I> implements Repository<K, R, I> {
     }
 
     @Override
-    public Page<R> list(ListQuery<R> query) {
+    public Page<R> list(Caller caller, ListQuery<R> query) {
         ListOrder<R> order = query.order();
         List<R> all =
-                held().stream()
+                held(caller).stream()
                         .filter(
                                 record ->
                                         query.where().stream()
@@ -669,11 +818,20 @@ public abstract class MemoryRepository<K, R, I> implements Repository<K, R, I> {
         return new Page<>(items, all.size());
     }
 
-    /** What is held now. No record changes, so all that needs the lock is the list of them. */
-    private List<R> held() {
+    /**
+     * What is held now for a caller. No record changes, so all that needs the lock is the list of
+     * them, and whom each is for, which another kind of record may say.
+     */
+    private List<R> held(Caller caller) {
         synchronized (memory) {
-            return List.copyOf(records.values());
+            return records.values().stream().filter(record -> isFor(caller, record)).toList();
         }
+    }
+
+    private boolean isFor(Caller caller, R record) {
+        Scope scope = resource.guard().keeping().read();
+
+        return scope == null || scope.holds(Json.tree(record), caller.subject(), memory::find);
     }
 
     private ListOrder.Place place(ListOrder<R> order, R record) {
@@ -686,57 +844,69 @@ public abstract class MemoryRepository<K, R, I> implements Repository<K, R, I> {
     }
 
     @Override
-    public Optional<R> read(K key) {
+    public Optional<R> read(Caller caller, K key) {
         synchronized (memory) {
-            return Optional.ofNullable(records.get(key));
+            return Optional.ofNullable(records.get(key)).filter(record -> isFor(caller, record));
         }
     }
 
     @Override
-    public Optional<R> create(I input) {
+    public Optional<R> create(Caller caller, I input) {
         synchronized (memory) {
             K sent = resource.keyIsSent() ? keyFor(input) : null;
 
             if (sent != null && records.containsKey(sent)) {
                 return Optional.empty();
             }
-            check(sent, input);
+            check(caller, sent, input, null);
             // Numbered only once it is to be stored: a refused record takes no number.
-            return Optional.of(put(sent == null ? keyFor(input) : sent, input, null));
+            return Optional.of(put(caller, sent == null ? keyFor(input) : sent, input, null));
         }
     }
 
     @Override
-    public Optional<R> revise(K key, Function<R, I> change) {
+    public Optional<R> revise(Caller caller, K key, Function<R, I> change) {
         synchronized (memory) {
-            return read(key)
+            return read(caller, key)
                     .map(
                             current -> {
                                 I input = change.apply(current);
 
-                                check(key, input);
-                                return put(key, input, current);
+                                check(caller, key, input, current);
+                                return put(caller, key, input, current);
                             });
         }
     }
 
     @Override
-    public boolean remove(K key, Consumer<R> check) {
+    public boolean remove(Caller caller, K key, Consumer<R> check) {
         synchronized (memory) {
-            read(key).ifPresent(check);
+            Optional<R> held = read(caller, key);
+
+            // One that is not for this caller is not there, and nothing more is said of it.
+            if (held.isEmpty()) {
+                return false;
+            }
+            check.accept(held.get());
             memory.checkRemoved(resource, key.toString());
-            return records.remove(key) != null;
+            records.remove(key);
+            return true;
         }
     }
 
-    private void check(K key, I input) {
+    private void check(Caller caller, K key, I input, R before) {
         if (!resource.links().to().isEmpty()) {
-            memory.checkWritten(resource, key == null ? null : key.toString(), Json.tree(input));
+            memory.checkWritten(
+                    resource,
+                    caller.subject(),
+                    key == null ? null : key.toString(),
+                    Json.tree(input),
+                    before == null ? Map.of() : Json.tree(before));
         }
     }
 
-    private R put(K key, I input, R before) {
-        R record = stored(key, input, before, memory.now());
+    private R put(Caller caller, K key, I input, R before) {
+        R record = stored(key, input, before, new Stamp(memory.now(), caller.subject()));
 
         records.put(key, record);
         return record;
@@ -754,7 +924,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.Supplier;
+import java.util.function.BiFunction;
+import java.util.function.UnaryOperator;
 
 import jakarta.servlet.http.HttpServletRequest;
 
@@ -763,8 +934,12 @@ import org.springframework.http.ResponseEntity;
 /**
  * What each operation on a resource answers.
  *
- * <p>Asked in one order throughout: whether the address names a key at all, then what the body
- * is, then the storage. A body is not read for a record that could not be there.
+ * <p>Asked in one order throughout: whether the caller may ask at all, then whether the address
+ * names a key, then what the body is, then the storage. A body is not read for a record that could
+ * not be there, nor for a caller who may not send one.
+ *
+ * <p>Every one of these goes through the {@link Intake} and names its own operation there. That is
+ * where the rules are kept, and there is no way to a repository here that is not behind it.
  */
 public final class Handlers<K, R, I> {
     /** What cannot be the last segment of an address: a record so named could never be read. */
@@ -772,130 +947,203 @@ public final class Handlers<K, R, I> {
 
     private final Resource<K, R, I> resource;
     private final Repository<K, R, I> repository;
+    private final Intake intake;
     private final Lists<K, R> lists;
 
-    public Handlers(Resource<K, R, I> resource, Repository<K, R, I> repository) {
+    public Handlers(
+            Resource<K, R, I> resource, Repository<K, R, I> repository, Intake intake) {
         this.resource = resource;
         this.repository = repository;
+        this.intake = intake;
         this.lists = new Lists<>(resource);
     }
 
     ResponseEntity<byte[]> list(HttpServletRequest request) {
-        return answered(
-                () -> {
+        return intake.answered(
+                resource,
+                Operation.LIST,
+                null,
+                request,
+                caller -> {
                     ListQuery<R> query = lists.read(request.getQueryString());
                     boolean cursors = query.order().cursors();
-                    Page<R> page = repository.list(cursors ? Lists.andOneMore(query) : query);
+                    Page<R> page =
+                            repository.list(caller, cursors ? Lists.andOneMore(query) : query);
+                    int shown = (int) Math.min(page.items().size(), query.limit());
 
-                    return new Answer(200, lists.answer(query, page), Map.of());
+                    return new Answer(200, lists.answer(query, page), Map.of(), null, shown);
                 });
     }
 
     ResponseEntity<byte[]> read(HttpServletRequest request) {
-        return answered(
-                () -> repository.read(key(request)).map(this::found).orElse(Answer.NOT_FOUND));
+        return onOne(
+                Operation.READ,
+                request,
+                (caller, key) ->
+                        repository.read(caller, key).map(this::found).orElse(Answer.NOT_FOUND));
     }
 
     ResponseEntity<byte[]> create(HttpServletRequest request) {
-        return answered(
-                () ->
-                        repository
-                                .create(input(Bodies.read(request)))
-                                .map(record -> created(request, record))
-                                .orElse(Answer.CONFLICT));
+        return intake.answered(
+                resource,
+                Operation.CREATE,
+                null,
+                request,
+                caller -> {
+                    Map<String, Object> read = valid(Bodies.read(request));
+                    Map<String, Object> made = keeping().including(caller, read);
+                    List<Issue> issues = new ArrayList<>(unstorable(read));
+
+                    issues.addAll(keeping().overfull(made));
+                    refuse(issues);
+                    return repository
+                            .create(caller, input(made))
+                            .map(record -> created(request, record))
+                            .orElse(Answer.CONFLICT);
+                });
     }
 
     ResponseEntity<byte[]> replace(HttpServletRequest request) {
-        return answered(
-                () -> {
-                    K key = key(request);
-                    I input = input(keyed(key, Bodies.read(request)));
+        return onOne(
+                Operation.UPDATE,
+                request,
+                (caller, key) -> {
+                    Map<String, Object> sent = valid(keyed(key, Bodies.read(request)));
                     String asked = Versions.asked(request);
 
-                    return repository
-                            .revise(
-                                    key,
-                                    current -> {
-                                        check(asked, current);
-                                        return input;
-                                    })
-                            .map(this::found)
-                            .orElse(Answer.NOT_FOUND);
+                    refuse(unstorable(sent));
+                    return written(
+                            caller,
+                            key,
+                            held -> {
+                                check(caller, keeping().update(), asked, held);
+                                refuse(keeping().lost(caller, held, sent));
+                                return sent;
+                            });
                 });
     }
 
     ResponseEntity<byte[]> revise(HttpServletRequest request) {
-        return answered(
-                () -> {
-                    K key = key(request);
+        return onOne(
+                Operation.REVISE,
+                request,
+                (caller, key) -> {
                     Object body = Bodies.read(request);
                     String asked = Versions.asked(request);
 
-                    return repository
-                            .revise(
-                                    key,
-                                    current -> {
-                                        check(asked, current);
-                                        return input(keyed(key, revised(current, body)));
-                                    })
-                            .map(this::found)
-                            .orElse(Answer.NOT_FOUND);
+                    return written(
+                            caller,
+                            key,
+                            held -> {
+                                check(caller, keeping().update(), asked, held);
+
+                                Map<String, Object> made = valid(keyed(key, revised(held, body)));
+
+                                refuse(keeping().lost(caller, held, made));
+                                refuse(unstorable(made));
+                                return made;
+                            });
                 });
     }
 
     ResponseEntity<byte[]> remove(HttpServletRequest request) {
-        return answered(
-                () -> {
+        return onOne(
+                Operation.REMOVE,
+                request,
+                (caller, key) -> {
                     String asked = Versions.asked(request);
                     boolean removed =
-                            repository.remove(key(request), current -> check(asked, current));
+                            repository.remove(
+                                    caller,
+                                    key,
+                                    current ->
+                                            check(
+                                                    caller,
+                                                    keeping().remove(),
+                                                    asked,
+                                                    Json.tree(current)));
 
                     return removed ? new Answer(204, null, Map.of()) : Answer.NOT_FOUND;
                 });
     }
 
-    private static ResponseEntity<byte[]> answered(Supplier<Answer> asked) {
-        try {
-            return asked.get().response();
-        } catch (Refused refused) {
-            return refused.answer().response();
-        }
+    /**
+     * Answers what is asked of one record, by the key its address names: the last segment. Taken
+     * from the address as it was sent, so that an encoded slash is part of the key and not the end
+     * of it. A caller who may not ask is not told whether it is a key.
+     */
+    private ResponseEntity<byte[]> onOne(
+            Operation operation, HttpServletRequest request, BiFunction<Caller, K, Answer> made) {
+        String address = request.getRequestURI();
+        String segment = Texts.decoded(address.substring(address.lastIndexOf('/') + 1));
+
+        return intake.answered(
+                resource,
+                operation,
+                segment,
+                request,
+                caller -> {
+                    K key = resource.keyType().reader().apply(segment);
+
+                    return key == null ? Answer.NOT_FOUND : made.apply(caller, key);
+                });
+    }
+
+    /** Writes over a record what is made of it as it is held. Both are its JSON. */
+    private Answer written(Caller caller, K key, UnaryOperator<Map<String, Object>> made) {
+        return repository
+                .revise(caller, key, current -> input(made.apply(Json.tree(current))))
+                .map(this::found)
+                .orElse(Answer.NOT_FOUND);
+    }
+
+    private Keeping keeping() {
+        return resource.guard().keeping();
     }
 
     /**
-     * The key an address names, which is its last segment. Taken from the address as it was sent,
-     * so that an encoded slash is part of the key and not the end of it.
+     * Refuses a write over a record as it is held: where the record is not its caller's to change,
+     * and then where it is not the version the caller named. In this order, so that nobody learns
+     * of a record they may not change whether they guessed its version.
      */
-    private K key(HttpServletRequest request) {
-        String address = request.getRequestURI();
-        String segment = address.substring(address.lastIndexOf('/') + 1);
-        K key = resource.keyType().reader().apply(Texts.decoded(segment));
-
-        if (key == null) {
-            throw new Refused(Answer.NOT_FOUND);
+    private void check(Caller caller, Scope scope, String asked, Map<String, Object> held) {
+        if (!Keeping.allows(scope, caller, held)) {
+            throw new Refused(resource.guard().access().notTheirs(caller));
         }
-        return key;
+        if (asked != null && !Versions.matches(asked, held)) {
+            throw new Refused(Answer.CHANGED);
+        }
     }
 
-    /** A body as the record's input, or refused with everything that is wrong with it. */
-    private I input(Object body) {
-        List<Issue> issues = new ArrayList<>();
-        Object read = resource.input().read(body, "", issues);
-
-        if (issues.isEmpty()) {
-            Map<String, Object> checked = asMap(read);
-
-            issues.addAll(Storable.issues(checked, resource.dates()));
-            if (resource.keyIsSent()) {
-                unaddressable(checked.get(resource.keyName()))
-                        .map(message -> new Issue(resource.keyName(), message))
-                        .ifPresent(issues::add);
-            }
-        }
+    private static void refuse(List<Issue> issues) {
         if (!issues.isEmpty()) {
             throw new Refused(Answer.invalid(issues));
         }
-        return Json.as(asMap(read), resource.inputType());
+    }
+
+    /** A body as the rules leave it, or refused with everything that is wrong with it. */
+    private Map<String, Object> valid(Object body) {
+        List<Issue> issues = new ArrayList<>();
+        Object read = resource.input().read(body, "", issues);
+
+        refuse(issues);
+        return asMap(read);
+    }
+
+    /** What is wrong with a valid body that nothing could store, or no address could name. */
+    private List<Issue> unstorable(Map<String, Object> body) {
+        List<Issue> issues = new ArrayList<>(Storable.issues(body, resource.dates()));
+
+        if (resource.keyIsSent()) {
+            unaddressable(body.get(resource.keyName()))
+                    .map(message -> new Issue(resource.keyName(), message))
+                    .ifPresent(issues::add);
+        }
+        return issues;
+    }
+
+    private I input(Map<String, Object> body) {
+        return Json.as(body, resource.inputType());
     }
 
     /** What is wrong with a key that no address could name, if that is so of this one. */
@@ -927,12 +1175,12 @@ public final class Handlers<K, R, I> {
     }
 
     /** A record with the fields a body names put in place of its own, where null blanks one. */
-    private Object revised(R current, Object body) {
+    private Object revised(Map<String, Object> held, Object body) {
         if (!(body instanceof Map<?, ?>)) {
             return body;
         }
 
-        Map<String, Object> revised = Json.tree(current);
+        Map<String, Object> revised = new LinkedHashMap<>(held);
 
         revised.keySet().removeAll(resource.owned());
         revised.putAll(asMap(body));
@@ -944,12 +1192,6 @@ public final class Handlers<K, R, I> {
         return revised;
     }
 
-    private void check(String asked, R current) {
-        if (asked != null && !Versions.matches(asked, Json.tree(current))) {
-            throw new Refused(Answer.CHANGED);
-        }
-    }
-
     private Answer found(R record) {
         Map<String, Object> tree = Json.tree(record);
 
@@ -958,12 +1200,15 @@ public final class Handlers<K, R, I> {
 
     private Answer created(HttpServletRequest request, R record) {
         Map<String, Object> tree = Json.tree(record);
-        String key = Texts.encoded(resource.key().apply(record).toString());
+        String key = resource.key().apply(record).toString();
+        String address = request.getRequestURI() + "/" + Texts.encoded(key);
 
         return new Answer(
                 201,
                 tree,
-                Map.of("ETag", Versions.of(tree), "Location", request.getRequestURI() + "/" + key));
+                Map.of("ETag", Versions.of(tree), "Location", address),
+                key,
+                null);
     }
 }
 `,
@@ -1060,8 +1305,11 @@ public class ErrorAnswers implements ErrorController {
     ResponseEntity<byte[]> answer(HttpServletRequest request) {
         Object status = request.getAttribute(RequestDispatcher.ERROR_STATUS_CODE);
 
+        Object named = request.getAttribute(Arrival.REQUEST_ID);
+
         // Asked for by its address and not by a failure, this is no route either.
-        return answer(status == null ? 404 : (int) status).response();
+        return answer(status == null ? 404 : (int) status)
+                .response(named == null ? null : named.toString());
     }
 
     private static Answer answer(int status) {
@@ -1081,6 +1329,8 @@ public class ErrorAnswers implements ErrorController {
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Optional;
 
 import jakarta.servlet.ServletException;
 
@@ -1090,6 +1340,7 @@ import org.apache.catalina.connector.Response;
 import org.apache.catalina.valves.ValveBase;
 import org.apache.tomcat.util.buf.EncodedSolidusHandling;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.tomcat.servlet.TomcatServletWebServerFactory;
 import org.springframework.boot.web.server.WebServerFactoryCustomizer;
 import org.springframework.context.annotation.Bean;
@@ -1115,6 +1366,38 @@ public class KitConfiguration {
     }
 
     /**
+     * What every resource's routes send a request through, with the project's own way to find out
+     * who is calling and its own place for entries. Where it has neither, every caller is nobody,
+     * which leaves closed what is not open to anyone, and an entry is a line of the output. Where
+     * it has two of either, the service does not start: which of them is meant is not guessed.
+     */
+    @Bean
+    Intake intake(ObjectProvider<Identify> identify, ObjectProvider<Audit> audit) {
+        return new Intake(
+                only(identify, "Identify").orElse(headers -> Caller.NOBODY),
+                only(audit, "Audit").orElseGet(ToOutput::new));
+    }
+
+    /**
+     * The one bean of a kind, or none. Asked for the one that is available, Spring chooses among
+     * several and says nothing: the one marked as preferred, or the one named as the parameter
+     * here is. Who is calling is not left to a name.
+     */
+    private static <T> Optional<T> only(ObjectProvider<T> found, String kind) {
+        List<T> all = found.stream().toList();
+
+        if (all.size() > 1) {
+            throw new IllegalStateException(
+                    "There are "
+                            + all.size()
+                            + " beans of "
+                            + kind
+                            + ", and one is meant. Which of them is not guessed: leave one.");
+        }
+        return all.stream().findFirst();
+    }
+
+    /**
      * A key may hold a slash or a backslash, encoded. Tomcat answers such an address itself,
      * where these routes read the key out of the address as it was sent.
      */
@@ -1135,13 +1418,17 @@ public class KitConfiguration {
      * by the address would have been shown another one. So it is refused here, on the address as it
      * was sent and before anything has read it.
      *
-     * <p><b>For whoever adds access rules:</b> decide on the handler Spring matched, and never on a
-     * path as text. {@code getRequestURI()} is the address as it was sent, {@code getServletPath()}
-     * is Tomcat's reading of it, and neither is what Spring matched: {@code /tags/%2e%2e} has the
-     * servlet path {@code /}, and runs the route of {@code /tags/{key}} with the key {@code ..}.
-     * This valve does not make up for it. It does not know the routes, so it lets a code through in
-     * a last segment that may be a key. A fixed word there ({@code /auth/login}) is also found by
-     * {@code /auth/%6Cogin}.
+     * <p><b>For whoever adds a rule of their own:</b> decide in the handler Spring matched, as
+     * {@link Intake} does, and never on a path as text. {@code getRequestURI()} is the address as
+     * it was sent, {@code getServletPath()} is Tomcat's reading of it, and neither is what Spring
+     * matched: {@code /tags/%2e%2e} has the servlet path {@code /}, and runs the route of {@code
+     * /tags/{key}} with the key {@code ..}. This valve does not make up for it. It does not know
+     * the routes, so it lets a code through in a last segment that may be a key. A fixed word there
+     * ({@code /auth/login}) is also found by {@code /auth/%6Cogin}.
+     *
+     * <p>It also leaves the address at the other end of the connection where {@link Arrival} finds
+     * it. A setting ({@code server.forward-headers-strategy}) puts what a header claims in place
+     * of the one the request gives.
      */
     private static final class Unreadable extends ValveBase {
         private static final byte[] NOT_FOUND =
@@ -1156,6 +1443,7 @@ public class KitConfiguration {
                 throws IOException, ServletException {
             // No app was found for an address that cannot be read. The rest goes by the address
             // as the client wrote it, with nothing decoded and nothing left out.
+            request.setAttribute(Arrival.PEER, request.getPeerAddr());
             if (request.getContext() != null
                     && isPlain(request.getRequestURI(), request.getContext().getPath())) {
                 getNext().invoke(request, response);

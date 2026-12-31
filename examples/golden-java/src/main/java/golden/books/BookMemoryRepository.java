@@ -2,10 +2,9 @@
 // edited: code of your own goes in a file beside it.
 package golden.books;
 
-import java.time.Instant;
-
 import golden.kit.Memory;
 import golden.kit.MemoryRepository;
+import golden.kit.Stamp;
 
 /** Books in memory: for tests, and until a database is chosen. */
 public final class BookMemoryRepository
@@ -21,7 +20,7 @@ public final class BookMemoryRepository
     }
 
     @Override
-    protected Book stored(Long key, BookInput input, Book before, Instant now) {
+    protected Book stored(Long key, BookInput input, Book before, Stamp stamp) {
         return new Book(key, input.title(), input.isbn(), input.pages(), input.shelf());
     }
 }

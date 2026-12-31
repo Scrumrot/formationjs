@@ -1,6 +1,6 @@
 import type { FieldNode, FieldShape } from "@formationjs/core";
 import { holdsUnseen } from "@formationjs/core";
-import type { ResourceOptions } from "@formationjs/resource";
+import type { Access, RecordScopes, ResourceOptions } from "@formationjs/resource";
 import {
   CONTAINS_MAX,
   CURSOR_MESSAGES,
@@ -153,7 +153,7 @@ describe("what is written", () => {
     );
     expect(fileOf(output, "OrderResource.java")).toContain('nullable("held", text())');
     expect(fileOf(output, "OrderResource.java")).toContain('blank("blank", text())');
-    expect(fileOf(output, "OrderResource.java")).toContain('Set.of("held", "open")');
+    expect(fileOf(output, "OrderResource.java")).toContain('.withNullIn("held", "open")');
   });
 
   it("stamps what the server stamps, and keeps when a record was made", () => {
@@ -164,13 +164,13 @@ describe("what is written", () => {
     ]);
 
     expect(fileOf(output, "OrderInput.java")).toContain("record OrderInput(String note) {}");
-    expect(fileOf(output, "OrderMemoryRepository.java")).toContain(
-      "new Order(key, input.note(), before == null ? now : before.createdAt(), now)",
+    expect(fileOf(output, "OrderMemoryRepository.java").replace(/\s+/g, " ")).toContain(
+      "input.note(), before == null ? stamp.now() : before.createdAt(), stamp.now());",
     );
     expect(fileOf(output, "OrderResource.java")).toContain(
-      'Set.of("id", "createdAt", "updatedAt")',
+      '.owning("id", "createdAt", "updatedAt")',
     );
-    expect(fileOf(output, "OrderResource.java")).toContain('List.of("createdAt").contains');
+    expect(fileOf(output, "OrderResource.java")).toContain('.inOrderOf("createdAt")');
   });
 
   it("fills in the default a schema states, as the value it is", () => {
@@ -285,7 +285,7 @@ describe("what is written", () => {
     expect(JSON.parse(fileOf(linked, "example.json"))).toMatchObject({
       astray: [{ field: "parentId", message: "There is no order with this key" }],
     });
-    expect(fileOf(emit([field("note", text)]), "OrderResource.java")).toContain("Links.NONE");
+    expect(fileOf(emit([field("note", text)]), "OrderResource.java")).not.toContain("Links");
   });
 
   it("keeps every name a file of its imports for the import, whatever a resource is called", () => {
@@ -372,14 +372,118 @@ describe("what is written", () => {
   });
 });
 
+const SIGNED_IN = { kind: "signed-in" } as const;
+
+/** Every operation open to one kind of caller, but for those named. */
+const opened = (
+  kind: "anyone" | "signed-in",
+  but: Access = {},
+): NonNullable<SpringInput["access"]> => ({
+  challenge: "Bearer",
+  access: {
+    list: { kind },
+    read: { kind },
+    create: { kind },
+    update: { kind },
+    delete: { kind },
+    ...but,
+  },
+});
+
+const CREATOR = field("owner", text, { readOnly: true, caller: "creator" });
+
+/** Its owner's, whatever is asked of it. */
+const OWNED: RecordScopes = {
+  read: { kind: "caller-field", field: "owner" },
+  update: { kind: "caller-field", field: "owner" },
+  delete: { kind: "caller-field", field: "owner" },
+  seen: [],
+};
+
+describe("who may do what", () => {
+  const plain = [field("note", text)];
+  const guardIn = (extra: Partial<SpringInput>, fields = plain): string =>
+    fileOf(emit(fields, {}, extra), "OrderResource.java").replace(/\s+/g, " ");
+
+  it("is open, and says so, where nothing is stated or all of it is anyone's", () => {
+    const open: readonly Partial<SpringInput>[] = [
+      {},
+      { access: opened("anyone") },
+      { audit: "writes" },
+    ];
+
+    open.forEach((extra) => {
+      expect(guardIn(extra)).toContain(".guarded(Guard.OPEN);");
+      expect(guardIn(extra)).not.toMatch(
+        /import [\w.]+\.(?:Access|Grant|Keeping|Operation|Scope);/,
+      );
+    });
+    expect(guardIn({ audit: "reads-and-writes" })).toContain(
+      "new Guard(Access.OPEN, Keeping.EVERYONES, true));",
+    );
+  });
+
+  it("is stated for every operation there is, and closed where no rule was", () => {
+    const { delete: _, ...others } = opened("signed-in").access;
+    const written = guardIn({
+      access: {
+        challenge: 'Say "who"',
+        access: { ...others, read: { kind: "roles", roles: ["a", 'b"'] } },
+      },
+    });
+
+    expect(written).toContain(
+      [
+        'Access.asking("Say \\"who\\"")',
+        ".open( Grant.SIGNED_IN, Operation.LIST, Operation.CREATE, Operation.UPDATE)",
+        '.open(Grant.roles("a", "b\\""), Operation.READ)',
+        ".open(Grant.NO_ONE, Operation.REMOVE)",
+      ].join(" "),
+    );
+  });
+
+  it("goes by the field a record rule names, in memory and in the statements", () => {
+    const output = emit(
+      [...plain, CREATOR],
+      {},
+      { access: opened("signed-in"), records: OWNED, database: "postgres" },
+    );
+    const statements = fileOf(output, "OrderPostgresRepository.java").replace(/\s+/g, " ");
+
+    expect(errorsOf(output)).toEqual([]);
+    expect(guardIn({ access: opened("signed-in"), records: OWNED }, [...plain, CREATOR])).toContain(
+      'new Keeping( new Scope.By("owner"), new Scope.By("owner"), new Scope.By("owner"), true)',
+    );
+    expect(fileOf(output, "OrderMemoryRepository.java")).toContain(
+      "before == null ? stamp.by() : before.owner()",
+    );
+    // Written by the insert, and asked by the update as well as by whatever reads.
+    expect(statements).toMatch(
+      /insert into "orders" \("note", "owner"\).*:formation\.caller::text from/,
+    );
+    expect(statements).toMatch(
+      /where "orders"\."id" = :key::uuid and "orders"\."owner" = :formation\.caller::text/,
+    );
+  });
+});
+
 describe("what is refused, by name and with no file written", () => {
   const plain = [field("note", text)];
   it.each<readonly [string, () => SpringOutput]>([
     ["authored Zod schema", () => emit(plain, {}, { schemaOrigin: "authored" })],
     ["as CSV", () => emit(plain, {}, { csv: true })],
-    ["an audit", () => emit(plain, {}, { audit: {} })],
-    ["access rules", () => emit(plain, {}, { access: {} })],
-    ['("records")', () => emit(plain, {}, { records: {} })],
+    [
+      'nobody is asked who they are to create. Say who may under "access"',
+      () => emit([...plain, CREATOR]),
+    ],
+    [
+      'nobody is asked who they are to create. Say who may under "access"',
+      () => emit([...plain, CREATOR], {}, { access: opened("anyone", { read: SIGNED_IN }) }),
+    ],
+    [
+      '"records" and "owner", "x-formation-caller"), and nobody is asked who they are to list, read, create, update, delete.',
+      () => emit([...plain, CREATOR], {}, { records: OWNED }),
+    ],
     ['("follow")', () => emit([field("createdAt", moment, { readOnly: true })], { follow: true })],
     [
       '"state", "x-formation-moves"',
@@ -501,6 +605,35 @@ describe("the description of the routes", () => {
 
   it("says nothing of files of records, which the service neither gives nor takes", () => {
     expect(described("Order").files[0]?.content).not.toMatch(/csv|a file|RowIssue/i);
+  });
+
+  it("asks how a caller proves who they are, where any resource asks who that is", () => {
+    const input = {
+      resources: [resourceOf("Order"), resourceOf("Member")],
+      name: "shop",
+      version: "1",
+      basePackage: "com.example.shop",
+      guards: { orders: { challenge: "Bearer", access: { list: { kind: "anyone" } } } },
+    } as const;
+    const scheme = { type: "mutualTLS" };
+    const document = JSON.parse(
+      emitSpringOpenApi({ ...input, securityScheme: scheme }).files[0]?.content ?? "",
+    ) as {
+      components: Record<string, unknown>;
+      paths: Record<string, Record<string, { responses: object; security?: unknown }>>;
+    };
+    const refused = emitSpringOpenApi(input);
+
+    expect(refused.files).toEqual([]);
+    expect(refused.diagnostics[0]?.message).toContain('"Order" asks who is calling');
+    expect(Object.values(document.components["securitySchemes"] ?? {})).toEqual([scheme]);
+    expect(document.paths["/orders"]?.["get"]).not.toHaveProperty("security");
+    // No rule was stated for this one, and it is described as closed.
+    expect(Object.keys(document.paths["/orders"]?.["post"]?.responses ?? {})).toEqual(
+      expect.arrayContaining(["401", "403"]),
+    );
+    expect(document.paths["/members"]?.["post"]).not.toHaveProperty("security");
+    expect(described("Order").files[0]?.content).not.toContain("securitySchemes");
   });
 
   it("is refused where two resources would each file a schema under one name", () => {
@@ -644,9 +777,14 @@ describe("the build", () => {
         ...(database === undefined ? {} : { database }),
       });
 
-      expect(
-        files.find(({ path }) => path === "src/main/resources/application.properties")?.content,
-      ).toMatch(/^spring\.web\.resources\.add-mappings=false$/m);
+      const settings = files.find(
+        ({ path }) => path === "src/main/resources/application.properties",
+      )?.content;
+
+      expect(settings).toMatch(/^spring\.web\.resources\.add-mappings=false$/m);
+      // Nothing reads a body before a handler does: see `readsNoBodyBeforeAHandlerDoes`.
+      expect(settings).toMatch(/^spring\.mvc\.formcontent\.filter\.enabled=false$/m);
+      expect(settings).toMatch(/^spring\.servlet\.multipart\.enabled=false$/m);
     },
   );
 

@@ -2,11 +2,10 @@
 // edited: code of your own goes in a file beside it.
 package golden.products;
 
-import java.util.List;
-
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionOperations;
 
+import golden.kit.Kind;
 import golden.kit.PostgresRepository;
 import golden.kit.Statements;
 
@@ -62,81 +61,11 @@ public final class ProductPostgresRepository
                       translate(:name.contains::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
                       'abcdefghijklmnopqrstuvwxyz')) > 0)
                     """,
-                    new Statements.Ordered(
-                            null, false,
-                            """
-                            date_trunc('milliseconds', "created_at"), "sku" collate "C"
-                            """,
-                            """
-                            (:after::jsonb is null or (date_trunc('milliseconds', "created_at") >
-                              date_trunc('milliseconds', (:after::jsonb->>'createdAt')::timestamptz)
-                              or (date_trunc('milliseconds', "created_at") =
-                              date_trunc('milliseconds', (:after::jsonb->>'createdAt')::timestamptz)
-                              and "sku" collate "C" > (:after::jsonb->>'sku')::text collate "C")))
-                            """),
-                    List.of(
-                            new Statements.Ordered(
-                                    "sku", false,
-                                    """
-                                    "sku" collate "C"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or "sku" collate "C" >
-                                      (:after::jsonb->>'sku')::text collate "C")
-                                    """),
-                            new Statements.Ordered(
-                                    "sku", true,
-                                    """
-                                    "sku" collate "C" desc
-                                    """,
-                                    """
-                                    (:after::jsonb is null or "sku" collate "C" <
-                                      (:after::jsonb->>'sku')::text collate "C")
-                                    """),
-                            new Statements.Ordered(
-                                    "name", false,
-                                    """
-                                    "name" collate "C", "sku" collate "C"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or ("name" collate "C" >
-                                      (:after::jsonb->>'name')::text collate "C" or ("name" collate
-                                      "C" = (:after::jsonb->>'name')::text collate "C" and "sku"
-                                      collate "C" > (:after::jsonb->>'sku')::text collate "C")))
-                                    """),
-                            new Statements.Ordered(
-                                    "name", true,
-                                    """
-                                    "name" collate "C" desc, "sku" collate "C"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or ("name" collate "C" <
-                                      (:after::jsonb->>'name')::text collate "C" or ("name" collate
-                                      "C" = (:after::jsonb->>'name')::text collate "C" and "sku"
-                                      collate "C" > (:after::jsonb->>'sku')::text collate "C")))
-                                    """),
-                            new Statements.Ordered(
-                                    "price", false,
-                                    """
-                                    "price", "sku" collate "C"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or ("price" >
-                                      (:after::jsonb->>'price')::double precision or ("price" =
-                                      (:after::jsonb->>'price')::double precision and "sku" collate
-                                      "C" > (:after::jsonb->>'sku')::text collate "C")))
-                                    """),
-                            new Statements.Ordered(
-                                    "price", true,
-                                    """
-                                    "price" desc, "sku" collate "C"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or ("price" <
-                                      (:after::jsonb->>'price')::double precision or ("price" =
-                                      (:after::jsonb->>'price')::double precision and "sku" collate
-                                      "C" > (:after::jsonb->>'sku')::text collate "C")))
-                                    """),
+                    Statements.orders(
+                            Statements.field("sku", Kind.TEXT, "\"sku\""),
+                            Statements.own("createdAt", Kind.INSTANT, "\"created_at\""),
+                            Statements.field("name", Kind.TEXT, "\"name\""),
+                            Statements.field("price", Kind.NUMBER, "\"price\""),
                             new Statements.Ordered(
                                     "stock", false,
                                     """
@@ -163,30 +92,7 @@ public final class ProductPostgresRepository
                                       (:after::jsonb->>'stock')::double precision and "sku" collate
                                       "C" > (:after::jsonb->>'sku')::text collate "C")))
                                     """),
-                            new Statements.Ordered(
-                                    "status", false,
-                                    """
-                                    "status" collate "C", "sku" collate "C"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or ("status" collate "C" >
-                                      (:after::jsonb->>'status')::text collate "C" or ("status"
-                                      collate "C" = (:after::jsonb->>'status')::text collate "C" and
-                                      "sku" collate "C" > (:after::jsonb->>'sku')::text collate
-                                      "C")))
-                                    """),
-                            new Statements.Ordered(
-                                    "status", true,
-                                    """
-                                    "status" collate "C" desc, "sku" collate "C"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or ("status" collate "C" <
-                                      (:after::jsonb->>'status')::text collate "C" or ("status"
-                                      collate "C" = (:after::jsonb->>'status')::text collate "C" and
-                                      "sku" collate "C" > (:after::jsonb->>'sku')::text collate
-                                      "C")))
-                                    """),
+                            Statements.field("status", Kind.TEXT, "\"status\""),
                             new Statements.Ordered(
                                     "releasedOn", false,
                                     """
@@ -215,62 +121,8 @@ public final class ProductPostgresRepository
                                       (:after::jsonb->>'releasedOn')::date::date and "sku" collate
                                       "C" > (:after::jsonb->>'sku')::text collate "C")))
                                     """),
-                            new Statements.Ordered(
-                                    "createdAt", false,
-                                    """
-                                    date_trunc('milliseconds', "created_at"), "sku" collate "C"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or (date_trunc('milliseconds',
-                                      "created_at") > date_trunc('milliseconds',
-                                      (:after::jsonb->>'createdAt')::timestamptz) or
-                                      (date_trunc('milliseconds', "created_at") =
-                                      date_trunc('milliseconds',
-                                      (:after::jsonb->>'createdAt')::timestamptz) and "sku" collate
-                                      "C" > (:after::jsonb->>'sku')::text collate "C")))
-                                    """),
-                            new Statements.Ordered(
-                                    "createdAt", true,
-                                    """
-                                    date_trunc('milliseconds', "created_at") desc, "sku" collate "C"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or (date_trunc('milliseconds',
-                                      "created_at") < date_trunc('milliseconds',
-                                      (:after::jsonb->>'createdAt')::timestamptz) or
-                                      (date_trunc('milliseconds', "created_at") =
-                                      date_trunc('milliseconds',
-                                      (:after::jsonb->>'createdAt')::timestamptz) and "sku" collate
-                                      "C" > (:after::jsonb->>'sku')::text collate "C")))
-                                    """),
-                            new Statements.Ordered(
-                                    "updatedAt", false,
-                                    """
-                                    date_trunc('milliseconds', "updated_at"), "sku" collate "C"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or (date_trunc('milliseconds',
-                                      "updated_at") > date_trunc('milliseconds',
-                                      (:after::jsonb->>'updatedAt')::timestamptz) or
-                                      (date_trunc('milliseconds', "updated_at") =
-                                      date_trunc('milliseconds',
-                                      (:after::jsonb->>'updatedAt')::timestamptz) and "sku" collate
-                                      "C" > (:after::jsonb->>'sku')::text collate "C")))
-                                    """),
-                            new Statements.Ordered(
-                                    "updatedAt", true,
-                                    """
-                                    date_trunc('milliseconds', "updated_at") desc, "sku" collate "C"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or (date_trunc('milliseconds',
-                                      "updated_at") < date_trunc('milliseconds',
-                                      (:after::jsonb->>'updatedAt')::timestamptz) or
-                                      (date_trunc('milliseconds', "updated_at") =
-                                      date_trunc('milliseconds',
-                                      (:after::jsonb->>'updatedAt')::timestamptz) and "sku" collate
-                                      "C" > (:after::jsonb->>'sku')::text collate "C")))
-                                    """)),
+                            Statements.field("createdAt", Kind.INSTANT, "\"created_at\""),
+                            Statements.field("updatedAt", Kind.INSTANT, "\"updated_at\"")),
                     """
                     with ":sent" as (select :sent::jsonb as "value"),
                     "row" as (

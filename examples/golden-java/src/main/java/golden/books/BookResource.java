@@ -10,13 +10,12 @@ import static golden.kit.Rules.required;
 import static golden.kit.Rules.text;
 
 import java.util.List;
-import java.util.Set;
 
 import golden.kit.Column;
 import golden.kit.Column.Use;
+import golden.kit.Guard;
 import golden.kit.KeyType;
 import golden.kit.Kind;
-import golden.kit.Links;
 import golden.kit.Resource;
 import golden.kit.Rule;
 import golden.kit.TextPattern;
@@ -60,20 +59,10 @@ public final class BookResource {
                             Use.CURSOR));
 
     public static final Resource<Long, Book, BookInput> RESOURCE =
-            new Resource<>(
-                    "Book",
-                    KeyType.WHOLE,
-                    "id",
-                    Book::id,
-                    false,
-                    BookInput.class,
-                    INPUT,
-                    Set.of("id"),
-                    Set.of(),
-                    List.of(),
-                    List.of(),
-                    COLUMNS,
-                    Links.NONE);
+            Resource.keyed(KeyType.WHOLE, "id", Book::id, false)
+                    .named("Book", "books", BookInput.class, INPUT, COLUMNS)
+                    .owning("id")
+                    .guarded(Guard.OPEN);
 
     private BookResource() {}
 }

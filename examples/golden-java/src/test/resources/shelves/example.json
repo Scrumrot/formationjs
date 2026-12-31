@@ -1,0 +1,77 @@
+{
+  "create": {
+    "code": "first code",
+    "keepers": ["first keepers"]
+  },
+  "replace": {
+    "code": "first code",
+    "keepers": ["second keepers"]
+  },
+  "refused": [
+    {
+      "field": "code",
+      "that": "left out"
+    },
+    {
+      "field": "code",
+      "that": "null",
+      "value": null
+    },
+    {
+      "field": "code",
+      "that": "not a text",
+      "value": 7
+    },
+    {
+      "field": "code",
+      "that": "shorter than 1",
+      "value": ""
+    },
+    {
+      "field": "code",
+      "that": "longer than 40",
+      "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+      "field": "keepers",
+      "that": "left out"
+    },
+    {
+      "field": "keepers",
+      "that": "null",
+      "value": null
+    },
+    {
+      "field": "keepers",
+      "that": "not a list",
+      "value": "none of these"
+    },
+    {
+      "field": "keepers",
+      "that": "more than 20",
+      "value": [
+        "first keepers",
+        "first keepers",
+        "first keepers",
+        "first keepers",
+        "first keepers",
+        "first keepers",
+        "first keepers",
+        "first keepers",
+        "first keepers",
+        "first keepers",
+        "first keepers",
+        "first keepers",
+        "first keepers",
+        "first keepers",
+        "first keepers",
+        "first keepers",
+        "first keepers",
+        "first keepers",
+        "first keepers",
+        "first keepers",
+        "first keepers"
+      ]
+    }
+  ]
+}

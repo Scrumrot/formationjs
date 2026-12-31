@@ -2,11 +2,11 @@
 // edited: code of your own goes in a file beside it.
 package golden.teams;
 
-import java.time.Instant;
 import java.util.UUID;
 
 import golden.kit.Memory;
 import golden.kit.MemoryRepository;
+import golden.kit.Stamp;
 
 /** Teams in memory: for tests, and until a database is chosen. */
 public final class TeamMemoryRepository
@@ -22,7 +22,7 @@ public final class TeamMemoryRepository
     }
 
     @Override
-    protected Team stored(UUID key, TeamInput input, Team before, Instant now) {
+    protected Team stored(UUID key, TeamInput input, Team before, Stamp stamp) {
         return new Team(key, input.name());
     }
 }

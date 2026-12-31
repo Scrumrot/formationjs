@@ -748,7 +748,7 @@ const ownTerm = (scope: OwnScope, resource: Resource, row: string, subject: stri
  * it had changed: a caller taken off a thread between the two would be handed
  * its messages once more. One statement asks and answers in one step.
  */
-const scopeTerm = (
+export const scopeTerm = (
   scope: HiddenScope,
   resource: Resource,
   row: string,
@@ -778,7 +778,7 @@ const scopeTerm = (
  * it: a record may name itself, and is not there to be found until it is
  * stored.
  */
-const namesOne = (
+export const namesOne = (
   target: Readonly<{ table: string; key: string }>,
   value: string,
   scoped?: string,
@@ -787,7 +787,7 @@ const namesOne = (
   `(${value} is null or ${own === undefined ? "" : `${value} is not distinct from ${own} or `}exists (select from ${target.table} as ${SEEN_ROW} where ${SEEN_ROW}.${target.key} = ${value}${scoped === undefined ? "" : ` and ${scoped}`}))`;
 
 /** A field that holds the key of a record not every caller is given, as a test of a value: see `namesOne`. */
-const seenTerm = (
+export const seenTerm = (
   seen: Kept["seen"][number],
   value: string,
   subject: string,
@@ -819,7 +819,7 @@ const seenTerm = (
  * for it, which put it last whatever the order was: a write wrong in it and
  * in a later field named the later one here, and the earlier one in memory.
  */
-const askedFields = (
+export const askedFields = (
   resource: Resource,
   kept: Kept,
 ): readonly Readonly<{

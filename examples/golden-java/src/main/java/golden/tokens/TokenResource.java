@@ -5,14 +5,13 @@ package golden.tokens;
 import static golden.kit.Rules.object;
 
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 
 import golden.kit.Column;
 import golden.kit.Column.Use;
+import golden.kit.Guard;
 import golden.kit.KeyType;
 import golden.kit.Kind;
-import golden.kit.Links;
 import golden.kit.Resource;
 import golden.kit.Rule;
 
@@ -27,20 +26,10 @@ public final class TokenResource {
             List.of(Column.of("id", Kind.ID, Token::id, Use.SORT, Use.CURSOR));
 
     public static final Resource<UUID, Token, TokenInput> RESOURCE =
-            new Resource<>(
-                    "Token",
-                    KeyType.ID,
-                    "id",
-                    Token::id,
-                    false,
-                    TokenInput.class,
-                    INPUT,
-                    Set.of("id"),
-                    Set.of(),
-                    List.of(),
-                    List.of(),
-                    COLUMNS,
-                    Links.NONE);
+            Resource.keyed(KeyType.ID, "id", Token::id, false)
+                    .named("Token", "tokens", TokenInput.class, INPUT, COLUMNS)
+                    .owning("id")
+                    .guarded(Guard.OPEN);
 
     private TokenResource() {}
 }

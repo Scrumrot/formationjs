@@ -2,8 +2,6 @@
 // edited: code of your own goes in a file beside it.
 package golden.kit;
 
-import java.util.List;
-
 /** The table of {@link Notes}, and what its repository says: made as every resource's are. */
 final class NoteStatements {
     static final String TABLE =
@@ -93,59 +91,10 @@ final class NoteStatements {
                       translate(:parent.contains::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
                       'abcdefghijklmnopqrstuvwxyz')) > 0)
                     """,
-                    new Statements.Ordered(
-                            null, false,
-                            """
-                            date_trunc('milliseconds', "created_at"), "slug" collate "C"
-                            """,
-                            """
-                            (:after::jsonb is null or (date_trunc('milliseconds', "created_at") >
-                              date_trunc('milliseconds', (:after::jsonb->>'createdAt')::timestamptz)
-                              or (date_trunc('milliseconds', "created_at") =
-                              date_trunc('milliseconds', (:after::jsonb->>'createdAt')::timestamptz)
-                              and "slug" collate "C" > (:after::jsonb->>'slug')::text collate "C")))
-                            """),
-                    List.of(
-                            new Statements.Ordered(
-                                    "slug", false,
-                                    """
-                                    "slug" collate "C"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or "slug" collate "C" >
-                                      (:after::jsonb->>'slug')::text collate "C")
-                                    """),
-                            new Statements.Ordered(
-                                    "slug", true,
-                                    """
-                                    "slug" collate "C" desc
-                                    """,
-                                    """
-                                    (:after::jsonb is null or "slug" collate "C" <
-                                      (:after::jsonb->>'slug')::text collate "C")
-                                    """),
-                            new Statements.Ordered(
-                                    "count", false,
-                                    """
-                                    "count", "slug" collate "C"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or ("count" >
-                                      (:after::jsonb->>'count')::double precision or ("count" =
-                                      (:after::jsonb->>'count')::double precision and "slug" collate
-                                      "C" > (:after::jsonb->>'slug')::text collate "C")))
-                                    """),
-                            new Statements.Ordered(
-                                    "count", true,
-                                    """
-                                    "count" desc, "slug" collate "C"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or ("count" <
-                                      (:after::jsonb->>'count')::double precision or ("count" =
-                                      (:after::jsonb->>'count')::double precision and "slug" collate
-                                      "C" > (:after::jsonb->>'slug')::text collate "C")))
-                                    """),
+                    Statements.orders(
+                            Statements.field("slug", Kind.TEXT, "\"slug\""),
+                            Statements.own("createdAt", Kind.INSTANT, "\"created_at\""),
+                            Statements.field("count", Kind.NUMBER, "\"count\""),
                             new Statements.Ordered(
                                     "score", false,
                                     """
@@ -172,76 +121,9 @@ final class NoteStatements {
                                       (:after::jsonb->>'score')::double precision and "slug" collate
                                       "C" > (:after::jsonb->>'slug')::text collate "C")))
                                     """),
-                            new Statements.Ordered(
-                                    "done", false,
-                                    """
-                                    "done", "slug" collate "C"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or ("done" >
-                                      (:after::jsonb->>'done')::boolean or ("done" =
-                                      (:after::jsonb->>'done')::boolean and "slug" collate "C" >
-                                      (:after::jsonb->>'slug')::text collate "C")))
-                                    """),
-                            new Statements.Ordered(
-                                    "done", true,
-                                    """
-                                    "done" desc, "slug" collate "C"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or ("done" <
-                                      (:after::jsonb->>'done')::boolean or ("done" =
-                                      (:after::jsonb->>'done')::boolean and "slug" collate "C" >
-                                      (:after::jsonb->>'slug')::text collate "C")))
-                                    """),
-                            new Statements.Ordered(
-                                    "at", false,
-                                    """
-                                    date_trunc('milliseconds', "at"), "slug" collate "C"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or (date_trunc('milliseconds', "at") >
-                                      date_trunc('milliseconds',
-                                      (:after::jsonb->>'at')::timestamptz) or
-                                      (date_trunc('milliseconds', "at") = date_trunc('milliseconds',
-                                      (:after::jsonb->>'at')::timestamptz) and "slug" collate "C" >
-                                      (:after::jsonb->>'slug')::text collate "C")))
-                                    """),
-                            new Statements.Ordered(
-                                    "at", true,
-                                    """
-                                    date_trunc('milliseconds', "at") desc, "slug" collate "C"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or (date_trunc('milliseconds', "at") <
-                                      date_trunc('milliseconds',
-                                      (:after::jsonb->>'at')::timestamptz) or
-                                      (date_trunc('milliseconds', "at") = date_trunc('milliseconds',
-                                      (:after::jsonb->>'at')::timestamptz) and "slug" collate "C" >
-                                      (:after::jsonb->>'slug')::text collate "C")))
-                                    """),
-                            new Statements.Ordered(
-                                    "on", false,
-                                    """
-                                    "on"::date, "slug" collate "C"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or ("on"::date >
-                                      (:after::jsonb->>'on')::date::date or ("on"::date =
-                                      (:after::jsonb->>'on')::date::date and "slug" collate "C" >
-                                      (:after::jsonb->>'slug')::text collate "C")))
-                                    """),
-                            new Statements.Ordered(
-                                    "on", true,
-                                    """
-                                    "on"::date desc, "slug" collate "C"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or ("on"::date <
-                                      (:after::jsonb->>'on')::date::date or ("on"::date =
-                                      (:after::jsonb->>'on')::date::date and "slug" collate "C" >
-                                      (:after::jsonb->>'slug')::text collate "C")))
-                                    """),
+                            Statements.field("done", Kind.BOOLEAN, "\"done\""),
+                            Statements.field("at", Kind.INSTANT, "\"at\""),
+                            Statements.field("on", Kind.DAY, "\"on\""),
                             new Statements.Ordered(
                                     "size", false,
                                     """
@@ -378,35 +260,7 @@ final class NoteStatements {
                                       "slug" collate "C" > (:after::jsonb->>'slug')::text collate
                                       "C")))
                                     """),
-                            new Statements.Ordered(
-                                    "createdAt", false,
-                                    """
-                                    date_trunc('milliseconds', "created_at"), "slug" collate "C"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or (date_trunc('milliseconds',
-                                      "created_at") > date_trunc('milliseconds',
-                                      (:after::jsonb->>'createdAt')::timestamptz) or
-                                      (date_trunc('milliseconds', "created_at") =
-                                      date_trunc('milliseconds',
-                                      (:after::jsonb->>'createdAt')::timestamptz) and "slug" collate
-                                      "C" > (:after::jsonb->>'slug')::text collate "C")))
-                                    """),
-                            new Statements.Ordered(
-                                    "createdAt", true,
-                                    """
-                                    date_trunc('milliseconds', "created_at") desc, "slug" collate
-                                      "C"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or (date_trunc('milliseconds',
-                                      "created_at") < date_trunc('milliseconds',
-                                      (:after::jsonb->>'createdAt')::timestamptz) or
-                                      (date_trunc('milliseconds', "created_at") =
-                                      date_trunc('milliseconds',
-                                      (:after::jsonb->>'createdAt')::timestamptz) and "slug" collate
-                                      "C" > (:after::jsonb->>'slug')::text collate "C")))
-                                    """)),
+                            Statements.field("createdAt", Kind.INSTANT, "\"created_at\"")),
                     """
                     with ":sent" as (select :sent::jsonb as "value"),
                     "row" as (
@@ -459,6 +313,321 @@ final class NoteStatements {
                     )
                     """,
                     "\"slug\" = :key");
+
+    /** The same, where a note is for whoever its tags name. */
+    static final Statements GUARDED =
+            new Statements(
+                    """
+                    jsonb_build_object(
+                      'slug', "slug",
+                      'count', "count",
+                      'score', "score",
+                      'done', "done",
+                      'at', to_char("at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+                      'on', to_char("on", 'YYYY-MM-DD'),
+                      'size', "size",
+                      'colour', "colour",
+                      'about', "about",
+                      'site', "site",
+                      'extra', "extra",
+                      'tags', "tags",
+                      'parent', "parent",
+                      'createdAt', to_char("created_at" at time zone 'UTC',
+                        'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+                    )
+                    """,
+                    "\"notes\"",
+                    """
+                    (:slug::text is null or "slug" = :slug)
+                    and (:count::bigint is null or "count" = :count)
+                    and (:done::boolean is null or "done" = :done)
+                    and (:colour::text is null or "colour" = :colour)
+                    and (:about::text is null or "about" = :about)
+                    and (:site::text is null or "site" = :site)
+                    and (:parent::text is null or "parent" = :parent)
+                    and (:count.from::bigint is null or "count" >= :count.from::bigint)
+                    and (:count.to::bigint is null or "count" <= :count.to::bigint)
+                    and (:score.from::double precision is null or "score" >= :score.from::double
+                      precision)
+                    and (:score.to::double precision is null or "score" <= :score.to::double
+                      precision)
+                    and (:at.from::timestamptz is null or date_trunc('milliseconds', "at") >=
+                      date_trunc('milliseconds', :at.from::timestamptz))
+                    and (:at.to::timestamptz is null or date_trunc('milliseconds', "at") <=
+                      date_trunc('milliseconds', :at.to::timestamptz))
+                    and (:on.from::date is null or "on" >= :on.from::date)
+                    and (:on.to::date is null or "on" <= :on.to::date)
+                    and (:createdAt.from::timestamptz is null or date_trunc('milliseconds',
+                      "created_at") >= date_trunc('milliseconds', :createdAt.from::timestamptz))
+                    and (:createdAt.to::timestamptz is null or date_trunc('milliseconds',
+                      "created_at") <= date_trunc('milliseconds', :createdAt.to::timestamptz))
+                    and (:slug.contains::text is null or strpos(translate("slug",
+                      'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'),
+                      translate(:slug.contains::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
+                      'abcdefghijklmnopqrstuvwxyz')) > 0)
+                    and (:about.contains::text is null or strpos(translate("about",
+                      'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'),
+                      translate(:about.contains::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
+                      'abcdefghijklmnopqrstuvwxyz')) > 0)
+                    and (:site.contains::text is null or strpos(translate("site",
+                      'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'),
+                      translate(:site.contains::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
+                      'abcdefghijklmnopqrstuvwxyz')) > 0)
+                    and (:parent.contains::text is null or strpos(translate("parent",
+                      'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'),
+                      translate(:parent.contains::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
+                      'abcdefghijklmnopqrstuvwxyz')) > 0)
+                    """,
+                    Statements.orders(
+                            Statements.field("slug", Kind.TEXT, "\"slug\""),
+                            Statements.own("createdAt", Kind.INSTANT, "\"created_at\""),
+                            Statements.field("count", Kind.NUMBER, "\"count\""),
+                            new Statements.Ordered(
+                                    "score", false,
+                                    """
+                                    "score" nulls last, "slug" collate "C"
+                                    """,
+                                    """
+                                    (:after::jsonb is null or ("score" >
+                                      (:after::jsonb->>'score')::double precision or ("score" is
+                                      null and (:after::jsonb->>'score')::double precision is not
+                                      null) or ("score" is not distinct from
+                                      (:after::jsonb->>'score')::double precision and "slug" collate
+                                      "C" > (:after::jsonb->>'slug')::text collate "C")))
+                                    """),
+                            new Statements.Ordered(
+                                    "score", true,
+                                    """
+                                    "score" desc nulls last, "slug" collate "C"
+                                    """,
+                                    """
+                                    (:after::jsonb is null or ("score" <
+                                      (:after::jsonb->>'score')::double precision or ("score" is
+                                      null and (:after::jsonb->>'score')::double precision is not
+                                      null) or ("score" is not distinct from
+                                      (:after::jsonb->>'score')::double precision and "slug" collate
+                                      "C" > (:after::jsonb->>'slug')::text collate "C")))
+                                    """),
+                            Statements.field("done", Kind.BOOLEAN, "\"done\""),
+                            Statements.field("at", Kind.INSTANT, "\"at\""),
+                            Statements.field("on", Kind.DAY, "\"on\""),
+                            new Statements.Ordered(
+                                    "size", false,
+                                    """
+                                    "size" nulls last, "slug" collate "C"
+                                    """,
+                                    """
+                                    (:after::jsonb is null or ("size" >
+                                      (:after::jsonb->>'size')::double precision or ("size" is null
+                                      and (:after::jsonb->>'size')::double precision is not null) or
+                                      ("size" is not distinct from (:after::jsonb->>'size')::double
+                                      precision and "slug" collate "C" >
+                                      (:after::jsonb->>'slug')::text collate "C")))
+                                    """),
+                            new Statements.Ordered(
+                                    "size", true,
+                                    """
+                                    "size" desc nulls last, "slug" collate "C"
+                                    """,
+                                    """
+                                    (:after::jsonb is null or ("size" <
+                                      (:after::jsonb->>'size')::double precision or ("size" is null
+                                      and (:after::jsonb->>'size')::double precision is not null) or
+                                      ("size" is not distinct from (:after::jsonb->>'size')::double
+                                      precision and "slug" collate "C" >
+                                      (:after::jsonb->>'slug')::text collate "C")))
+                                    """),
+                            new Statements.Ordered(
+                                    "colour", false,
+                                    """
+                                    "colour" collate "C" nulls last, "slug" collate "C"
+                                    """,
+                                    """
+                                    (:after::jsonb is null or ("colour" collate "C" >
+                                      (:after::jsonb->>'colour')::text collate "C" or ("colour"
+                                      collate "C" is null and (:after::jsonb->>'colour')::text
+                                      collate "C" is not null) or ("colour" collate "C" is not
+                                      distinct from (:after::jsonb->>'colour')::text collate "C" and
+                                      "slug" collate "C" > (:after::jsonb->>'slug')::text collate
+                                      "C")))
+                                    """),
+                            new Statements.Ordered(
+                                    "colour", true,
+                                    """
+                                    "colour" collate "C" desc nulls last, "slug" collate "C"
+                                    """,
+                                    """
+                                    (:after::jsonb is null or ("colour" collate "C" <
+                                      (:after::jsonb->>'colour')::text collate "C" or ("colour"
+                                      collate "C" is null and (:after::jsonb->>'colour')::text
+                                      collate "C" is not null) or ("colour" collate "C" is not
+                                      distinct from (:after::jsonb->>'colour')::text collate "C" and
+                                      "slug" collate "C" > (:after::jsonb->>'slug')::text collate
+                                      "C")))
+                                    """),
+                            new Statements.Ordered(
+                                    "about", false,
+                                    """
+                                    "about" collate "C" nulls last, "slug" collate "C"
+                                    """,
+                                    """
+                                    (:after::jsonb is null or ("about" collate "C" >
+                                      (:after::jsonb->>'about')::text collate "C" or ("about"
+                                      collate "C" is null and (:after::jsonb->>'about')::text
+                                      collate "C" is not null) or ("about" collate "C" is not
+                                      distinct from (:after::jsonb->>'about')::text collate "C" and
+                                      "slug" collate "C" > (:after::jsonb->>'slug')::text collate
+                                      "C")))
+                                    """),
+                            new Statements.Ordered(
+                                    "about", true,
+                                    """
+                                    "about" collate "C" desc nulls last, "slug" collate "C"
+                                    """,
+                                    """
+                                    (:after::jsonb is null or ("about" collate "C" <
+                                      (:after::jsonb->>'about')::text collate "C" or ("about"
+                                      collate "C" is null and (:after::jsonb->>'about')::text
+                                      collate "C" is not null) or ("about" collate "C" is not
+                                      distinct from (:after::jsonb->>'about')::text collate "C" and
+                                      "slug" collate "C" > (:after::jsonb->>'slug')::text collate
+                                      "C")))
+                                    """),
+                            new Statements.Ordered(
+                                    "site", false,
+                                    """
+                                    "site" collate "C" nulls last, "slug" collate "C"
+                                    """,
+                                    """
+                                    (:after::jsonb is null or ("site" collate "C" >
+                                      (:after::jsonb->>'site')::text collate "C" or ("site" collate
+                                      "C" is null and (:after::jsonb->>'site')::text collate "C" is
+                                      not null) or ("site" collate "C" is not distinct from
+                                      (:after::jsonb->>'site')::text collate "C" and "slug" collate
+                                      "C" > (:after::jsonb->>'slug')::text collate "C")))
+                                    """),
+                            new Statements.Ordered(
+                                    "site", true,
+                                    """
+                                    "site" collate "C" desc nulls last, "slug" collate "C"
+                                    """,
+                                    """
+                                    (:after::jsonb is null or ("site" collate "C" <
+                                      (:after::jsonb->>'site')::text collate "C" or ("site" collate
+                                      "C" is null and (:after::jsonb->>'site')::text collate "C" is
+                                      not null) or ("site" collate "C" is not distinct from
+                                      (:after::jsonb->>'site')::text collate "C" and "slug" collate
+                                      "C" > (:after::jsonb->>'slug')::text collate "C")))
+                                    """),
+                            new Statements.Ordered(
+                                    "parent", false,
+                                    """
+                                    "parent" collate "C" nulls last, "slug" collate "C"
+                                    """,
+                                    """
+                                    (:after::jsonb is null or ("parent" collate "C" >
+                                      (:after::jsonb->>'parent')::text collate "C" or ("parent"
+                                      collate "C" is null and (:after::jsonb->>'parent')::text
+                                      collate "C" is not null) or ("parent" collate "C" is not
+                                      distinct from (:after::jsonb->>'parent')::text collate "C" and
+                                      "slug" collate "C" > (:after::jsonb->>'slug')::text collate
+                                      "C")))
+                                    """),
+                            new Statements.Ordered(
+                                    "parent", true,
+                                    """
+                                    "parent" collate "C" desc nulls last, "slug" collate "C"
+                                    """,
+                                    """
+                                    (:after::jsonb is null or ("parent" collate "C" <
+                                      (:after::jsonb->>'parent')::text collate "C" or ("parent"
+                                      collate "C" is null and (:after::jsonb->>'parent')::text
+                                      collate "C" is not null) or ("parent" collate "C" is not
+                                      distinct from (:after::jsonb->>'parent')::text collate "C" and
+                                      "slug" collate "C" > (:after::jsonb->>'slug')::text collate
+                                      "C")))
+                                    """),
+                            Statements.field("createdAt", Kind.INSTANT, "\"created_at\"")),
+                    """
+                    with ":sent" as (select :sent::jsonb as "value"),
+                    "row" as (
+                      insert into "notes" ("slug", "count", "score", "done", "at", "on", "size",
+                        "colour", "about", "site", "extra", "tags", "parent")
+                      select
+                        (":sent"."value"->>'slug')::text,
+                        (":sent"."value"->>'count')::bigint,
+                        (":sent"."value"->>'score')::double precision,
+                        (":sent"."value"->>'done')::boolean,
+                        (":sent"."value"->>'at')::timestamptz,
+                        (":sent"."value"->>'on')::date,
+                        (":sent"."value"->>'size')::integer,
+                        (":sent"."value"->>'colour')::text,
+                        (":sent"."value"->>'about')::text,
+                        (":sent"."value"->>'site')::text,
+                        nullif(":sent"."value"->'extra', 'null'::jsonb),
+                        case when jsonb_typeof(":sent"."value"->'tags') = 'array' then array(select
+                          "item" from jsonb_array_elements_text(":sent"."value"->'tags') with
+                          ordinality as "items"("item", "at") order by "at")::text[] end,
+                        (":sent"."value"->>'parent')::text
+                      from ":sent"
+                      where ((":sent"."value"->>'parent')::text is null or
+                        (":sent"."value"->>'parent')::text is not distinct from
+                        (":sent"."value"->>'slug')::text or exists (select from "notes" as
+                        "formation:seen" where "formation:seen"."slug" =
+                        (":sent"."value"->>'parent')::text and :formation.caller::text =
+                        any("formation:seen"."tags")))
+                      on conflict ("slug") do nothing
+                      returning *
+                    )
+                    """,
+                    """
+                    with ":sent" as (select :sent::jsonb as "value"),
+                    "row" as (
+                      update "notes"
+                      set
+                        "count" = (":sent"."value"->>'count')::bigint,
+                        "score" = (":sent"."value"->>'score')::double precision,
+                        "done" = (":sent"."value"->>'done')::boolean,
+                        "at" = (":sent"."value"->>'at')::timestamptz,
+                        "on" = (":sent"."value"->>'on')::date,
+                        "size" = (":sent"."value"->>'size')::integer,
+                        "colour" = (":sent"."value"->>'colour')::text,
+                        "about" = (":sent"."value"->>'about')::text,
+                        "site" = (":sent"."value"->>'site')::text,
+                        "extra" = nullif(":sent"."value"->'extra', 'null'::jsonb),
+                        "tags" = case when jsonb_typeof(":sent"."value"->'tags') = 'array' then
+                          array(select "item" from
+                          jsonb_array_elements_text(":sent"."value"->'tags') with ordinality as
+                          "items"("item", "at") order by "at")::text[] end,
+                        "parent" = (":sent"."value"->>'parent')::text
+                      from ":sent"
+                      where "notes"."slug" = :key
+                        and :formation.caller::text = any("notes"."tags")
+                        and ("notes"."parent" is not distinct from
+                          (":sent"."value"->>'parent')::text or ((":sent"."value"->>'parent')::text
+                          is null or (":sent"."value"->>'parent')::text is not distinct from
+                          (":sent"."value"->>'slug')::text or exists (select from "notes" as
+                          "formation:seen" where "formation:seen"."slug" =
+                          (":sent"."value"->>'parent')::text and :formation.caller::text =
+                          any("formation:seen"."tags"))))
+                      returning "notes".*
+                    )
+                    """,
+                    "\"slug\" = :key",
+                    """
+                    :formation.caller::text = any("notes"."tags")
+                    """,
+                    """
+                    with ":sent" as (select :sent::jsonb as "value")
+                    select to_jsonb(array_remove(array[
+                      case when not ((":sent"."value"->>'parent')::text is null or
+                        (":sent"."value"->>'parent')::text is not distinct from
+                        (":sent"."value"->>'slug')::text or exists (select from "notes" as
+                        "formation:seen" where "formation:seen"."slug" =
+                        (":sent"."value"->>'parent')::text and :formation.caller::text =
+                        any("formation:seen"."tags"))) then 'parent' end
+                    ], null))::text from ":sent"
+                    """);
 
     private NoteStatements() {}
 }

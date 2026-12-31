@@ -2,11 +2,10 @@
 // edited: code of your own goes in a file beside it.
 package golden.visits;
 
-import java.util.List;
-
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionOperations;
 
+import golden.kit.Kind;
 import golden.kit.PostgresRepository;
 import golden.kit.Statements;
 
@@ -38,79 +37,11 @@ public final class VisitPostgresRepository
                     and (:updatedAt.to::timestamptz is null or date_trunc('milliseconds',
                       "updated_at") <= date_trunc('milliseconds', :updatedAt.to::timestamptz))
                     """,
-                    new Statements.Ordered(
-                            null, false,
-                            """
-                            date_trunc('milliseconds', "created_at"), "id"
-                            """,
-                            """
-                            (:after::jsonb is null or (date_trunc('milliseconds', "created_at") >
-                              date_trunc('milliseconds', (:after::jsonb->>'createdAt')::timestamptz)
-                              or (date_trunc('milliseconds', "created_at") =
-                              date_trunc('milliseconds', (:after::jsonb->>'createdAt')::timestamptz)
-                              and "id" > (:after::jsonb->>'id')::bigint)))
-                            """),
-                    List.of(
-                            Statements.Ordered.ofKey(
-                                    "id", false, "\"id\"", "(:after::jsonb->>'id')::bigint"),
-                            Statements.Ordered.ofKey(
-                                    "id", true, "\"id\"", "(:after::jsonb->>'id')::bigint"),
-                            new Statements.Ordered(
-                                    "createdAt", false,
-                                    """
-                                    date_trunc('milliseconds', "created_at"), "id"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or (date_trunc('milliseconds',
-                                      "created_at") > date_trunc('milliseconds',
-                                      (:after::jsonb->>'createdAt')::timestamptz) or
-                                      (date_trunc('milliseconds', "created_at") =
-                                      date_trunc('milliseconds',
-                                      (:after::jsonb->>'createdAt')::timestamptz) and "id" >
-                                      (:after::jsonb->>'id')::bigint)))
-                                    """),
-                            new Statements.Ordered(
-                                    "createdAt", true,
-                                    """
-                                    date_trunc('milliseconds', "created_at") desc, "id"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or (date_trunc('milliseconds',
-                                      "created_at") < date_trunc('milliseconds',
-                                      (:after::jsonb->>'createdAt')::timestamptz) or
-                                      (date_trunc('milliseconds', "created_at") =
-                                      date_trunc('milliseconds',
-                                      (:after::jsonb->>'createdAt')::timestamptz) and "id" >
-                                      (:after::jsonb->>'id')::bigint)))
-                                    """),
-                            new Statements.Ordered(
-                                    "updatedAt", false,
-                                    """
-                                    date_trunc('milliseconds', "updated_at"), "id"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or (date_trunc('milliseconds',
-                                      "updated_at") > date_trunc('milliseconds',
-                                      (:after::jsonb->>'updatedAt')::timestamptz) or
-                                      (date_trunc('milliseconds', "updated_at") =
-                                      date_trunc('milliseconds',
-                                      (:after::jsonb->>'updatedAt')::timestamptz) and "id" >
-                                      (:after::jsonb->>'id')::bigint)))
-                                    """),
-                            new Statements.Ordered(
-                                    "updatedAt", true,
-                                    """
-                                    date_trunc('milliseconds', "updated_at") desc, "id"
-                                    """,
-                                    """
-                                    (:after::jsonb is null or (date_trunc('milliseconds',
-                                      "updated_at") < date_trunc('milliseconds',
-                                      (:after::jsonb->>'updatedAt')::timestamptz) or
-                                      (date_trunc('milliseconds', "updated_at") =
-                                      date_trunc('milliseconds',
-                                      (:after::jsonb->>'updatedAt')::timestamptz) and "id" >
-                                      (:after::jsonb->>'id')::bigint)))
-                                    """)),
+                    Statements.orders(
+                            Statements.field("id", Kind.WHOLE, "\"id\""),
+                            Statements.own("createdAt", Kind.INSTANT, "\"created_at\""),
+                            Statements.field("createdAt", Kind.INSTANT, "\"created_at\""),
+                            Statements.field("updatedAt", Kind.INSTANT, "\"updated_at\"")),
                     """
                     with
                     "row" as (

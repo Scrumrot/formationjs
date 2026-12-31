@@ -29,7 +29,10 @@ import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.function.BiFunction;
 import java.util.function.Function;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
@@ -46,6 +49,9 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
  *
  * <p>The records it points at, and those that point at it, are {@link Neighbours}: keys that are
  * said to be there, so that no test has to know another resource's rules.
+ *
+ * <p>Whoever asks has every role the resource knows of, and each record is one they are given. What
+ * anybody else is answered is asked where there is a rule to ask about.
  */
 public abstract class RoutesContract<K, R, I> {
     private static final ListOrder<?> UNSORTED = new ListOrder<>(null, List.of(), false, true);
@@ -57,6 +63,13 @@ public abstract class RoutesContract<K, R, I> {
     private final MockMvc server;
     private final Map<String, Object> example;
     private final Neighbours neighbours;
+    private final List<AuditEntry> entries = new ArrayList<>();
+
+    /** Whoever may do all there is to do. */
+    private final Caller them;
+
+    /** Who sends the next request. */
+    private Caller asking;
 
     /** For records in memory, in one of its own for each test. */
     protected <T extends Repository<K, R, I>> RoutesContract(
@@ -64,7 +77,7 @@ public abstract class RoutesContract<K, R, I> {
             String path,
             String example,
             Function<Memory, T> repository,
-            Function<T, Routes> routes) {
+            BiFunction<T, Intake, Routes> routes) {
         this(resource, path, example, new Memory(Clock.systemUTC()), repository, routes);
     }
 
@@ -74,7 +87,7 @@ public abstract class RoutesContract<K, R, I> {
             String example,
             Memory memory,
             Function<Memory, T> repository,
-            Function<T, Routes> routes) {
+            BiFunction<T, Intake, Routes> routes) {
         this(
                 resource,
                 path,
@@ -90,31 +103,165 @@ public abstract class RoutesContract<K, R, I> {
             String example,
             Neighbours neighbours,
             T repository,
-            Function<T, Routes> routes) {
+            BiFunction<T, Intake, Routes> routes) {
         this.resource = resource;
         this.path = path;
         this.neighbours = neighbours;
         this.repository = repository;
-        this.routes = routes.apply(repository);
+        this.them =
+                new Caller(
+                        "whoever-asks",
+                        resource.guard().access().grants().values().stream()
+                                .flatMap(grant -> grant.roles().stream())
+                                .distinct()
+                                .toList(),
+                        null);
+        this.asking = them;
+        this.routes = routes.apply(repository, new Intake(headers -> asking, entries::add));
         this.server = MockMvcBuilders.standaloneSetup(this.routes).build();
         this.example = object(Json.parse(read(example)));
     }
 
     /** One of the example's bodies, with every record it points at there. */
     private Map<String, Object> body(String name) {
-        Map<String, Object> body = object(example.get(name));
+        Map<String, Object> body = Json.tree(object(example.get(name)));
 
+        for (Scope scope : scopes()) {
+            // One of those it is for, or it would be nobody's to change.
+            if (scope instanceof Scope.Among among) {
+                body.put(among.field(), List.of(them.subject()));
+            }
+            // And what it is seen through is not changed.
+            if (scope instanceof Scope.Through through) {
+                body.put(through.field(), object(example.get("create")).get(through.field()));
+            }
+        }
         for (Links.To link : resource.links().to()) {
             if (body.get(link.field()) != null) {
-                neighbours.pointedAt(link, Json.text(body.get(link.field())).replace("\"", ""));
+                String key = Json.text(body.get(link.field())).replace("\"", "");
+
+                neighbours.pointedAt(link, key, them.subject());
             }
         }
         return body;
     }
 
+    private Keeping keeping() {
+        return resource.guard().keeping();
+    }
+
+    private List<Scope> scopes() {
+        return Stream.of(keeping().read(), keeping().update(), keeping().remove())
+                .filter(Objects::nonNull)
+                .toList();
+    }
+
+    private boolean has(Operation operation) {
+        return switch (operation) {
+            case LIST -> routes instanceof Routes.Listed;
+            case READ -> routes instanceof Routes.Read;
+            case CREATE -> routes instanceof Routes.Created;
+            case UPDATE, REVISE -> routes instanceof Routes.Updated;
+            case REMOVE -> routes instanceof Routes.Deleted;
+        };
+    }
+
+    /** Whether there is such an operation, and it is not closed to everybody. */
+    private boolean can(Operation operation) {
+        return has(operation) && resource.guard().access().refusal(operation, them) == null;
+    }
+
+    /** Asks for an operation on a record in the way that would do it, if it were let. */
+    private MockHttpServletResponse ask(Operation operation, R stored) throws Exception {
+        return switch (operation) {
+            case LIST -> send("GET", path, null, null);
+            case READ -> send("GET", address(stored), null, null);
+            case CREATE -> send("POST", path, body("create"), null);
+            case UPDATE -> send("PUT", address(stored), body("replace"), null);
+            case REVISE -> send("PATCH", address(stored), Map.of(), null);
+            case REMOVE -> send("DELETE", address(stored), null, null);
+        };
+    }
+
+    /** Each operation that is not anyone's, as nobody, and as somebody who has no role. */
+    @Test
+    void letsInOnlyWhoTheRulesLetIn() throws Exception {
+        assumeTrue(resource.guard().access().asks(), "Every operation is anyone's");
+
+        R stored = stored();
+        int refused = 0;
+
+        for (Operation operation : Operation.values()) {
+            Operation ruled = operation == Operation.REVISE ? Operation.UPDATE : operation;
+            Grant grant = resource.guard().access().grants().get(ruled);
+
+            if (has(operation) && grant.asks()) {
+                asking = Caller.NOBODY;
+
+                MockHttpServletResponse answer = ask(operation, stored);
+
+                assertEquals(401, answer.getStatus(), operation.word());
+                assertEquals("{\"error\":\"unauthenticated\"}", answer.getContentAsString());
+                assertFalse(answer.getHeader("WWW-Authenticate").isEmpty());
+                refused++;
+            }
+            if (has(operation) && !grant.equals(Grant.SIGNED_IN) && grant.asks()) {
+                asking = Caller.of("somebody-else");
+                assertEquals(403, ask(operation, stored).getStatus(), operation.word());
+            }
+        }
+        asking = them;
+        assertTrue(refused > 0);
+        assertEquals(stored, only());
+    }
+
+    /** To anybody a record is not for there is none, whatever roles they have. */
+    @Test
+    void keepsARecordFromWhomItIsNotFor() throws Exception {
+        assumeTrue(!scopes().isEmpty(), "Every record is everybody's");
+
+        R stored = stored();
+        int asked = 0;
+
+        asking = new Caller("somebody-else", them.roles(), null);
+        for (Operation operation : Operation.values()) {
+            Scope scope =
+                    switch (operation) {
+                        case LIST, READ -> null;
+                        case CREATE -> null;
+                        case UPDATE, REVISE -> keeping().update();
+                        case REMOVE -> keeping().remove();
+                    };
+
+            if (!can(operation)
+                    || operation == Operation.CREATE
+                    || (scope == null && keeping().read() == null)) {
+                continue;
+            }
+
+            MockHttpServletResponse answer = ask(operation, stored);
+
+            if (operation == Operation.LIST) {
+                assertEquals("{\"items\":[],\"total\":0}", answer.getContentAsString());
+            } else {
+                // One they see and may not change is refused, and says no more than that.
+                assertEquals(
+                        keeping().read() == null && (can(Operation.READ) || can(Operation.LIST))
+                                ? 403
+                                : 404,
+                        answer.getStatus(),
+                        operation.word());
+            }
+            asked++;
+        }
+        asking = them;
+        assertTrue(asked > 0);
+        assertEquals(stored, only());
+    }
+
     @Test
     void storesWhatItIsSentAndSaysWhereItIs() throws Exception {
-        assumeTrue(routes instanceof Routes.Created);
+        assumeTrue(can(Operation.CREATE));
 
         MockHttpServletResponse answer = send("POST", path, body("create"), null);
         R stored = only();
@@ -123,7 +270,7 @@ public abstract class RoutesContract<K, R, I> {
         assertEquals(address(stored), answer.getHeader("Location"));
         assertEquals(Versions.of(Json.tree(stored)), answer.getHeader("ETag"));
         assertEquals(Json.text(Json.tree(stored)), answer.getContentAsString());
-        assertEquals(input(object(example.get("create"))), input(sentOf(stored)));
+        assertEquals(input(body("create")), input(sentOf(stored)));
     }
 
     /** Each field that holds another record's key, in turn, where that one record is not there. */
@@ -161,7 +308,7 @@ public abstract class RoutesContract<K, R, I> {
                         .filter(link -> !link.kind().equals(resource.name()))
                         .toList();
 
-        assumeTrue(routes instanceof Routes.Deleted && !others.isEmpty());
+        assumeTrue(can(Operation.REMOVE) && !others.isEmpty());
 
         R stored = stored();
         String key = resource.key().apply(stored).toString();
@@ -180,7 +327,7 @@ public abstract class RoutesContract<K, R, I> {
 
     @Test
     void storesNothingThatBreaksARule() throws Exception {
-        assumeTrue(routes instanceof Routes.Created);
+        assumeTrue(can(Operation.CREATE));
 
         List<?> cases = (List<?>) example.get("refused");
 
@@ -209,15 +356,15 @@ public abstract class RoutesContract<K, R, I> {
 
     @Test
     void readsAndListsWhatIsStored() throws Exception {
-        assertTrue(routes instanceof Routes.Read || routes instanceof Routes.Listed);
+        assumeTrue(can(Operation.READ) || can(Operation.LIST));
 
         R stored = stored();
         String record = Json.text(Json.tree(stored));
 
-        if (routes instanceof Routes.Read) {
+        if (can(Operation.READ)) {
             assertEquals(record, send("GET", address(stored), null, null).getContentAsString());
         }
-        if (routes instanceof Routes.Listed) {
+        if (can(Operation.LIST)) {
             String found = "{\"items\":[" + record + "],\"total\":1}";
 
             for (String query : queriesFor(stored)) {
@@ -256,7 +403,7 @@ public abstract class RoutesContract<K, R, I> {
 
     @Test
     void replacesARecordAndRevisesOne() throws Exception {
-        assumeTrue(routes instanceof Routes.Updated);
+        assumeTrue(can(Operation.UPDATE));
 
         R before = stored();
         Map<String, Object> sent = body("replace");
@@ -278,14 +425,14 @@ public abstract class RoutesContract<K, R, I> {
         R stored = stored();
         String version = Versions.of(Json.tree(stored));
 
-        if (routes instanceof Routes.Updated) {
+        if (can(Operation.UPDATE)) {
             Object sent = body("replace");
 
             assertEquals(412, send("PUT", address(stored), sent, "\"0\"").getStatus());
             assertEquals(412, send("PATCH", address(stored), Map.of(), "\"0\"").getStatus());
             assertEquals(stored, only());
         }
-        if (routes instanceof Routes.Deleted) {
+        if (can(Operation.REMOVE)) {
             assertEquals(412, send("DELETE", address(stored), null, "\"0\"").getStatus());
             assertEquals(stored, only());
             assertEquals(204, send("DELETE", address(stored), null, version).getStatus());
@@ -297,7 +444,7 @@ public abstract class RoutesContract<K, R, I> {
     private R stored() {
         Map<String, Object> body = input(body("create"));
 
-        return repository.create(Json.as(body, resource.inputType())).orElseThrow();
+        return repository.create(them, Json.as(body, resource.inputType())).orElseThrow();
     }
 
     private R only() {
@@ -310,7 +457,7 @@ public abstract class RoutesContract<K, R, I> {
     @SuppressWarnings("unchecked")
     private Page<R> all() {
         return repository.list(
-                new ListQuery<>(10, 0, null, List.of(), (ListOrder<R>) UNSORTED));
+                them, new ListQuery<>(10, 0, null, List.of(), (ListOrder<R>) UNSORTED));
     }
 
     /** A body as the rules leave it, which is how two are told to say the same. */
@@ -346,9 +493,19 @@ public abstract class RoutesContract<K, R, I> {
             request.header("If-Match", asked);
         }
 
+        entries.clear();
+
         MockHttpServletResponse answer = server.perform(request).andReturn().getResponse();
 
         answer.setCharacterEncoding("UTF-8");
+        // Whatever came of it is on record, once, and by the name the answer gives the request.
+        assertEquals(
+                resource.guard().readsToo() || !method.equals("GET")
+                        ? List.of(answer.getStatus() + " " + answer.getHeader(Arrival.REQUEST_ID))
+                        : List.of(),
+                entries.stream()
+                        .map(entry -> entry.status() + " " + entry.arrival().request())
+                        .toList());
         return answer;
     }
 
@@ -372,23 +529,31 @@ public abstract class RoutesContract<K, R, I> {
     test: true,
     source: java`package %KIT%;
 
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
 
 /** Records of other kinds beside the one a test is about, as far as a link to or from it goes. */
 public interface Neighbours {
-    /** Has a record there that a field of the tested one may point at. */
-    void pointedAt(Links.To link, String key);
+    /** Has a record there that a field of the tested one may point at, for one caller. */
+    void pointedAt(Links.To link, String key, String subject);
 
     /** Has a record there that points at the tested one. */
     void pointingAt(Links.From link, String key);
 
     /** In the memory the tested repository is made with, in place of the other repositories. */
     final class InMemory implements Neighbours {
-        private final Set<String> there = new HashSet<>();
+        private final Map<String, Map<String, Object>> there = new HashMap<>();
+        private final Set<String> pointing = new HashSet<>();
+        private final String tested;
+        private final Memory memory;
 
         InMemory(Resource<?, ?, ?> resource, Memory memory) {
+            this.tested = resource.name();
+            this.memory = memory;
             Stream.concat(
                             resource.links().to().stream().map(Links.To::kind),
                             resource.links().from().stream().map(Links.From::kind))
@@ -396,13 +561,31 @@ public interface Neighbours {
         }
 
         @Override
-        public void pointedAt(Links.To link, String key) {
-            there.add(link.kind() + " " + key);
+        public void pointedAt(Links.To link, String key, String subject) {
+            put(link.kind(), key, link.scope(), subject);
+        }
+
+        /** With what says whom it is for, and with the record that says it where another does. */
+        private void put(String kind, String key, Scope scope, String subject) {
+            Map<String, Object> record = new HashMap<>();
+
+            if (scope instanceof Scope.By by) {
+                record.put(by.field(), subject);
+            } else if (scope instanceof Scope.Among among) {
+                record.put(among.field(), List.of(subject));
+            } else if (scope instanceof Scope.Through through) {
+                record.put(through.field(), key);
+                if (!through.kind().equals(tested)) {
+                    memory.keep(through.kind(), new Kind(through.kind()));
+                }
+                put(through.kind(), key, through.of(), subject);
+            }
+            there.put(kind + " " + key, record);
         }
 
         @Override
         public void pointingAt(Links.From link, String key) {
-            there.add(link.kind() + "." + link.field() + " " + key);
+            pointing.add(link.kind() + "." + link.field() + " " + key);
         }
 
         private final class Kind implements Memory.Kind {
@@ -413,13 +596,13 @@ public interface Neighbours {
             }
 
             @Override
-            public boolean has(String key) {
-                return there.contains(name + " " + key);
+            public Map<String, Object> find(String key) {
+                return there.get(name + " " + key);
             }
 
             @Override
             public Stream<String> holding(String field, String key) {
-                return there.contains(name + "." + field + " " + key)
+                return pointing.contains(name + "." + field + " " + key)
                         ? Stream.of("another")
                         : Stream.empty();
             }
@@ -547,86 +730,107 @@ final class Notes {
                     List.of(new Links.To("parent", "Note", "note", "notes_parent_fkey")),
                     List.of(new Links.From("Note", "parent", List.of("notes_parent_fkey"))));
 
-    private static final Column<Note> MADE =
-            Column.of("createdAt", Kind.INSTANT, Note::createdAt, Use.RANGE, Use.SORT, Use.CURSOR);
+    private static final List<Column<Note>> COLUMNS =
+            List.of(
+                    Column.of(
+                        "slug",
+                        Kind.TEXT,
+                        Note::slug,
+                        Use.EQUALS,
+                        Use.CONTAINS,
+                        Use.SORT,
+                        Use.CURSOR),
+                    Column.of(
+                        "count",
+                        Kind.WHOLE,
+                        Note::count,
+                        Use.EQUALS,
+                        Use.RANGE,
+                        Use.SORT,
+                        Use.CURSOR),
+                    Column.of(
+                        "score",
+                        Kind.NUMBER,
+                        Note::score,
+                        Use.RANGE,
+                        Use.SORT,
+                        Use.CURSOR),
+                    Column.of(
+                        "done",
+                        Kind.BOOLEAN,
+                        Note::done,
+                        Use.EQUALS,
+                        Use.SORT,
+                        Use.CURSOR),
+                    Column.of("on", Kind.DAY, Note::on, Use.RANGE, Use.SORT, Use.CURSOR),
+                    Column.of(
+                        "colour",
+                        Kind.TEXT,
+                        Note::colour,
+                        Use.EQUALS,
+                        Use.SORT,
+                        Use.CURSOR),
+                    Column.of(
+                        "about",
+                        Kind.TEXT,
+                        Note::about,
+                        Use.EQUALS,
+                        Use.CONTAINS,
+                        Use.SORT),
+                    Column.of("at", Kind.INSTANT, Note::at, Use.RANGE),
+                    Column.of("site", Kind.TEXT, Note::site, Use.EQUALS, Use.CONTAINS),
+                    Column.of(
+                        "parent",
+                        Kind.TEXT,
+                        Note::parent,
+                        Use.EQUALS,
+                        Use.CONTAINS,
+                        Use.SORT),
+                    Column.of(
+                            "createdAt",
+                            Kind.INSTANT,
+                            Note::createdAt,
+                            Use.RANGE,
+                            Use.SORT,
+                            Use.CURSOR));
 
     static final Resource<String, Note, Input> NOTE =
-            new Resource<>(
-                    "Note",
-                    KeyType.TEXT,
-                    "slug",
-                    Note::slug,
-                    true,
-                    Input.class,
-                    RULES,
-                    Set.of("createdAt"),
-                    Set.of("about"),
-                    List.of("at", "on"),
-                    List.of(MADE),
-                    List.of(
-                            Column.of(
-                                    "slug",
-                                    Kind.TEXT,
-                                    Note::slug,
-                                    Use.EQUALS,
-                                    Use.CONTAINS,
-                                    Use.SORT,
-                                    Use.CURSOR),
-                            Column.of(
-                                    "count",
-                                    Kind.WHOLE,
-                                    Note::count,
-                                    Use.EQUALS,
-                                    Use.RANGE,
-                                    Use.SORT,
-                                    Use.CURSOR),
-                            Column.of(
-                                    "score",
-                                    Kind.NUMBER,
-                                    Note::score,
-                                    Use.RANGE,
-                                    Use.SORT,
-                                    Use.CURSOR),
-                            Column.of(
-                                    "done",
-                                    Kind.BOOLEAN,
-                                    Note::done,
-                                    Use.EQUALS,
-                                    Use.SORT,
-                                    Use.CURSOR),
-                            Column.of("on", Kind.DAY, Note::on, Use.RANGE, Use.SORT, Use.CURSOR),
-                            Column.of(
-                                    "colour",
-                                    Kind.TEXT,
-                                    Note::colour,
-                                    Use.EQUALS,
-                                    Use.SORT,
-                                    Use.CURSOR),
-                            Column.of(
-                                    "about",
-                                    Kind.TEXT,
-                                    Note::about,
-                                    Use.EQUALS,
-                                    Use.CONTAINS,
-                                    Use.SORT),
-                            Column.of("at", Kind.INSTANT, Note::at, Use.RANGE),
-                            Column.of("site", Kind.TEXT, Note::site, Use.EQUALS, Use.CONTAINS),
-                            Column.of(
-                                    "parent",
-                                    Kind.TEXT,
-                                    Note::parent,
-                                    Use.EQUALS,
-                                    Use.CONTAINS,
-                                    Use.SORT),
-                            MADE),
-                    LINKS);
+            Resource.keyed(KeyType.TEXT, "slug", Note::slug, true)
+                    .named("Note", "notes", Input.class, RULES, COLUMNS)
+                    .owning("createdAt")
+                    .withNullIn("about")
+                    .withDatesIn("at", "on")
+                    .inOrderOf("createdAt")
+                    .linked(LINKS)
+                    .guarded(Guard.OPEN);
 
     private Notes() {}
+
+    /** The same notes under some rule, and with whom the one that another hangs under is for. */
+    static Resource<String, Note, Input> guarded(Guard guard, Scope parent) {
+        Links.To to = LINKS.to().get(0);
+
+        return NOTE.linked(
+                        new Links(
+                                List.of(
+                                        new Links.To(
+                                                to.field(),
+                                                to.kind(),
+                                                to.noun(),
+                                                to.foreignKey(),
+                                                parent)),
+                                LINKS.from()))
+                .guarded(guard);
+    }
 
     /** Notes in memory, all of them made at one moment. */
     static final class Memory extends MemoryRepository<String, Note, Input> {
         Memory() {
-            super(NOTE, new %KIT%.Memory(Clock.fixed(NOW, ZoneOffset.UTC)));
+            this(NOTE);
+        }
+
+        Memory(Resource<String, Note, Input> resource) {
+            super(resource, new %KIT%.Memory(Clock.fixed(NOW, ZoneOffset.UTC)));
         }
 
         @Override
@@ -635,7 +839,7 @@ final class Notes {
         }
 
         @Override
-        protected Note stored(String key, Input input, Note before, Instant now) {
+        protected Note stored(String key, Input input, Note before, Stamp stamp) {
             return new Note(
                     key,
                     input.count(),
@@ -650,7 +854,7 @@ final class Notes {
                     input.extra(),
                     input.tags(),
                     input.parent(),
-                    before == null ? now : before.createdAt());
+                    before == null ? stamp.now() : before.createdAt());
         }
     }
 
@@ -662,8 +866,8 @@ final class Notes {
             implements Routes.Listed, Routes.Read, Routes.Created, Routes.Updated, Routes.Deleted {
         private final Handlers<String, Note, Input> handlers;
 
-        NoteRoutes(Repository<String, Note, Input> repository) {
-            this.handlers = new Handlers<>(NOTE, repository);
+        NoteRoutes(Repository<String, Note, Input> repository, Intake intake) {
+            this.handlers = new Handlers<>(NOTE, repository, intake);
         }
 
         @Override
@@ -1019,6 +1223,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import static %KIT%.Caller.NOBODY;
+
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -1080,7 +1286,7 @@ class ListsTest {
                 "createdAt.from=9999-12-31T23:59:59.99999999Z|''|0"
             })
     void answersWithTheRecordsAskedFor(String query, String found, long total) {
-        Page<Note> page = notes.list(lists.read(query));
+        Page<Note> page = notes.list(NOBODY, lists.read(query));
 
         assertEquals(found, String.join(",", page.items().stream().map(Note::slug).toList()));
         assertEquals(total, page.total());
@@ -1119,23 +1325,24 @@ class ListsTest {
     void holdsANoteToTheOnesThereAre() {
         String astray = "There is no note with this key";
 
-        assertTrue(refusedWith(() -> notes.create(under("e", "none"))).contains(astray));
+        assertTrue(refusedWith(() -> notes.create(NOBODY, under("e", "none"))).contains(astray));
         assertTrue(
-                refusedWith(() -> notes.revise("a", held -> under("a", "none"))).contains(astray));
-        assertEquals(4, notes.list(lists.read("")).total());
-        assertTrue(notes.create(under("e", "a")).isPresent());
-        assertEquals(1, notes.list(lists.read("parent=a")).total());
+                refusedWith(() -> notes.revise(NOBODY, "a", held -> under("a", "none")))
+                        .contains(astray));
+        assertEquals(4, notes.list(NOBODY, lists.read("")).total());
+        assertTrue(notes.create(NOBODY, under("e", "a")).isPresent());
+        assertEquals(1, notes.list(NOBODY, lists.read("parent=a")).total());
         // The key is taken, which is said before what the new one points at.
-        assertTrue(notes.create(under("e", "none")).isEmpty());
+        assertTrue(notes.create(NOBODY, under("e", "none")).isEmpty());
         assertEquals(
                 "{\"error\":\"referenced\",\"by\":{\"resource\":\"Note\",\"field\":\"parent\"}}",
-                refusedWith(() -> notes.remove("a", held -> {})));
+                refusedWith(() -> notes.remove(NOBODY, "a", held -> {})));
         // Under itself, a note holds nothing there but itself.
-        assertTrue(notes.revise("e", held -> under("e", "e")).isPresent());
-        assertTrue(notes.remove("a", held -> {}));
-        assertTrue(notes.remove("e", held -> {}));
-        assertTrue(notes.create(under("f", "f")).isPresent());
-        assertEquals(4, notes.list(lists.read("")).total());
+        assertTrue(notes.revise(NOBODY, "e", held -> under("e", "e")).isPresent());
+        assertTrue(notes.remove(NOBODY, "a", held -> {}));
+        assertTrue(notes.remove(NOBODY, "e", held -> {}));
+        assertTrue(notes.create(NOBODY, under("f", "f")).isPresent());
+        assertEquals(4, notes.list(NOBODY, lists.read("")).total());
     }
 
     static String refusedWith(Executable write) {
@@ -1154,7 +1361,7 @@ class ListsTest {
     void refusesTextLongerThanAnybodyLooksFor() {
         String text = "x".repeat(200);
 
-        assertEquals(0, notes.list(lists.read("slug.contains=" + text)).total());
+        assertEquals(0, notes.list(NOBODY, lists.read("slug.contains=" + text)).total());
         assertThrows(Refused.class, () -> lists.read("slug.contains=x" + text));
     }
 
@@ -1163,14 +1370,14 @@ class ListsTest {
         for (String sort :
                 List.of("", "sort=slug&", "sort=-count&", "sort=score&", "sort=-colour&")) {
             List<String> whole =
-                    notes.list(lists.read(sort)).items().stream().map(Note::slug).toList();
+                    notes.list(NOBODY, lists.read(sort)).items().stream().map(Note::slug).toList();
             List<String> read = new ArrayList<>();
             String after = "";
 
             while (after != null) {
                 ListQuery<Note> query = lists.read(sort + "limit=1" + after);
                 Map<String, Object> page =
-                        lists.answer(query, notes.list(Lists.andOneMore(query)));
+                        lists.answer(query, notes.list(NOBODY, Lists.andOneMore(query)));
                 Object next = page.get("next");
 
                 read.add(((Map<?, ?>) ((List<?>) page.get("items")).get(0)).get("slug").toString());
@@ -1184,7 +1391,7 @@ class ListsTest {
     void takesNoCursorOfAnotherOrder() {
         String after = "after=" + Cursors.text(List.of("count", "a", 3));
 
-        assertEquals(0, notes.list(lists.read("sort=count&" + after)).items().size());
+        assertEquals(0, notes.list(NOBODY, lists.read("sort=count&" + after)).items().size());
         assertThrows(Refused.class, () -> lists.read("sort=-count&" + after));
         assertThrows(
                 Refused.class,
@@ -1198,6 +1405,7 @@ class ListsTest {
                         : colour.equals("red") ? Notes.Colour.RED : Notes.Colour.SKY_BLUE;
 
         notes.create(
+                NOBODY,
                 new Input(
                         slug,
                         count,
@@ -1239,26 +1447,21 @@ class HandlersTest {
     /** With no repository: what is refused here is refused before one is asked. */
     private static <K> String created(KeyType<K> type, String name, Rule rule, String key) {
         Resource<K, Note, Input> resource =
-                new Resource<>(
-                        "Note",
-                        type,
-                        name,
-                        note -> null,
-                        true,
-                        Input.class,
-                        Rules.object(Rules.required(name, rule)),
-                        Set.of(),
-                        Set.of(),
-                        List.of(),
-                        List.of(),
-                        List.of(),
-                        Links.NONE);
+                Resource.<K, Note>keyed(type, name, note -> null, true)
+                        .named(
+                                "Note",
+                                "notes",
+                                Input.class,
+                                Rules.object(Rules.required(name, rule)),
+                                List.of())
+                        .guarded(Guard.OPEN);
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/notes");
 
         request.addHeader("Content-Type", "application/json");
         request.setContent(("{\"" + name + "\":" + key + "}").getBytes());
 
-        ResponseEntity<byte[]> answer = new Handlers<>(resource, null).create(request);
+        Intake intake = new Intake(headers -> Caller.NOBODY, entry -> {});
+        ResponseEntity<byte[]> answer = new Handlers<>(resource, null, intake).create(request);
 
         return answer.getStatusCode().value() + " " + new String(answer.getBody());
     }
@@ -1291,6 +1494,8 @@ class HandlersTest {
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import static %KIT%.Caller.NOBODY;
+
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
@@ -1299,6 +1504,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -1312,12 +1518,16 @@ import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.web.server.context.WebServerApplicationContext;
+import org.springframework.context.ApplicationContext;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Profile;
 import org.springframework.core.env.Environment;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.web.filter.FormContentFilter;
+import org.springframework.web.multipart.MultipartResolver;
 
 /** The kit in the server it runs in, asked over a connection in the very bytes a client sends. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -1329,19 +1539,42 @@ class ServerTest {
 
     @Autowired private Environment environment;
 
+    @Autowired private ApplicationContext context;
+
     @LocalServerPort private int port;
 
     @Profile(Notes.PROFILE)
     @Configuration
     @EnableAutoConfiguration
     @Import({KitConfiguration.class, Notes.Memory.class, Notes.NoteRoutes.class})
-    static class App {}
+    static class App {
+        /** In place of the output, so that what is put on record can be read here. */
+        @Bean
+        Audit audit() {
+            return ENTRIES::add;
+        }
+    }
+
+    private static final List<AuditEntry> ENTRIES = new CopyOnWriteArrayList<>();
 
     @BeforeEach
     void startsWithNothing() {
-        for (Notes.Note note : notes.list(new Lists<>(Notes.NOTE).read("")).items()) {
-            notes.remove(note.slug(), unasked -> {});
+        for (Notes.Note note : notes.list(NOBODY, new Lists<>(Notes.NOTE).read("")).items()) {
+            notes.remove(NOBODY, note.slug(), unasked -> {});
         }
+        ENTRIES.clear();
+    }
+
+    /**
+     * A body is read by the handler it is for, up to that handler's limit and after the caller is
+     * known. Spring has two things that would read one first, each with a limit of its own or none:
+     * what turns a form sent with PUT, PATCH or DELETE into parameters, and what takes a multipart
+     * body apart. The service's settings leave both out.
+     */
+    @Test
+    void readsNoBodyBeforeAHandlerDoes() {
+        assertTrue(context.getBeansOfType(FormContentFilter.class).isEmpty());
+        assertTrue(context.getBeansOfType(MultipartResolver.class).isEmpty());
     }
 
     @Test
@@ -1356,26 +1589,45 @@ class ServerTest {
         assertStatus(200, ask("PUT /notes/a%2Fb", JSON + "If-Match: *\r\n", body("other")));
         assertStatus(200, ask("PATCH /notes/a%2Fb", JSON, "{\"count\":9,\"score\":null}"));
 
-        Notes.Note stored = notes.read("a/b").orElseThrow();
+        Notes.Note stored = notes.read(NOBODY, "a/b").orElseThrow();
 
         assertEquals(9, stored.count());
         assertEquals(null, stored.score());
         assertStatus(204, ask("DELETE /notes/a%2Fb", "", ""));
         assertStatus(404, ask("GET /notes/a%2Fb", "", ""));
-        assertEquals(0, notes.list(new Lists<>(Notes.NOTE).read("")).total());
+        assertEquals(0, notes.list(NOBODY, new Lists<>(Notes.NOTE).read("")).total());
     }
 
     @Test
     void writesOverNothingItDoesNotKnow() throws IOException {
-        notes.create(Json.as(Json.tree(Json.parse(body("a"))), Notes.Input.class));
+        notes.create(NOBODY, Json.as(Json.tree(Json.parse(body("a"))), Notes.Input.class));
 
-        String version = Versions.of(Json.tree(notes.read("a").orElseThrow()));
+        String version = Versions.of(Json.tree(notes.read(NOBODY, "a").orElseThrow()));
 
         assertStatus(412, ask("DELETE /notes/a", "If-Match: \"x\", nonsense\r\n", ""));
         assertStatus(412, ask("DELETE /notes/a", "If-Match: \"\u00e9\"\r\n", ""));
         assertStatus(412, ask("PATCH /notes/a", JSON + "If-Match: \"x\"\r\n", "{}"));
-        assertTrue(notes.read("a").isPresent());
+        assertTrue(notes.read(NOBODY, "a").isPresent());
         assertStatus(204, ask("DELETE /notes/a", "If-Match: \"x\", W/" + version + "\r\n", ""));
+    }
+
+    /** What reached a route is on record once, and what reached none is not. */
+    @Test
+    void putsEachWriteOnRecord() throws IOException {
+        String proxied = "X-Forwarded-For: junk\r\nX-Forwarded-For: 203.0.113.9\r\n";
+        String answer = ask("DELETE /notes/a%0Ab", proxied, "");
+        AuditEntry entry = ENTRIES.get(0);
+
+        assertStatus(404, answer);
+        assertEquals("a\nb", entry.key());
+        assertEquals("127.0.0.1", entry.arrival().peer());
+        assertEquals("{forwardedFor=203.0.113.9}", entry.arrival().claimed().toString());
+        assertTrue(answer.contains("\r\nX-Request-Id: " + entry.arrival().request() + "\r\n"));
+        ask("GET /notes", "", "");
+        ask("DELETE /notes", "", "");
+        ask("DELETE /notes/a;b", "", "");
+        ask("DELETE /%6Eotes/a", "", "");
+        assertEquals(1, ENTRIES.size());
     }
 
     @Test
@@ -1386,7 +1638,7 @@ class ServerTest {
         assertStatus(413, ask("POST /notes", JSON, " ".repeat(102_401)));
         assertStatus(422, ask("POST /notes", JSON, "[]"));
         assertStatus(422, ask("POST /notes", JSON, body("..")));
-        assertEquals(0, notes.list(new Lists<>(Notes.NOTE).read("")).total());
+        assertEquals(0, notes.list(NOBODY, new Lists<>(Notes.NOTE).read("")).total());
     }
 
     @Test
@@ -1445,7 +1697,7 @@ class ServerTest {
                 "http://localhost/%6Eotes"
             })
     void findsNothingAtAnAddressThatIsOnlyReadAsARoutes(String address) throws IOException {
-        notes.create(Json.as(Json.tree(Json.parse(body("a"))), Notes.Input.class));
+        notes.create(NOBODY, Json.as(Json.tree(Json.parse(body("a"))), Notes.Input.class));
 
         for (String method : List.of("GET", "DELETE", "OPTIONS")) {
             String answer = ask(method + " " + address, "", "");
@@ -1453,9 +1705,9 @@ class ServerTest {
             assertStatus(404, answer);
             assertTrue(answer.endsWith("{\"error\":\"not_found\"}"), answer);
         }
-        assertTrue(notes.read("a").isPresent());
+        assertTrue(notes.read(NOBODY, "a").isPresent());
         assertStatus(404, ask("POST " + address, JSON, body("b")));
-        assertTrue(notes.read("b").isEmpty());
+        assertTrue(notes.read(NOBODY, "b").isEmpty());
         // A letter of the key itself is the key's, however it is written.
         assertStatus(200, ask("GET /notes/%61", "", ""));
     }

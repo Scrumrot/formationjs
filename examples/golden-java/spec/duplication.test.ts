@@ -44,7 +44,8 @@ const sources = (["main", "test"] as const).map((source) =>
 );
 
 const modules: readonly Module[] = readdirSync(sources[0] ?? "", { withFileTypes: true })
-  .filter((entry) => entry.isDirectory())
+  // `callers` is who calls in this example, and nothing that a project is given.
+  .filter((entry) => entry.isDirectory() && entry.name !== "callers")
   .map(({ name }) => ({
     name,
     files: sources.flatMap((root) =>
@@ -161,7 +162,7 @@ const shared = (all: readonly Module[], unit: Unit): number => {
 };
 
 it("has every resource the Rust example has, and the four that point at each other", () => {
-  expect(resources).toHaveLength(13);
+  expect(resources).toHaveLength(19);
   resources.forEach(({ files }) => expect(files.length).toBeGreaterThan(8));
 });
 

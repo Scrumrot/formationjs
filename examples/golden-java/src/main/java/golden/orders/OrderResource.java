@@ -15,15 +15,14 @@ import static golden.kit.Rules.required;
 import static golden.kit.Rules.text;
 
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 
 import golden.kit.Column;
 import golden.kit.Column.Use;
 import golden.kit.Format;
+import golden.kit.Guard;
 import golden.kit.KeyType;
 import golden.kit.Kind;
-import golden.kit.Links;
 import golden.kit.Resource;
 import golden.kit.Rule;
 import golden.kit.TextPattern;
@@ -133,20 +132,11 @@ public final class OrderResource {
                             Use.CURSOR));
 
     public static final Resource<UUID, Order, OrderInput> RESOURCE =
-            new Resource<>(
-                    "Order",
-                    KeyType.ID,
-                    "id",
-                    Order::id,
-                    false,
-                    OrderInput.class,
-                    INPUT,
-                    Set.of("id"),
-                    Set.of(),
-                    List.of("placedAt", "deliverBy"),
-                    List.of(),
-                    COLUMNS,
-                    Links.NONE);
+            Resource.keyed(KeyType.ID, "id", Order::id, false)
+                    .named("Order", "orders", OrderInput.class, INPUT, COLUMNS)
+                    .owning("id")
+                    .withDatesIn("placedAt", "deliverBy")
+                    .guarded(Guard.OPEN);
 
     private OrderResource() {}
 }

@@ -1,0 +1,50 @@
+{
+  "server": {
+    "api": "hono",
+    "db": "postgres",
+    "auth": "oidc",
+    "out": "src",
+    "app": "src/app.ts",
+    "migrations": "migrations",
+    "openapi": "/openapi.json",
+    "audit": "reads-and-writes"
+  },
+  "resources": [
+    {
+      "schema": "schemas/thread.json",
+      "access": { "read": ["reader"], "write": "signed-in" },
+      "records": { "read": "members", "write": "owner" }
+    },
+    {
+      "schema": "schemas/message.json",
+      "access": { "read": ["reader"], "write": ["reader"] },
+      "records": { "read": "threadId", "write": "author" }
+    },
+    {
+      "schema": "schemas/reaction.json",
+      "access": { "read": ["reader"], "write": ["reader"] },
+      "records": { "read": "author", "write": "author" }
+    },
+    {
+      "schema": "schemas/note.json",
+      "access": { "read": "signed-in", "write": "signed-in" },
+      "records": { "read": "all", "update": "author", "delete": "editors" }
+    },
+    {
+      "schema": "schemas/shelf.json",
+      "key": "code",
+      "plural": "Shelves",
+      "access": { "read": "signed-in", "write": "signed-in" },
+      "records": { "read": "all", "update": "owner", "delete": "keepers" }
+    },
+    {
+      "schema": "schemas/notice.json",
+      "access": {
+        "read": "anyone",
+        "create": "signed-in",
+        "update": ["editor"],
+        "delete": ["editor", "admin"]
+      }
+    }
+  ]
+}

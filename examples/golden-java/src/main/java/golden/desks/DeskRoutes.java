@@ -6,6 +6,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import golden.kit.Handlers;
+import golden.kit.Intake;
 import golden.kit.Routes;
 
 /** The address desks are served at, and what can be done there. */
@@ -15,8 +16,8 @@ public class DeskRoutes
         implements Routes.Listed, Routes.Read, Routes.Created, Routes.Updated, Routes.Deleted {
     private final Handlers<Long, Desk, DeskInput> handlers;
 
-    public DeskRoutes(DeskRepository repository) {
-        this.handlers = new Handlers<>(DeskResource.RESOURCE, repository);
+    public DeskRoutes(DeskRepository repository, Intake intake) {
+        this.handlers = new Handlers<>(DeskResource.RESOURCE, repository, intake);
     }
 
     @Override

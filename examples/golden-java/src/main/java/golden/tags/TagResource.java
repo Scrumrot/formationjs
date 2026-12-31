@@ -8,13 +8,12 @@ import static golden.kit.Rules.required;
 import static golden.kit.Rules.text;
 
 import java.util.List;
-import java.util.Set;
 
 import golden.kit.Column;
 import golden.kit.Column.Use;
+import golden.kit.Guard;
 import golden.kit.KeyType;
 import golden.kit.Kind;
-import golden.kit.Links;
 import golden.kit.Resource;
 import golden.kit.Rule;
 
@@ -55,20 +54,9 @@ public final class TagResource {
                             Use.SORT));
 
     public static final Resource<String, Tag, TagInput> RESOURCE =
-            new Resource<>(
-                    "Tag",
-                    KeyType.TEXT,
-                    "slug",
-                    Tag::slug,
-                    true,
-                    TagInput.class,
-                    INPUT,
-                    Set.of(),
-                    Set.of(),
-                    List.of(),
-                    List.of(),
-                    COLUMNS,
-                    Links.NONE);
+            Resource.keyed(KeyType.TEXT, "slug", Tag::slug, true)
+                    .named("Tag", "tags", TagInput.class, INPUT, COLUMNS)
+                    .guarded(Guard.OPEN);
 
     private TagResource() {}
 }

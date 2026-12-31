@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { createApp, memoryRepositories } from "../../golden-api/linked/src/app";
+import { openApi as guardedOpenApi } from "../guarded/src/app";
 import type { Json, Part } from "../../golden-rust/spec/descriptions";
 import { TYPESCRIPT, answers, asJson, withoutLostRace } from "../../golden-rust/spec/descriptions";
 import { inMemory } from "./service";
@@ -20,7 +21,7 @@ type Document = Readonly<{
   info: Json;
   tags: readonly Json[];
   paths: Part["paths"];
-  components: Readonly<{ schemas: Keyed }>;
+  components: Readonly<{ schemas: Keyed; securitySchemes?: Json }>;
 }>;
 
 const documentAt = async (ask: (path: string) => Promise<Response>): Promise<Document> =>
@@ -36,6 +37,12 @@ const linked = async (): Promise<Document> => {
 };
 
 const LINKED = ["teams", "badges", "desks", "members"] as const;
+
+/** The six that ask who is calling, as the TypeScript app made with their rules describes them. */
+const guarded = async (): Promise<Document> =>
+  JSON.parse(JSON.stringify(guardedOpenApi({ title: "", version: "" }))) as Document;
+
+const GUARDED = ["threads", "messages", "reactions", "notes", "shelves", "notices"] as const;
 
 const isAt = (slug: string, path: string): boolean =>
   path === `/${slug}` || path.startsWith(`/${slug}/`);
@@ -126,11 +133,12 @@ describe("the Java service describes itself as the TypeScript one does", () => {
     expect(document.openapi).toBe("3.1.0");
     expect(document.info).toEqual({ title: "golden-java", version: "0.0.1" });
     expect(document.tags.map((tag) => (tag as { name: string }).name).sort()).toEqual(
-      [...Object.keys(TYPESCRIPT), ...LINKED].sort(),
+      [...Object.keys(TYPESCRIPT), ...LINKED, ...GUARDED].sort(),
     );
     expect(
       Object.keys(document.paths).filter(
-        (path) => ![...Object.keys(TYPESCRIPT), ...LINKED].some((slug) => isAt(slug, path)),
+        (path) =>
+          ![...Object.keys(TYPESCRIPT), ...LINKED, ...GUARDED].some((slug) => isAt(slug, path)),
       ),
     ).toEqual([]);
     // Nothing refers to a schema that is not there.
@@ -186,10 +194,45 @@ describe("the Java service describes itself as the TypeScript one does", () => {
     expect((schemaOf(there) as { oneOf: readonly Json[] }).oneOf[0]).toEqual(schemaOf(here));
   });
 
-  it("the schemas of the four too, and there is no schema that neither has", async () => {
+  it.each(GUARDED)(
+    "%s, which asks who is calling: the same paths and how to say it",
+    async (slug) => {
+      const [java, typescript] = [await served(), await guarded()];
+      const pathsIn = (document: Document): Part["paths"] =>
+        withoutLostRace({ tag: null, schemas: {}, paths: pathsOf(document, slug) }).paths;
+
+      expect(pathsIn(java)).toEqual(withoutFiles(pathsIn(typescript)));
+      expect(Object.keys(pathsIn(java))).toHaveLength(2);
+      // Each write says that it may be refused for who asks, but for a notice
+      // that whoever is signed in may make: there is nobody left to be a 403.
+      ["post", "put", "patch", "delete"].forEach((method) =>
+        ["401", "403"].forEach((status) =>
+          expect([
+            method,
+            status,
+            answers({ tag: null, schemas: {}, paths: pathsOf(java, slug) }, method, status),
+          ]).toEqual([
+            method,
+            status,
+            !(slug === "notices" && method === "post" && status === "403"),
+          ]),
+        ),
+      );
+      expect(Object.keys(java.components.securitySchemes ?? {})).toHaveLength(1);
+      expect(java.components.securitySchemes).toEqual(typescript.components.securitySchemes);
+      expect(java.tags.find((tag) => (tag as { name: string }).name === slug)).toEqual(
+        typescript.tags.find((tag) => (tag as { name: string }).name === slug),
+      );
+    },
+  );
+
+  it("the schemas of the ten too, and there is no schema that neither has", async () => {
     const java = (await served()).components.schemas;
     const theirs = schemasWithoutFiles({
       ...(await linked()).components.schemas,
+      ...Object.fromEntries(
+        Object.entries((await guarded()).components.schemas).filter(([name]) => name !== "Caller"),
+      ),
       ...Object.assign(
         {},
         ...Object.entries(TYPESCRIPT).map(

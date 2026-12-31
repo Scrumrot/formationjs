@@ -1,0 +1,24 @@
+{
+  "title": "Shelf",
+  "type": "object",
+  "required": ["code", "keepers", "owner"],
+  "properties": {
+    "code": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40
+    },
+    "keepers": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 20
+    },
+    "owner": {
+      "type": "string",
+      "readOnly": true,
+      "x-formation-caller": "creator"
+    }
+  }
+}
