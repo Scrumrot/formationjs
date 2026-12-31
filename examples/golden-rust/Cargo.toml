@@ -21,6 +21,12 @@ publish = false
 #   uuid         a key the server mints, and the id a request is given to
 #                go on record by (`Arrived`, in a resource's handlers)
 #
+#   apollo-compiler   what answers a GraphQL request: it holds a document to the
+#                     schema and runs it (graphql/graph.rs)
+#   apollo-parser     the parser under it, asked for by itself because a graph
+#                     reads a document's own words before they are made a
+#                     query: an argument written with no value is lost after that
+#
 #   http-body    a followed list is the body of its answer, polled a turn at a
 #                time (followed/, and `routes.rs` there)
 #   tokio        `main.rs`, which is not generated, and a followed list: `sync`
@@ -28,6 +34,8 @@ publish = false
 #                for the wait between two turns, `rt` for the task a statement
 #                is, `macros` for the tests
 [dependencies]
+apollo-compiler = "1.34.0"
+apollo-parser = "0.8.8"
 axum = "0.8.9"
 http-body = "1.1.0"
 regress = { version = "0.12.0", features = ["utf16"] }
@@ -39,7 +47,7 @@ tokio = { version = "1.54.1", features = ["macros", "net", "rt-multi-thread", "s
 url = "2.5.9"
 uuid = { version = "1.29.3", features = ["v4"] }
 
-# For tests/following.rs alone: a request is put to the app in process, with
-# no port.
+# For tests/following.rs and tests/graphql.rs: a request is put to the app in
+# process, with no port.
 [dev-dependencies]
 tower = { version = "0.5.3", features = ["util"] }

@@ -17,6 +17,10 @@
 // its app module as generated, with its repositories wired to each other in
 // memory, or its migration applied in the schema it was given.
 //
+// Told `GOLDEN_APP=graphql`, it serves the linked project with `POST /graphql`
+// beside its routes, over the same records. Told `GOLDEN_APP=graphql-own`, it
+// does the same for eight of its own resources, in a database.
+//
 // Told `GOLDEN_APP=followed`, it serves the project in followed/, whose lists
 // can be followed. That one asks who is calling, and here a caller is whoever
 // two headers say: see `ByHeader`.
@@ -28,8 +32,12 @@ use axum::routing::get;
 use axum::{Json, Router};
 use golden_rust::app::{Unidentified, Unrecorded};
 use golden_rust::followed::app as followed;
+use golden_rust::graphql::graph::{Repositories, create_graph};
+use golden_rust::graphql::routes::graph_routes;
+use golden_rust::resources::{badges, desks, members, teams};
 use golden_rust::{
-    app as linked, books, devices, oddities, orders, products, seats, tags, tokens, visits,
+    app as linked, books, devices, oddities, orders, own_graphql, products, seats, tags, tokens,
+    visits,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -116,6 +124,116 @@ async fn linked_app() -> Result<Router, Box<dyn std::error::Error>> {
     )
 }
 
+/// The linked project's GraphQL, with the routes its records are written by
+/// beside it. The project's own app module does not mount it, since a project
+/// cannot ask for it yet, and keeps its in-memory repositories to itself. So
+/// the routes the spec writes with are nested here, over the same storage.
+async fn graphql_app() -> Result<Router, Box<dyn std::error::Error>> {
+    Ok(
+        match (
+            std::env::var("GOLDEN_DATABASE_URL"),
+            std::env::var("GOLDEN_SCHEMA"),
+        ) {
+            (Ok(url), Ok(schema)) => {
+                let pool = database(&url, &schema, &LINKED).await?;
+                let graph = create_graph(Repositories {
+                    teams: teams::postgres::PostgresTeamRepository::new(pool.clone()),
+                    badges: badges::postgres::PostgresBadgeRepository::new(pool.clone()),
+                    desks: desks::postgres::PostgresDeskRepository::new(pool.clone()),
+                    members: members::postgres::PostgresMemberRepository::new(pool.clone()),
+                });
+
+                linked::postgres_app_with(pool, Unrecorded, Unidentified)
+                    .nest("/graphql", graph_routes(graph))
+            }
+            _ => {
+                let held = linked::memory_repositories();
+                let graph = create_graph(Repositories {
+                    teams: held.teams.clone(),
+                    badges: held.badges.clone(),
+                    desks: held.desks.clone(),
+                    members: held.members.clone(),
+                });
+
+                Router::new()
+                    .nest("/teams", teams::routes::team_routes(held.teams, Unrecorded))
+                    .nest(
+                        "/badges",
+                        badges::routes::badge_routes(held.badges, Unrecorded),
+                    )
+                    .nest("/desks", desks::routes::desk_routes(held.desks, Unrecorded))
+                    .nest(
+                        "/members",
+                        members::routes::member_routes(held.members, Unrecorded),
+                    )
+                    .nest("/graphql", graph_routes(graph))
+            }
+        },
+    )
+}
+
+/// GraphQL over eight of this crate's own resources, with the routes their
+/// records are written by beside it. In a database and not in memory: an
+/// in-memory repository of a resource that points at nothing cannot be copied,
+/// so the graph and the routes could not be handed the same records.
+async fn own_graphql_app() -> Result<Router, Box<dyn std::error::Error>> {
+    let pool = database(
+        &std::env::var("GOLDEN_DATABASE_URL")?,
+        &std::env::var("GOLDEN_SCHEMA")?,
+        &TABLES,
+    )
+    .await?;
+    let held = || own_graphql::graph::Repositories {
+        orders: orders::postgres::PostgresOrderRepository::new(pool.clone()),
+        products: products::postgres::PostgresProductRepository::new(pool.clone()),
+        devices: devices::postgres::PostgresDeviceRepository::new(pool.clone()),
+        seats: seats::postgres::PostgresSeatRepository::new(pool.clone()),
+        tags: tags::postgres::PostgresTagRepository::new(pool.clone()),
+        oddities: oddities::postgres::PostgresOddityRepository::new(pool.clone()),
+        visits: visits::postgres::PostgresVisitRepository::new(pool.clone()),
+        tokens: tokens::postgres::PostgresTokenRepository::new(pool.clone()),
+    };
+    let mine = held();
+
+    Ok(Router::new()
+        .nest(
+            "/orders",
+            orders::routes::order_routes(mine.orders, orders::handlers::ToOutput),
+        )
+        .nest(
+            "/products",
+            products::routes::product_routes(mine.products, products::handlers::ToOutput),
+        )
+        .nest(
+            "/devices",
+            devices::routes::device_routes(mine.devices, devices::handlers::ToOutput),
+        )
+        .nest(
+            "/seats",
+            seats::routes::seat_routes(mine.seats, seats::handlers::ToOutput),
+        )
+        .nest(
+            "/tags",
+            tags::routes::tag_routes(mine.tags, tags::handlers::ToOutput),
+        )
+        .nest(
+            "/oddities",
+            oddities::routes::oddity_routes(mine.oddities, oddities::handlers::ToOutput),
+        )
+        .nest(
+            "/visits",
+            visits::routes::visit_routes(mine.visits, visits::handlers::ToOutput),
+        )
+        .nest(
+            "/tokens",
+            tokens::routes::token_routes(mine.tokens, tokens::handlers::ToOutput),
+        )
+        .nest(
+            "/graphql",
+            own_graphql::routes::graph_routes(own_graphql::graph::create_graph(held())),
+        ))
+}
+
 /// The followed project's tables, as its one migration makes them.
 const FOLLOWED: [&str; 1] = [include_str!(
     "../followed/migrations/0001_create_tables.sql"
@@ -190,6 +308,14 @@ async fn serve(app: Router) -> Result<(), Box<dyn std::error::Error>> {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::var("GOLDEN_APP").as_deref() == Ok("linked") {
         return serve(linked_app().await?).await;
+    }
+
+    if std::env::var("GOLDEN_APP").as_deref() == Ok("graphql") {
+        return serve(graphql_app().await?).await;
+    }
+
+    if std::env::var("GOLDEN_APP").as_deref() == Ok("graphql-own") {
+        return serve(own_graphql_app().await?).await;
     }
 
     if std::env::var("GOLDEN_APP").as_deref() == Ok("followed") {

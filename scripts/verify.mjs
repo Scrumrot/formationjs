@@ -110,6 +110,7 @@ const GENERATED = {
   ],
   "golden:rust": [
     "examples/golden-rust/src",
+    "examples/golden-rust/linked",
     "examples/golden-rust/followed",
     "examples/golden-rust/typescript",
     "examples/golden-rust/web",

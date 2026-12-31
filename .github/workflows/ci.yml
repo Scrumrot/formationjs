@@ -384,13 +384,18 @@ jobs:
             examples/golden-rust/target
           key: rust-${{ runner.os }}-${{ hashFiles('examples/golden-rust/rust-toolchain.toml', 'examples/golden-rust/Cargo.lock') }}
 
+      # Nothing here is compiled twice, so what Cargo keeps to compile a
+      # changed crate faster (incremental compilation) is only weight: it was
+      # most of an 11 GB target folder once the example had GraphQL in it,
+      # which is more than the cache takes and near what the runner has free.
       - name: Rust golden project
         run: pnpm golden:rust
         env:
           GOLDEN_DATABASE_URL: postgres://postgres:golden@localhost:5432/postgres
+          CARGO_INCREMENTAL: "0"
 
       - name: Rust golden project is up to date
-        run: git diff --exit-code -- examples/golden-rust/src examples/golden-rust/followed examples/golden-rust/typescript examples/golden-rust/web examples/golden/src/generated/zustand-mui9-axum examples/golden-rust/Cargo.lock
+        run: git diff --exit-code -- examples/golden-rust/src examples/golden-rust/linked examples/golden-rust/followed examples/golden-rust/typescript examples/golden-rust/web examples/golden/src/generated/zustand-mui9-axum examples/golden-rust/Cargo.lock
 
   # The Java target, in a job of its own for the reason Rust has one: a
   # toolchain nothing else here needs.
