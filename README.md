@@ -846,6 +846,12 @@ a record's page that is not written is said with a warning and does nothing. Wit
 `layout` a resource is written exactly as it was before there was one. It is drawn under
 `mui`, `mui@7`, `mui@9` and `shadcn`.
 
+From 0.9.0 a record's page leaves out the key the service makes: a UUID the schema marks
+`readOnly`, which is in the page's address and which nobody reads. A table and a stream
+left it out already. It is shown where `details` names it, where the key is a number or one
+somebody wrote, and where the record has nothing else to show. The component's comment says
+that it was left out and how to have it back.
+
 **Beside a service in Rust** the section takes one key more, `out`, because a resource's
 folder there is a module of the crate and TypeScript does not go in it:
 
@@ -2856,9 +2862,11 @@ request to the route is, with the request's id and where it came from.
 - What the handler refused is the result too, with `isError: true` and the route's own
   body (`{"error":"forbidden"}`, or `invalid` with its issues), on HTTP 200.
 - A caller the handler could not identify is such a refusal (`unauthenticated`), and the
-  answer carries the route's `WWW-Authenticate`. MCP's own authorization (OAuth
-  discovery) is not built: a client is given a header to send, as a client of the
-  routes is.
+  answer carries the route's `WWW-Authenticate`. From 0.9.0 it is sent on HTTP 401 and
+  not on 200, with the same result as its body: a client signs in again on the status,
+  and one whose token had run out was told so only in a result and went on calling.
+  MCP's own authorization (OAuth discovery) is not built: a client is given a header to
+  send, as a client of the routes is.
 - A tool there is none of, or arguments that are not an object, is the protocol's error
   (`-32602`), and asks nothing: no handler, and nobody who is calling.
 - A handler that fails is the 500 the routes answer, which says nothing of the failure.

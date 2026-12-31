@@ -2,7 +2,7 @@ import type { DetailsPart, UiAdapter } from "./adapters.js";
 import type { AlternativeField, ListField, VariantField } from "./bindings.js";
 import { alternativeFieldOf, rowField, variantFieldOf } from "./bindings.js";
 import type { DateFormat } from "./cell.js";
-import { absent, cellOf, dateFormatSetup, lastSegment, reasonFor } from "./cell.js";
+import { absent, cellOf, dateFormatSetup, lastSegment, madeKey, reasonFor } from "./cell.js";
 import type { ComponentIR, ComponentModule, Expr, ImportMap } from "./component-ir.js";
 import {
   array,
@@ -77,6 +77,14 @@ export type DetailsInput = Readonly<{
    * Absent, every field is shown.
    */
   shown?: readonly string[];
+  /**
+   * The field a record is found by. Where it is a key the service makes (see
+   * `madeKey`), nobody chose the fields (`shown`) and no section names it, it
+   * is left out, as a table leaves its column out: it was the first line of
+   * every record's page, 36 characters over whatever the record is about. The
+   * page's address still has it. Absent, nothing is left out for being a key.
+   */
+  key?: string;
   /**
    * Whether a field that holds nothing is left out, its name with it, in
    * place of being shown as not set. For the whole record, down to what is in
@@ -716,6 +724,24 @@ export const detailFields = (
     .filter((field) => walk([field], ref(RECORD), wire, 0, hides).parts.length > 0)
     .map(lastSegment);
 
+/** The key a record's page leaves out: see `DetailsInput.key`. */
+const keptBack = (input: DetailsInput): FieldNode | undefined => {
+  const { key } = input;
+
+  if (key === undefined || input.shown !== undefined) return undefined;
+
+  const made = input.fields.find((field) => madeKey(field, key));
+  const named = (input.sections ?? []).some((section) => section.fields.includes(key));
+  const others = input.fields.filter((field) => field !== made);
+
+  // Only in a record that has something else to show: one that is its key is shown as that.
+  return made !== undefined &&
+    !named &&
+    detailFields(others, input.record.wire, input.hideBlank === true).length > 0
+    ? made
+    : undefined;
+};
+
 /** `fields` as a choice of them has them: those named, in the order named. */
 const chosen = (
   fields: readonly FieldNode[],
@@ -725,7 +751,13 @@ const chosen = (
     ? fields
     : shown.flatMap((name) => fields.filter((field) => lastSegment(field) === name));
 
-const docOf = (noun: string, omitted: readonly Omitted[], hides: boolean, among: boolean): string =>
+const docOf = (
+  noun: string,
+  omitted: readonly Omitted[],
+  hides: boolean,
+  among: boolean,
+  back: FieldNode | undefined,
+): string =>
   [
     among
       ? `What one ${noun} holds beside its first words, drawn among the others: each field's name beside its value, and only what sets it apart.`
@@ -737,6 +769,12 @@ const docOf = (noun: string, omitted: readonly Omitted[], hides: boolean, among:
           `Not shown: ${omitted
             .map((entry) => `${entry.field.path.join(".")} (${entry.reason})`)
             .join(", ")}.`,
+        ]),
+    // For whoever reads the file and wonders where the key went.
+    ...(back === undefined
+      ? []
+      : [
+          `Not shown: ${back.path.join(".")}, the key the service makes. Name it in the resource's "layout" (under "details") to have it shown.`,
         ]),
   ].join(" ");
 
@@ -761,7 +799,12 @@ const amongTests =
 export const assembleDetails = (input: DetailsInput, ui: UiAdapter): AssembledDetails => {
   const componentName = `${input.name}Details`;
   const pointed = `${componentName}Related`;
-  const fields = chosen(input.fields, input.shown);
+  const back = keptBack(input);
+  const held =
+    back === undefined
+      ? input
+      : { ...input, fields: input.fields.filter((field) => field !== back) };
+  const fields = chosen(held.fields, input.shown);
   const pointing = relatedFields(fields, input.related).filter(
     // One with no line of its own is not shown at all, let alone as a record.
     (field) =>
@@ -777,7 +820,7 @@ export const assembleDetails = (input: DetailsInput, ui: UiAdapter): AssembledDe
   const walked = whole(
     input.sections === undefined || input.shown !== undefined
       ? walk(fields, ref(RECORD), input.record.wire, 0, hides, shownAs)
-      : walkSections(input, input.sections, shownAs),
+      : walkSections(held, input.sections, shownAs),
   );
   const present = blankable(walked.parts, hides);
   const record = input.record.type;
@@ -801,7 +844,7 @@ export const assembleDetails = (input: DetailsInput, ui: UiAdapter): AssembledDe
 
   const root: ComponentIR = {
     name: componentName,
-    doc: docOf(input.noun, walked.omitted, hides, among !== undefined),
+    doc: docOf(input.noun, walked.omitted, hides, among !== undefined, back),
     props: [
       {
         name: RECORD,

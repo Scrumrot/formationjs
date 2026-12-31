@@ -1769,7 +1769,8 @@ sync` writes two modules in an `mcp` folder beside the app module and the app mo
   a query, with `Accept` not sent, a read by its key, a create with its arguments as the
   body. What the handler answers is the result (`structuredContent` and the same JSON
   as text), what it refuses is the result with `isError` and the route's body, and a
-  401 carries the route's `WWW-Authenticate`. A handler that throws is the routes' 500.
+  401 carries the route's `WWW-Authenticate` and, from 0.9.0, is an HTTP 401 too, since
+  that is what a client signs in again on. A handler that throws is the routes' 500.
 
   Decided along the way, and written into the generated module and the README:
   - A request that carries `Origin` or `Sec-Fetch-Site` is refused with 403 before its

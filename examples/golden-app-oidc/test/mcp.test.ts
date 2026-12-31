@@ -438,9 +438,10 @@ describe.skipIf(!TOOLS_ON)("tools for an agent, in the project as it is served",
       expect(route.status).toBe(401);
       expect(unchanged).toBe(before);
       [unsigned, other].forEach(({ answer, result }) => {
-        // The request was a message and was read, so it is a 200, and the
-        // result says what the route says: its words, and how to come back.
-        expect(answer.status).toBe(200);
+        // The status the route gives, since a client signs in again on a 401 and
+        // on nothing a result says. The result says the rest: the route's own
+        // words, and how to come back.
+        expect(answer.status).toBe(401);
         expect(answer.headers["www-authenticate"]).toBe(route.headers["www-authenticate"]);
         expect(result).toMatchObject({ isError: true, structuredContent: route.body });
       });

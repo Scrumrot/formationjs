@@ -372,7 +372,7 @@ export type ListPageSource = Pick<ListPageInput, "name" | "title" | "noun" | "ta
      * What one record is drawn from. Given, a component that draws one is
      * written beside the page, and the page opens a row in it.
      */
-    details?: Pick<DetailsInput, "fields" | "record" | "sections" | "shown" | "hideBlank">;
+    details?: Pick<DetailsInput, "fields" | "key" | "record" | "sections" | "shown" | "hideBlank">;
     /**
      * What a page for one record asks with: how the record's key is typed,
      * and what the client's `read` can answer. Given, and with `details` to

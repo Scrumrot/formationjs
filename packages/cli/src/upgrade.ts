@@ -1765,10 +1765,21 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
     ],
     // What this did is somebody's to read before it is anything else. Where it
     // did nothing (a dry run, or all of it up to date) there is no diff to read
-    // and nothing to install.
+    // and nothing to install. Nor is there where package.json is as it was:
+    // named whenever the template had one, the install was run to learn that
+    // it had nothing to do.
     ...(options.dryRun || reported.every(({ status }) => status === "unchanged")
       ? {}
-      : { next: ["git diff", ...(next.has("package.json") ? ["npm install"] : [])] }),
+      : {
+          next: [
+            "git diff",
+            ...(reported.some(
+              ({ path, status }) => path === "package.json" && status !== "unchanged",
+            )
+              ? ["npm install"]
+              : []),
+          ],
+        }),
   };
 };
 

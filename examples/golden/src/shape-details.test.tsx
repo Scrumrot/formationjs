@@ -172,11 +172,13 @@ describe("a record that leaves out what is blank", () => {
     const container = brief({ pinned: null, links: [], readers: [] });
 
     expect(headings(container)).toEqual(["Card"]);
+    // And not the key the service makes, which a record's page leaves out where
+    // no layout names it: it is in the page's address and nobody reads it.
     expect(pairs(container)).toEqual([
-      ["Id", LEAST.id],
       ["Body", "Lift is out"],
       ["Kind", "Done"],
     ]);
+    expect(container.textContent).not.toContain(LEAST.id);
     expect(container.textContent).not.toMatch(/Not set|None/);
   });
 

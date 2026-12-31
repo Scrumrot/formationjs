@@ -117,12 +117,30 @@ describe.each(LIBRARIES)("a resource's layout, drawn by %s", (ui) => {
             "record.address.city",
             // What no section names, the server's own among it: a record is
             // read whole, whatever its form asks for.
-            "record.id",
             "record.status",
             "record.createdAt",
           ]),
         ),
       ).toBe(true);
+    }));
+
+  it("leaves the key the service makes off a record's page, and shows it where a layout names it", () =>
+    inProject(async ({ synced }) => {
+      // It led every record's page: thirty-six characters over whatever the record is about.
+      const plain = written(sound(await synced(laidOut({}, ui))), DETAILS);
+      const sectioned = written(sound(await synced(laidOut(TWO_SECTIONS, ui))), DETAILS);
+      const named = written(sound(await synced(laidOut({ details: ["id", "name"] }, ui))), DETAILS);
+
+      [plain, sectioned].forEach((details) => {
+        expect(details).toContain("record.name");
+        expect(details).not.toContain("record.id");
+        // And whoever reads the file is told where it went, and how to have it back.
+        expect(details).toContain(
+          'Not shown: id, the key the service makes. Name it in the resource\'s "layout" (under "details")',
+        );
+      });
+      expect(ascending(placesOf(named, ["record.id", "record.name"]))).toBe(true);
+      expect(named).not.toContain("Not shown: id");
     }));
 
   it("writes what it always wrote for a layout that says nothing", () =>
@@ -154,7 +172,8 @@ describe.each(LIBRARIES)("a resource's layout, drawn by %s", (ui) => {
       // One section of one column with nothing over it, holding every field
       // of the form in the schema's order, is the form there always was. A
       // record is then read with those fields first and the server's own
-      // after, so its page is the one file that differs.
+      // after. The one field that moved by it was the key the service makes,
+      // which is on neither page now, so no file differs.
       const whole = sound(
         await synced(
           laidOut(
@@ -181,7 +200,7 @@ describe.each(LIBRARIES)("a resource's layout, drawn by %s", (ui) => {
 
       expect(
         whole.files.filter((file) => file.status !== "unchanged").map((file) => file.path),
-      ).toEqual([DETAILS]);
+      ).toEqual([]);
       expect(unplaced(whole, "form")).toEqual([]);
     }));
 });

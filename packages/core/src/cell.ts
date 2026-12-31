@@ -11,6 +11,18 @@ import type { FieldNode } from "./form-ir.js";
  * reads as two different values.
  */
 
+/**
+ * Whether a field is a key nobody reads: a UUID no client sends, which is one
+ * the service makes. A number is read ("order 42"), and so is a key somebody
+ * wrote. Asked by a table, a stream and a record's page, which each leave such
+ * a key out where nobody chose what they show.
+ */
+export const madeKey = (field: FieldNode, key: string): boolean =>
+  lastSegment(field) === key &&
+  field.readOnly === true &&
+  field.shape.kind === "string" &&
+  field.shape.format === "uuid";
+
 export const lastSegment = (field: FieldNode): string => field.path[field.path.length - 1] ?? "";
 
 /**
