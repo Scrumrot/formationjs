@@ -241,7 +241,9 @@ impl NoteRepository for PostgresNoteRepository {
                         && error
                             .as_database_error()
                             .and_then(|refusal| refusal.code())
-                            .is_some_and(|code| code == "23505" || code == "23503") =>
+                            .is_some_and(|code| {
+                                ["23505", "23503", "40P01", "40001"].contains(&code.as_ref())
+                            }) =>
                 {
                     attempt += 1;
                 }

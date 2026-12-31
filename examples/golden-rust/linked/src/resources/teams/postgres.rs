@@ -120,7 +120,19 @@ select jsonb_build_object(
 )
 from "row""#;
 
-const HELD: &str = r#"select jsonb_build_object(
+// Locked for all but its key, which a revise does not change. So another
+// record may be pointed at this one meanwhile: with the whole row locked, two
+// revises that point at each other's records would each wait for the other.
+const HELD_TO_REVISE: &str = r#"select jsonb_build_object(
+  'id', "id",
+  'name', "name"
+)
+from "teams"
+where "id" = $1::uuid
+for no key update"#;
+
+// Locked with its key, which is about to go.
+const HELD_TO_REMOVE: &str = r#"select jsonb_build_object(
   'id', "id",
   'name', "name"
 )
@@ -176,6 +188,60 @@ fn referenced(error: sqlx::Error) -> Result<TeamReferrer, TeamStorageError> {
     by.ok_or_else(|| error.into())
 }
 
+/// How often a write the database ended is made again before the error is passed on.
+const AGAIN: usize = 2;
+
+/// Whether the database ended a write for the sake of one beside it, and not for
+/// anything it said: `40P01`, each held a row the other waited for, or `40001`, it
+/// read what another had changed by then. Two removes of records that point at
+/// each other are the first. Nothing of the write was kept, so it is made again
+/// from its read, and is answered as if it had come second.
+fn ended(error: &TeamStorageError) -> bool {
+    error
+        .downcast_ref::<sqlx::Error>()
+        .and_then(sqlx::Error::as_database_error)
+        .and_then(|said| said.code())
+        .is_some_and(|code| code == "40P01" || code == "40001")
+}
+
+/// What a revise does with the row it holds: writes over it, and lets it go.
+async fn written<E: Send>(
+    mut transaction: sqlx::Transaction<'static, sqlx::Postgres>,
+    key: TeamKey,
+    input: TeamInput,
+) -> Result<TeamRevised<E>, TeamStorageError> {
+    let row: Option<Json<Team>> = sqlx::query_scalar(UPDATE)
+        .bind(&key)
+        .bind(Json(&input))
+        .fetch_optional(&mut *transaction)
+        .await?;
+
+    transaction.commit().await?;
+    Ok(row.map_or(TeamRevised::Missing, |Json(record)| {
+        TeamRevised::Revised(record)
+    }))
+}
+
+/// What a remove does with the row it holds: removes it.
+async fn removed<E: Send>(
+    mut transaction: sqlx::Transaction<'static, sqlx::Postgres>,
+    key: TeamKey,
+) -> Result<TeamRemoved<E>, TeamStorageError> {
+    let removed: Result<Option<i32>, sqlx::Error> = sqlx::query_scalar(REMOVE)
+        .bind(&key)
+        .fetch_optional(&mut *transaction)
+        .await;
+
+    // Refused by a foreign key: the row is still there, and the transaction
+    // is rolled back as it is dropped.
+    if let Err(error) = removed {
+        return Ok(TeamRemoved::Referenced(referenced(error)?));
+    }
+
+    transaction.commit().await?;
+    Ok(TeamRemoved::Removed)
+}
+
 /// Teams in Postgres, in the table `table.sql` creates.
 ///
 /// It is handed a pool and keeps nothing else: a team is whatever the table says
@@ -188,6 +254,23 @@ pub struct PostgresTeamRepository {
 impl PostgresTeamRepository {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
+    }
+
+    /// The record as it is held, read by one of the two statements that lock it,
+    /// and the transaction it is locked in. Dropped, the transaction is rolled back
+    /// and the row let go.
+    async fn held(
+        &self,
+        statement: &'static str,
+        key: TeamKey,
+    ) -> Result<Option<(sqlx::Transaction<'static, sqlx::Postgres>, Team)>, sqlx::Error> {
+        let mut transaction = self.pool.begin().await?;
+        let row: Option<Json<Team>> = sqlx::query_scalar(statement)
+            .bind(&key)
+            .fetch_optional(&mut *transaction)
+            .await?;
+
+        Ok(row.map(|Json(record)| (transaction, record)))
     }
 }
 
@@ -274,7 +357,9 @@ impl TeamRepository for PostgresTeamRepository {
                         && error
                             .as_database_error()
                             .and_then(|refusal| refusal.code())
-                            .is_some_and(|code| code == "23505" || code == "23503") =>
+                            .is_some_and(|code| {
+                                ["23505", "23503", "40P01", "40001"].contains(&code.as_ref())
+                            }) =>
                 {
                     attempt += 1;
                 }
@@ -305,41 +390,50 @@ impl TeamRepository for PostgresTeamRepository {
         // One transaction, and the row locked in it from the read to the write: what
         // `change` is shown is what is written over. A revise of the same record
         // that arrives meanwhile waits here, and is shown what this one wrote.
-        let mut transaction = self.pool.begin().await?;
-        let row: Option<Json<Team>> = sqlx::query_scalar(HELD)
-            .bind(&key)
-            .fetch_optional(&mut *transaction)
-            .await?;
-        let Some(Json(current)) = row else {
-            return Ok(TeamRevised::Missing);
-        };
-        let input = match change(&current) {
-            Ok(input) => input,
-            Err(refusal) => return Ok(TeamRevised::Refused(refusal)),
-        };
-        let row: Option<Json<Team>> = sqlx::query_scalar(UPDATE)
-            .bind(&key)
-            .bind(Json(&input))
-            .fetch_optional(&mut *transaction)
-            .await?;
+        let mut left = AGAIN;
 
-        transaction.commit().await?;
-        Ok(row.map_or(TeamRevised::Missing, |Json(record)| {
-            TeamRevised::Revised(record)
-        }))
+        loop {
+            let answered = match self.held(HELD_TO_REVISE, key.clone()).await {
+                Ok(Some((transaction, current))) => {
+                    let changed = change(&current);
+
+                    match changed {
+                        Ok(input) => written(transaction, key.clone(), input).await,
+                        Err(refusal) => Ok(TeamRevised::Refused(refusal)),
+                    }
+                }
+                Ok(None) => Ok(TeamRevised::Missing),
+                Err(error) => Err(error.into()),
+            };
+
+            match answered {
+                Err(error) if left > 0 && ended(&error) => left -= 1,
+                answered => return answered,
+            }
+        }
     }
 
     async fn remove<E: Send>(&self, key: TeamKey) -> Result<TeamRemoved<E>, TeamStorageError> {
-        let removed: Result<Option<i32>, sqlx::Error> = sqlx::query_scalar(REMOVE)
-            .bind(&key)
-            .fetch_optional(&self.pool)
-            .await;
+        // One statement, and still one that can wait for another: it holds the row
+        // it removes while it asks what points at that row.
+        let mut left = AGAIN;
 
-        Ok(match removed {
-            Ok(Some(_)) => TeamRemoved::Removed,
-            Ok(None) => TeamRemoved::Missing,
-            Err(error) => TeamRemoved::Referenced(referenced(error)?),
-        })
+        loop {
+            let removed: Result<Option<i32>, sqlx::Error> = sqlx::query_scalar(REMOVE)
+                .bind(&key)
+                .fetch_optional(&self.pool)
+                .await;
+            let answered = match removed {
+                Ok(Some(_)) => Ok(TeamRemoved::Removed),
+                Ok(None) => Ok(TeamRemoved::Missing),
+                Err(error) => referenced(error).map(TeamRemoved::Referenced),
+            };
+
+            match answered {
+                Err(error) if left > 0 && ended(&error) => left -= 1,
+                answered => return answered,
+            }
+        }
     }
 
     async fn remove_if<E: Send, F: Fn(&Team) -> Result<(), E> + Send>(
@@ -350,31 +444,26 @@ impl TeamRepository for PostgresTeamRepository {
         // One transaction, and the row locked in it from the read to the delete: what
         // `parting` is shown is what is removed. A write to the same record that
         // arrives meanwhile waits here, and finds it gone.
-        let mut transaction = self.pool.begin().await?;
-        let row: Option<Json<Team>> = sqlx::query_scalar(HELD)
-            .bind(&key)
-            .fetch_optional(&mut *transaction)
-            .await?;
-        let Some(Json(current)) = row else {
-            return Ok(TeamRemoved::Missing);
-        };
+        let mut left = AGAIN;
 
-        if let Err(refusal) = parting(&current) {
-            return Ok(TeamRemoved::Refused(refusal));
+        loop {
+            let answered = match self.held(HELD_TO_REMOVE, key.clone()).await {
+                Ok(Some((transaction, current))) => {
+                    let parted = parting(&current);
+
+                    match parted {
+                        Ok(()) => removed(transaction, key.clone()).await,
+                        Err(refusal) => Ok(TeamRemoved::Refused(refusal)),
+                    }
+                }
+                Ok(None) => Ok(TeamRemoved::Missing),
+                Err(error) => Err(error.into()),
+            };
+
+            match answered {
+                Err(error) if left > 0 && ended(&error) => left -= 1,
+                answered => return answered,
+            }
         }
-
-        let removed: Result<Option<i32>, sqlx::Error> = sqlx::query_scalar(REMOVE)
-            .bind(&key)
-            .fetch_optional(&mut *transaction)
-            .await;
-
-        // Refused by a foreign key: the row is still there, and the transaction
-        // is rolled back as it is dropped.
-        if let Err(error) = removed {
-            return Ok(TeamRemoved::Referenced(referenced(error)?));
-        }
-
-        transaction.commit().await?;
-        Ok(TeamRemoved::Removed)
     }
 }

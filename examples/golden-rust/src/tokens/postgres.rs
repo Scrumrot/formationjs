@@ -93,7 +93,8 @@ const CREATE_ALL: &str = r#"with "sent" as (select "row"."at", "row"."value" fro
 "stored" as (insert into "tokens" select from "sent" where not exists (select from "refused") returning 1)
 select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why", "field") order by "index"), '[]'::jsonb) from "refused") as "refused""#;
 
-const HELD: &str = r#"select jsonb_build_object(
+// Locked with its key, which is about to go.
+const HELD_TO_REMOVE: &str = r#"select jsonb_build_object(
   'id', "id"
 )
 from "tokens"
@@ -101,6 +102,36 @@ where "id" = $1::uuid
 for update"#;
 
 const REMOVE: &str = r#"delete from "tokens" where "id" = $1::uuid returning 1"#;
+
+/// How often a write the database ended is made again before the error is passed on.
+const AGAIN: usize = 2;
+
+/// Whether the database ended a write for the sake of one beside it, and not for
+/// anything it said: `40P01`, each held a row the other waited for, or `40001`, it
+/// read what another had changed by then. Two removes of records that point at
+/// each other are the first. Nothing of the write was kept, so it is made again
+/// from its read, and is answered as if it had come second.
+fn ended(error: &TokenStorageError) -> bool {
+    error
+        .downcast_ref::<sqlx::Error>()
+        .and_then(sqlx::Error::as_database_error)
+        .and_then(|said| said.code())
+        .is_some_and(|code| code == "40P01" || code == "40001")
+}
+
+/// What a remove does with the row it holds: removes it.
+async fn removed<E: Send>(
+    mut transaction: sqlx::Transaction<'static, sqlx::Postgres>,
+    key: TokenKey,
+) -> Result<TokenRemoved<E>, TokenStorageError> {
+    let _removed: Option<i32> = sqlx::query_scalar(REMOVE)
+        .bind(&key)
+        .fetch_optional(&mut *transaction)
+        .await?;
+
+    transaction.commit().await?;
+    Ok(TokenRemoved::Removed)
+}
 
 /// Tokens in Postgres, in the table `table.sql` creates.
 ///
@@ -114,6 +145,23 @@ pub struct PostgresTokenRepository {
 impl PostgresTokenRepository {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
+    }
+
+    /// The record as it is held, read by one of the two statements that lock it,
+    /// and the transaction it is locked in. Dropped, the transaction is rolled back
+    /// and the row let go.
+    async fn held(
+        &self,
+        statement: &'static str,
+        key: TokenKey,
+    ) -> Result<Option<(sqlx::Transaction<'static, sqlx::Postgres>, Token)>, sqlx::Error> {
+        let mut transaction = self.pool.begin().await?;
+        let row: Option<Json<Token>> = sqlx::query_scalar(statement)
+            .bind(&key)
+            .fetch_optional(&mut *transaction)
+            .await?;
+
+        Ok(row.map(|Json(record)| (transaction, record)))
     }
 }
 
@@ -184,7 +232,9 @@ impl TokenRepository for PostgresTokenRepository {
                         && error
                             .as_database_error()
                             .and_then(|refusal| refusal.code())
-                            .is_some_and(|code| code == "23505" || code == "23503") =>
+                            .is_some_and(|code| {
+                                ["23505", "23503", "40P01", "40001"].contains(&code.as_ref())
+                            }) =>
                 {
                     attempt += 1;
                 }
@@ -246,25 +296,26 @@ impl TokenRepository for PostgresTokenRepository {
         // One transaction, and the row locked in it from the read to the delete: what
         // `parting` is shown is what is removed. A write to the same record that
         // arrives meanwhile waits here, and finds it gone.
-        let mut transaction = self.pool.begin().await?;
-        let row: Option<Json<Token>> = sqlx::query_scalar(HELD)
-            .bind(&key)
-            .fetch_optional(&mut *transaction)
-            .await?;
-        let Some(Json(current)) = row else {
-            return Ok(TokenRemoved::Missing);
-        };
+        let mut left = AGAIN;
 
-        if let Err(refusal) = parting(&current) {
-            return Ok(TokenRemoved::Refused(refusal));
+        loop {
+            let answered = match self.held(HELD_TO_REMOVE, key.clone()).await {
+                Ok(Some((transaction, current))) => {
+                    let parted = parting(&current);
+
+                    match parted {
+                        Ok(()) => removed(transaction, key.clone()).await,
+                        Err(refusal) => Ok(TokenRemoved::Refused(refusal)),
+                    }
+                }
+                Ok(None) => Ok(TokenRemoved::Missing),
+                Err(error) => Err(error.into()),
+            };
+
+            match answered {
+                Err(error) if left > 0 && ended(&error) => left -= 1,
+                answered => return answered,
+            }
         }
-
-        let _removed: Option<i32> = sqlx::query_scalar(REMOVE)
-            .bind(&key)
-            .fetch_optional(&mut *transaction)
-            .await?;
-
-        transaction.commit().await?;
-        Ok(TokenRemoved::Removed)
     }
 }

@@ -265,7 +265,18 @@ describe("a resource whose records another points at", () => {
         `(${JSON.stringify(name)}, TeamReferrer { resource: "Member", field: "teamId" }),`,
       ),
     );
-    expect(postgres).toContain("Err(error) => TeamRemoved::Referenced(referenced(error)?),");
+    // Made again where the database ended it for another remove's sake: each of the
+    // three writes that hold a row and ask for another is.
+    expect(postgres).toContain(
+      [
+        "Err(error) => referenced(error).map(TeamRemoved::Referenced),",
+        "};",
+        "",
+        "match answered {",
+        "Err(error) if left > 0 && ended(&error) => left -= 1,",
+      ].join("\n"),
+    );
+    expect(postgres.split("let mut left = AGAIN;")).toHaveLength(4);
     expect(postgres).toContain("return Ok(TeamRemoved::Referenced(referenced(error)?));");
   });
 
