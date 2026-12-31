@@ -228,7 +228,11 @@ whole or not at all.
   in it. What the file holds is the password, as it is: the line ending an editor or
   `echo` leaves after it is let go, and nothing else is. No other space is taken off,
   nothing is parsed, and the password is never written into a URL, so it may hold any
-  character. It is in no log line and no error.
+  character. It is in no log line and no error. Name the file by a path from a root
+  (`/run/secrets/...`): the server says the file's name where it cannot use it, and a
+  name that begins anywhere else is not repeated, since a password has been given for the
+  name of its file before now. No more than 64 KiB of the file is read, and a longer one
+  is refused as one that holds something else.
 - That file is read when the server starts and every five seconds after, and a
   connection that is opened signs in with what was last read. So a password that is
   changed where it is kept is the one new connections use a few seconds later, and

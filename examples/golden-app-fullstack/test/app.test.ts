@@ -42,6 +42,7 @@ import {
   MAKE_AUDIT,
   LOCK_MIGRATIONS,
   LOCK_NOT_LET_GO,
+  LONGEST_PASSWORD,
   PASSWORD_FOR_NO_DATABASE,
   PASSWORD_FROM_FILE,
   PASSWORD_GIVEN_TWICE,
@@ -6492,6 +6493,11 @@ describe("a database password in a file", () => {
       Buffer.from([0x70, 0xff, 0xfe]),
       /^DATABASE_PASSWORD_FILE \(.+\) is not text: /,
     ],
+    [
+      "is longer than a password could be",
+      Buffer.alloc(LONGEST_PASSWORD + 1, "a"),
+      /^DATABASE_PASSWORD_FILE \(.+\) holds more than 65536 bytes\. /,
+    ],
   ])("is refused when the file %s", async (_what, contents, said) => {
     const path = await fileHolding(contents ?? "");
 
@@ -6534,6 +6540,50 @@ describe("a database password in a file", () => {
       // The connection from before the file went is still there.
       expect(cameDown(await session.client.query("select 1"))).toBe(1);
     });
+  });
+
+  // A password pasted where the file's name goes is a path too, as far as
+  // anything can tell, and a file of that name is not there. What is said of
+  // that goes to a log.
+  it.each(["s3cret-pasted-here", "secrets/s3cret", "./s3cret"])(
+    "does not repeat what was given for the file's name where it is no path from a root: %s",
+    async (given) => {
+      const environment = {
+        DATABASE_URL: "postgres://somebody@127.0.0.1:1/records?sslmode=disable",
+        DATABASE_PASSWORD_FILE: given,
+      };
+      const found = await databasePasswordFrom(environment);
+
+      expect(found).toMatchObject({
+        kind: "refused",
+        problem: expect.stringMatching(
+          /could not be read from DATABASE_PASSWORD_FILE \(a path that /,
+        ),
+      });
+      expect(JSON.stringify(found)).not.toContain("s3cret");
+      await expect(openConfiguredDatabase(environment)).rejects.not.toThrow(/s3cret/);
+    },
+  );
+
+  // The longest there may be is a password, whole. One byte more is not read
+  // as one cut short.
+  it("reads a password as long as one may be, and no file past that as a shorter one", async () => {
+    const whole = await fileHolding(Buffer.alloc(LONGEST_PASSWORD, "a"));
+    const found = await databasePasswordFrom({
+      DATABASE_URL: "postgres://somebody@127.0.0.1:1/records?sslmode=disable",
+      DATABASE_PASSWORD_FILE: whole,
+    });
+
+    expect(found.kind).toBe("in-a-file");
+    expect(found.kind === "in-a-file" ? (await found.read()).length : 0).toBe(LONGEST_PASSWORD);
+
+    await writeFile(whole, Buffer.alloc(LONGEST_PASSWORD * 4, "a"));
+
+    const longer: unknown =
+      found.kind === "in-a-file" ? await found.read().catch((cause: unknown) => cause) : found;
+
+    expect(String(longer)).toMatch(/holds more than 65536 bytes\. /);
+    expect(String(longer)).not.toContain("aaaa");
   });
 
   it("is not asked for when nobody set it: the URL is everything, as before", async () => {

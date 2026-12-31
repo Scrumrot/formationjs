@@ -1165,7 +1165,11 @@ DATABASE_URL=postgres://app@db.internal:5432/app DATABASE_PASSWORD_FILE=/run/sec
   needed it, with a line that names the file. Nothing signs in without a password, or
   with an older one.
 - **The password is in no log line and no error**, and neither is anything else the file
-  holds.
+  holds. Name the file by a path from a root (`/run/secrets/...`): the server says the
+  file's name where it cannot use it, and a name that begins anywhere else is not repeated,
+  since a password has been given for the name of its file before now.
+- **No more than 64 KiB of the file is read.** A longer one is refused as one that holds
+  something else.
 
 Left unset, nothing is different: the password is whatever the URL holds. The server
 says which it is when it starts: its line about the database ends

@@ -2302,8 +2302,9 @@ spring-service` writes a Gradle project, and `formation sync` and `formation add
    hold those characters, and Spring's failure on a name it does not know repeats the whole
    value. The file's name is repeated in a message only where it is a whole path, since a
    password has been given in its place before now, and no more than 64 KiB of it is read.
-   The TypeScript and the Rust service still repeat the name as it was given, and read the
-   whole file. `resolveRecords` is run for every resource, those
+   The TypeScript and the Rust service do both as well (they repeat a path from a root and
+   no other name, and read 64 KiB at the most), each with tests in the project it is
+   written into. `resolveRecords` is run for every resource, those
    with no record rule too, so one that points at a hidden record is refused until it says
    which of its records a caller is given. `folderClashes` is asked before a file is
    written. A resource or the description under `/error` is refused, since Spring answers
