@@ -3,11 +3,9 @@ import { describe, expect, it } from "vitest";
 import {
   agentSurfaceIds,
   agentSurfaces,
-  apiFrameworkIds,
+  apiFrameworks,
   graphIds,
   graphs,
-  plannedApiFrameworkIds,
-  plannedApiFrameworks,
   resolveServer,
 } from "./server.js";
 
@@ -34,7 +32,7 @@ describe("resolving the server half of a stack", () => {
 
   it("refuses to run with nothing to generate, and says what could be", () => {
     expect(messages({})).toEqual([
-      "Nothing to generate: pass --api (hono, express, fastify, axum), --db (postgres, sqlite, mysql), or both.",
+      "Nothing to generate: pass --api (hono, express, fastify, axum, spring), --db (postgres, sqlite, mysql), or both.",
     ]);
   });
 
@@ -42,18 +40,43 @@ describe("resolving the server half of a stack", () => {
     expect(messages({ database: "sqlite" })).toEqual([
       'database "sqlite" is on the roadmap but not implemented yet.',
     ]);
-    expect(messages({ api: "spring" })).toEqual([
-      'API framework "spring" is on the roadmap but not implemented yet.',
-    ]);
     expect(messages({ api: "koa" })).toEqual([
       'Unknown API framework "koa". Known: hono, express, fastify, axum, spring.',
     ]);
   });
 
-  it("lists a planned framework, and not among the ones a run can resolve to", () => {
-    expect(plannedApiFrameworkIds).toEqual(["spring"]);
-    expect(plannedApiFrameworks.spring).toMatchObject({ status: "planned", language: "java" });
-    expect(apiFrameworkIds).toEqual(["hono", "express", "fastify", "axum"]);
+  it("takes a Java service beside Postgres, and refuses it beside anything else by name", () => {
+    expect(apiFrameworks.spring).toMatchObject({ status: "available", language: "java" });
+    expect(resolveServer({ api: "spring", database: "postgres" })).toEqual({
+      kind: "valid",
+      server: { api: "spring", database: "postgres" },
+    });
+    // "none" is a way of saying nothing, as it is for every other framework.
+    expect(messages({ api: "spring", database: "postgres", auth: "none" })).toEqual([]);
+
+    expect(messages({ api: "spring" })).toEqual([
+      "Spring Boot (Java) services are written with a database: add --db postgres. Started with no DATABASE_URL, the service keeps its records in memory.",
+    ]);
+    expect(messages({ api: "spring", database: "postgres", client: "fetch" })).toEqual([
+      "Spring Boot (Java) services do not have --client fetch beside them yet. Leave it out, and write the client in the project that calls the service, from the service's own description: formation resource openapi.json --select <Name> --client fetch.",
+    ]);
+    // Each says what to do instead, and a project can do it.
+    ["oidc", "client-certificate"].forEach((auth) => {
+      expect(messages({ api: "spring", database: "postgres", auth })).toEqual([
+        `Spring Boot (Java) services do not have --auth ${auth} yet. Leave it out, say who may do what under "access" in each resource's entry, and give the service an Identify bean of your own, which is asked who is calling.`,
+      ]);
+    });
+    expect(messages({ api: "spring", database: "postgres", graphql: "graph" }).join()).toMatch(
+      /graphql "graph" is built beside --api hono, express or fastify.*Beside --api spring it is on the roadmap/,
+    );
+    expect(messages({ api: "spring", database: "postgres", mcp: "tools" }).join()).toMatch(
+      /mcp "tools" is built beside --api .*Beside --api spring it is on the roadmap/,
+    );
+    ["sqlite", "mysql"].forEach((database) => {
+      expect(messages({ api: "spring", database })).toEqual([
+        `database "${database}" is on the roadmap but not implemented yet. Spring Boot (Java) services are written for one database: --db postgres.`,
+      ]);
+    });
   });
 
   it("says what a framework in another language does not have yet, by name", () => {
@@ -86,7 +109,7 @@ describe("resolving the server half of a stack", () => {
     });
     // A database with nothing in front of it is routes that were forgotten.
     expect(messages({ database: "postgres", client: "fetch" })).toEqual([
-      "A client calls routes, so --client needs --api (hono, express, fastify, axum) beside it.",
+      "A client calls routes, so --client needs --api (hono, express, fastify, axum, spring) beside it.",
     ]);
   });
 
@@ -108,7 +131,7 @@ describe("resolving the server half of a stack", () => {
 
   it("refuses a way of identifying callers that has nowhere to be generated", () => {
     expect(messages({ database: "postgres", auth: "oidc" })).toEqual([
-      "It is the routes that ask who is calling, so --auth oidc needs --api (hono, express, fastify, axum) beside it.",
+      "It is the routes that ask who is calling, so --auth oidc needs --api (hono, express, fastify, axum, spring) beside it.",
     ]);
     // A table alone has no routes, and no callers to leave unidentified.
     expect(messages({ database: "postgres", auth: "none" })).toEqual([]);
@@ -186,7 +209,7 @@ describe("resolving the server half of a stack", () => {
     ]);
     // "none" is no reason to generate anything, so alone it is nothing asked.
     expect(messages({ graphql: "none" })).toEqual([
-      "Nothing to generate: pass --api (hono, express, fastify, axum), --db (postgres, sqlite, mysql), or both.",
+      "Nothing to generate: pass --api (hono, express, fastify, axum, spring), --db (postgres, sqlite, mysql), or both.",
     ]);
   });
 
@@ -241,7 +264,7 @@ describe("resolving the server half of a stack", () => {
       'Unknown mcp "/mcp". Known: none, tools.',
     ]);
     expect(messages({ mcp: "none" })).toEqual([
-      "Nothing to generate: pass --api (hono, express, fastify, axum), --db (postgres, sqlite, mysql), or both.",
+      "Nothing to generate: pass --api (hono, express, fastify, axum, spring), --db (postgres, sqlite, mysql), or both.",
     ]);
   });
 

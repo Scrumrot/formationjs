@@ -3,12 +3,14 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 
 import type { Diagnostic } from "@formationjs/core";
 import { CONFIG_FILE } from "@formationjs/project";
+import { apiFrameworkIds, apiFrameworks } from "@formationjs/registry";
 
 import type { AdoptChoices, Found, FoundPackage, PackageManager } from "./adopt-plan.js";
 import { outFor, planAdoption } from "./adopt-plan.js";
 import { staysInside } from "./contain.js";
 import { RECORDS } from "./deliver.js";
 import { exclusively } from "./lock.js";
+import { JAVA_TEMPLATE } from "./java.js";
 import { looseJson } from "./loose-json.js";
 import { startProject } from "./project.js";
 import { notText, readText } from "./read-text.js";
@@ -350,6 +352,16 @@ export const executeAdopt = async (
   cwd: string = process.cwd(),
 ): Promise<RunResult> => {
   if (await exists(join(cwd, CONFIG_FILE))) return alreadyOne;
+
+  // Before the project is looked at: a Gradle project has neither of the files
+  // it is told by, and would be answered with their names.
+  const asked = apiFrameworkIds.find((id) => id === options.api);
+
+  if (asked !== undefined && apiFrameworks[asked].language === "java") {
+    return refused(
+      `formation adopt does not write into a Java project yet. Create one beside it with formation create <directory> --template ${JAVA_TEMPLATE}, or have formation write the routes in one of: ${apiFrameworkIds.filter((id) => apiFrameworks[id].language !== "java").join(", ")}.`,
+    );
+  }
 
   const found = await lookAround(cwd, options);
 

@@ -22,7 +22,7 @@ import {
 import { fromJsonSchema } from "@formationjs/ingest-json-schema";
 import { fromZodModule } from "@formationjs/ingest-zod";
 import type { ProjectConfig } from "@formationjs/project";
-import { parseConfig } from "@formationjs/project";
+import { encodingOf, parseConfig } from "@formationjs/project";
 import type { ServerStack, StateLibraryId } from "@formationjs/registry";
 import { resourceFromForm } from "@formationjs/resource";
 import { afterAll, describe, expect, it } from "vitest";
@@ -2345,11 +2345,24 @@ describe("the files a new project is made of hold no character nobody can see", 
     // Read where they lie and not through `create`, which would take a
     // process and a folder for each template and its options to find what
     // one pass over these folders finds.
-    const found = COPIED.map((folder) => copiedIn(folder));
+    //
+    // The Gradle Wrapper's jar is no text and is held harder: to the hash
+    // Gradle published (packages/project/src/wrapper-jar.ts).
+    const found = COPIED.map((folder) =>
+      copiedIn(folder).filter((name) => encodingOf(name) === "utf8"),
+    );
     const raw = found.flat().flatMap((name) =>
       // The line feed and nothing else: every one of them is checked out
       // with that for its line ending, on any machine (`.gitattributes`).
-      unseenBy(readFileSync(join(PROJECT, name), "utf8"), [LINE_FEED])
+      // But a batch file has a carriage return before it, or cmd.exe misreads it.
+      // Before a line feed and nowhere else: one alone sends a terminal back to
+      // the start of the line, and what follows is written over what was shown.
+      unseenBy(
+        name.endsWith(".bat")
+          ? readFileSync(join(PROJECT, name), "utf8").replaceAll(`\r${LINE_FEED}`, LINE_FEED)
+          : readFileSync(join(PROJECT, name), "utf8"),
+        [LINE_FEED],
+      )
         .slice(0, 5)
         .map((found) => `${name}: ${codePointLabel(found.codePoint)} at character ${found.at}`),
     );

@@ -77,3 +77,6 @@ export { loadTemplate } from "./load-template.js";
 // How two names are told to be one file, for whatever else is held to a list
 // of paths: a file a template may not bring, by whichever spelling.
 export { compared } from "./landing.js";
+// How the content of a file is kept as a string: one file of one template is no text.
+export type { Encoding } from "./wrapper-jar.js";
+export { WRAPPER_JAR, WRAPPER_PROPERTIES, encodingOf } from "./wrapper-jar.js";

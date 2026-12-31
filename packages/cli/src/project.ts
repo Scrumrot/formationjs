@@ -35,6 +35,7 @@ import type {
   ResourceEntry,
   Template,
   TemplateChoices,
+  TemplateOption,
   TemplateSource,
   TemplateVariables,
   UnderAs,
@@ -66,6 +67,7 @@ import type {
   CallerAuthId,
   DatabaseId,
   SchemaLibraryId,
+  ServerLanguage,
   ServerSelection,
   ServerStack,
 } from "@formationjs/registry";
@@ -168,6 +170,21 @@ import type { IngestedSchema } from "./ingest.js";
 import { ingestSchema, schemasInDocument } from "./ingest.js";
 import { underProblems } from "./layout.js";
 import { withHeader } from "./header.js";
+import type { JavaResource } from "./java.js";
+import {
+  ERROR_PATH,
+  OWN_CHALLENGE,
+  javaFiles,
+  javaFolders,
+  javaProblems,
+  packageFor,
+  packageOf,
+  refusedJavaName,
+  refusedPackage,
+  underPackage,
+  JAVA_TEMPLATE,
+  javaNameProblem,
+} from "./java.js";
 import { LOCK_FILE, exclusively } from "./lock.js";
 import type { Copied, Known as KnownEntry } from "./like.js";
 import { copiedRefused, copiedSaid, copyFrom, entryLike, lacking } from "./like.js";
@@ -175,7 +192,8 @@ import type { ViewTarget } from "./pipeline.js";
 import type { Unparsed } from "./format.js";
 import { generatedUnparsed } from "./format.js";
 import { settleMoves, statedMoves } from "./moves.js";
-import { grantsOf, settleRecords, statedRecords } from "./records.js";
+import type { Asker } from "./records.js";
+import { OWN_IDENTIFY, grantsOf, settleRecords, statedRecords } from "./records.js";
 import type { ImportEnding } from "./relative-imports.js";
 import { IMPORT_ENDINGS, isImportEnding, withImportsEnded } from "./relative-imports.js";
 import type { GeneratedResource, ListKind, ResourceRequest } from "./resource.js";
@@ -322,16 +340,17 @@ const rustLayoutProblems = (config: ProjectConfig): readonly Diagnostic[] => [
  * under "web" is there: accepted and ignored, it would be a line in a config
  * that somebody later takes to mean something.
  */
-const logsOf = (
-  config: ProjectConfig,
-  language: "typescript" | "rust",
-): Checked<AxumLogs | undefined> => {
+const logsOf = (config: ProjectConfig, language: ServerLanguage): Checked<AxumLogs | undefined> => {
   const logs = config.server.logs;
 
   if (logs === undefined) return { kind: "ok", value: undefined };
 
-  // No `default`: a third language has to say how its routes say it.
+  // No `default`: another language has to say how its routes say it.
   switch (language) {
+    // Refused with the rest of what a Java project does not have (`javaProblems`),
+    // which is asked before this.
+    case "java":
+      return { kind: "ok", value: undefined };
     case "typescript":
       return {
         kind: "problem",
@@ -579,7 +598,7 @@ const SECURITY_SCHEMES: Readonly<Record<CallerAuthId, unknown>> = {
  */
 const rulesOf = (
   entry: ResourceEntry,
-  auth: CallerAuthId | undefined,
+  auth: Asker | undefined,
   path: readonly string[],
 ): Checked<AccessRules | undefined> => {
   if (auth === undefined) {
@@ -600,7 +619,11 @@ const rulesOf = (
     return {
       kind: "problem",
       problem: invalidConfig(
-        `This project identifies its callers ("auth": "${auth}"), so every resource says who each of its operations is open to, and this one does not. Add "access", such as ${JSON.stringify(STARTER_ACCESS)}: each rule is "anyone", "signed-in" or a list of roles.`,
+        `${
+          auth === OWN_IDENTIFY
+            ? "Another resource of this project has rules about who is calling"
+            : `This project identifies its callers ("auth": "${auth}")`
+        }, so every resource says who each of its operations is open to, and this one does not. Add "access", such as ${JSON.stringify(STARTER_ACCESS)}: each rule is "anyone", "signed-in" or a list of roles.`,
         [...path, "access"],
       ),
     };
@@ -986,6 +1009,8 @@ const answeredTwice = (
   entries: readonly Entry[],
   /** Whether the project identifies its callers, and so answers who is calling at a path of its own. */
   asks: boolean,
+  /** Whether its app answers a health check. A Java service has none yet. */
+  checked = true,
 ): readonly Diagnostic[] => {
   const elsewhere = 'Serve the description at a path of its own, such as "/openapi.json".';
 
@@ -1013,15 +1038,33 @@ const answeredTwice = (
             : []),
         ]
       : []),
+    ...(checked
+      ? []
+      : entries
+          .filter(({ resource }) => servedAt(resource) === ERROR_PATH)
+          .map(({ index, resource }) =>
+            invalidConfig(
+              `"${resource.name}" would be served under ${ERROR_PATH}, where Spring answers a request no route took, and a service with two answers at one path does not start. Give the resource a different "plural".`,
+              ["resources", String(index), "plural"],
+            ),
+          )),
+    ...(!checked && openapi === ERROR_PATH
+      ? [
+          invalidConfig(
+            `"openapi" is "${openapi}", where Spring answers a request no route took, and a service with two answers at one path does not start. ${elsewhere}`,
+            ["server", "openapi"],
+          ),
+        ]
+      : []),
     ...entries
-      .filter(({ resource }) => servedAt(resource) === HEALTH_PATH)
+      .filter(({ resource }) => checked && servedAt(resource) === HEALTH_PATH)
       .map(({ index, resource }) =>
         invalidConfig(
           `"${resource.name}" would be served under ${HEALTH_PATH}, which the app answers itself: it is its health check, and it answers before any resource is asked, so a list of these would never be reached. Give the resource a different "plural".`,
           ["resources", String(index), "plural"],
         ),
       ),
-    ...(openapi === HEALTH_PATH
+    ...(checked && openapi === HEALTH_PATH
       ? [
           invalidConfig(
             `"openapi" is "${openapi}", which is the app's own health check. That answers first, so the description would never be served. ${elsewhere}`,
@@ -1385,7 +1428,7 @@ const inAnotherLanguage = (): string =>
  */
 const webPlaceProblems = (
   config: ProjectConfig,
-  language: "typescript" | "rust",
+  language: ServerLanguage,
   root: string,
 ): readonly Diagnostic[] => {
   const out = config.web?.out;
@@ -1395,8 +1438,11 @@ const webPlaceProblems = (
     !holds(resolve(root, one), resolve(root, other)) &&
     !holds(resolve(root, other), resolve(root, one));
 
-  // No `default`: a third language has to say where its web side goes.
+  // No `default`: another language has to say where its web side goes.
   switch (language) {
+    // It has none, and a config that asks for one has been refused (`javaProblems`).
+    case "java":
+      return [];
     case "typescript":
       return out === undefined
         ? []
@@ -1462,7 +1508,7 @@ const webPlaceProblems = (
  */
 const webOf = async (
   config: ProjectConfig,
-  language: "typescript" | "rust",
+  language: ServerLanguage,
   root: string,
 ): Promise<Outcome<Web | undefined>> => {
   const web = config.web;
@@ -1673,7 +1719,7 @@ type Known = Readonly<{
 /** What a config settles before any schema is read, and how one entry is then generated. */
 type SettledProject = Readonly<{
   server: ServerStack;
-  language: "typescript" | "rust";
+  language: ServerLanguage;
   logs: AxumLogs | undefined;
   audited: Audited | undefined;
   imports: ImportEnding | undefined;
@@ -1789,7 +1835,12 @@ const settleProject = async (
     resolution.server.api === undefined
       ? "typescript"
       : apiFrameworks[resolution.server.api].language;
-  const misplaced = language === "rust" ? rustLayoutProblems(config) : [];
+  const misplaced =
+    language === "rust"
+      ? rustLayoutProblems(config)
+      : language === "java"
+        ? javaProblems(config)
+        : [];
 
   if (misplaced.length > 0) return failed(misplaced);
 
@@ -1862,6 +1913,21 @@ const settleProject = async (
   const webOut = web.value?.out === undefined ? undefined : posixPath(web.value.out);
   // Set only when callers are identified: `none` and nothing resolve alike.
   const auth = resolution.server.auth;
+  // Who says who is calling, where anybody does. A Java project has no way of
+  // finding out that is generated, and has rules all the same: it brings its own
+  // (`Identify`), which no config can name. So there the rules are what says that
+  // callers are asked. One rule is enough, and every resource then has to have
+  // them. "none" written out is a project that says nobody is asked.
+  const asks: Asker | undefined =
+    language === "java" &&
+    config.server.auth === undefined &&
+    config.resources.some(
+      ({ access, records, moves }) =>
+        access !== undefined || records !== undefined || moves !== undefined,
+    )
+      ? OWN_IDENTIFY
+      : auth;
+  const challenge = asks === OWN_IDENTIFY ? OWN_CHALLENGE : (auths[asks ?? "none"].challenge ?? "");
   const requested = async (
     entry: ResourceEntry,
     index: number,
@@ -1870,7 +1936,7 @@ const settleProject = async (
     const schemaPath = resolve(schemaRoot, entry.schema);
     const library = await schemaLibraryOf(entry, schemaPath, path);
     const operations = operationsOf(entry, path);
-    const rules = rulesOf(entry, auth, path);
+    const rules = rulesOf(entry, asks, path);
 
     if (library.kind === "problem") return failed<never>([library.problem]);
     if (operations.kind === "problem") return failed<never>([operations.problem]);
@@ -1902,22 +1968,24 @@ const settleProject = async (
       ...(config.server.openapi === undefined ? {} : { openapi: true }),
       ...(logs.value === undefined ? {} : { logs: logs.value }),
       ...(audited.value === undefined ? {} : { audited: audited.value }),
-      ...(rules.value === undefined || auth === undefined
+      ...(rules.value === undefined || asks === undefined
         ? {}
-        : { guard: { rules: rules.value, challenge: auths[auth].challenge ?? "" } }),
+        : { guard: { rules: rules.value, challenge } }),
       project: true,
       // A Rust project's app module declares what its resources share. One
       // with no app module has nowhere that does, and each declares its own.
       ...(language === "rust" && config.server.app !== undefined
         ? { appModule: cratePath(config.server.app) }
         : {}),
+      // And a Java project's classes are under one package.
+      ...(language === "java" ? { basePackage: packageOf(config) ?? "" } : {}),
     });
   };
   const asked = async (entry: ResourceEntry, index: number): Promise<Asked> => {
     const path = ["resources", String(index)];
     const request = await requested(entry, index);
-    const records = statedRecords(entry, auth, path);
-    const moves = statedMoves(entry, auth, path);
+    const records = statedRecords(entry, asks, path);
+    const moves = statedMoves(entry, asks, path);
 
     // All said where more than one is wrong: they are keys of one entry, and
     // none is fixed by fixing another.
@@ -2427,9 +2495,13 @@ export const generateProject = async (
           config.server.openapi,
           // What an app mounts: a resource with routes, in either language.
           entries.filter(
-            (entry) => entry.resource.mount !== undefined || entry.resource.module !== undefined,
+            (entry) =>
+              entry.resource.mount !== undefined ||
+              entry.resource.module !== undefined ||
+              entry.resource.java !== undefined,
           ),
           auth !== undefined,
+          language !== "java",
         );
   const first = [
     ...diagnostics,
@@ -2570,6 +2642,22 @@ export const generateProject = async (
 
   if (hasErrors(everything)) return failed(everything);
 
+  // What a Java project has beside its resources, its migrations among it:
+  // the same plan, as Liquibase reads one.
+  const java =
+    language === "java"
+      ? javaFiles(
+          config,
+          packageOf(config) ?? "",
+          resources.flatMap((resource): readonly JavaResource[] =>
+            resource.java === undefined ? [] : [resource.java],
+          ),
+          planned,
+        )
+      : undefined;
+
+  if (java?.kind === "failed") return failed([...everything, ...java.diagnostics]);
+
   const inMigrations = (file: GeneratedFile): GeneratedFile => ({
     ...file,
     path: `${posixPath(migrationsDir ?? "")}/${file.path}`,
@@ -2580,7 +2668,12 @@ export const generateProject = async (
   const placed: readonly Placed[] = [
     ...resources.flatMap((resource): readonly Placed[] => [
       ...resource.files.map((file) => ({
-        file: { ...file, path: `${out}/${resource.folder}/${file.path}` },
+        // A Java resource is in three places (its classes, their tests, what the
+        // tests read), so its files have their paths from the root already.
+        file:
+          resource.java === undefined
+            ? { ...file, path: `${out}/${resource.folder}/${file.path}` }
+            : file,
         what: `"${resource.name}"'s ${file.path}`,
         key: ["server", "out"],
         named: false,
@@ -2686,7 +2779,8 @@ export const generateProject = async (
           },
         ]),
     ...(language === "rust" ? rustModules(config, resources, auth, logs, audited) : []),
-    ...(planned?.migration === undefined
+    ...(java?.value ?? []),
+    ...(planned?.migration === undefined || java !== undefined
       ? []
       : [
           {
@@ -2696,7 +2790,7 @@ export const generateProject = async (
             named: false,
           },
         ]),
-    ...(planned?.snapshot === undefined
+    ...(planned?.snapshot === undefined || java !== undefined
       ? []
       : [
           {
@@ -2750,7 +2844,7 @@ export const generateProject = async (
       resources: resources.map((resource) => resource.name),
       copyIn,
     },
-    [...everything, ...unclosed, ...uninstalled, ...unlisted],
+    [...everything, ...(java?.diagnostics ?? []), ...unclosed, ...uninstalled, ...unlisted],
   );
 };
 
@@ -2773,6 +2867,12 @@ export const publishedOf = async (root: string): Promise<Published> => {
 
   if (config.kind === "failed" || settled.kind === "failed") {
     throw new Error(`${file}: ${settled.diagnostics.map(({ message }) => message).join(" ")}`);
+  }
+
+  if (settled.value.language === "java") {
+    throw new Error(
+      `${file}: the service is Java, and there is no run in a browser for one yet, so nothing is published for it.`,
+    );
   }
 
   if (settled.value.language !== "rust") {
@@ -3350,7 +3450,10 @@ const keyAt = (cwd: string, path: string): string => posixPath(relative(cwd, res
  * after one of them moved knows the old one for formation's.
  */
 const foldersOf = (config: ProjectConfig, cwd: string): readonly string[] => [
-  keyAt(cwd, config.server.out),
+  // A Java resource's tests are in a second folder, of the same package.
+  ...(languageOf(config) === "java" ? javaFolders(config) : [config.server.out]).map((folder) =>
+    keyAt(cwd, folder),
+  ),
   ...(config.web?.out === undefined ? [] : [keyAt(cwd, config.web.out)]),
 ];
 
@@ -4103,6 +4206,11 @@ export type CreateOptions = ProjectRunOptions &
      * `refusedName`). Default: the directory's name, made into one.
      */
     name?: string;
+    /**
+     * The package a Java project's classes are under, for a template in Java.
+     * Default: the project's name, made into one.
+     */
+    basePackage?: string;
     /** The version range of @formationjs/cli the project depends on. */
     cli: string;
     /** This version of formation, exactly, for the project's record of what made it. */
@@ -4214,7 +4322,7 @@ const refusedName = (name: string | undefined): readonly Diagnostic[] => {
 };
 
 /** The language a project is written in, which is its API framework's. */
-const languageOf = (config: ProjectConfig): "typescript" | "rust" => {
+export const languageOf = (config: ProjectConfig): ServerLanguage => {
   const id = apiFrameworkIds.find((candidate) => candidate === config.server.api);
 
   return id === undefined ? "typescript" : apiFrameworks[id].language;
@@ -4225,7 +4333,7 @@ const languageOf = (config: ProjectConfig): "typescript" | "rust" => {
  * A Rust project's name is written into `Cargo.toml`, into the paths its own
  * code names the crate by, and into its image as the program's name.
  */
-const crateNameProblem = (name: string): string | undefined =>
+export const crateNameProblem = (name: string): string | undefined =>
   /^[a-z][a-z0-9_-]*$/.test(name)
     ? isRustWord(name)
       ? "that is a word Rust keeps for itself, and its code has to name the crate"
@@ -4500,6 +4608,9 @@ export const variablesFor = (
   ui: uiLabel(config.web?.ui),
   crate: name.replace(/-/g, "_"),
   slug: slugOf(name),
+  // From the config and not from the name: it is what was asked for at the
+  // create, and an upgrade has the config and nothing else that says it.
+  package: languageOf(config) === "java" ? (packageOf(config) ?? "") : "",
 });
 
 /** A project as it would be written, in its two halves: whose file each is stays known. */
@@ -4721,6 +4832,21 @@ const quotedForShells = (directory: string): string =>
       : `"${directory}"`;
 
 /**
+ * Where a word that a template does not offer is what another of ours is written for: axum and
+ * spring are each a language, and so a template and not a choice of one. Nothing where none is.
+ */
+const writtenFor = (option: TemplateOption, value: string): string => {
+  const id = templateIds.find(
+    (each) =>
+      templates[each].status === "available" &&
+      templates[each].options[option] === undefined &&
+      isHeld(templates[each], option, value),
+  );
+
+  return option !== "api" || id === undefined ? "" : ` For ${apiLabel(value)}, create from ${id}.`;
+};
+
+/**
  * `formation create <directory>`: a new project, from a template.
  *
  * The template supplies what is decided once (layout, toolchain, the entry
@@ -4788,7 +4914,7 @@ export const executeCreate = async (
         message:
           chosen.offered.length === 0
             ? shutOption(calledAs(source), template, chosen.option)
-            : `The ${calledAs(source)} does not offer --${chosen.option} "${chosen.value}". It offers: ${chosen.offered.join(", ")}.`,
+            : `The ${calledAs(source)} does not offer --${chosen.option} "${chosen.value}". It offers: ${chosen.offered.join(", ")}.${writtenFor(chosen.option, chosen.value)}`,
       },
     ]);
   }
@@ -4799,8 +4925,28 @@ export const executeCreate = async (
   // refused it for a package.json it does not have. Where such a project
   // has one all the same (its browser's half), that is found out from the
   // files it is made of, further down.
-  const rustic = languageOf(configFor(template, chosen.choices)) === "rust";
-  const misnamed = rustic ? [] : refusedName(options.name);
+  // A Java project's name is its jar's and Gradle's, and is held to what those take.
+  const language = languageOf(configFor(template, chosen.choices));
+  const misnamed = [
+    ...(language === "rust"
+      ? []
+      : language === "java"
+        ? refusedJavaName(options.name)
+        : refusedName(options.name)),
+    // It goes into the paths of every class and into their text, so nothing
+    // else is looked at while it is wrong.
+    ...(options.basePackage === undefined
+      ? []
+      : language === "java"
+        ? refusedPackage(options.basePackage)
+        : [
+            {
+              severity: "error" as const,
+              code: "stack/incompatible" as const,
+              message: `--java-package is the Java package a project's classes are under, and the ${calledAs(source)} is not written in Java. Leave --java-package out, or create from ${JAVA_TEMPLATE}.`,
+            },
+          ]),
+  ];
 
   if (misnamed.length > 0) return failedRun({ command: "create" }, "usage", misnamed);
 
@@ -4874,23 +5020,34 @@ export const executeCreate = async (
       ]);
     }
 
+    // A name taken from the directory is used only where it can be the
+    // name: nobody typed it, so there is nobody to tell that it cannot.
+    const named = options.name ?? packageName(root);
+    const usable =
+      language === "rust"
+        ? crateNameProblem(named) === undefined
+        : language === "java"
+          ? javaNameProblem(named) === undefined
+          : true;
+    const name = options.name === undefined && !usable ? "app" : named;
+    // Where the project's own files go, which for Java is the one thing a
+    // template's config cannot say ahead of time.
+    const placed =
+      language === "java"
+        ? underPackage(asked.value, options.basePackage ?? packageFor(name))
+        : asked.value;
     const config =
       own === undefined
-        ? asked.value
+        ? placed
         : withStarterAccess({
-            ...asked.value,
+            ...placed,
             resources: own.map(({ path, name: from }) => ({
               schema: path,
               // Of a document that says no name of its own (`namingOf`).
               ...(from === undefined ? {} : { name: from }),
             })),
           });
-    const rust = languageOf(config) === "rust";
-    // A name taken from the directory is used only where it can be the
-    // name: nobody typed it, so there is nobody to tell that it cannot.
-    const named = options.name ?? packageName(root);
-    const name =
-      rust && options.name === undefined && crateNameProblem(named) !== undefined ? "app" : named;
+    const rust = language === "rust";
     const uncrated = rust ? refusedCrateName(options.name) : [];
 
     if (uncrated.length > 0) return failedRun({ command: "create" }, "usage", uncrated);
@@ -5015,29 +5172,40 @@ export const executeCreate = async (
       ...run,
       // Only what the project can do: a template of somebody's own need not
       // have the script ours have, or be a package at all.
-      next: rust
-        ? [
-            `cd ${quotedForShells(directory)}`,
-            "cargo test",
-            // A crate with an app in a package beside it is run from there,
-            // where the one script starts both: the tests first all the
-            // same, since they build the service the app's own tests ask.
-            ...(app === undefined
-              ? [cargoRun(config.server.auth, skeleton)]
-              : [
-                  `cd ${app}`,
-                  "npm install",
-                  ...copyInSteps(project.value, skeleton),
-                  ...(scriptsOf(skeleton, app)?.includes("dev") === true ? ["npm run dev"] : []),
-                ]),
-          ]
-        : [
-            `cd ${quotedForShells(directory)}`,
-            ...(scripts === undefined ? [] : ["npm install"]),
-            // Before the app is run: it imports them.
-            ...copyInSteps(project.value, skeleton),
-            ...(scripts?.includes("dev") === true ? ["npm run dev"] : []),
-          ],
+      next:
+        language === "java"
+          ? [
+              `cd ${quotedForShells(directory)}`,
+              // What there is to run them with, in a template of anybody's.
+              ...(skeleton.some(({ path }) => path === "gradlew")
+                ? ["./gradlew check", "./gradlew bootRun"]
+                : []),
+            ]
+          : rust
+            ? [
+                `cd ${quotedForShells(directory)}`,
+                "cargo test",
+                // A crate with an app in a package beside it is run from there,
+                // where the one script starts both: the tests first all the
+                // same, since they build the service the app's own tests ask.
+                ...(app === undefined
+                  ? [cargoRun(config.server.auth, skeleton)]
+                  : [
+                      `cd ${app}`,
+                      "npm install",
+                      ...copyInSteps(project.value, skeleton),
+                      ...(scriptsOf(skeleton, app)?.includes("dev") === true
+                        ? ["npm run dev"]
+                        : []),
+                    ]),
+              ]
+            : [
+                `cd ${quotedForShells(directory)}`,
+                ...(scripts === undefined ? [] : ["npm install"]),
+                // Before the app is run: it imports them.
+                ...copyInSteps(project.value, skeleton),
+                ...(scripts?.includes("dev") === true ? ["npm run dev"] : []),
+              ],
     };
   });
 };

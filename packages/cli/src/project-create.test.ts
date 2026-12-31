@@ -81,13 +81,13 @@ describe("creating a project", () => {
   it("says what to do next only where there is a project to do it in", () =>
     inDirectory(async (directory) => {
       const planned = await Promise.all(
-        ["service", "rust-service"].map((template) =>
+        ["service", "rust-service", "spring-service"].map((template) =>
           executeCreate("shop", { ...create, template, dryRun: true }, directory),
         ),
       );
 
-      expect(planned.map(({ ok }) => ok)).toEqual([true, true]);
-      expect(planned.map(({ next }) => next)).toEqual([undefined, undefined]);
+      expect(planned.map(({ ok }) => ok)).toEqual([true, true, true]);
+      expect(planned.map(({ next }) => next)).toEqual([undefined, undefined, undefined]);
       expect(await readdir(directory)).toEqual([]);
       expect((await executeCreate("shop", create, directory)).next).toContain("cd shop");
     }));
@@ -858,7 +858,7 @@ describe("creating a project", () => {
       );
 
       expect(errors(onService)[0]?.message).toBe(
-        'The service template does not offer --api "axum". It offers: hono, express, fastify.',
+        'The service template does not offer --api "axum". It offers: hono, express, fastify. For axum (Rust), create from rust-service.',
       );
       expect(errors(onRust)[0]?.message).toBe(
         "The rust-service template does not leave --api open: it is written for axum alone. Leave --api out, or create from a template that leaves it open: service (hono, express, fastify); fullstack (hono, express, fastify).",
@@ -1260,7 +1260,7 @@ describe("creating a project", () => {
       const unknown = await executeCreate("b", { ...create, template: "blog" }, directory);
 
       expect(unknown.diagnostics[0]?.message).toContain(
-        "Known: service, rust-service, fullstack, rust-fullstack, rust-fullstack-single.",
+        "Known: service, rust-service, spring-service, fullstack, rust-fullstack, rust-fullstack-single.",
       );
     }));
 });

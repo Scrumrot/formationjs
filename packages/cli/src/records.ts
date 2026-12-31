@@ -26,6 +26,15 @@ import { readRecords, resolveAccess, resolveRecords } from "@formationjs/resourc
  * subject.
  */
 
+/**
+ * What stands for a way of identifying callers in a project that brings its own, where the
+ * config has no word for it: a Java service asks a bean of the project's (`Identify`).
+ */
+export const OWN_IDENTIFY = "own-identify";
+
+/** How callers are identified, where they are: a way the registry has, or the project's own. */
+export type Asker = CallerAuthId | typeof OWN_IDENTIFY;
+
 /** A problem with what a config says under `records`, once the file itself has been read. */
 const unusable = (message: string, path: readonly string[]): Diagnostic => ({
   severity: "error",
@@ -52,7 +61,7 @@ export type StatedRecords =
  */
 export const statedRecords = (
   entry: ResourceEntry,
-  auth: CallerAuthId | undefined,
+  auth: Asker | undefined,
   path: readonly string[],
 ): StatedRecords => {
   if (entry.records === undefined) return { kind: "stated", rules: undefined };

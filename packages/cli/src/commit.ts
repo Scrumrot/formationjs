@@ -1,6 +1,8 @@
 import * as fs from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
 
+import { encodingOf } from "@formationjs/project";
+
 import type { Attempt } from "./cause.js";
 import { attempt, codeOf, messageOf, sleep } from "./cause.js";
 
@@ -159,7 +161,15 @@ const stage = (files: readonly Staged[], disk: Disk): Promise<Staging> =>
         return { ...staging, made, refusal: refused(writable.cause) };
       }
 
-      const written = await attempt(() => disk.writeFile(temporary, file.content, "utf8"));
+      // A file that begins by naming its interpreter is one to be run, and a
+      // new project's `./gradlew` has to run as it was written. Windows has no
+      // such bit, and nothing here is lost by asking for it there.
+      const written = await attempt(() =>
+        disk.writeFile(temporary, file.content, {
+          encoding: encodingOf(file.destination),
+          ...(file.content.startsWith("#!") ? { mode: 0o755 } : {}),
+        }),
+      );
 
       return {
         temporaries: [...staging.temporaries, temporary],

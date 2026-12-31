@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import type { AxumLogs, AxumMounted } from "@formationjs/api-axum";
 import { AXUM_LOGS, emitAxumResource, isAxumLogs } from "@formationjs/api-axum";
+import { emitSpringResource } from "@formationjs/api-spring";
 import { expressAdapter } from "@formationjs/api-express";
 import { fastifyAdapter } from "@formationjs/api-fastify";
 import { honoAdapter } from "@formationjs/api-hono";
@@ -132,6 +133,7 @@ import {
   mountedAsks,
   needsManaged,
   ownHolds,
+  serverNames,
   follows,
   tells,
   writes,
@@ -155,6 +157,8 @@ import {
   layoutUnused,
   listColumnsOf,
 } from "./layout.js";
+import type { JavaResource } from "./java.js";
+import { JAVA_TEMPLATE, headedJava, javaLayoutUnused } from "./java.js";
 import { exclusively } from "./lock.js";
 import type {
   FormTarget,
@@ -198,6 +202,16 @@ export const apiAdapters: Readonly<Partial<Record<ApiFrameworkId, ApiAdapter>>> 
   hono: honoAdapter,
   express: expressAdapter,
   fastify: fastifyAdapter,
+};
+
+/**
+ * The frameworks a resource is written for in Java, by the function that writes it. Apart from
+ * `resourceEmitters`, because a Java resource is not a folder: its classes, their tests and
+ * what the tests read are in three places, each under the project's one package. So it is
+ * written for a project and never by itself (`checkJava`).
+ */
+export const javaEmitters: Readonly<Partial<Record<ApiFrameworkId, typeof emitSpringResource>>> = {
+  spring: emitSpringResource,
 };
 
 /** A resource emitted whole, in a language the server kit is not written in. */
@@ -397,6 +411,11 @@ export type ResourceRequest = Readonly<{
    */
   appModule?: string;
   /**
+   * The package the project's classes are under: `com.example.shop`. Only a Java resource
+   * reads it, and none is written without it.
+   */
+  basePackage?: string;
+  /**
    * How its routes say why they answered 500, where whoever asks has said:
    * a line on standard error, or an event of the `tracing` crate. Only a Rust
    * resource reads it. Left out, it is the line, which asks nothing of the
@@ -433,6 +452,13 @@ export type GeneratedResource = Readonly<{
   mount?: Omit<Mounted, "from">;
   /** The same, for a resource written as a Rust module: what its project's app mounts it by. */
   module?: AxumMounted;
+  /**
+   * The same, for a resource written as Java classes: the resource itself and the rules it was
+   * written with, since what a Java project has around its resources is written from both. Its
+   * `files` then have their paths from the project's root and not from `folder`, which is
+   * the path it is served under and nothing on the disk.
+   */
+  java?: JavaResource;
   /**
    * The web side of a resource whose routes are in another language, when one
    * was asked for and given a place: its folder inside `webOutDir`, and the
@@ -698,7 +724,7 @@ const guardOf = (request: ResourceRequest["guard"], resource: Resource): Guarded
  */
 const callerUnknown = (
   resource: Resource,
-  request: Pick<ResourceRequest, "project">,
+  request: Pick<ResourceRequest, "project" | "basePackage">,
   guard: Guard | undefined,
 ): readonly Diagnostic[] =>
   managedWith(resource, "created-by").flatMap((entry): readonly Diagnostic[] => {
@@ -706,6 +732,12 @@ const callerUnknown = (
     const refuse = (message: string): readonly Diagnostic[] => [
       { severity: "error", code: "resource/caller-unusable", message, path: entry.field.path },
     ];
+
+    if (guard === undefined && request.basePackage !== undefined) {
+      return refuse(
+        `${said}, and nothing asks who is calling. Say who may do what under "access" in the entry of each of this project's resources, and give the service an Identify bean of its own, which finds out who is calling; or take the keyword off the field.`,
+      );
+    }
 
     if (guard === undefined) {
       return refuse(
@@ -2579,6 +2611,49 @@ export const generateResource = async (
     ]);
   }
 
+  const java = request.server.api === undefined ? undefined : javaEmitters[request.server.api];
+
+  if (java !== undefined) {
+    const { guard } = guarded;
+    const emitted = java({
+      resource,
+      schemaOrigin: ingested.value.origin,
+      // Left out only where somebody calls this and not the CLI, and refused there as no package.
+      basePackage: request.basePackage ?? "",
+      ...(request.server.database === "postgres" ? { database: "postgres" } : {}),
+      ...(request.audited === undefined ? {} : { audit: request.audited }),
+      ...(guard === undefined
+        ? {}
+        : { access: { access: guard.access, challenge: guard.challenge } }),
+      ...(guard?.records === undefined ? {} : { records: guard.records }),
+    });
+    const said = [
+      ...ingested.diagnostics,
+      ...derived.diagnostics,
+      ...guarded.diagnostics,
+      ...emitted.diagnostics,
+      // Nothing below this branch is reached, and what is said of a layout
+      // nothing uses is said there.
+      ...(request.layout === undefined ? [] : [javaLayoutUnused(resource.name, request.layout.at)]),
+    ];
+
+    return hasErrors(said)
+      ? failed(said)
+      : ok(
+          {
+            name: resource.name,
+            folder: resource.slug,
+            files: headedJava(emitted.files),
+            java: { resource, ...(guard === undefined ? {} : { guard }) },
+            ...(request.openapi === true
+              ? { components: componentNames(resource, serverNames(resource)) }
+              : {}),
+            ...(request.server.database === "postgres" ? { table: tableDefinition(resource) } : {}),
+          },
+          said,
+        );
+  }
+
   if (whole !== undefined) {
     // Who a caller is, is said once for the whole project, by its app module:
     // a Rust type is its name, and every resource has to mean the same one.
@@ -3361,12 +3436,30 @@ export const auditDisagreement = (
       ];
 };
 
+/**
+ * `--api spring`, which this command does not write: one resource into a folder, from flags.
+ * A Java class is written against a package and against the kit beside it, and what makes both
+ * is a project. Said before anything else about the flags, since no others would do.
+ */
+const checkJava = (options: Pick<ResourceOptions, "api">): readonly Diagnostic[] =>
+  apiFrameworkIds.some((id) => id === options.api && javaEmitters[id] !== undefined)
+    ? [
+        optionError(
+          `formation resource writes one resource into a folder, and --api ${options.api ?? ""} writes classes that need a project around them: a package, and the kit they are written against. Create one with formation create <directory> --template ${JAVA_TEMPLATE}, and give it this schema with formation add.`,
+        ),
+      ]
+    : [];
+
 const generateAndDeliver = async (
   schemaArgument: string,
   options: ResourceOptions,
   cwd: string,
   within: string | undefined,
 ): Promise<RunResult> => {
+  const projectless = checkJava(options);
+
+  if (projectless.length > 0) return failedRun({ command: "resource" }, "usage", projectless);
+
   const schemaPath = resolve(cwd, schemaArgument);
   const schemaLibrary = checkSchemaLibrary(
     options.schema ?? (await inferSchemaLibrary(schemaPath)),

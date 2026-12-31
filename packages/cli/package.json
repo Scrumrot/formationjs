@@ -49,6 +49,7 @@
     "@formationjs/api-axum": "workspace:*",
     "@formationjs/api-fastify": "workspace:*",
     "@formationjs/api-hono": "workspace:*",
+    "@formationjs/api-spring": "workspace:*",
     "@formationjs/client-fetch": "workspace:*",
     "@formationjs/core": "workspace:*",
     "@formationjs/db-postgres": "workspace:*",

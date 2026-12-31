@@ -171,7 +171,13 @@ export const CHOICES: Readonly<Record<string, () => readonly Choice[]>> = {
       testRunnerIds.filter((id) => testRunners[id].style === "component"),
       (id) => testRunners[id],
     ),
-  "resource --api": () => choicesFrom(apiFrameworkIds, (id) => apiFrameworks[id]),
+  // Not the ones in Java, whose classes are written for a project and are
+  // refused here: `create --template` has that one.
+  "resource --api": () =>
+    choicesFrom(
+      apiFrameworkIds.filter((id) => apiFrameworks[id].language !== "java"),
+      (id) => apiFrameworks[id],
+    ),
   "resource --db": () => choicesFrom(databaseIds, (id) => databases[id]),
   "resource --client": () => choicesFrom(apiClientIds, (id) => apiClients[id]),
   "resource --state": () => choicesFrom(stateLibraryIds, (id) => stateLibraries[id]),

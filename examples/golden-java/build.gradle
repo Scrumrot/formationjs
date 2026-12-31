@@ -52,9 +52,15 @@ dependencies {
     testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
 }
 
+// The oldest Java the classes run on, whichever newer JDK compiles them: see gradle.properties.
+def javaRelease = providers.gradleProperty('javaRelease').getOrElse('').trim()
+
+if (!(javaRelease in ['17', '21', '25'])) {
+    throw new GradleException("javaRelease in gradle.properties is '${javaRelease}', and the service is made for Java 17, 21, 25.")
+}
+
 tasks.withType(JavaCompile).configureEach {
-    // The oldest Java the classes run on, whichever newer JDK compiles them.
-    options.release = 17
+    options.release = javaRelease as int
     options.encoding = 'UTF-8'
 }
 
@@ -64,6 +70,14 @@ jacoco {
 
 test {
     useJUnitPlatform()
+}
+
+// Started from here the service is somebody's own machine's, and answers nobody else. The jar is
+// not told so: a container has to answer from outside itself. SERVER_ADDRESS says otherwise.
+bootRun {
+    if ((System.getenv('SERVER_ADDRESS') ?: '').isBlank()) {
+        systemProperty 'server.address', '127.0.0.1'
+    }
 }
 
 // Written where SonarQube's scanner looks for it: build/reports/jacoco/test/jacocoTestReport.xml.

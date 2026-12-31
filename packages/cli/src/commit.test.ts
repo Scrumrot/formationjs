@@ -79,6 +79,35 @@ describe("committing a set of files", () => {
       expect(await scratch.read("src/orders/model.ts")).toBe("model");
     }));
 
+  // Asked of the write and not of the disk: Windows has no such bit to look at.
+  it("writes a script as one that may be run, and a wrapper jar as its bytes", () =>
+    inScratch(async (scratch) => {
+      const asked: unknown[] = [];
+      const jar = "gradle/wrapper/gradle-wrapper.jar";
+      const outcome = await commit(
+        staged(scratch, {
+          gradlew: "#!/bin/sh\n",
+          "notes.txt": "not #! at its start",
+          [jar]: Buffer.from([0, 255, 1]).toString("base64"),
+        }),
+        {
+          ...fs,
+          writeFile: (path, content, how) => {
+            asked.push(how);
+            return fs.writeFile(path, content, how);
+          },
+        } as Disk,
+      );
+
+      expect(outcome.kind).toBe("committed");
+      expect(asked).toEqual([
+        { encoding: "utf8", mode: 0o755 },
+        { encoding: "utf8" },
+        { encoding: "base64" },
+      ]);
+      expect([...(await fs.readFile(scratch.at(jar)))]).toEqual([0, 255, 1]);
+    }));
+
   it("replaces nothing when one of the files cannot be staged", () =>
     inScratch(async (scratch) => {
       await fs.mkdir(scratch.at("src"));

@@ -248,6 +248,7 @@ formation create my-api --auth oidc        # with its routes closed to callers i
 formation create my-api --graphql graph    # answering GraphQL at POST /graphql as well
 formation create my-api --mcp tools        # with tools for an agent at POST /mcp
 formation create my-api --template rust-service   # or in Rust, on axum
+formation create my-api --template spring-service # or in Java, on Spring Boot (from 0.9.0)
 formation create my-app --template fullstack --ui shadcn          # its app drawn with shadcn/ui
 formation create my-app --template fullstack --tests playwright   # with a browser's own run of its app
 formation create my-chat --template fullstack --resources thread.json,message.json   # about what you have
@@ -1872,6 +1873,7 @@ to say in the README without carrying a copy of the rest
 | ----------------------- | ----------------------------------------------------------------------------------------- | --------- |
 | `service`               | an HTTP API on Hono, Express or Fastify (`--api`) and Postgres, with an embedded database | available |
 | `rust-service`          | the same API as a Rust crate, on axum and Postgres, in memory until it is given one       | available |
+| `spring-service`        | the same API in Java, on Spring Boot and Postgres, built with Gradle (from 0.9.0)         | available |
 | `fullstack`             | the service, and a React app in front of it: a page for every resource, on Vite and MUI   | available |
 | `rust-fullstack`        | the Rust service, and that React app in front of it, in a package of its own (`web/`)     | available |
 | `rust-fullstack-single` | the Rust service and that React app as one container: the service serves the built app    | available |
@@ -1975,6 +1977,33 @@ resources and the next migration when a table changes. It describes itself at
 recreates it, lints and tests it, runs the program in memory and on a Postgres server
 across a restart, a pending migration and a failed one, and from outside the workspace
 builds and runs its image and its compose file.
+
+`spring-service` (from 0.9.0) is the same service in Java 17, on Spring Boot 4.2, built with
+the Gradle Wrapper. Its resources answer as the other two languages' do, over plain SQL through
+Spring's `JdbcClient`, and Liquibase runs the migrations formation writes:
+
+```bash
+formation create my-api --template spring-service --java-package com.example.shop
+cd my-api && ./gradlew check && ./gradlew bootRun     # http://localhost:8080
+```
+
+It needs a JDK, 17 or newer, and no npm install. `--java-package` is the package of its
+classes; left out, it is the project's name with each hyphen as an underscore. `./gradlew check`
+runs the generated tests and fails where fewer than 80% of the lines or of the branches are
+covered, which a created project passes with no test of its owner's. The JaCoCo XML report
+SonarQube reads is `build/reports/jacoco/test/jacocoTestReport.xml`. The Java release is
+`javaRelease` in `gradle.properties`: 17, 21 or 25. With no `DATABASE_URL` it keeps its
+records in memory and says so, and `DATABASE_PASSWORD_FILE` names a file the password is read
+from. [`examples/golden-app-spring`](./examples/golden-app-spring) is its committed output: CI
+recreates it, builds it on Java 17, 21 and 25, runs it in memory and on a Postgres server, and
+puts faults into it that its own tests have to notice.
+
+It has less than the other templates so far. It has no health check, container image, deployment
+files or CI workflow. It refuses by name, before a file is written, every `--auth`, a web app or
+a typed client, GraphQL, tools, CSV, a followed list, a state with moves, a field only the app
+can fill, and any database but Postgres. Access rules and record rules are generated, and the
+project supplies the bean that says who is calling (`Identify`): until it does, a route that is
+not open to anyone answers 401. `formation adopt` and `formation resource` do not write Java.
 
 `rust-fullstack` is that crate with the app in front of it, and is put together the way
 `fullstack` is: the `rust-service` template's files, with the same parts laid over them.
@@ -4559,6 +4588,7 @@ does not know about zustand, and adding either a state library or a UI kit is on
 | `@formationjs/api-express`           | API adapter: Express routes for a resource                                                |
 | `@formationjs/api-fastify`           | API adapter: Fastify routes for a resource                                                |
 | `@formationjs/api-axum`              | API adapter: a resource as a Rust module for axum                                         |
+| `@formationjs/api-spring`            | API adapter: a resource as Java classes for Spring Boot                                   |
 | `@formationjs/db-postgres`           | Database adapter: a Postgres table for a resource                                         |
 | `@formationjs/client-fetch`          | Client adapter: a typed fetch client for a resource's routes                              |
 | `@formationjs/project`               | The project config file, and the templates a project starts from                          |
@@ -4578,6 +4608,7 @@ pnpm laws         # the laws alone: claims held against schemas made at random
 pnpm golden       # build, regenerate examples/golden, typecheck and run every target stack
 pnpm golden:rust  # the Rust target: regenerate, clippy, and compare with the TypeScript service (needs cargo)
 pnpm golden:java  # the Java target: regenerate, lock its dependencies, build and test with Gradle, and compare with the TypeScript service (needs JDK 17 or newer)
+pnpm golden:app:java  # the Java project template: recreate it, build and test it with Gradle offline, run the jar, and plant faults in it (after golden:java)
 pnpm golden:app:rust  # the Rust project template: recreate it, lint and test it, run the program, and its app in a browser (one step takes openssl, and is skipped without it)
 pnpm check:packages   # every tarball holds what its manifest's exports, bin and files promise
 pnpm check:advisories # no version a template names, or a lock file holds, has a known vulnerability (asks osv.dev)

@@ -5,7 +5,9 @@ package golden.kit;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -13,21 +15,31 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * The description of every route, as an OpenAPI 3.1 document. It was written with the routes, and
- * is a file of the jar: nothing is worked out as the service runs.
+ * is a file of the jar. All that is put in as the service starts is what it is called, which is
+ * {@code spring.application.name}.
  */
 @RestController
 public class OpenApi {
-    static final String PATH = "/openapi.json";
+    public static final String PATH = "/openapi.json";
 
     private final byte[] document;
 
-    public OpenApi() throws IOException {
+    public OpenApi(@Value("${spring.application.name:}") String name) throws IOException {
         try (InputStream file = OpenApi.class.getResourceAsStream("/openapi.json")) {
             String read = new String(file.readAllBytes(), StandardCharsets.UTF_8);
 
             // Laid out in lines in the file, to be read there, and on one line to be sent.
-            document = Json.text(Json.parse(read)).getBytes(StandardCharsets.UTF_8);
+            document = Json.text(called(name, Json.parse(read))).getBytes(StandardCharsets.UTF_8);
         }
+    }
+
+    /** The document with the service's own name for its title, where it has one. */
+    @SuppressWarnings("unchecked")
+    private static Object called(String name, Object read) {
+        if (!name.isBlank()) {
+            ((Map<String, Map<String, Object>>) read).get("info").put("title", name);
+        }
+        return read;
     }
 
     @GetMapping(PATH)

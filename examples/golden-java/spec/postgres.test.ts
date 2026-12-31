@@ -503,11 +503,16 @@ describe.skipIf(DATABASE_URL === undefined)("in Postgres, the Java service", () 
   });
 
   it("says which setting is missing, and nothing of the one it cannot read", async () => {
-    const unset = await run(["--server.port=0"], {});
+    // Unset, a service keeps its records in memory. A migration has nothing to
+    // do there, and set to nothing it is a setting that did not arrive.
+    const unset = await run([MIGRATE], {});
+    const empty = await run(["--server.port=0"], { DATABASE_URL: "" });
     const wrong = await run(["--server.port=0"], { DATABASE_URL: "postgres://a:hunter2@h:x/d" });
 
     expect(unset.code).toBe(1);
     expect(unset.said).toContain("DATABASE_URL is not set");
+    expect(empty.code).toBe(1);
+    expect(empty.said).toContain("DATABASE_URL");
     expect(wrong.code).toBe(1);
     expect(wrong.said).toContain("DATABASE_URL is not the address of a Postgres database.");
     expect(wrong.said).not.toContain("hunter2");

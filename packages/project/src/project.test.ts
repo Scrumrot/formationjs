@@ -81,13 +81,13 @@ const PINNED = /^[\w.-]+\/[\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/;
 /** The files of one of this package's own templates, or a failed test saying why not. */
 const readTemplate = async (
   id: TemplateId,
-  variables: Omit<TemplateVariables, "crate" | "slug" | "ui">,
+  variables: Omit<TemplateVariables, "crate" | "package" | "slug" | "ui">,
   choices: TemplateChoices = {},
 ) => {
   const source = builtIn(id);
   const read = await readFrom(
     source.root,
-    { crate: "x", slug: "x", ui: "MUI", ...variables },
+    { crate: "x", package: "x", slug: "x", ui: "MUI", ...variables },
     choices,
     source.below,
   );
@@ -97,6 +97,13 @@ const readTemplate = async (
   }
   return read.value;
 };
+
+/**
+ * The templates that come with a workflow and the files a deployment is made of. The Java
+ * service has neither yet, and its README says so: once it does, it belongs in here, and
+ * everything these hold is asked of it as well.
+ */
+const deployed = templateIds.filter((id) => id !== "spring-service");
 
 const parse = (value: unknown) =>
   parseConfig(typeof value === "string" ? value : JSON.stringify(value), "formation.config.json");
@@ -647,6 +654,7 @@ describe("templates", () => {
     expect(templateIds).toEqual([
       "service",
       "rust-service",
+      "spring-service",
       "fullstack",
       "rust-fullstack",
       "rust-fullstack-single",
@@ -657,7 +665,22 @@ describe("templates", () => {
       "available",
       "available",
       "available",
+      "available",
     ]);
+  });
+
+  it("has no workflow and no deployment in the one template that says it has neither", async () => {
+    const paths = (await readTemplate("spring-service", { name: "x", cli: "*", api: "x" })).map(
+      ({ path }) => path,
+    );
+
+    expect(paths.length).toBeGreaterThan(10);
+    expect(
+      paths.filter((path) => /^(?:\.github|deploy)\/|^Dockerfile|^compose/.test(path)),
+    ).toEqual([]);
+    expect(await heldReadme("spring-service")).toContain(
+      "a container image, deployment files, a CI workflow",
+    );
   });
 
   it("renders a template's files with the project's name and CLI range", async () => {
@@ -764,7 +787,14 @@ describe("templates", () => {
       expect([
         id,
         content.split("\n").filter((line) => !line.startsWith("#") && line !== ""),
-      ]).toEqual([id, ["* text=auto eol=lf"]]);
+      ]).toEqual([
+        id,
+        [
+          "* text=auto eol=lf",
+          // The Gradle Wrapper's two: cmd.exe reads a batch file with CRLF, and a jar is no text.
+          ...(id === "spring-service" ? ["*.bat text eol=crlf", "*.jar binary"] : []),
+        ],
+      ]);
     });
   });
 
@@ -810,7 +840,7 @@ describe("templates", () => {
   // the release beside it for whoever moves it next.
   it("runs no action in a workflow by a name that can be moved: each is a whole commit", async () => {
     const created = await Promise.all(
-      templateIds.map(async (id) =>
+      deployed.map(async (id) =>
         (await readTemplate(id, { name: "x", cli: "*", api: "Hono" }))
           .filter((file) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(file.path))
           .map((file) => [`${id}: ${file.path}`, file.content] as const),
@@ -827,7 +857,7 @@ describe("templates", () => {
     );
     const workflows = [...created.flat(), ...read];
 
-    // Every template has one, and this repository has its two.
+    // Every one of those has one, and this repository has its two.
     expect(created.every((of) => of.length > 0)).toBe(true);
     expect(own.length).toBeGreaterThanOrEqual(2);
     workflows.forEach(([where, text]) => {
@@ -969,7 +999,7 @@ describe("templates", () => {
     });
 
     it("lets the Postgres beside it be fetched from somewhere else, and is Postgres 18 if not", async () => {
-      const each = await Promise.all(templateIds.map(async (id) => await reading(id)));
+      const each = await Promise.all(deployed.map(async (id) => await reading(id)));
 
       each.forEach((of) => {
         expect(of("compose.yaml")).toContain("    image: ${POSTGRES_IMAGE:-postgres:18}\n");
@@ -1220,7 +1250,15 @@ describe("a project's name as a cluster takes it", () => {
   it("is written wherever a template asks for it", async () => {
     const files = await readFrom(
       builtIn("service").root,
-      { name: "@acme/shop", cli: "*", api: "Hono", ui: "", crate: "x", slug: slugOf("@acme/shop") },
+      {
+        name: "@acme/shop",
+        cli: "*",
+        api: "Hono",
+        ui: "",
+        crate: "x",
+        package: "x",
+        slug: slugOf("@acme/shop"),
+      },
       { api: "hono" },
     );
     const api =
@@ -1463,6 +1501,7 @@ describe("what this package's templates are put together from", () => {
     api: "Hono",
     ui: "MUI",
     crate: "depot",
+    package: "depot",
     slug: "depot",
   };
   const AUTH = ["none", "oidc", "client-certificate"] as const;
@@ -2920,7 +2959,7 @@ describe("the whole-app template", () => {
       },
     );
 
-    it.each(templateIds)("says, in a %s's README, what its own files do", async (id) => {
+    it.each(deployed)("says, in a %s's README, what its own files do", async (id) => {
       const text = await readme(id);
       const of = await reading(id);
       // The action the example moves is the one the workflow runs, at the
@@ -3927,10 +3966,13 @@ describe("the lists in a template's README", () => {
   it("holds as many items in a list as the sentence before it says", async () => {
     const all = (await readmes()).map(({ at, lines }) => ({ at, lists: counted(lines) }));
 
-    // Found, in every one of them: a check that reads nothing passes.
-    all.forEach(({ at, lists }) => {
-      expect(lists.length, at).toBeGreaterThan(3);
-    });
+    // Found, in every one of them: a check that reads nothing passes. The
+    // Java service's counts no list, and has no deployment to count things of.
+    all
+      .filter(({ at }) => !at.startsWith("spring-service/"))
+      .forEach(({ at, lists }) => {
+        expect(lists.length, at).toBeGreaterThan(3);
+      });
     expect(
       all.flatMap(({ at, lists }) =>
         lists

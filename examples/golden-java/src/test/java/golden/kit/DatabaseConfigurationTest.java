@@ -3,14 +3,22 @@
 package golden.kit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.stream.Stream;
 
 import com.zaxxer.hikari.HikariDataSource;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.builder.SpringApplicationBuilder;
@@ -39,8 +47,8 @@ class DatabaseConfigurationTest {
         // Where nothing is and nobody listens: a start that read this one would not come up.
         System.setProperty("DATABASE_URL", "postgres://elsewhere@127.0.0.1:1/elsewhere");
         try {
-            start(Notes.PROFILE, "migrate").close();
-            start(Notes.PROFILE).close();
+            start("migrate").close();
+            start().close();
         } finally {
             if (before == null) {
                 System.clearProperty("DATABASE_URL");
@@ -54,14 +62,14 @@ class DatabaseConfigurationTest {
     void servesOnlyOnADatabaseThatHasBeenMigrated() {
         DATABASE.clear();
 
-        Exception refused = assertThrows(Exception.class, () -> start(Notes.PROFILE));
+        Exception refused = assertThrows(Exception.class, () -> start());
         Throwable cause = NestedExceptionUtils.getMostSpecificCause(refused);
 
         assertTrue(cause instanceof NotReady, cause.toString());
         assertTrue(cause.getMessage().startsWith("The database is behind"), cause.getMessage());
 
-        start(Notes.PROFILE, "migrate").close();
-        try (ConfigurableApplicationContext app = start(Notes.PROFILE)) {
+        start("migrate").close();
+        try (ConfigurableApplicationContext app = start()) {
             HikariDataSource pool = app.getBean(HikariDataSource.class);
 
             assertEquals(10, pool.getMaximumPoolSize());
@@ -69,18 +77,42 @@ class DatabaseConfigurationTest {
         }
     }
 
+    /** The password out of the URL and in a file, which has to do as well. */
+    @Test
+    void signsInWithThePasswordAFileHolds(@TempDir Path folder) throws IOException {
+        String url = DATABASE.url();
+        String password = DatabaseUrl.read(url).password();
+
+        assumeTrue(password != null, "TEST_DATABASE_URL has no password to put in a file");
+
+        Path file = Files.writeString(folder.resolve("password"), password + "\n");
+        String without = url.replaceFirst("://([^:/?#]*):[^/?#]*@", "://$1@");
+
+        assertNull(DatabaseUrl.read(without).password());
+        DATABASE.clear();
+        run(without, "--DATABASE_PASSWORD_FILE=" + file, "migrate").close();
+        run(without, "--DATABASE_PASSWORD_FILE=" + file, "default").close();
+    }
+
     private static ConfigurableApplicationContext start(String... profiles) {
+        return run(DATABASE.url(), "--DATABASE_PASSWORD_FILE=", profiles);
+    }
+
+    private static ConfigurableApplicationContext run(
+            String url, String passwordFile, String... profiles) {
         return new SpringApplicationBuilder(App.class)
                 .web(WebApplicationType.NONE)
                 .registerShutdownHook(false)
-                .profiles(profiles)
+                .profiles(Stream.concat(Stream.of(Notes.PROFILE), Stream.of(profiles))
+                        .toArray(String[]::new))
                 // As arguments, which Spring reads before anything the process inherits. Given
                 // as a default, the address would lose to a DATABASE_URL in the shell, and the
                 // shell's is most often the database a developer runs the service on: this test
                 // would have migrated that one. And as lazily as a project may ask to be
                 // started, since the check is not a thing that may wait to be asked for.
                 .run(
-                        "--DATABASE_URL=" + DATABASE.url(),
+                        "--DATABASE_URL=" + url,
+                        passwordFile,
                         "--spring.main.lazy-initialization=true");
     }
 }

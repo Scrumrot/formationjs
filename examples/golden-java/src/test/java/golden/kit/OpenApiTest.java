@@ -4,6 +4,7 @@ package golden.kit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Map;
@@ -17,8 +18,17 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 class OpenApiTest {
     @Test
     void servesTheDocument() throws Exception {
+        assertEquals("a \"name\"", titleOf(served("a \"name\"")));
+        assertNotEquals("", titleOf(served("")));
+    }
+
+    private static Object titleOf(Map<?, ?> document) {
+        return ((Map<?, ?>) document.get("info")).get("title");
+    }
+
+    private static Map<?, ?> served(String name) throws Exception {
         MockHttpServletResponse answer =
-                MockMvcBuilders.standaloneSetup(new OpenApi())
+                MockMvcBuilders.standaloneSetup(new OpenApi(name))
                         .build()
                         .perform(MockMvcRequestBuilders.get(OpenApi.PATH))
                         .andReturn()
@@ -32,7 +42,8 @@ class OpenApiTest {
         assertEquals(200, answer.getStatus());
         assertTrue(answer.getContentType().startsWith("application/json"));
         assertEquals("3.1.0", document.get("openapi"));
-        assertFalse(((Map<?, ?>) document.get("paths")).isEmpty());
+        assertTrue(document.get("paths") instanceof Map);
         assertFalse(sent.contains("\n"));
+        return document;
     }
 }

@@ -14,10 +14,12 @@ import { keptOf, namesCaller } from "@formationjs/server-kit";
 
 import { unboundNames } from "./emit-postgres.js";
 import { emitResourceFiles } from "./emit-resource.js";
-import { isKeyword } from "./java.js";
 import { emitKit } from "./kit/index.js";
 import { isTakenTypeName, namesFor, planModel } from "./model.js";
+import { isPackage, packageRefusal } from "./packages.js";
 
+export type { SpringAppInput, SpringAppOutput } from "./app.js";
+export { APPLICATION, emitSpringApp } from "./app.js";
 export type { JavaRelease, SpringBuildInput, SpringBuildOutput } from "./build.js";
 export {
   DEFAULT_JAVA_RELEASE,
@@ -29,17 +31,26 @@ export {
 } from "./build.js";
 export { KIT_CLASSES, KIT_FOLDER } from "./kit/index.js";
 export type { SpringMigrationsInput, SpringMigrationsOutput } from "./migrations.js";
-export { CHANGELOG_AUTHOR, MIGRATIONS_FOLDER, emitSpringMigrations } from "./migrations.js";
+export {
+  CHANGELOG_AUTHOR,
+  CHANGELOG_FOLDER,
+  MIGRATIONS_FOLDER,
+  emitSpringMigrations,
+  inLiquibase,
+} from "./migrations.js";
 export type { SpringOpenApiInput, SpringOpenApiOutput } from "./openapi.js";
 export { emitSpringOpenApi } from "./openapi.js";
 export { folderClashes } from "./model.js";
+export type { PackageRead } from "./packages.js";
+export { folderOf, packageIn, packageProblem, testFolderOf } from "./packages.js";
 export type { Translated } from "./pattern.js";
 export { translatePattern } from "./pattern.js";
 
 /**
- * A resource as Java classes for Spring Boot, in three parts:
+ * A resource as Java classes for Spring Boot, and the service around them:
  *
  *     build.gradle, settings.gradle       `emitSpringBuild`, once for a project
+ *     src/main/java/<base>/Application    `emitSpringApp`, the class the service is started with
  *     src/main/java/<base>/kit/           `emitSpringKit`, once for a project
  *     src/main/java/<base>/orders/        `emitSpringResource`, for each resource
  *       Order, OrderInput, OrderLine      the types
@@ -104,19 +115,6 @@ const unsupported = (message: string): Diagnostic => ({
   message,
 });
 
-/** Whether text is a package's name: words with dots between, none of them one Java keeps. */
-const isPackage = (name: string): boolean =>
-  name.split(".").every((part) => /^[a-z][a-z0-9_]*$/.test(part) && !isKeyword(part));
-
-const packageRefusal = (name: string): readonly Diagnostic[] =>
-  isPackage(name)
-    ? []
-    : [
-        unsupported(
-          `"${name}" cannot be a Java package: it is small letters, digits and underscores, in parts with a dot between, none of them a word Java keeps.`,
-        ),
-      ];
-
 /** The kit: the package every resource's classes are written against, and its tests. */
 export const emitSpringKit = ({
   basePackage,
@@ -141,26 +139,56 @@ const holdsHalf = (value: unknown): boolean =>
 
 const listed = (names: readonly string[]): string => names.map((name) => `"${name}"`).join(", ");
 
+/** Something asked for that is not written yet, and what to ask for in its place. */
+type NotYet = Readonly<{ what: string; instead: string }>;
+
 /** What is asked for that this target does not write yet, each by its name. */
-const notYet = (input: SpringInput): readonly string[] => {
+const notYet = (input: SpringInput): readonly NotYet[] => {
   const { resource } = input;
   const supplied = suppliedFields(resource).map((entry) => entry.name);
 
   return [
     ...(input.database === undefined
       ? []
-      : unboundNames(resource).map(
-          (name) =>
-            `a filter in Postgres by a field whose name holds a brace or a colon, or is the one a caller is bound as ("${name}")`,
-        )),
-    ...(input.csv === true ? ["lists and files of records as CSV"] : []),
-    ...(resource.followed === true ? ['a list that can be followed ("follow")'] : []),
+      : unboundNames(resource).map((name) => ({
+          what: `a filter in Postgres by a field whose name holds a brace or a colon, or is the one a caller is bound as ("${name}")`,
+          instead: "Give the field another name.",
+        }))),
+    ...(input.csv === true
+      ? [
+          {
+            what: "lists and files of records as CSV",
+            instead: 'Read the list as JSON, a page at a time by its "next".',
+          },
+        ]
+      : []),
+    ...(resource.followed === true
+      ? [
+          {
+            what: 'a list that can be followed ("follow")',
+            instead:
+              'Leave "follow" out, and read the list on from its last "next" for new records.',
+          },
+        ]
+      : []),
     ...(resource.moves === undefined
       ? []
-      : [`a state with moves ("${resource.moves.field}", "x-formation-moves")`]),
+      : [
+          {
+            what: `a state with moves ("${resource.moves.field}", "x-formation-moves")`,
+            instead:
+              'Take "x-formation-moves" off the field: whoever may update a record then sets it to any of its words.',
+          },
+        ]),
     ...(supplied.length === 0 || !supports(resource, "create")
       ? []
-      : [`a field only the app can fill (${listed(supplied)})`]),
+      : [
+          {
+            what: `a field only the app can fill (${listed(supplied)})`,
+            instead:
+              'Take "readOnly" off it for a client to send it, make it optional, or leave "create" out of "operations".',
+          },
+        ]),
   ];
 };
 
@@ -232,7 +260,7 @@ export const emitSpringResource = (input: SpringInput): SpringOutput => {
       ? []
       : [
           unsupported(
-            `"${resource.name}" would be written into the folder "${names.folder}", which cannot be a Java package: it is a word Java keeps, or begins with a digit. Give it another plural with --plural (or "plural" in a project's config).`,
+            `"${resource.name}" would be written into the folder "${names.folder}", which cannot be a Java package: it is a word Java keeps, a name Windows keeps for a device, or begins with a digit. Give it another plural with --plural (or "plural" in a project's config).`,
           ),
         ]),
     // As in Rust: text with half a pair in it is no text to a database, and a
@@ -245,8 +273,11 @@ export const emitSpringResource = (input: SpringInput): SpringOutput => {
         ]
       : []),
     ...unasked(input, guard, kept).map(unsupported),
-    ...[...notYet(input), ...plan.unsupported].map((what) =>
-      unsupported(`The spring target cannot yet generate this for "${resource.name}": ${what}.`),
+    ...[...notYet(input), ...plan.unsupported.map((what) => ({ what, instead: undefined }))].map(
+      ({ what, instead }) =>
+        unsupported(
+          `The spring target cannot yet generate this for "${resource.name}": ${what}.${instead === undefined ? "" : ` ${instead}`}`,
+        ),
     ),
   ];
 

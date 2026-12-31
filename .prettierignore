@@ -10,6 +10,8 @@ target/
 # Built by Gradle.
 examples/golden-java/build/
 examples/golden-java/.gradle/
+examples/golden-app-spring/build/
+examples/golden-app-spring/.gradle/
 
 # shadcn/ui components, exactly as its CLI wrote them. Kept verbatim so a refresh is a
 # clean diff against upstream rather than against our formatting of it.

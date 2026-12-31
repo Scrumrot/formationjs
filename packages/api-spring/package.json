@@ -1,7 +1,6 @@
 {
   "name": "@formationjs/api-spring",
   "version": "0.0.0",
-  "private": true,
   "description": "API adapter: a resource as Java classes for Spring Boot, with its model, validation, repository contract and routes.",
   "keywords": [
     "api",
@@ -46,5 +45,8 @@
     "@formationjs/resource": "workspace:*",
     "@formationjs/schema-zod": "workspace:*",
     "@formationjs/server-kit": "workspace:*"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

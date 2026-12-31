@@ -137,6 +137,7 @@ describe("what is read off the registry", () => {
     ).toEqual([
       ["service", "available"],
       ["rust-service", "available"],
+      ["spring-service", "available"],
       ["fullstack", "available"],
       ["rust-fullstack", "available"],
       ["rust-fullstack-single", "available"],

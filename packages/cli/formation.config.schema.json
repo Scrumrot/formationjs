@@ -16,13 +16,14 @@
       "additionalProperties": false,
       "properties": {
         "api": {
-          "description": "What answers HTTP. Left out, no routes are written. axum makes the project a Rust crate.",
+          "description": "What answers HTTP. Left out, no routes are written. axum makes the project a Rust crate, and spring a Java project that Gradle builds.",
           "type": "string",
           "enum": [
             "hono",
             "express",
             "fastify",
-            "axum"
+            "axum",
+            "spring"
           ]
         },
         "db": {
@@ -50,18 +51,18 @@
           "default": "none"
         },
         "out": {
-          "description": "The folder each resource's folder is created in, relative to this file.",
+          "description": "The folder each resource's folder is created in, relative to this file. In a Java project it is the folder of the project's package, such as src/main/java/com/example/shop.",
           "type": "string",
           "minLength": 1,
           "default": "src/resources"
         },
         "app": {
-          "description": "The module that mounts every resource, such as src/app.ts, or src/app.rs in a Rust project. It is regenerated on every run. Left out, none is written and the project mounts its resources itself.",
+          "description": "The module that mounts every resource, such as src/app.ts, or src/app.rs in a Rust project. It is regenerated on every run. Left out, none is written and the project mounts its resources itself. A Java project has to have it: Application.java, in the folder \"out\" names.",
           "type": "string",
           "minLength": 1
         },
         "migrations": {
-          "description": "The folder migrations are written to, relative to this file. Left out, none are written.",
+          "description": "The folder migrations are written to, relative to this file. Left out, none are written. A Java project has to have it: src/main/resources/db/changelog/migrations, where Liquibase looks.",
           "type": "string",
           "minLength": 1
         },

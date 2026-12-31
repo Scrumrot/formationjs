@@ -395,16 +395,30 @@ public abstract class RoutesContract<K, R, I> {
         R before = stored();
         Map<String, Object> sent = body("replace");
 
+        // Long enough for a time written by the replace to be another than the record's own.
+        Thread.sleep(5);
         assertEquals(200, send("PUT", address(before), sent, null).getStatus());
 
         R replaced = only();
 
         assertEquals(resource.key().apply(before), resource.key().apply(replaced));
         assertEquals(input(sent), input(sentOf(replaced)));
+        assertEquals(made(before), made(replaced));
 
         // Nothing said is nothing changed.
         assertEquals(200, send("PATCH", address(before), Map.of(), null).getStatus());
         assertEquals(input(sent), input(sentOf(only())));
+    }
+
+    /** When a record was made, which is what its list is in order of. Empty where nothing says. */
+    private List<Object> made(R stored) {
+        Map<String, Object> tree = Json.tree(stored);
+
+        return resource.ownOrder().stream()
+                .map(Column::name)
+                .filter(resource.owned()::contains)
+                .map(tree::get)
+                .toList();
     }
 
     @Test

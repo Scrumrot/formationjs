@@ -20,6 +20,9 @@ import org.springframework.context.ConfigurableApplicationContext;
  * picked, and {@code stop 52011} takes that one down. With a database's address after it,
  * {@code start} migrates that database and has the app keep its records there. It ends when nobody
  * is left to tell it anything, so a spec that dies leaves nothing behind.
+ *
+ * <p>The jar starts {@link Application}. This is the other class in it that can be started, and is
+ * asked for by its name: see {@code spec/service.ts}.
  */
 final class Services {
     private final InputStream told;
@@ -29,6 +32,10 @@ final class Services {
     Services(InputStream told, PrintStream said) {
         this.told = told;
         this.said = said;
+    }
+
+    public static void main(String[] args) {
+        new Services(System.in, System.out).serve();
     }
 
     void serve() {
@@ -52,7 +59,7 @@ final class Services {
     }
 
     private static SpringApplicationBuilder app(String profile) {
-        return new SpringApplicationBuilder(GoldenApplication.class)
+        return new SpringApplicationBuilder(Application.class)
                 .bannerMode(Banner.Mode.OFF)
                 .registerShutdownHook(false)
                 .profiles(profile)

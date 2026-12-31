@@ -94,6 +94,20 @@ describe("npm create formation", () => {
     ).toEqual(["--tests"]);
   });
 
+  // `npm create formation` is `npm exec create-formation`, and `--package` is
+  // npm's own there: it names a package to download and run. A flag of ours by
+  // that name would have npm fetch whatever is published as com.example.shop.
+  it("has no flag by the name npm runs a package by", () => {
+    const flags =
+      buildProgram()
+        .commands.find((command) => command.name() === "create")
+        ?.options.flatMap((option) => (option.long === undefined ? [] : [option.long])) ?? [];
+
+    expect(flags).toContain("--java-package");
+    expect(flags).not.toContain("--package");
+    expect(flags).not.toContain("--call");
+  });
+
   it("hands on --ui untouched, and looks for it among what npm kept", () => {
     const argv = ["node", "create-formation", "my-app", "--ui", "shadcn"];
     const flags =

@@ -252,7 +252,7 @@ export const buildProgram = (): Command => {
     .description("start a new project from a template, with its first resource generated")
     .option(
       "--template <id>",
-      "what kind of project: service, rust-service for Rust, fullstack or rust-fullstack for either with a React app in front of it, rust-fullstack-single for the Rust one as a single container that serves its own app, or the directory of a template of your own (./my-template)",
+      "what kind of project: service, rust-service for Rust, spring-service for Java, fullstack or rust-fullstack for either with a React app in front of it, rust-fullstack-single for the Rust one as a single container that serves its own app, or the directory of a template of your own (./my-template)",
       "service",
     )
     .option(
@@ -292,6 +292,10 @@ export const buildProgram = (): Command => {
       "--name <name>",
       "the package name, by npm's rules for a new package; default the directory's name",
     )
+    .option(
+      "--java-package <name>",
+      'the package a Java project\'s classes are under (com.example.shop), for spring-service: small letters, digits and underscores, in parts with a dot between. It is where the classes are written, and "out" under "server" in the config is its folder. Left out, the project\'s name with each hyphen as an underscore',
+    )
     .option("--cli <range>", "the version range of @formationjs/cli the project depends on")
     .option(
       "--force",
@@ -314,6 +318,7 @@ export const buildProgram = (): Command => {
       const data = optionalString(options["data"]);
       const graphql = optionalString(options["graphql"]);
       const mcp = optionalString(options["mcp"]);
+      const basePackage = optionalString(options["javaPackage"]);
 
       process.exitCode = await render(
         await executeCreate(directory, {
@@ -335,6 +340,7 @@ export const buildProgram = (): Command => {
           force: options["force"] === true,
           dryRun: options["dryRun"] === true,
           ...(name === undefined ? {} : { name }),
+          ...(basePackage === undefined ? {} : { basePackage }),
         }),
         options,
       );

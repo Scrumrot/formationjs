@@ -19,7 +19,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.context.annotation.Profile;
-import org.springframework.core.env.Environment;
+import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.io.ResourceLoader;
 
 /**
@@ -27,7 +27,8 @@ import org.springframework.core.io.ResourceLoader;
  *
  * <p>With none of them the service serves, and refuses to start on a database that is behind.
  * With {@code migrate} it brings the database up to date and ends, and serves nothing: that is
- * {@code application-migrate.properties}. With {@code memory} there is no database.
+ * {@code application-migrate.properties}. With {@code memory} there is no database, and that is
+ * how it starts where it is told of none: see {@link MemoryByDefault}.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties
@@ -37,8 +38,11 @@ public class DatabaseConfiguration {
 
     @Bean
     @ConfigurationProperties("spring.datasource.hikari")
-    HikariDataSource dataSource(Environment environment) {
-        return DatabaseUrl.read(environment.getProperty("DATABASE_URL")).pool();
+    HikariDataSource dataSource(ConfigurableEnvironment environment) {
+        DatabaseUrl url = DatabaseUrl.read(DatabaseUrl.given(environment, "DATABASE_URL"));
+        String passwordFile = DatabasePassword.file(environment);
+
+        return passwordFile == null ? url.pool() : url.pool(passwordFile);
     }
 
     /**

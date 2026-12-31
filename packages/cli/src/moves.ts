@@ -1,10 +1,10 @@
 import type { Diagnostic } from "@formationjs/core";
 import type { ResourceEntry } from "@formationjs/project";
-import type { CallerAuthId } from "@formationjs/registry";
 import { authIds, auths } from "@formationjs/registry";
 import type { AccessRules, MoveGrants, MoveRules, Resource } from "@formationjs/resource";
 import { readMoves, resolveMoves } from "@formationjs/resource";
 
+import type { Asker } from "./records.js";
 import { grantsOf } from "./records.js";
 
 /**
@@ -49,7 +49,7 @@ export type StatedMoves =
  */
 export const statedMoves = (
   entry: ResourceEntry,
-  auth: CallerAuthId | undefined,
+  auth: Asker | undefined,
   path: readonly string[],
 ): StatedMoves => {
   if (entry.moves === undefined) return { kind: "stated", rules: undefined };

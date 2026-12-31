@@ -233,7 +233,8 @@ describe("the config's schema: its choices are the ones formation takes", () => 
 
   it("api", () => {
     expect(serverChoices("api")).toEqual(
-      apiFrameworkIds.filter((id) => takes(resolveServer({ api: id }))),
+      // Beside the one database there is: a service in Java is written with one.
+      apiFrameworkIds.filter((id) => takes(resolveServer({ api: id, database: "postgres" }))),
     );
   });
 

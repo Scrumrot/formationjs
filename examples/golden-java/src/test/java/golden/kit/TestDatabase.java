@@ -224,7 +224,7 @@ public final class TestDatabase
     }
 
     /** The database and the schema in it, as a service is told them. */
-    String url() {
+    public String url() {
         String named = System.getenv(NAMED_BY).strip();
 
         return named

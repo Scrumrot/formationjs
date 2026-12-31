@@ -190,7 +190,7 @@ const dataPlanned: readonly string[] = dataLibraryIds.filter(
 // refused for a key nobody chose.
 const SERVER: Readonly<Record<(typeof SERVER_KEYS)[number], ConfigSchema>> = {
   api: oneOf(
-    "What answers HTTP. Left out, no routes are written. axum makes the project a Rust crate.",
+    "What answers HTTP. Left out, no routes are written. axum makes the project a Rust crate, and spring a Java project that Gradle builds.",
     available(apiFrameworkIds, apiFrameworks),
   ),
   db: oneOf("What stores records.", available(databaseIds, databases)),
@@ -203,14 +203,17 @@ const SERVER: Readonly<Record<(typeof SERVER_KEYS)[number], ConfigSchema>> = {
     available(authIds, auths),
     { default: NO_AUTH },
   ),
-  out: text("The folder each resource's folder is created in, relative to this file.", {
-    default: DEFAULT_OUT,
-  }),
+  out: text(
+    "The folder each resource's folder is created in, relative to this file. In a Java project it is the folder of the project's package, such as src/main/java/com/example/shop.",
+    {
+      default: DEFAULT_OUT,
+    },
+  ),
   app: text(
-    "The module that mounts every resource, such as src/app.ts, or src/app.rs in a Rust project. It is regenerated on every run. Left out, none is written and the project mounts its resources itself.",
+    'The module that mounts every resource, such as src/app.ts, or src/app.rs in a Rust project. It is regenerated on every run. Left out, none is written and the project mounts its resources itself. A Java project has to have it: Application.java, in the folder "out" names.',
   ),
   migrations: text(
-    "The folder migrations are written to, relative to this file. Left out, none are written.",
+    "The folder migrations are written to, relative to this file. Left out, none are written. A Java project has to have it: src/main/resources/db/changelog/migrations, where Liquibase looks.",
   ),
   openapi: text(
     "The path the app serves its OpenAPI description at, such as /openapi.json. Left out, no description is generated or served.",

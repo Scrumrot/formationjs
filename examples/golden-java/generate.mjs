@@ -20,13 +20,15 @@
 //   notice   no rule about its records: open to anyone, to whoever is signed
 //            in, to a role, and to either of two
 //
-// It calls the emitter itself and not the CLI, which every other golden does.
-// The registry lists Spring Boot as planned and the CLI refuses it by name, so
-// there is no command to run yet. What the CLI adds to a file (its header) is
-// added here, in its words, and its reader of schemas is used as it is.
+// It calls the emitter itself and not the CLI, which every other golden does. A
+// project of the CLI's keeps its migrations, and has rules for every resource
+// or for none. This one is made from nothing each time, with rules for some.
+// What the CLI makes is held by `examples/golden-app-spring`. What it adds to a
+// file (its header) is added here, in its words, and its reader of schemas is
+// used as it is.
 //
-// Written by hand, and never touched by this: `src/main/java/golden/*.java`,
-// `src/test/java/golden/*.java`, the wrapper Gradle wrote for itself
+// Written by hand, and never touched by this: `Services`, `ServicesTest` and
+// `TablesTest` in `src/*/java/golden/`, the wrapper Gradle wrote for itself
 // (`gradlew`, `gradlew.bat`, `gradle/wrapper/`), and the spec. Nor the lock
 // files, which are Gradle's too: `npm run lock` writes them, after this.
 import { execFileSync } from "node:child_process";
@@ -35,6 +37,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  emitSpringApp,
   emitSpringBuild,
   emitSpringKit,
   emitSpringMigrations,
@@ -218,6 +221,16 @@ const generate = async () => {
       emitSpringBuild({ name: "golden-java", basePackage: BASE, database: DATABASE }),
     ),
     ...filesOf("kit", emitSpringKit({ basePackage: BASE, database: DATABASE })),
+    ...filesOf(
+      "app",
+      emitSpringApp({
+        basePackage: BASE,
+        resources,
+        guards: Object.fromEntries(
+          Object.entries(rules).map(([slug, { access }]) => [slug, access]),
+        ),
+      }),
+    ),
     ...resources.flatMap((resource) =>
       filesOf(
         resource.slug,

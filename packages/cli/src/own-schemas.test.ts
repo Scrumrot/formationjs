@@ -69,6 +69,9 @@ const NAMED = ["mine/message.json", "mine/thread.json"];
 const contentOf = (ran: RunResult, path: string): string =>
   ran.files.find((file) => file.path === path)?.content ?? "";
 
+/** The port a template's README asks at: Spring's own, for the service in Java. */
+const portOf = (template: string): number => (template === "spring-service" ? 8080 : 3000);
+
 /** Every way a caller is identified that a template offers, since each lays a README of its own. */
 const every = templateIds
   .filter((id) => templates[id].status === "available")
@@ -101,7 +104,9 @@ describe("a project begun with its own schemas", () => {
         expect(left).toEqual([]);
         expect(paths(created).filter((path) => /tasks?\b/i.test(path))).toEqual([]);
         // And of the thread, which can be made with nothing made before it.
-        expect(contentOf(created, "README.md")).toContain("curl localhost:3000/chat-threads\n");
+        expect(contentOf(created, "README.md")).toContain(
+          `curl localhost:${portOf(template)}/chat-threads\n`,
+        );
         expect(contentOf(created, "README.md")).toMatch(/-d '\{"title":"[^"]+"\}'/);
       });
     },
@@ -368,7 +373,7 @@ describe("a README about a resource that holds the example's own word", () => {
         expect(errors(created)).toEqual([]);
         expect(errors(other)).toEqual([]);
         expect(readme.split("\n")[0]).toBe(`# ${name}`);
-        expect(readme).toContain("curl localhost:3000/tickets\n");
+        expect(readme).toContain(`curl localhost:${portOf(template)}/tickets\n`);
         expect(without(readme, name)).toBe(without(contentOf(other, "README.md"), plain));
       });
     },

@@ -110,28 +110,39 @@ describe("what a template is made of", () => {
     ]);
   });
 
+  it("spring-service has the Java examples' job and no journey", () => {
+    expect(JOBS_OF["spring-service"]).toEqual(["java"]);
+  });
+
   // The Rust service's journey is the one that names no template: it is
   // what `clean-room-rust.mjs` walks when told nothing.
-  it.each(templateIds)("%s: each of its journeys is one that walks it", (id) => {
-    expect(journeys(id).length).toBeGreaterThan(0);
+  // The Java service has none yet: nothing builds an image of it or deploys
+  // it. Its job builds it and runs its jar.
+  it.each(templateIds.filter((id) => id !== "spring-service"))(
+    "%s: each of its journeys is one that walks it",
+    (id) => {
+      expect(journeys(id).length).toBeGreaterThan(0);
 
-    journeys(id).forEach((job) => {
-      const asked = /pnpm clean-room[^\n]*/.exec(blocks[job] ?? "")?.[0] ?? "";
+      journeys(id).forEach((job) => {
+        const asked = /pnpm clean-room[^\n]*/.exec(blocks[job] ?? "")?.[0] ?? "";
 
-      expect(asked).toContain(id.startsWith("rust-") ? "pnpm clean-room:rust" : "pnpm clean-room ");
-      expect(/--template ([a-z-]+)/.exec(asked)?.[1] ?? "rust-service").toBe(id);
-      // And with the way of signing in its name ends with: a template's
-      // journeys differ by that alone, so a job that walked another's would
-      // leave one way unwalked with every name still in place.
-      expect(/--auth ([a-z-]+)/.exec(asked)?.[1] ?? "none", job).toBe(
-        job.endsWith("-certificate")
-          ? "client-certificate"
-          : job.endsWith("-oidc")
-            ? "oidc"
-            : "none",
-      );
-    });
-  });
+        expect(asked).toContain(
+          id.startsWith("rust-") ? "pnpm clean-room:rust" : "pnpm clean-room ",
+        );
+        expect(/--template ([a-z-]+)/.exec(asked)?.[1] ?? "rust-service").toBe(id);
+        // And with the way of signing in its name ends with: a template's
+        // journeys differ by that alone, so a job that walked another's would
+        // leave one way unwalked with every name still in place.
+        expect(/--auth ([a-z-]+)/.exec(asked)?.[1] ?? "none", job).toBe(
+          job.endsWith("-certificate")
+            ? "client-certificate"
+            : job.endsWith("-oidc")
+              ? "oidc"
+              : "none",
+        );
+      });
+    },
+  );
 
   it("the examples of each language are gone through by the job named for them", () => {
     expect(blocks["golden-apps"]).toContain(
@@ -139,7 +150,8 @@ describe("what a template is made of", () => {
     );
     expect(blocks.rust).toContain("run: pnpm golden:rust\n");
     expect(blocks["rust-apps"]).toContain("run: pnpm golden:app:rust\n");
-    expect(blocks.java).toContain("run: pnpm golden:java\n");
+    // The project from the template second: it builds offline, from what the first fetched.
+    expect(blocks.java).toMatch(/run: pnpm golden:java\n[^]*run: pnpm golden:app:java\n/);
   });
 
   // Each release the emitter compiles for is a JDK somebody will build on, and
@@ -150,6 +162,7 @@ describe("what a template is made of", () => {
     expect(blocks.java).toContain(`\n        java: [${JAVA_RELEASES.join(", ")}]\n`);
     expect(blocks.java).toContain("java-version: ${{ matrix.java }}\n");
     expect(blocks.java).toContain("run: git diff --exit-code -- examples/golden-java\n");
+    expect(blocks.java).toContain("run: git diff --exit-code -- examples/golden-app-spring\n");
   });
 
   // Its own tests go by one name and its spec by the other. Either left out is
@@ -432,7 +445,10 @@ describe("what a change reaches", () => {
     ].forEach((path) => expect(jobsFor([path]), path).toEqual([...RUST, ...JAVA]));
   });
 
-  it("is the Java golden project alone, for the Java output and the project itself", () => {
+  it("is the Java examples alone, for the Java output, its template and the projects themselves", () => {
+    expect(jobsFor(["packages/project/templates/spring-service/base/build.gradle"])).toEqual(JAVA);
+    expect(jobsFor(["examples/golden-app-spring/README.md"])).toEqual(JAVA);
+    expect(jobsFor(["scripts/golden-app-java.mjs"])).toEqual(JAVA);
     expect(jobsFor(["packages/api-spring/src/kit/web.ts"])).toEqual(JAVA);
     expect(jobsFor(["examples/golden-java/gradle.lockfile"])).toEqual(JAVA);
   });

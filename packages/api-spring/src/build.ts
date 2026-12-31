@@ -27,6 +27,9 @@ import type { Diagnostic, GeneratedFile } from "@formationjs/core";
  * No toolchain is asked for. Gradle would download a JDK for one, and a
  * machine that may not is a machine that then cannot build. The compiler is
  * told which release to hold to instead, and any JDK from that one up will do.
+ * The release is a line of gradle.properties and not of the build script: it
+ * is the one thing here a project is expected to change, and the source is the
+ * same whichever it is.
  */
 
 /** The Java releases a project may be compiled for: the long-term ones Spring Boot 4 runs on. */
@@ -55,7 +58,7 @@ export const JACOCO_VERSION = "0.8.16";
 export const COMMONS_LANG_VERSION = "3.18.0";
 
 export type SpringBuildInput = Readonly<{
-  /** The project's name, which its jar is named by. */
+  /** The project's name, which its jar is named by and the service calls itself. */
   name: string;
   /** The package everything is under, which is also the project's group. */
   basePackage: string;
@@ -133,11 +136,7 @@ check {
 }
 `;
 
-const buildSource = (
-  basePackage: string,
-  release: JavaRelease,
-  database: "postgres" | undefined,
-): string =>
+const buildSource = (basePackage: string, database: "postgres" | undefined): string =>
   `// What the plugins below bring to the build is locked too. This block comes first: Gradle takes
 // only a few kinds of block before the plugins, and has resolved them by the end of theirs.
 buildscript {
@@ -182,9 +181,15 @@ ${database === undefined ? "" : DATABASE_DEPENDENCIES}
     testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
 }
 
+// The oldest Java the classes run on, whichever newer JDK compiles them: see gradle.properties.
+def javaRelease = providers.gradleProperty('javaRelease').getOrElse('').trim()
+
+if (!(javaRelease in [${JAVA_RELEASES.map((each) => `'${each}'`).join(", ")}])) {
+    throw new GradleException("javaRelease in gradle.properties is '${"$"}{javaRelease}', and the service is made for Java ${JAVA_RELEASES.join(", ")}.")
+}
+
 tasks.withType(JavaCompile).configureEach {
-    // The oldest Java the classes run on, whichever newer JDK compiles them.
-    options.release = ${release}
+    options.release = javaRelease as int
     options.encoding = 'UTF-8'
 }
 
@@ -194,6 +199,14 @@ jacoco {
 
 test {
     useJUnitPlatform()
+}
+
+// Started from here the service is somebody's own machine's, and answers nobody else. The jar is
+// not told so: a container has to answer from outside itself. SERVER_ADDRESS says otherwise.
+bootRun {
+    if ((System.getenv('SERVER_ADDRESS') ?: '').isBlank()) {
+        systemProperty 'server.address', '127.0.0.1'
+    }
 }
 
 // Written where SonarQube's scanner looks for it: build/reports/jacoco/test/jacocoTestReport.xml.
@@ -226,8 +239,26 @@ check {
 }
 ${database === undefined ? "" : DATABASE_TESTS}`;
 
+const propertiesSource = (release: JavaRelease): string =>
+  `# The oldest Java the service runs on: ${JAVA_RELEASES.slice(0, -1).join(", ")} or ${JAVA_RELEASES.at(-1)}. The source is the same for each. The JDK
+# that builds it has to be that one or a newer one.
+javaRelease=${release}
+`;
+
+/** Text as the value of a line in a properties file, which is read as Latin-1 by some tools. */
+const property = (text: string): string =>
+  text
+    .replace(/\\/g, "\\\\")
+    .replace(/^ /, "\\ ")
+    .replace(/[^\x20-\x7e]/g, (unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`);
+
 /** What every service is told, wherever it keeps its records. */
-const SETTINGS = `# No file is served, whatever lies in the jar. Spring Boot would serve what is under static/ or
+const settingsOf = (
+  name: string,
+): string => `# What the service calls itself: in its log, and as the title of its description (openapi.json).
+spring.application.name=${property(name)}
+
+# No file is served, whatever lies in the jar. Spring Boot would serve what is under static/ or
 # public/ to anyone who asks for its name, and nothing of this service is there to be read.
 spring.web.resources.add-mappings=false
 
@@ -244,11 +275,17 @@ spring.servlet.multipart.enabled=false
 `;
 
 /** The settings of a service with a database, one file for each way it is started. */
-const DATABASE_SETTINGS: readonly GeneratedFile[] = [
+const databaseSettings = (name: string): readonly GeneratedFile[] => [
   {
     path: "src/main/resources/application.properties",
-    content: `${SETTINGS}
-# The database is the one DATABASE_URL names. It is not written here, and nor is its password.
+    content: `${settingsOf(name)}
+# The database is the one DATABASE_URL names. It is not written here, and nor is its password, which
+# may be in a file instead that DATABASE_PASSWORD_FILE names. With no DATABASE_URL the service keeps
+# its records in memory, says so as it starts, and loses them when it stops.
+
+# Spring Boot's own way to a database is left out. The kit reads DATABASE_URL, and where there is
+# none Spring would refuse to start.
+spring.autoconfigure.exclude=org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
 
 # The service does not migrate as it starts, and does not start on a database that is behind. To
 # migrate, start the same jar with --spring.profiles.active=migrate (application-migrate.properties).
@@ -279,12 +316,6 @@ spring.main.web-application-type=none
 spring.liquibase.enabled=true
 `,
   },
-  {
-    path: "src/main/resources/application-memory.properties",
-    content: `# For trying the service with no database: records are lost when it stops.
-spring.autoconfigure.exclude=org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
-`,
-  },
 ];
 
 const settingsSource = (name: string): string =>
@@ -307,11 +338,12 @@ export const emitSpringBuild = ({
   isJavaRelease(javaRelease)
     ? {
         files: [
-          { path: "build.gradle", content: buildSource(basePackage, javaRelease, database) },
+          { path: "build.gradle", content: buildSource(basePackage, database) },
           { path: "settings.gradle", content: settingsSource(name) },
+          { path: "gradle.properties", content: propertiesSource(javaRelease) },
           ...(database === undefined
-            ? [{ path: "src/main/resources/application.properties", content: SETTINGS }]
-            : DATABASE_SETTINGS),
+            ? [{ path: "src/main/resources/application.properties", content: settingsOf(name) }]
+            : databaseSettings(name)),
         ],
         diagnostics: [],
       }

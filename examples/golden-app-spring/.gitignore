@@ -1,0 +1,3 @@
+# What Gradle builds, and what it keeps for itself.
+build/
+.gradle/
