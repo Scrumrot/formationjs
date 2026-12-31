@@ -352,9 +352,12 @@ fn follows(place: &GaugePlace, record: &Gauge, sort: Option<GaugeSort>) -> bool 
 
 /// Gauges held in memory: for tests, and for running the routes before a
 /// database is chosen. Nothing here survives a restart.
-#[derive(Debug, Default)]
+///
+/// A copy is the same records, as a copy of a pool is the same database: what
+/// is handed one reads what is written through another.
+#[derive(Debug, Default, Clone)]
 pub struct MemoryGaugeRepository {
-    held: Mutex<Held>,
+    held: std::sync::Arc<Mutex<Held>>,
 }
 
 impl MemoryGaugeRepository {

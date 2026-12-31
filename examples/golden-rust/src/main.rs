@@ -19,7 +19,7 @@
 //
 // Told `GOLDEN_APP=graphql`, it serves the linked project with `POST /graphql`
 // beside its routes, over the same records. Told `GOLDEN_APP=graphql-own`, it
-// does the same for eight of its own resources, in a database.
+// does the same for eight of its own resources.
 //
 // Told `GOLDEN_APP=followed`, it serves the project in followed/, whose lists
 // can be followed. That one asks who is calling, and here a caller is whoever
@@ -173,65 +173,100 @@ async fn graphql_app() -> Result<Router, Box<dyn std::error::Error>> {
 }
 
 /// GraphQL over eight of this crate's own resources, with the routes their
-/// records are written by beside it. In a database and not in memory: an
-/// in-memory repository of a resource that points at nothing cannot be copied,
-/// so the graph and the routes could not be handed the same records.
+/// records are written by beside it, over the storage this process was told of.
 async fn own_graphql_app() -> Result<Router, Box<dyn std::error::Error>> {
-    let pool = database(
-        &std::env::var("GOLDEN_DATABASE_URL")?,
-        &std::env::var("GOLDEN_SCHEMA")?,
-        &TABLES,
-    )
-    .await?;
-    let held = || own_graphql::graph::Repositories {
-        orders: orders::postgres::PostgresOrderRepository::new(pool.clone()),
-        products: products::postgres::PostgresProductRepository::new(pool.clone()),
-        devices: devices::postgres::PostgresDeviceRepository::new(pool.clone()),
-        seats: seats::postgres::PostgresSeatRepository::new(pool.clone()),
-        tags: tags::postgres::PostgresTagRepository::new(pool.clone()),
-        oddities: oddities::postgres::PostgresOddityRepository::new(pool.clone()),
-        visits: visits::postgres::PostgresVisitRepository::new(pool.clone()),
-        tokens: tokens::postgres::PostgresTokenRepository::new(pool.clone()),
-    };
-    let mine = held();
+    Ok(
+        match (
+            std::env::var("GOLDEN_DATABASE_URL"),
+            std::env::var("GOLDEN_SCHEMA"),
+        ) {
+            (Ok(url), Ok(schema)) => {
+                let pool = database(&url, &schema, &TABLES).await?;
 
-    Ok(Router::new()
+                own_graphql_over(own_graphql::graph::Repositories {
+                    orders: orders::postgres::PostgresOrderRepository::new(pool.clone()),
+                    products: products::postgres::PostgresProductRepository::new(pool.clone()),
+                    devices: devices::postgres::PostgresDeviceRepository::new(pool.clone()),
+                    seats: seats::postgres::PostgresSeatRepository::new(pool.clone()),
+                    tags: tags::postgres::PostgresTagRepository::new(pool.clone()),
+                    oddities: oddities::postgres::PostgresOddityRepository::new(pool.clone()),
+                    visits: visits::postgres::PostgresVisitRepository::new(pool.clone()),
+                    tokens: tokens::postgres::PostgresTokenRepository::new(pool.clone()),
+                })
+            }
+            _ => own_graphql_over(own_graphql::graph::Repositories {
+                orders: orders::repository::MemoryOrderRepository::new(),
+                products: products::repository::MemoryProductRepository::new(),
+                devices: devices::repository::MemoryDeviceRepository::new(),
+                seats: seats::repository::MemorySeatRepository::new(),
+                tags: tags::repository::MemoryTagRepository::new(),
+                oddities: oddities::repository::MemoryOddityRepository::new(),
+                visits: visits::repository::MemoryVisitRepository::new(),
+                tokens: tokens::repository::MemoryTokenRepository::new(),
+            }),
+        },
+    )
+}
+
+/// The two over one storage: a copy of a repository is the same records,
+/// whichever kind it is.
+fn own_graphql_over<
+    R1: orders::repository::OrderRepository + Clone,
+    R2: products::repository::ProductRepository + Clone,
+    R3: devices::repository::DeviceRepository + Clone,
+    R4: seats::repository::SeatRepository + Clone,
+    R5: tags::repository::TagRepository + Clone,
+    R6: oddities::repository::OddityRepository + Clone,
+    R7: visits::repository::VisitRepository + Clone,
+    R8: tokens::repository::TokenRepository + Clone,
+>(
+    held: own_graphql::graph::Repositories<R1, R2, R3, R4, R5, R6, R7, R8>,
+) -> Router {
+    let graph = own_graphql::graph::create_graph(own_graphql::graph::Repositories {
+        orders: held.orders.clone(),
+        products: held.products.clone(),
+        devices: held.devices.clone(),
+        seats: held.seats.clone(),
+        tags: held.tags.clone(),
+        oddities: held.oddities.clone(),
+        visits: held.visits.clone(),
+        tokens: held.tokens.clone(),
+    });
+
+    Router::new()
         .nest(
             "/orders",
-            orders::routes::order_routes(mine.orders, orders::handlers::ToOutput),
+            orders::routes::order_routes(held.orders, orders::handlers::ToOutput),
         )
         .nest(
             "/products",
-            products::routes::product_routes(mine.products, products::handlers::ToOutput),
+            products::routes::product_routes(held.products, products::handlers::ToOutput),
         )
         .nest(
             "/devices",
-            devices::routes::device_routes(mine.devices, devices::handlers::ToOutput),
+            devices::routes::device_routes(held.devices, devices::handlers::ToOutput),
         )
         .nest(
             "/seats",
-            seats::routes::seat_routes(mine.seats, seats::handlers::ToOutput),
+            seats::routes::seat_routes(held.seats, seats::handlers::ToOutput),
         )
         .nest(
             "/tags",
-            tags::routes::tag_routes(mine.tags, tags::handlers::ToOutput),
+            tags::routes::tag_routes(held.tags, tags::handlers::ToOutput),
         )
         .nest(
             "/oddities",
-            oddities::routes::oddity_routes(mine.oddities, oddities::handlers::ToOutput),
+            oddities::routes::oddity_routes(held.oddities, oddities::handlers::ToOutput),
         )
         .nest(
             "/visits",
-            visits::routes::visit_routes(mine.visits, visits::handlers::ToOutput),
+            visits::routes::visit_routes(held.visits, visits::handlers::ToOutput),
         )
         .nest(
             "/tokens",
-            tokens::routes::token_routes(mine.tokens, tokens::handlers::ToOutput),
+            tokens::routes::token_routes(held.tokens, tokens::handlers::ToOutput),
         )
-        .nest(
-            "/graphql",
-            own_graphql::routes::graph_routes(own_graphql::graph::create_graph(held())),
-        ))
+        .nest("/graphql", own_graphql::routes::graph_routes(graph))
 }
 
 /// The followed project's tables, as its one migration makes them.

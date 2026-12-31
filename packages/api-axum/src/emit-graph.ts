@@ -3,12 +3,14 @@ import type { Audited, RecordScopes, Resource } from "@formationjs/resource";
 import { supports } from "@formationjs/resource";
 import type { GraphSchema } from "@formationjs/server-kit";
 import {
+  DEFAULT_LIMIT,
   GRAPH_FOLDER,
   GRAPH_LIMITS,
   GRAPH_MODULE,
   GRAPH_ROUTES_MODULE,
   GRAPH_SCHEMA_MODULE,
   MAX_BODY_BYTES,
+  MAX_LIMIT,
   graphSchemaOf,
   graphSchemaText,
 } from "@formationjs/server-kit";
@@ -33,20 +35,24 @@ import { rustString } from "./rust.js";
  *       graph.rs    what a request is answered, with no axum in it
  *       routes.rs   the axum binding: `POST /graphql`, to nest under that path
  *
- * What is built is one record read by its key, and through it the records its
- * fields point at. A field asks the `read` handler the resource's own route
- * asks, so a rule added to a route holds here with nothing written twice.
+ * What is built is what a query reads: one record by its key, a page of a
+ * list, and through either the records their fields point at. A field asks the
+ * `read` or the `list` handler the resource's own route asks, so a rule added
+ * to a route holds here with nothing written twice.
+ *
+ * A list that can be followed is a list here like any other. Nothing is
+ * followed over GraphQL, in this service or in the TypeScript one.
  *
  * Everything else the TypeScript graph does is refused below by name, and not
- * left out in silence. That is why a resource is taken with `read` as its one
- * operation: the caller narrows it (`operations: ["read"]`), `graphSchemaOf`
- * then says nothing of a list or a write, and the document a client reads is
- * true of the service. The registry does not offer this to a project yet.
+ * left out in silence. That is why a resource is taken with nothing but these
+ * two operations: the caller narrows it (`operations: ["list", "read"]`),
+ * `graphSchemaOf` then says nothing of a write, and the document a client reads
+ * is true of the service. The registry does not offer this to a project yet.
  */
 
 /** One resource the graph answers for. */
 export type AxumGraphServed = Readonly<{
-  /** The resource with `read` as its only operation. Its generated module may have the others. */
+  /** The resource with `read`, `list` or both as its only operations. Its generated module may have the others. */
   resource: Resource;
   /** Its generated module, as a path from the crate: `crate::resources::orders`. */
   module: string;
@@ -82,23 +88,25 @@ const listed = (words: readonly string[]): string => words.map((word) => `"${wor
 
 /** What a resource asks of the graph that is not built, each in a sentence of its own. */
 const refusalsOf = ({ resource, access, records }: AxumGraphServed): readonly Diagnostic[] => {
-  const others = resource.operations.filter((operation) => operation !== "read");
+  const others = resource.operations.filter(
+    (operation) => operation !== "read" && operation !== "list",
+  );
 
   return [
-    ...(supports(resource, "read")
+    ...(supports(resource, "read") || supports(resource, "list")
       ? []
       : [
           refusal(
-            `The GraphQL written for axum answers one record by its key, and "${resource.name}" has no "read" to ask for one.`,
+            `The GraphQL written for axum answers records and lists of them, and "${resource.name}" has no "read" and no "list" to ask for either.`,
           ),
         ]),
-    // A schema with a list or a `Mutation` in it would be a promise this
-    // service does not keep, so it is not made and cut down: it is refused.
+    // A schema with a `Mutation` in it would be a promise this service does not
+    // keep, so it is not made and cut down: it is refused.
     ...(others.length === 0
       ? []
       : [
           refusal(
-            `The GraphQL written for axum answers one record by its key and does nothing else yet: "${resource.name}" was given with ${listed(others)} besides. Hand it over with "read" as its only operation. Its routes keep the others.`,
+            `The GraphQL written for axum reads and changes nothing yet: "${resource.name}" was given with ${listed(others)} besides. Hand it over with "read" and "list" as its only operations. Its routes keep the others.`,
           ),
         ]),
     // Refused and not written without it, for the reason a resource's own
@@ -166,12 +174,24 @@ const limits: readonly string[] = [
   "/// inside one another between two fields.",
   `pub const MAX_DEPTH: usize = ${grouped(GRAPH_LIMITS.depth)};`,
   "/// The reads a query may come to: one for each field of `Query`, and one for",
-  "/// each field that answers the record another points at.",
+  "/// each field that answers the record another points at. Under a list that is one",
+  "/// for each record of the page.",
   `pub const MAX_CALLS: usize = ${grouped(GRAPH_LIMITS.calls)};`,
-  "/// The fields a query may have in all, a fragment's counted wherever it is spread.",
+  "/// How many of those may be for a list. A record is read by its key, which a",
+  "/// database answers from an index. A list is a page and a count of every record it",
+  "/// could hold, and either may be a read of the whole table.",
+  `pub const MAX_LISTS: usize = ${grouped(GRAPH_LIMITS.lists)};`,
+  "/// The fields a query may have in all, a fragment's counted wherever it is spread,",
+  "/// and each for every record it is asked of. A list counts each record of its page",
+  "/// besides, asked for or not, since the page is read either way.",
   `pub const MAX_COST: usize = ${grouped(GRAPH_LIMITS.cost)};`,
   "/// The characters of a key a handler is asked by (`keyed`).",
   `pub const MAX_KEY: usize = ${grouped(GRAPH_LIMITS.key)};`,
+  "",
+  "/// A page as the routes read `limit`: this many records where none is asked for,",
+  "/// and this many at most. Here to count what a list costs before it is read.",
+  `const DEFAULT_LIMIT: usize = ${grouped(DEFAULT_LIMIT)};`,
+  `const MAX_LIMIT: usize = ${grouped(MAX_LIMIT)};`,
   "",
 ];
 
@@ -186,6 +206,7 @@ type Named = Readonly<{
   module: string;
   answer: string;
   repository: string;
+  operations: Resource["operations"];
 }>;
 
 const namedOf = ({ resource, module }: AxumGraphServed, index: number): Named => {
@@ -198,39 +219,60 @@ const namedOf = ({ resource, module }: AxumGraphServed, index: number): Named =>
     module,
     answer: names.answer,
     repository: names.repository,
+    operations: resource.operations,
   };
 };
 
-/** One resource's `read`, as the readers hold it. */
-const readerOf = ({ type, field, module, answer }: Named): readonly string[] => [
-  `(${rustString(type)}, {`,
-  `use ${module}::handlers::{self, ${answer}};`,
-  "",
-  `let repository = Arc::new(repositories.${field});`,
-  "",
-  "Box::new(move |key: String| {",
-  "let repository = Arc::clone(&repository);",
-  "",
-  "Box::pin(async move {",
-  "let answer = handlers::read(&*repository, &key).await?;",
-  "let status = answer.status();",
-  "",
-  `if let ${answer}::Found(record) = answer {`,
-  "found(&record)",
-  `} else if let ${answer}::Refused(problem) = answer {`,
-  "refusal(status, &problem)",
-  "} else {",
-  `Err(unread(${rustString(type)}))`,
-  "}",
-  "}) as Reading",
-  "}) as Reader",
-  "}),",
-];
+/** What each handler that is asked takes, and the answer that holds what it was asked for. */
+const ASKED = {
+  read: { given: "key: String", passed: "&key", found: "Found", as: "Reader" },
+  list: { given: "query: Query", passed: "&query, None", found: "Listed", as: "Lister" },
+} as const;
+
+/** One handler of a resource, as `Handlers` holds it. A list is asked for as JSON: with no `Accept`. */
+const handlerOf = (
+  operation: keyof typeof ASKED,
+  { type, parameter, module, answer }: Named,
+): readonly string[] => {
+  const { given, passed, found, as } = ASKED[operation];
+
+  return [
+    `(${rustString(type)}, {`,
+    `use ${module}::handlers::{self, ${answer}};`,
+    "",
+    `let repository = Arc::clone(&${parameter.toLowerCase()});`,
+    "",
+    `Box::new(move |${given}| {`,
+    "let repository = Arc::clone(&repository);",
+    "",
+    "Box::pin(async move {",
+    `let answer = handlers::${operation}(&*repository, ${passed}).await?;`,
+    "let status = answer.status();",
+    "",
+    `if let ${answer}::${found}(body) = answer {`,
+    "found(&body)",
+    `} else if let ${answer}::Refused(problem) = answer {`,
+    "refusal(status, &problem)",
+    "} else {",
+    `Err(unread(${rustString(type)}))`,
+    "}",
+    "}) as Reading",
+    `}) as ${as}`,
+    "}),",
+  ];
+};
 
 const graphSource = (schema: GraphSchema, served: readonly Named[]): string => {
   const bounds = served.map(
     ({ parameter, module, repository }) => `${parameter}: ${module}::repository::${repository},`,
   );
+  const having = (operation: keyof typeof ASKED): readonly Named[] =>
+    served.filter(({ operations }) => operations.includes(operation));
+  // The fields of `Query` that ask one kind of handler, with the type of record each asks for.
+  const roots = (asked: keyof typeof ASKED): readonly string[] =>
+    schema.query
+      .filter(({ operation }) => operation === asked)
+      .map(({ name, resource }) => `(${rustString(name)}, ${rustString(resource)}),`);
   const storage = `Repositories<${served.map(({ parameter }) => parameter).join(", ")}>`;
 
   return [
@@ -238,7 +280,7 @@ const graphSource = (schema: GraphSchema, served: readonly Named[]): string => {
     "//! no HTTP framework in it. `routes.rs` hands it a request's body and sends",
     "//! what it says.",
     "//!",
-    "//! A field that answers a record asks the handler that record's own route asks.",
+    "//! A field that answers a record or a page asks the handler its own route asks.",
     "",
     ...GRAPH_IMPORTS,
     ...limits,
@@ -251,18 +293,34 @@ const graphSource = (schema: GraphSchema, served: readonly Named[]): string => {
     ...served.map(({ field, parameter }) => `pub ${field}: ${parameter},`),
     "}",
     "",
-    "/// Each resource's `read`, by the type of the record it answers. A handler of",
-    "/// one resource and a handler of another are different types to Rust, and what",
-    "/// asks them here is one function, so each is put behind the same one.",
-    `fn readers<${bounds.join(" ")}>(repositories: ${storage}) -> Readers {`,
-    "HashMap::from([",
-    ...served.flatMap(readerOf),
-    "])",
+    "/// The handlers the fields ask, by the type of the records each answers. A",
+    "/// handler of one resource and a handler of another are different types to Rust,",
+    "/// and what asks them here is one function, so each is put behind the same one.",
+    `fn handlers<${bounds.join(" ")}>(repositories: ${storage}) -> Handlers {`,
+    // Named by number, as the parameters are: a resource's own name could be
+    // `repositories`.
+    ...served.map(
+      ({ field, parameter }) => `let ${parameter.toLowerCase()} = Arc::new(repositories.${field});`,
+    ),
+    "",
+    "Handlers {",
+    "read: HashMap::from([",
+    ...having("read").flatMap((one) => handlerOf("read", one)),
+    "]),",
+    "list: HashMap::from([",
+    ...having("list").flatMap((one) => handlerOf("list", one)),
+    "]),",
+    "}",
     "}",
     "",
-    "/// The fields of `Query`, and the type of the record each reads by its key.",
-    "const ROOTS: &[(&str, &str)] = &[",
-    ...schema.query.map(({ name, resource }) => `(${rustString(name)}, ${rustString(resource)}),`),
+    "/// The fields of `Query` that read a record by its key, and the type of it.",
+    "const RECORDS: &[(&str, &str)] = &[",
+    ...roots("read"),
+    "];",
+    "",
+    "/// The fields of `Query` that answer a page, and the type of the records in it.",
+    "const LISTS: &[(&str, &str)] = &[",
+    ...roots("list"),
     "];",
     "",
     "/// A field that answers the record another field points at: the type it is in",
@@ -281,7 +339,7 @@ const graphSource = (schema: GraphSchema, served: readonly Named[]): string => {
     "/// A graph over an app's storage. Hand it the repositories the routes are",
     "/// handed: a copy of one is the same records.",
     `pub fn create_graph<${bounds.join(" ")}>(repositories: ${storage}) -> Graph {`,
-    "Graph::over(readers(repositories))",
+    "Graph::over(handlers(repositories))",
     "}",
     "",
   ].join("\n");

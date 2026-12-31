@@ -506,29 +506,46 @@ describe("a list in the order it is asked for", () => {
 });
 
 describe("a revise in Postgres", () => {
-  it("locks the row it reads until it has written over it", () => {
-    const source = postgres([field("status", { kind: "string" })]);
+  const status = field("status", { kind: "string" });
+  /** What a source says from one text to the next after it. */
+  const between = (source: string, from: string, to: string): string => {
+    const start = source.indexOf(from);
 
-    expect(source).toContain('where "id" = $1::uuid\nfor update"#;');
+    expect(start).toBeGreaterThan(-1);
+    expect(source.indexOf(to, start)).toBeGreaterThan(start);
+
+    return source.slice(start, source.indexOf(to, start));
+  };
+
+  it("locks the row it reads for all but its key, until it has written over it", () => {
+    const source = postgres([status]);
+
+    expect(between(source, "const HELD_TO_REVISE: &str", "#;")).toMatch(
+      /where "id" = \$1::uuid\nfor no key update"$/,
+    );
     expect(source).toContain("let mut transaction = self.pool.begin().await?;");
-    expect(source).toContain("sqlx::query_scalar(HELD)");
-    // The read and the write of a revise, and of a remove that is asked first.
-    expect(source.match(/\.fetch_optional\(&mut \*transaction\)/g)).toHaveLength(4);
-    expect(source).toContain("transaction.commit().await?;");
+    expect(source).toContain("match self.held(HELD_TO_REVISE, key.clone()).await {");
+    expect(between(source, "async fn written", "\n}\n")).toContain(
+      [".fetch_optional(&mut *transaction)", ".await?;", "", "transaction.commit().await?;"].join(
+        "\n",
+      ),
+    );
   });
 
-  it("locks the row a remove is asked about until it is removed, with no update at all", () => {
-    const source = postgres([field("status", { kind: "string" })], { operations: ["delete"] });
+  it("locks the row a remove is asked about, and its key, until it is removed, with no update at all", () => {
+    const source = postgres([status], { operations: ["delete"] });
 
-    // Declared once, by whichever of the two there is.
-    expect(source.match(/const HELD: &str/g)).toHaveLength(1);
-    expect(postgres([field("status", { kind: "string" })]).match(/const HELD: &str/g)).toHaveLength(
-      1,
+    // Each lock is declared by what takes it, and by nothing else: Rust reports
+    // a constant nothing reads.
+    expect(between(source, "const HELD_TO_REMOVE: &str", "#;")).toMatch(
+      /where "id" = \$1::uuid\nfor update"$/,
     );
-    expect(source).toContain("if let Err(refusal) = parting(&current) {");
-    expect(source).toContain("return Ok(OrderRemoved::Refused(refusal));");
+    expect(source).not.toContain("HELD_TO_REVISE");
+    expect(postgres([status], { operations: ["update"] })).not.toContain("HELD_TO_REMOVE");
+    expect(source).toContain("let parted = parting(&current);");
+    expect(source).toContain("Err(refusal) => Ok(OrderRemoved::Refused(refusal)),");
     // In the transaction the row was read in, so that what was shown is what goes.
-    expect(source).toContain(
+    expect(between(source, "async fn removed", "\n}\n")).toContain(
       [
         "let _removed: Option<i32> = sqlx::query_scalar(REMOVE)",
         ".bind(&key)",
@@ -537,13 +554,36 @@ describe("a revise in Postgres", () => {
     );
   });
 
+  it("makes a write the database ended again, twice at most, and no other", () => {
+    const again = [
+      "match answered {",
+      "Err(error) if left > 0 && ended(&error) => left -= 1,",
+      "answered => return answered,",
+      "}",
+    ].join("\n");
+    const source = postgres([status]);
+
+    expect(source).toContain("const AGAIN: usize = 2;");
+    expect(between(source, "fn ended(", "\n}\n")).toContain(
+      `.is_some_and(|code| code == "40P01" || code == "40001")`,
+    );
+    // A revise, and a remove that is asked first. The remove that is not asks for
+    // no other row where nothing points at the record.
+    expect(source.split(again)).toHaveLength(3);
+    expect(between(source, "async fn revise<", again)).toContain("let mut left = AGAIN;");
+    expect(between(source, "async fn remove_if<", again)).toContain("let mut left = AGAIN;");
+    // A file of records waits for the keys another file has written, and is
+    // stored again for that as for a key that was taken.
+    expect(source).toContain(`["23505", "23503", "40P01", "40001"].contains(&code.as_ref())`);
+  });
+
   it("has no lock to take without an update", () => {
-    const source = postgres([field("status", { kind: "string" })], {
-      operations: ["list", "read", "create"],
-    });
+    const source = postgres([status], { operations: ["list", "read", "create"] });
 
     expect(source).not.toContain("for update");
+    expect(source).not.toContain("for no key update");
     expect(source).not.toContain("transaction");
+    expect(source).not.toContain("fn ended");
   });
 });
 

@@ -220,6 +220,187 @@ export const ANSWERED: readonly Request[] = [
   body(200, `{"query":"{ x","query":"{ __typename }"}`),
 ];
 
+const BADGES = `query ($f: BadgeFilter, $s: BadgeSort, $l: Int, $o: Int) { badges(filter: $f, sort: $s, limit: $l, offset: $o) { items { code colour } total } }`;
+const DESKS = `query ($f: DeskFilter, $s: DeskSort, $l: Int, $o: Int, $a: String) { desks(filter: $f, sort: $s, limit: $l, offset: $o, after: $a) { items { number floor } total next } }`;
+
+/** So many lists, each under a name of its own and with something of its own asked. */
+const lists = (many: number, inside: string): string =>
+  `{ ${Array.from({ length: many }, (_, at) => `l${at}: badges(offset: ${at}, limit: 200) { ${inside} }`).join(" ")} }`;
+
+/** A page of members and the mentor of each one's mentor, so many fields deep in all. */
+const pageOfMentors = (depth: number): string =>
+  `{ members(limit: 1, sort: { by: name, descending: true }) { items { ${nest(depth - 3, "mentor { ", " }", "id")} } } }`;
+
+/** As many fields as are read of a page of 200, and so many more beside it. */
+const costing = (beside: number): string =>
+  `{ badges(limit: 200) { items { ${"code ".repeat(48)} } } ${"__typename ".repeat(beside)} }`;
+
+/**
+ * A query that asks for a list, and is run: 200, whatever its handler said of
+ * the list. The keys of badges and desks are the client's to choose, so the
+ * order of their pages and the cursors in them are the same in both services.
+ * Those of members and teams are not: what is asked of those is put in order of
+ * a name.
+ */
+export const LISTED: readonly Request[] = [
+  // The whole page, in the order it is asked for, and each way to narrow it.
+  ...each(200, [
+    `{ badges { items { code colour } total } }`,
+    `{ badges { total items { colour code } } }`,
+    `{ badges { total } }`,
+    `{ badges { __typename items { __typename } } }`,
+    `{ desks { next items { number floor } total } }`,
+    `{ desks(sort: { by: floor }) { items { number floor } total next } }`,
+    `{ desks(sort: { by: floor, descending: true }, limit: 2) { items { number floor } next } }`,
+    `{ teams { items { id name } total } }`,
+    `{ members(sort: { by: name }) { items { id name teamId mentorId badgeCode deskNumber } total } }`,
+    `{ badges(sort: { by: code }) { items { code } } }`,
+    `{ badges(sort: { by: code, descending: true }) { items { code } } }`,
+    `{ badges(sort: { by: code, descending: false }) { items { code } } }`,
+    `{ badges(sort: { by: code, descending: null }) { items { code } } }`,
+    `{ badges(sort: { by: colour }) { items { code colour } } }`,
+    `{ badges(sort: { by: colour, descending: true }) { items { code colour } } }`,
+    `{ badges(sort: null, filter: null, limit: null, offset: null) { total } desks(after: null) { total } }`,
+    `{ badges(filter: { code: { is: "B-1" } }) { items { code } total } }`,
+    `{ badges(filter: { code: { contains: "b-" } }) { items { code } total } }`,
+    `{ badges(filter: { colour: { is: "red", contains: "E" } }) { items { code } total } }`,
+    `{ badges(filter: { colour: { contains: "e" }, code: { contains: "/" } }) { items { code } total } }`,
+    `{ badges(filter: { colour: { is: null, contains: "red" } }) { total } }`,
+    `{ badges(filter: { colour: null, code: { is: "B-2" } }) { total } }`,
+    `{ badges(filter: {}) { total } }`,
+    `{ badges(filter: { code: { is: "nobody" } }) { items { code } total } }`,
+    `{ badges(filter: { code: { is: "" } }) { total } }`,
+    `{ badges(filter: { code: { is: "a&b=c d+e%2F#\u00e9" } }) { total } }`,
+    `{ badges(filter: { code: { is: "\u0000" } }) { total } }`,
+    `{ desks(filter: { number: { is: 7 } }) { total } }`,
+    `{ desks(filter: { number: { is: 7.0 } }) { total } }`,
+    `{ desks(filter: { number: { from: 7, to: 7 } }) { total } }`,
+    `{ desks(filter: { number: { from: 8 } }) { total } }`,
+    `{ desks(filter: { number: { from: -1e3, to: 1e21 } }) { total } }`,
+    `{ desks(filter: { number: { is: 7.5 } }) { total } }`,
+    `{ desks(filter: { floor: { to: 2 }, number: { from: 1 } }) { items { number } } }`,
+    `{ members(filter: { teamId: { is: "<core>" }, name: { contains: "b" } }) { items { name } total } }`,
+    `{ members(filter: { deskNumber: { is: 7 } }) { items { name } total } }`,
+    `{ members(filter: { teamId: { is: 5 } }) { total } }`,
+    `{ teams(filter: { name: { contains: "core \u{1f600}" } }) { items { name } total } }`,
+  ]),
+  // A page of it. A size over the largest is the largest, and one that is no
+  // size is the one there is where none is asked for: a handler's own rule.
+  ...[1, 2, 3, 200, 201, 100_000, 2_147_483_647, 0, -1, -2_147_483_648].map((limit) =>
+    query(
+      200,
+      `{ desks(limit: ${limit}) { items { number } total next } badges(limit: ${limit}) { items { code } } }`,
+    ),
+  ),
+  ...[0, 1, 3, 100_000, -1, 2_147_483_647].map((offset) =>
+    query(
+      200,
+      `{ desks(offset: ${offset}, limit: 1) { items { number } total next } badges(offset: ${offset}) { items { code } } }`,
+    ),
+  ),
+  query(200, DESKS, { variables: { l: 1, a: "<by-number>" } }),
+  query(200, DESKS, { variables: { l: 1, s: { by: "number" }, a: "<by-number>" } }),
+  query(200, DESKS, { variables: { l: 1, s: { by: "floor" }, a: "<by-floor>" } }),
+  // A cursor that is not one, one made for another order, and one that is given
+  // beside an offset: refused by the handler, under the field.
+  ...["", "nowhere", "bm93aGVyZQ", "\u0000", "%", "e30", "W10", "<by-floor>"].map((a) =>
+    query(200, DESKS, { variables: { a, s: { by: "number" } } }),
+  ),
+  query(200, DESKS, { variables: { a: "<by-number>", s: { by: "floor" } } }),
+  query(200, DESKS, { variables: { a: "<by-number>", s: { by: "number", descending: true } } }),
+  query(200, DESKS, { variables: { a: "<by-number>", o: 1 } }),
+  query(200, DESKS, { variables: { a: "<by-number>", f: { number: { from: 30 } } } }),
+  // An order no cursor is made for, by text of any length.
+  query(200, `{ members(sort: { by: name }, after: "x") { total } }`),
+  // As long as a request may hold.
+  query(200, DESKS, { variables: { a: "k".repeat(90_000) } }),
+  query(200, BADGES, { variables: { f: { code: { contains: "k".repeat(1_024) } } } }),
+  query(200, BADGES, { variables: { f: { code: { contains: "k".repeat(1_025) } } } }),
+  // A field named with nothing in it, which would narrow nothing.
+  ...each(200, [
+    `{ badges(filter: { code: {} }) { total } }`,
+    `{ badges(filter: { colour: { is: null }, code: {} }) { total } a: badges { total } }`,
+    `{ badges(filter: { code: { is: "B-1" }, colour: { contains: null } }) { total } }`,
+    `{ desks(filter: { number: {} }, after: "nowhere") { total } }`,
+    // Two refused and one answered, in the order they are written.
+    `{ z: desks(after: "x") { total } a: team(id: "nobody") { id } m: desks(limit: 1) { next } }`,
+    // One that is refused twice over, by its handler.
+    `{ desks(filter: { number: { is: 1.5, from: 2.5 }, floor: { to: 0.1 } }) { total } }`,
+  ]),
+  // Given by variables: whole, in part, left out and null.
+  ...[
+    {},
+    { f: null, s: null, l: null, o: null },
+    { f: { code: { is: "B-1" } } },
+    { f: { code: { is: 7 } } },
+    { f: { colour: { contains: "red" }, code: { contains: "B" } } },
+    { f: { colour: {} } },
+    { f: {} },
+    { s: { by: "colour", descending: true }, l: 2 },
+    { s: { by: "colour", descending: null } },
+    { l: 2, o: 1 },
+    { l: 1_000 },
+  ].map((variables) => query(200, BADGES, { variables })),
+  ...[
+    { f: { number: { is: 7 } } },
+    { f: { number: { from: 6.5, to: 7.5 } } },
+    { f: { number: { is: -0 } } },
+    { f: { number: { from: 9_007_199_254_740_993 } } },
+    { f: { number: { to: 1e300 } } },
+    { s: { by: "floor" } },
+  ].map((variables) => query(200, DESKS, { variables })),
+  // JSON has one kind of number, however it is spelled.
+  body(200, `{"query":${JSON.stringify(BADGES)},"variables":{"l":2.0,"o":1e0}}`),
+  body(200, `{"query":${JSON.stringify(DESKS)},"variables":{"f":{"number":{"is":7.0}}}}`),
+  body(
+    200,
+    `{"query":${JSON.stringify(DESKS)},"variables":{"f":{"number":{"from":9007199254740993}}}}`,
+  ),
+  query(
+    200,
+    `query ($i: ID, $n: Int = 2) { badges(filter: { code: { is: $i } }, limit: $n) { total } }`,
+    {
+      variables: { i: "B-2" },
+    },
+  ),
+  query(200, `query ($i: ID = 7) { badges(filter: { code: { is: $i } }) { total } }`),
+  query(200, `query ($i: ID) { badges(filter: { code: { is: $i } }) { total } }`),
+  query(200, `query ($i: ID) { badges(filter: { code: { is: $i } }) { total } }`, {
+    variables: { i: null },
+  }),
+  query(200, `query ($f: BadgeFilter = { code: { is: 7 } }) { badges(filter: $f) { total } }`),
+  query(200, `query ($s: BadgeSort = { by: colour }) { badges(sort: $s) { items { code } } }`),
+  query(200, `query ($b: BadgeSortField = colour) { badges(sort: { by: $b }) { items { code } } }`),
+  query(
+    200,
+    `query ($d: Boolean) { badges(sort: { by: code, descending: $d }) { items { code } } }`,
+  ),
+  query(
+    200,
+    `query ($d: Boolean) { badges(sort: { by: code, descending: $d }) { items { code } } }`,
+    {
+      variables: { d: null },
+    },
+  ),
+  // The records a page's own point at.
+  ...each(200, [
+    `{ members(limit: 3, sort: { by: name }) { items { name team { name } mentor { name mentor { name } } badgeCodeRecord { colour } deskNumberRecord { floor } } } }`,
+    `{ members(sort: { by: name }) { items { ...F mentor { ...F } } total } } fragment F on Member { name team { id } }`,
+    `{ badges { ...P } } fragment P on BadgePage { total ... { items { ... on Badge { code } } } }`,
+    `{ badges { items { code @skip(if: true) colour } total @include(if: false) } }`,
+    `{ badges @skip(if: true) { total } __typename }`,
+    `{ a: badges { total } b: badges { items { code } } a: badges { items { colour } } }`,
+  ]),
+  // Up to each limit, and no further.
+  query(200, pageOfMentors(12)),
+  query(200, lists(10, "total items { code }")),
+  query(200, costing(198)),
+  ...each(200, [
+    `{ members(limit: 200, sort: { by: name }) { items { team { id } } } }`,
+    `{ members(sort: { by: name }) { items { team { id } mentor { id } badgeCodeRecord { code } deskNumberRecord { number } } } }`,
+  ]),
+];
+
 /** A body that is no request. */
 export const NO_REQUEST: readonly Request[] = [
   body(400, ``),
@@ -360,6 +541,13 @@ export const NO_FIT: readonly Request[] = [
     [`query ($v: [ID!]!) { badge(id: $v) { code } }`, 1, 32],
     [`query ($v: Boolean) { __typename @include(if: $v) }`, 1, 47],
     [`query A { __typename } fragment F on Query { __schema { __typename } }`, 1, 24],
+    [`{ badges(sort: { by: null }) { total } }`, 1, 16],
+    [`{ badges(filter: { nobody: { is: "B-1" } }) { total } }`, 1, 28],
+    [`{ badges(filter: { code: { from: "B-1" } }) { total } }`, 1, 34],
+    [`{ desks(filter: { number: { contains: "7" } }) { total } }`, 1, 39],
+    [`query ($v: String) { badges(limit: $v) { total } }`, 1, 36],
+    [`query ($v: [Int!]) { badges(limit: $v) { total } }`, 1, 36],
+    [`query ($v: DeskFilter) { badges(filter: $v) { total } }`, 1, 41],
   ]),
 
   ...each(422, [
@@ -375,7 +563,6 @@ export const NO_FIT: readonly Request[] = [
     `{ ${ADA} { etag } }`,
     `{ ${ADA} { constructor } }`,
     `{ ${ADA} { __proto__ { x } } }`,
-    `{ teams { total } }`,
     // A value that is not one of its argument's.
     `{ badge(id: null) { code } }`,
     `{ badge(id: true) { code } }`,
@@ -383,6 +570,42 @@ export const NO_FIT: readonly Request[] = [
     `{ badge(id: B) { code } }`,
     `{ badge(id: ["B-1"]) { code } }`,
     `{ badge(id: {}) { code } }`,
+    // A list, asked for what it has not or with what it does not take.
+    `{ badges }`,
+    `{ badges { items } }`,
+    `{ badges { code } }`,
+    `{ badges { items { code nobody } } }`,
+    `{ badges { edges { node { code } } } }`,
+    `{ badges { etag } }`,
+    `{ badges(first: 1) { total } }`,
+    `{ badges(id: "B-1") { total } }`,
+    `{ badges(limit: "1") { total } }`,
+    `{ badges(limit: 1.5) { total } }`,
+    `{ badges(limit: 1.0) { total } }`,
+    `{ badges(limit: 2147483648) { total } }`,
+    `{ badges(limit: 99999999999999999999) { total } }`,
+    `{ badges(limit: [1]) { total } }`,
+    `{ badges(offset: true) { total } }`,
+    `{ badges(after: "x") { total } }`,
+    `{ badges { next } }`,
+    `{ desks(after: 1) { total } }`,
+    `{ badges(sort: code) { total } }`,
+    `{ badges(sort: {}) { total } }`,
+    `{ badges(sort: { by: "code" }) { total } }`,
+    `{ badges(sort: { by: nobody }) { total } }`,
+    `{ badges(sort: { descending: true }) { total } }`,
+    `{ badges(sort: { by: code, descending: 1 }) { total } }`,
+    `{ badges(filter: "B-1") { total } }`,
+    `{ badges(filter: [{ code: { is: "B-1" } }]) { total } }`,
+    `{ badges(filter: { code: "B-1" }) { total } }`,
+    `{ badges(filter: { code: { is: ["B-1"] } }) { total } }`,
+    `{ badges(filter: { code: { is: 1.5 } }) { total } }`,
+    `{ badges(filter: { colour: { is: 5 } }) { total } }`,
+    `{ desks(filter: { number: { is: "7" } }) { total } }`,
+    `{ badges { ...B } } fragment B on Badge { code }`,
+    `query ($v: Int = "x") { badges(limit: $v) { total } }`,
+    `query ($v: Int = 3000000000) { badges(limit: $v) { total } }`,
+    `query ($v: BadgeSort = {}) { badges(sort: $v) { total } }`,
     // Fragments: none of the name, one of a type it is not of, one nobody
     // spreads, one of a type there is not, one inside itself.
     `{ __typename } fragment F on Query { __typename }`,
@@ -448,12 +671,29 @@ export const NO_RUN: readonly Request[] = [
     `{ ${nest(13, "... { ", " }", "__typename")} }`,
     aliased(202, `team(id: "nobody") { id }`),
     `{ ${Array.from({ length: 101 }, (_, at) => `a${at}: member(id: "x") { team { id } }`).join(" ")} }`,
+    pageOfMentors(13),
+    lists(11, "total"),
+    `{ ${Array.from({ length: 11 }, (_, at) => `l${at}: badges { ...T }`).join(" ")} } fragment T on BadgePage { total }`,
+    costing(199),
+    lists(10, `items { ${"code ".repeat(5)} }`),
+    `{ members(limit: 200) { items { team { id } } } badge(id: "B-1") { code } }`,
+    `{ members(limit: 200) { items { team { id } mentor { id } } } }`,
+    `{ members(limit: 67) { items { team { id } mentor { id } badgeCodeRecord { code } } } }`,
+    `{ members { items { team { id } mentor { id team { id } } badgeCodeRecord { code } deskNumberRecord { number } } } }`,
+    // A size that is no number is counted as the largest, before it is refused
+    // for what it is.
+    `{ badges(limit: "1") { items { ${"code ".repeat(50)} } } }`,
+    `{ badges(limit: 100000) { items { ${"code ".repeat(50)} } } }`,
+    `query ($n: Int = 200) { badges(limit: $n) { items { ${"code ".repeat(50)} } } }`,
     `{ __typename }`.padEnd(MAX_DOCUMENT + 1, " "),
     `{`.repeat(MAX_DOCUMENT + 1),
     // Another name, below Query.
     `{ ${ADA} { n: name } }`,
     `{ ${ADA} { team { __typename t: __typename } } }`,
     `{ ...F } fragment F on Query { ${ADA} { name: name } }`,
+    `{ badges { count: total } }`,
+    `{ badges { rows: items { code } } }`,
+    `{ badges { items { c: code } } }`,
     // Which of two things wrong is said.
     `{ __schema { a: b { c } } ${ADA} { n: name } }`,
     `{ nobody { a: b } }`,
@@ -462,6 +702,11 @@ export const NO_RUN: readonly Request[] = [
     // that did not stop at the limit would not come back.
     `{ ...F0 } ${Array.from({ length: 60 }, (_, at) => `fragment F${at} on Query { ...F${at + 1} ...F${at + 1} }`).join(" ")} fragment F60 on Query { __typename }`,
   ]),
+  ...[200, 1_000, "1", true, [], {}].map((n) =>
+    query(422, `query ($n: Int) { badges(limit: $n) { items { ${"code ".repeat(50)} } } }`, {
+      variables: { n },
+    }),
+  ),
   query(422, `query A { __typename } query B { __typename }`, { operationName: "C" }),
   query(422, `query A { __typename }`, { operationName: "" }),
   query(422, `{ __typename }`, { operationName: "A" }),
@@ -493,6 +738,40 @@ export const NO_VALUE: readonly Request[] = [
     `query ($a: ID!, $b: ID!, $c: Boolean!) { a: team(id: $a) { id } b: team(id: $b) { id @include(if: $c) } }`,
     { variables: { a: "x", b: [], c: 1 } },
   ),
+  // What a list is given, as everything it does not take.
+  ...[
+    { f: "B-1" },
+    { f: [] },
+    { f: { nobody: { is: "x" } } },
+    { f: { code: "B-1" } },
+    { f: { code: { from: "B-1" } } },
+    { f: { code: { is: 1.5 } } },
+    { f: { code: { is: true } } },
+    { f: { code: { is: ["x"] } } },
+    { f: { colour: { is: 5 } } },
+    { s: {} },
+    { s: "code" },
+    { s: [] },
+    { s: { by: null } },
+    { s: { by: "nobody" } },
+    { s: { by: 1 } },
+    { s: { by: "code", also: 1 } },
+    { s: { by: "code", descending: "true" } },
+    { l: "1" },
+    { l: 1.5 },
+    { l: 3_000_000_000 },
+    { l: 1e30 },
+    { l: true },
+    { l: [] },
+    { o: {} },
+  ].map((variables) => query(422, BADGES, { variables })),
+  ...[
+    { f: { number: { is: "7" } } },
+    { f: { number: { is: true } } },
+    { f: { number: [] } },
+    { a: 1 },
+    { a: { x: 1 } },
+  ].map((variables) => query(422, DESKS, { variables })),
   // One that may hold nothing and has a default may stand where a value is
   // needed. Sent as null, it holds nothing there after all.
   ...(
@@ -500,6 +779,12 @@ export const NO_VALUE: readonly Request[] = [
       [`query ($i: ID = "x") { team(id: $i) { id } }`, { i: null }],
       [`query ($i: ID = "x") { badge(id: "B-1") { code } team(id: $i) { id } }`, { i: null }],
       [`query ($b: Boolean = true) { __typename @include(if: $b) }`, { b: null }],
+      // Inside what a list is told, too.
+      [`query ($s: BadgeSortField = code) { badges(sort: { by: $s }) { total } }`, { s: null }],
+      [
+        `query ($s: BadgeSortField = code) { badges { total } ...L } fragment L on Query { l: badges(sort: { descending: true, by: $s }) { total } }`,
+        { s: null },
+      ],
       [`query ($b: Boolean = true) { ${ADA} { name @skip(if: $b) } }`, { b: null }],
       [`query ($b: Boolean = true) { ... @include(if: $b) { __typename } }`, { b: null }],
       [
@@ -516,6 +801,104 @@ export const NO_VALUE: readonly Request[] = [
       ],
     ] as const
   ).map(([document, variables]) => query(422, document, { variables })),
+];
+
+const ORDERS = `query ($f: OrderFilter, $s: OrderSort) { orders(filter: $f, sort: $s) { total } }`;
+const SINCE = `query ($d: DateTime) { orders(filter: { placedAt: { from: $d } }) { total } }`;
+
+/**
+ * What is asked of eight resources of the crate's own, for the values the
+ * linked ones have none of: days and points in time, which the schema has
+ * scalars of its own for, numbers that are not whole, yes and no, and one of a
+ * few words. Asked with nothing stored.
+ */
+export const OWN: readonly Request[] = [
+  ...each(200, [
+    `{ orders(filter: { placedAt: { from: "2026-12-24T00:00:00Z" } }) { items { id } total next } }`,
+    // Text is the handler's to judge, as it judges a parameter.
+    `{ orders(filter: { placedAt: { from: "yesterday", to: "" } }) { total } }`,
+    `{ orders(filter: { deliverBy: { from: "2026-02-30" }, placedAt: null }) { total } }`,
+    `{ orders(filter: { deliverBy: { from: null } }) { total } }`,
+    `{ orders(filter: { express: { is: true }, currency: { is: EUR }, discount: { from: 0.1, to: 1e2 } }) { total } }`,
+    `{ orders(filter: { express: { is: false } }, sort: { by: discount }) { total } }`,
+    `{ orders(filter: { discount: { from: 0.30000000000000004, to: 1e21 } }) { total } }`,
+    `{ orders(filter: { discount: { from: -0.0, to: 5e-324 } }) { total } }`,
+    `{ orders(filter: { discount: { from: 123456789012345678901234567890 } }) { total } }`,
+    `{ products(filter: { stock: { is: 5, from: -2147483648, to: 2147483647 } }) { total } }`,
+    `{ visits(filter: { id: { from: 1.5 } }) { total } }`,
+    `{ oddities(filter: { type: { is: "nothing" } }) { total } }`,
+    `{ oddities(filter: { type: { is: "in_progress" }, maybe: { is: "x" } }) { total } }`,
+    `{ tokens(sort: { by: id }) { items { id } total next } }`,
+    `{ tags(filter: { slug: { is: 5 } }) { items { slug } total } }`,
+  ]),
+  ...[
+    { f: { placedAt: { from: "2026-12-24T00:00:00.000Z" } } },
+    { f: { placedAt: { from: "yesterday" } } },
+    { f: { placedAt: { from: null, to: "2026-12-24T00:00:00Z" } } },
+    { f: { express: { is: false }, currency: { is: "GBP" } } },
+    { f: { discount: { from: 0.1 }, notes: { contains: "" } } },
+  ].map((variables) => query(200, ORDERS, { variables })),
+  query(200, SINCE),
+  query(200, SINCE, { variables: { d: null } }),
+  query(200, SINCE, { variables: { d: "2026-12-24T00:00:00Z" } }),
+  // And everything a date is not written as, however it is nested.
+  ...each(422, [
+    `{ orders(filter: { placedAt: { from: 5 } }) { total } }`,
+    `{ orders(filter: { placedAt: { from: 1.5 } }) { total } }`,
+    `{ orders(filter: { placedAt: { from: true } }) { total } }`,
+    `{ orders(filter: { placedAt: { from: now } }) { total } }`,
+    `{ orders(filter: { placedAt: { from: ["2026-12-24T00:00:00Z"] } }) { total } }`,
+    `{ orders(filter: { placedAt: { from: { at: "2026-12-24T00:00:00Z" } } }) { total } }`,
+    `query ($d: DateTime = 5) { orders(filter: { placedAt: { from: $d } }) { total } }`,
+    `query ($f: OrderFilter = { placedAt: { from: 5 } }) { orders(filter: $f) { total } }`,
+    `{ orders(filter: { express: { is: "true" } }) { total } }`,
+    `{ orders(filter: { express: { is: 1 } }) { total } }`,
+    `{ orders(filter: { currency: { is: "EUR" } }) { total } }`,
+    `{ orders(filter: { currency: { is: eur } }) { total } }`,
+    `{ orders(filter: { discount: { from: "0.1" } }) { total } }`,
+    `{ products(filter: { stock: { is: 2147483648 } }) { total } }`,
+    `{ products(filter: { stock: { is: 5.0 } }) { total } }`,
+  ]),
+  ...placed(422, [
+    [
+      `{ __typename } fragment F on Query { orders(filter: { deliverBy: { to: 5 } }) { total } }`,
+      1,
+      16,
+    ],
+    [`query ($d: Date) { orders(filter: { placedAt: { from: $d } }) { total } }`, 1, 55],
+    [`{ orders(filter: { express: { is: true }, express: { is: false } }) { total } }`, 1, 43],
+  ]),
+  ...[5, 1.5, true, [], {}, ["2026-12-24T00:00:00Z"], [[[[]]]], { at: "x" }].map((d) =>
+    query(422, SINCE, { variables: { d } }),
+  ),
+  ...[
+    { f: { placedAt: { from: 5 } } },
+    { f: { placedAt: { to: [[[]]] } } },
+    { f: { placedAt: { is: "2026-12-24T00:00:00Z" } } },
+    { f: { currency: { is: "eur" } } },
+    { f: { currency: { is: 1 } } },
+    { f: { express: { is: "true" } } },
+    { f: { express: { is: 0 } } },
+    { f: { discount: { from: "1" } } },
+    { f: { discount: { from: true } } },
+    { f: { constructor: { is: 1 } } },
+    { s: { by: "customer" } },
+  ].map((variables) => query(422, ORDERS, { variables })),
+  // Two that do not fit: the first is the one told of, whatever its kind.
+  query(
+    422,
+    `query ($d: DateTime, $n: Int) { orders(limit: $n, filter: { placedAt: { from: $d } }) { total } }`,
+    {
+      variables: { d: 5, n: "x" },
+    },
+  ),
+  query(
+    422,
+    `query ($n: Int, $d: DateTime) { orders(limit: $n, filter: { placedAt: { from: $d } }) { total } }`,
+    {
+      variables: { d: 5, n: "x" },
+    },
+  ),
 ];
 
 /** A request the two services answer with another status, and the Rust one's reason to. */
@@ -598,6 +981,15 @@ export const APART: readonly Apart[] = [
     typescript: 200,
     rust: 400,
   },
+  // A number in the document past the largest there is. `graphql` reads it as
+  // no number at all, and hands the handler that, which refuses it under the
+  // field. The Rust library holds it to be none of the schema's.
+  apart(
+    "a number to narrow by past the largest there is",
+    200,
+    422,
+    `{ desks(filter: { number: { from: 1e999 } }) { total } }`,
+  ),
   // `graphql` compares two fields of one name with every other, and gives up
   // on a document that is much work: it refuses these. The Rust library groups
   // them first, and is done with either in a moment.

@@ -307,6 +307,8 @@ const createAllStatement = (resource: Resource): string => {
  * Storing a file of records: the one statement, asked again where a write of
  * somebody else's came between what it asked and what it stored, and the
  * table refused the statement whole (a key taken, a record pointed at gone).
+ * So it is where the database ended it for that write's sake: two files with
+ * the same keys, one the other way round, each wait for the other's row.
  * Nothing was stored then, and asked again it finds what that write did.
  */
 const createAllMethod = (resource: Resource, names: RustNames): readonly string[] => {
@@ -370,7 +372,7 @@ const createAllMethod = (resource: Resource, names: RustNames): readonly string[
     "&& error",
     ".as_database_error()",
     ".and_then(|refusal| refusal.code())",
-    `.is_some_and(|code| code == "23505" || code == "23503") =>`,
+    `.is_some_and(|code| ["23505", "23503", "40P01", "40001"].contains(&code.as_ref())) =>`,
     "{",
     "attempt += 1;",
     "}",
@@ -556,6 +558,51 @@ const refusals = (resource: Resource, names: RustNames): readonly string[] => {
     : [];
 };
 
+/** Whether a replace has anything to set, and so a revise anything to hold a row for. */
+const replaces = (resource: Resource, statements: Statements): boolean =>
+  supports(resource, "update") && statements.update !== undefined;
+
+/** What says that a write was ended for another's sake, and how often it is made again. */
+const ended = (names: RustNames): readonly string[] => [
+  "/// How often a write the database ended is made again before the error is passed on.",
+  "const AGAIN: usize = 2;",
+  "",
+  "/// Whether the database ended a write for the sake of one beside it, and not for",
+  "/// anything it said: `40P01`, each held a row the other waited for, or `40001`, it",
+  "/// read what another had changed by then. Two removes of records that point at",
+  "/// each other are the first. Nothing of the write was kept, so it is made again",
+  "/// from its read, and is answered as if it had come second.",
+  `fn ended(error: &${names.storageError}) -> bool {`,
+  "error",
+  ".downcast_ref::<sqlx::Error>()",
+  ".and_then(sqlx::Error::as_database_error)",
+  ".and_then(|said| said.code())",
+  `.is_some_and(|code| code == "40P01" || code == "40001")`,
+  "}",
+  "",
+];
+
+/**
+ * A write that is made again where the database ended it. `attempt` is the
+ * statements that make it once, and leave what came of it in `answered`.
+ *
+ * In the method and not in a function that is handed the attempt: `change`
+ * and `parting` would then be borrowed while the database is waited for, and
+ * so have to be `Sync`, which the trait has not asked of anybody's.
+ */
+const triedAgain = (attempt: readonly string[]): readonly string[] => [
+  "let mut left = AGAIN;",
+  "",
+  "loop {",
+  ...attempt,
+  "",
+  "match answered {",
+  "Err(error) if left > 0 && ended(&error) => left -= 1,",
+  "answered => return answered,",
+  "}",
+  "}",
+];
+
 export const emitPostgres = (resource: Resource, names: RustNames, plan: ModelPlan): string => {
   const statements = statementsFor(resource);
   const error = names.storageError;
@@ -564,6 +611,8 @@ export const emitPostgres = (resource: Resource, names: RustNames, plan: ModelPl
     supports(resource, "read") || (supports(resource, "update") && statements.update === undefined);
   // A key is bound as what it is in Rust: text, or a whole number.
   const key = resource.key.type === "integer" ? "key" : "&key";
+  // And handed to a step that may be taken again, so that there is one left.
+  const again = resource.key.type === "integer" ? "key" : "key.clone()";
   const writes = readsBody(resource);
   // A statement is bound exactly the parameters it names: Postgres refuses one
   // too many. Where nothing of the input is written, it is not bound, and the
@@ -574,6 +623,7 @@ export const emitPostgres = (resource: Resource, names: RustNames, plan: ModelPl
   const boundInput = (binds: boolean): readonly string[] => (binds ? [".bind(Json(&input))"] : []);
   const taken = (binds: boolean): string => (binds ? "input" : "_input");
   const updated = updateDangles(resource) ? names.updated : `Option<${names.record}>`;
+  const holds = replaces(resource, statements) || supports(resource, "delete");
 
   // Text is bound as the `&str` it is read through; the rest are `Copy`. The
   // filters first, then the two ends of each range, its least before its
@@ -792,42 +842,20 @@ export const emitPostgres = (resource: Resource, names: RustNames, plan: ModelPl
             "// One transaction, and the row locked in it from the read to the write: what",
             "// `change` is shown is what is written over. A revise of the same record",
             "// that arrives meanwhile waits here, and is shown what this one wrote.",
-            "let mut transaction = self.pool.begin().await?;",
-            `let row: Option<${record}> = sqlx::query_scalar(HELD)`,
-            `.bind(${key})`,
-            ".fetch_optional(&mut *transaction)",
-            ".await?;",
-            "let Some(Json(current)) = row else {",
-            `return Ok(${names.revised}::Missing);`,
-            "};",
-            `let ${taken(updateBinds)} = match change(&current) {`,
-            "Ok(input) => input,",
-            `Err(refusal) => return Ok(${names.revised}::Refused(refusal)),`,
-            "};",
-            ...(dangles(resource)
-              ? [
-                  `let row: Result<Option<${record}>, sqlx::Error> = sqlx::query_scalar(UPDATE)`,
-                  `.bind(${key})`,
-                  ...boundInput(updateBinds),
-                  ".fetch_optional(&mut *transaction)",
-                  ".await;",
-                  "let row = match row {",
-                  "Ok(row) => row,",
-                  "// Refused by a foreign key: nothing was written, and the transaction",
-                  "// is rolled back as it is dropped.",
-                  `Err(error) => return Ok(${names.revised}::Dangling(dangling(error)?)),`,
-                  "};",
-                ]
-              : [
-                  `let row: Option<${record}> = sqlx::query_scalar(UPDATE)`,
-                  `.bind(${key})`,
-                  ...boundInput(updateBinds),
-                  ".fetch_optional(&mut *transaction)",
-                  ".await?;",
-                ]),
-            "",
-            "transaction.commit().await?;",
-            `Ok(row.map_or(${names.revised}::Missing, |Json(record)| ${names.revised}::Revised(record)))`,
+            ...triedAgain([
+              `let answered = match self.held(HELD_TO_REVISE, ${again}).await {`,
+              "Ok(Some((transaction, current))) => {",
+              "let changed = change(&current);",
+              "",
+              "match changed {",
+              `Ok(input) => written(transaction, ${again}, input).await,`,
+              `Err(refusal) => Ok(${names.revised}::Refused(refusal)),`,
+              "}",
+              "}",
+              `Ok(None) => Ok(${names.revised}::Missing),`,
+              "Err(error) => Err(error.into()),",
+              "};",
+            ]),
             "}",
             "",
           ],
@@ -835,16 +863,19 @@ export const emitPostgres = (resource: Resource, names: RustNames, plan: ModelPl
       ...(pinned(resource)
         ? [
             `async fn remove<E: Send>(&self, key: ${names.key}) -> Result<${names.removed}<E>, ${error}> {`,
-            "let removed: Result<Option<i32>, sqlx::Error> = sqlx::query_scalar(REMOVE)",
-            `.bind(${key})`,
-            ".fetch_optional(&self.pool)",
-            ".await;",
-            "",
-            "Ok(match removed {",
-            `Ok(Some(_)) => ${names.removed}::Removed,`,
-            `Ok(None) => ${names.removed}::Missing,`,
-            `Err(error) => ${names.removed}::Referenced(referenced(error)?),`,
-            "})",
+            "// One statement, and still one that can wait for another: it holds the row",
+            "// it removes while it asks what points at that row.",
+            ...triedAgain([
+              "let removed: Result<Option<i32>, sqlx::Error> = sqlx::query_scalar(REMOVE)",
+              `.bind(${key})`,
+              ".fetch_optional(&self.pool)",
+              ".await;",
+              "let answered = match removed {",
+              `Ok(Some(_)) => Ok(${names.removed}::Removed),`,
+              `Ok(None) => Ok(${names.removed}::Missing),`,
+              `Err(error) => referenced(error).map(${names.removed}::Referenced),`,
+              "};",
+            ]),
             "}",
             "",
           ]
@@ -863,42 +894,20 @@ export const emitPostgres = (resource: Resource, names: RustNames, plan: ModelPl
       "// One transaction, and the row locked in it from the read to the delete: what",
       "// `parting` is shown is what is removed. A write to the same record that",
       "// arrives meanwhile waits here, and finds it gone.",
-      "let mut transaction = self.pool.begin().await?;",
-      `let row: Option<${record}> = sqlx::query_scalar(HELD)`,
-      `.bind(${key})`,
-      ".fetch_optional(&mut *transaction)",
-      ".await?;",
-      "let Some(Json(current)) = row else {",
-      `return Ok(${names.removed}::Missing);`,
-      "};",
-      "",
-      "if let Err(refusal) = parting(&current) {",
-      `return Ok(${names.removed}::Refused(refusal));`,
-      "}",
-      "",
-      ...(pinned(resource)
-        ? [
-            "let removed: Result<Option<i32>, sqlx::Error> = sqlx::query_scalar(REMOVE)",
-            `.bind(${key})`,
-            ".fetch_optional(&mut *transaction)",
-            ".await;",
-            "",
-            "// Refused by a foreign key: the row is still there, and the transaction",
-            "// is rolled back as it is dropped.",
-            "if let Err(error) = removed {",
-            `return Ok(${names.removed}::Referenced(referenced(error)?));`,
-            "}",
-            "",
-          ]
-        : [
-            "let _removed: Option<i32> = sqlx::query_scalar(REMOVE)",
-            `.bind(${key})`,
-            ".fetch_optional(&mut *transaction)",
-            ".await?;",
-            "",
-          ]),
-      "transaction.commit().await?;",
-      `Ok(${names.removed}::Removed)`,
+      ...triedAgain([
+        `let answered = match self.held(HELD_TO_REMOVE, ${again}).await {`,
+        "Ok(Some((transaction, current))) => {",
+        "let parted = parting(&current);",
+        "",
+        "match parted {",
+        `Ok(()) => removed(transaction, ${again}).await,`,
+        `Err(refusal) => Ok(${names.removed}::Refused(refusal)),`,
+        "}",
+        "}",
+        `Ok(None) => Ok(${names.removed}::Missing),`,
+        "Err(error) => Err(error.into()),",
+        "};",
+      ]),
       "}",
       "",
     ],
@@ -944,13 +953,87 @@ export const emitPostgres = (resource: Resource, names: RustNames, plan: ModelPl
       ? constant("UPDATE", statements.update)
       : []),
     // The row as a revise reads it, and a remove that is asked about first:
-    // locked until its transaction ends.
-    ...((supports(resource, "update") && statements.update !== undefined) ||
-    supports(resource, "delete")
-      ? constant("HELD", `${statements.read}\nfor update`)
+    // locked until its transaction ends, and each for no more than it does.
+    ...(replaces(resource, statements)
+      ? [
+          "// Locked for all but its key, which a revise does not change. So another",
+          "// record may be pointed at this one meanwhile: with the whole row locked, two",
+          "// revises that point at each other's records would each wait for the other.",
+          ...constant("HELD_TO_REVISE", `${statements.read}\nfor no key update`),
+        ]
+      : []),
+    ...(supports(resource, "delete")
+      ? [
+          "// Locked with its key, which is about to go.",
+          ...constant("HELD_TO_REMOVE", `${statements.read}\nfor update`),
+        ]
       : []),
     ...(supports(resource, "delete") ? constant("REMOVE", statements.remove) : []),
     ...refusals(resource, names),
+    ...(holds ? ended(names) : []),
+    ...(replaces(resource, statements)
+      ? [
+          "/// What a revise does with the row it holds: writes over it, and lets it go.",
+          `async fn written<E: Send>(mut transaction: sqlx::Transaction<'static, sqlx::Postgres>, key: ${names.key}, ${taken(updateBinds)}: ${names.input}) -> Result<${names.revised}<E>, ${error}> {`,
+          ...(dangles(resource)
+            ? [
+                `let row: Result<Option<${record}>, sqlx::Error> = sqlx::query_scalar(UPDATE)`,
+                `.bind(${key})`,
+                ...boundInput(updateBinds),
+                ".fetch_optional(&mut *transaction)",
+                ".await;",
+                "let row = match row {",
+                "Ok(row) => row,",
+                "// Refused by a foreign key: nothing was written, and the transaction",
+                "// is rolled back as it is dropped.",
+                `Err(error) => return Ok(${names.revised}::Dangling(dangling(error)?)),`,
+                "};",
+              ]
+            : [
+                `let row: Option<${record}> = sqlx::query_scalar(UPDATE)`,
+                `.bind(${key})`,
+                ...boundInput(updateBinds),
+                ".fetch_optional(&mut *transaction)",
+                ".await?;",
+              ]),
+          "",
+          "transaction.commit().await?;",
+          `Ok(row.map_or(${names.revised}::Missing, |Json(record)| ${names.revised}::Revised(record)))`,
+          "}",
+          "",
+        ]
+      : []),
+    ...(supports(resource, "delete")
+      ? [
+          "/// What a remove does with the row it holds: removes it.",
+          `async fn removed<E: Send>(mut transaction: sqlx::Transaction<'static, sqlx::Postgres>, key: ${names.key}) -> Result<${names.removed}<E>, ${error}> {`,
+          ...(pinned(resource)
+            ? [
+                "let removed: Result<Option<i32>, sqlx::Error> = sqlx::query_scalar(REMOVE)",
+                `.bind(${key})`,
+                ".fetch_optional(&mut *transaction)",
+                ".await;",
+                "",
+                "// Refused by a foreign key: the row is still there, and the transaction",
+                "// is rolled back as it is dropped.",
+                "if let Err(error) = removed {",
+                `return Ok(${names.removed}::Referenced(referenced(error)?));`,
+                "}",
+                "",
+              ]
+            : [
+                "let _removed: Option<i32> = sqlx::query_scalar(REMOVE)",
+                `.bind(${key})`,
+                ".fetch_optional(&mut *transaction)",
+                ".await?;",
+                "",
+              ]),
+          "transaction.commit().await?;",
+          `Ok(${names.removed}::Removed)`,
+          "}",
+          "",
+        ]
+      : []),
     // The plural is whatever `--plural` was given: somebody else's prose,
     // which crosses into a comment the way a description does.
     ...docLines(
@@ -968,6 +1051,23 @@ export const emitPostgres = (resource: Resource, names: RustNames, plan: ModelPl
     "pub fn new(pool: PgPool) -> Self {",
     "Self { pool }",
     "}",
+    ...(holds
+      ? [
+          "",
+          "/// The record as it is held, read by one of the two statements that lock it,",
+          "/// and the transaction it is locked in. Dropped, the transaction is rolled back",
+          "/// and the row let go.",
+          `async fn held(&self, statement: &'static str, key: ${names.key}) -> Result<Option<(sqlx::Transaction<'static, sqlx::Postgres>, ${names.record})>, sqlx::Error> {`,
+          "let mut transaction = self.pool.begin().await?;",
+          `let row: Option<${record}> = sqlx::query_scalar(statement)`,
+          `.bind(${key})`,
+          ".fetch_optional(&mut *transaction)",
+          ".await?;",
+          "",
+          "Ok(row.map(|Json(record)| (transaction, record)))",
+          "}",
+        ]
+      : []),
     "}",
     "",
     `impl ${names.repository} for ${names.postgresRepository} {`,

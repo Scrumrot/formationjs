@@ -187,10 +187,14 @@ pub type TeamStorageError = Box<dyn std::error::Error + Send + Sync>;
 ///
 /// `update` replaces the whole team and resolves `None` when there is none
 /// with that key.
+/// `revise` shows `change` the record as it is held, and writes what it makes
+/// over that record and no other. It may be asked more than once, where a
+/// database had to begin again, so it decides and does nothing else.
 ///
 /// `remove` resolves whether there was a team to remove. `remove_if` shows
 /// `parting` the record as it is held, and removes that record and no other
-/// unless it refuses.
+/// unless it refuses. It may be asked more than once, where a database had to
+/// begin again, so it decides and does nothing else.
 ///
 /// A team that another record points at is not removed: the remove
 /// ends `Referenced`, with what points.

@@ -451,7 +451,7 @@ describe("the names a module uses, which no resource is called", () => {
     expect(all).toContain("use time::format_description::well_known::Rfc3339;");
     expect(all).toContain("pub struct AuditEntry {");
     expect(all).toContain("pub use crate::app::{Caller, Identify};");
-    expect(all).toContain("sqlx::query_scalar(HELD)");
+    expect(all).toContain("self.held(HELD_TO_REVISE,");
   });
 
   it("refuses a resource every name its record would take from a module, and no other", () => {

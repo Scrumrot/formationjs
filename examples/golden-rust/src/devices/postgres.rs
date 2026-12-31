@@ -184,7 +184,24 @@ select jsonb_build_object(
 )
 from "row""#;
 
-const HELD: &str = r#"select jsonb_build_object(
+// Locked for all but its key, which a revise does not change. So another
+// record may be pointed at this one meanwhile: with the whole row locked, two
+// revises that point at each other's records would each wait for the other.
+const HELD_TO_REVISE: &str = r#"select jsonb_build_object(
+  'id', "id",
+  'name', "name",
+  'reading', "reading",
+  'frequency', "frequency",
+  'interval', "interval",
+  'pairedWith', "paired_with",
+  'seenAt', to_char("seen_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+)
+from "devices"
+where "id" = $1::uuid
+for no key update"#;
+
+// Locked with its key, which is about to go.
+const HELD_TO_REMOVE: &str = r#"select jsonb_build_object(
   'id', "id",
   'name', "name",
   'reading', "reading",
@@ -199,6 +216,54 @@ for update"#;
 
 const REMOVE: &str = r#"delete from "devices" where "id" = $1::uuid returning 1"#;
 
+/// How often a write the database ended is made again before the error is passed on.
+const AGAIN: usize = 2;
+
+/// Whether the database ended a write for the sake of one beside it, and not for
+/// anything it said: `40P01`, each held a row the other waited for, or `40001`, it
+/// read what another had changed by then. Two removes of records that point at
+/// each other are the first. Nothing of the write was kept, so it is made again
+/// from its read, and is answered as if it had come second.
+fn ended(error: &DeviceStorageError) -> bool {
+    error
+        .downcast_ref::<sqlx::Error>()
+        .and_then(sqlx::Error::as_database_error)
+        .and_then(|said| said.code())
+        .is_some_and(|code| code == "40P01" || code == "40001")
+}
+
+/// What a revise does with the row it holds: writes over it, and lets it go.
+async fn written<E: Send>(
+    mut transaction: sqlx::Transaction<'static, sqlx::Postgres>,
+    key: DeviceKey,
+    input: DeviceInput,
+) -> Result<DeviceRevised<E>, DeviceStorageError> {
+    let row: Option<Json<Device>> = sqlx::query_scalar(UPDATE)
+        .bind(&key)
+        .bind(Json(&input))
+        .fetch_optional(&mut *transaction)
+        .await?;
+
+    transaction.commit().await?;
+    Ok(row.map_or(DeviceRevised::Missing, |Json(record)| {
+        DeviceRevised::Revised(record)
+    }))
+}
+
+/// What a remove does with the row it holds: removes it.
+async fn removed<E: Send>(
+    mut transaction: sqlx::Transaction<'static, sqlx::Postgres>,
+    key: DeviceKey,
+) -> Result<DeviceRemoved<E>, DeviceStorageError> {
+    let _removed: Option<i32> = sqlx::query_scalar(REMOVE)
+        .bind(&key)
+        .fetch_optional(&mut *transaction)
+        .await?;
+
+    transaction.commit().await?;
+    Ok(DeviceRemoved::Removed)
+}
+
 /// Devices in Postgres, in the table `table.sql` creates.
 ///
 /// It is handed a pool and keeps nothing else: a device is whatever the table says
@@ -211,6 +276,23 @@ pub struct PostgresDeviceRepository {
 impl PostgresDeviceRepository {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
+    }
+
+    /// The record as it is held, read by one of the two statements that lock it,
+    /// and the transaction it is locked in. Dropped, the transaction is rolled back
+    /// and the row let go.
+    async fn held(
+        &self,
+        statement: &'static str,
+        key: DeviceKey,
+    ) -> Result<Option<(sqlx::Transaction<'static, sqlx::Postgres>, Device)>, sqlx::Error> {
+        let mut transaction = self.pool.begin().await?;
+        let row: Option<Json<Device>> = sqlx::query_scalar(statement)
+            .bind(&key)
+            .fetch_optional(&mut *transaction)
+            .await?;
+
+        Ok(row.map(|Json(record)| (transaction, record)))
     }
 }
 
@@ -333,7 +415,9 @@ impl DeviceRepository for PostgresDeviceRepository {
                         && error
                             .as_database_error()
                             .and_then(|refusal| refusal.code())
-                            .is_some_and(|code| code == "23505" || code == "23503") =>
+                            .is_some_and(|code| {
+                                ["23505", "23503", "40P01", "40001"].contains(&code.as_ref())
+                            }) =>
                 {
                     attempt += 1;
                 }
@@ -364,28 +448,27 @@ impl DeviceRepository for PostgresDeviceRepository {
         // One transaction, and the row locked in it from the read to the write: what
         // `change` is shown is what is written over. A revise of the same record
         // that arrives meanwhile waits here, and is shown what this one wrote.
-        let mut transaction = self.pool.begin().await?;
-        let row: Option<Json<Device>> = sqlx::query_scalar(HELD)
-            .bind(&key)
-            .fetch_optional(&mut *transaction)
-            .await?;
-        let Some(Json(current)) = row else {
-            return Ok(DeviceRevised::Missing);
-        };
-        let input = match change(&current) {
-            Ok(input) => input,
-            Err(refusal) => return Ok(DeviceRevised::Refused(refusal)),
-        };
-        let row: Option<Json<Device>> = sqlx::query_scalar(UPDATE)
-            .bind(&key)
-            .bind(Json(&input))
-            .fetch_optional(&mut *transaction)
-            .await?;
+        let mut left = AGAIN;
 
-        transaction.commit().await?;
-        Ok(row.map_or(DeviceRevised::Missing, |Json(record)| {
-            DeviceRevised::Revised(record)
-        }))
+        loop {
+            let answered = match self.held(HELD_TO_REVISE, key.clone()).await {
+                Ok(Some((transaction, current))) => {
+                    let changed = change(&current);
+
+                    match changed {
+                        Ok(input) => written(transaction, key.clone(), input).await,
+                        Err(refusal) => Ok(DeviceRevised::Refused(refusal)),
+                    }
+                }
+                Ok(None) => Ok(DeviceRevised::Missing),
+                Err(error) => Err(error.into()),
+            };
+
+            match answered {
+                Err(error) if left > 0 && ended(&error) => left -= 1,
+                answered => return answered,
+            }
+        }
     }
 
     async fn remove(&self, key: DeviceKey) -> Result<bool, DeviceStorageError> {
@@ -405,25 +488,26 @@ impl DeviceRepository for PostgresDeviceRepository {
         // One transaction, and the row locked in it from the read to the delete: what
         // `parting` is shown is what is removed. A write to the same record that
         // arrives meanwhile waits here, and finds it gone.
-        let mut transaction = self.pool.begin().await?;
-        let row: Option<Json<Device>> = sqlx::query_scalar(HELD)
-            .bind(&key)
-            .fetch_optional(&mut *transaction)
-            .await?;
-        let Some(Json(current)) = row else {
-            return Ok(DeviceRemoved::Missing);
-        };
+        let mut left = AGAIN;
 
-        if let Err(refusal) = parting(&current) {
-            return Ok(DeviceRemoved::Refused(refusal));
+        loop {
+            let answered = match self.held(HELD_TO_REMOVE, key.clone()).await {
+                Ok(Some((transaction, current))) => {
+                    let parted = parting(&current);
+
+                    match parted {
+                        Ok(()) => removed(transaction, key.clone()).await,
+                        Err(refusal) => Ok(DeviceRemoved::Refused(refusal)),
+                    }
+                }
+                Ok(None) => Ok(DeviceRemoved::Missing),
+                Err(error) => Err(error.into()),
+            };
+
+            match answered {
+                Err(error) if left > 0 && ended(&error) => left -= 1,
+                answered => return answered,
+            }
         }
-
-        let _removed: Option<i32> = sqlx::query_scalar(REMOVE)
-            .bind(&key)
-            .fetch_optional(&mut *transaction)
-            .await?;
-
-        transaction.commit().await?;
-        Ok(DeviceRemoved::Removed)
     }
 }

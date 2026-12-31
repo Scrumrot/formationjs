@@ -4,7 +4,7 @@
 //! no HTTP framework in it. `routes.rs` hands it a request's body and sends
 //! what it says.
 //!
-//! A field that answers a record asks the handler that record's own route asks.
+//! A field that answers a record or a page asks the handler its own route asks.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -41,12 +41,24 @@ pub const MAX_DOCUMENT: usize = 8_000;
 /// inside one another between two fields.
 pub const MAX_DEPTH: usize = 12;
 /// The reads a query may come to: one for each field of `Query`, and one for
-/// each field that answers the record another points at.
+/// each field that answers the record another points at. Under a list that is one
+/// for each record of the page.
 pub const MAX_CALLS: usize = 201;
-/// The fields a query may have in all, a fragment's counted wherever it is spread.
+/// How many of those may be for a list. A record is read by its key, which a
+/// database answers from an index. A list is a page and a count of every record it
+/// could hold, and either may be a read of the whole table.
+pub const MAX_LISTS: usize = 10;
+/// The fields a query may have in all, a fragment's counted wherever it is spread,
+/// and each for every record it is asked of. A list counts each record of its page
+/// besides, asked for or not, since the page is read either way.
 pub const MAX_COST: usize = 10_000;
 /// The characters of a key a handler is asked by (`keyed`).
 pub const MAX_KEY: usize = 16_384;
+
+/// A page as the routes read `limit`: this many records where none is asked for,
+/// and this many at most. Here to count what a list costs before it is read.
+const DEFAULT_LIMIT: usize = 50;
+const MAX_LIMIT: usize = 200;
 
 /// How many brackets inside one another are handed to the library. It reads a
 /// document, checks it and runs it a call deeper for each, and a thread that
@@ -123,7 +135,7 @@ pub fn sends_json(content_type: Option<&str>) -> bool {
 /// What a handler answered, as much of it as is read here.
 #[derive(Debug)]
 enum Answered {
-    /// 200: the record, as the JSON a route sends.
+    /// 200: the record or the page, as the JSON a route sends.
     Found(Value),
     /// 404: there is none of that key.
     Missing,
@@ -136,11 +148,21 @@ type Reading = Pin<Box<dyn Future<Output = Result<Answered, GraphFailure>> + Sen
 /// Asks one resource's `read` handler for the record of a key.
 type Reader = Box<dyn Fn(String) -> Reading + Send + Sync>;
 
-/// The handlers, by the name of the type each answers a record of.
-type Readers = HashMap<&'static str, Reader>;
+/// What a list is asked with: the parameters of the address a route would have
+/// been asked at, as the route hands them to its handler.
+type Query = Vec<(String, String)>;
 
-fn found(record: &impl Serialize) -> Result<Answered, GraphFailure> {
-    Ok(Answered::Found(serde_json::to_value(record)?))
+/// Asks one resource's `list` handler for a page.
+type Lister = Box<dyn Fn(Query) -> Reading + Send + Sync>;
+
+/// The handlers, by the name of the type of the records each answers.
+struct Handlers {
+    read: HashMap<&'static str, Reader>,
+    list: HashMap<&'static str, Lister>,
+}
+
+fn found(body: &impl Serialize) -> Result<Answered, GraphFailure> {
+    Ok(Answered::Found(serde_json::to_value(body)?))
 }
 
 fn refusal(status: u16, problem: &impl Serialize) -> Result<Answered, GraphFailure> {
@@ -166,10 +188,10 @@ pub struct Repositories<R1, R2, R3, R4, R5, R6, R7, R8> {
     pub tokens: R8,
 }
 
-/// Each resource's `read`, by the type of the record it answers. A handler of
-/// one resource and a handler of another are different types to Rust, and what
-/// asks them here is one function, so each is put behind the same one.
-fn readers<
+/// The handlers the fields ask, by the type of the records each answers. A
+/// handler of one resource and a handler of another are different types to Rust,
+/// and what asks them here is one function, so each is put behind the same one.
+fn handlers<
     R1: crate::orders::repository::OrderRepository,
     R2: crate::products::repository::ProductRepository,
     R3: crate::devices::repository::DeviceRepository,
@@ -180,189 +202,378 @@ fn readers<
     R8: crate::tokens::repository::TokenRepository,
 >(
     repositories: Repositories<R1, R2, R3, R4, R5, R6, R7, R8>,
-) -> Readers {
-    HashMap::from([
-        ("Order", {
-            use crate::orders::handlers::{self, OrderAnswer};
+) -> Handlers {
+    let r1 = Arc::new(repositories.orders);
+    let r2 = Arc::new(repositories.products);
+    let r3 = Arc::new(repositories.devices);
+    let r4 = Arc::new(repositories.seats);
+    let r5 = Arc::new(repositories.tags);
+    let r6 = Arc::new(repositories.oddities);
+    let r7 = Arc::new(repositories.visits);
+    let r8 = Arc::new(repositories.tokens);
 
-            let repository = Arc::new(repositories.orders);
+    Handlers {
+        read: HashMap::from([
+            ("Order", {
+                use crate::orders::handlers::{self, OrderAnswer};
 
-            Box::new(move |key: String| {
-                let repository = Arc::clone(&repository);
+                let repository = Arc::clone(&r1);
 
-                Box::pin(async move {
-                    let answer = handlers::read(&*repository, &key).await?;
-                    let status = answer.status();
+                Box::new(move |key: String| {
+                    let repository = Arc::clone(&repository);
 
-                    if let OrderAnswer::Found(record) = answer {
-                        found(&record)
-                    } else if let OrderAnswer::Refused(problem) = answer {
-                        refusal(status, &problem)
-                    } else {
-                        Err(unread("Order"))
-                    }
-                }) as Reading
-            }) as Reader
-        }),
-        ("Product", {
-            use crate::products::handlers::{self, ProductAnswer};
+                    Box::pin(async move {
+                        let answer = handlers::read(&*repository, &key).await?;
+                        let status = answer.status();
 
-            let repository = Arc::new(repositories.products);
+                        if let OrderAnswer::Found(body) = answer {
+                            found(&body)
+                        } else if let OrderAnswer::Refused(problem) = answer {
+                            refusal(status, &problem)
+                        } else {
+                            Err(unread("Order"))
+                        }
+                    }) as Reading
+                }) as Reader
+            }),
+            ("Product", {
+                use crate::products::handlers::{self, ProductAnswer};
 
-            Box::new(move |key: String| {
-                let repository = Arc::clone(&repository);
+                let repository = Arc::clone(&r2);
 
-                Box::pin(async move {
-                    let answer = handlers::read(&*repository, &key).await?;
-                    let status = answer.status();
+                Box::new(move |key: String| {
+                    let repository = Arc::clone(&repository);
 
-                    if let ProductAnswer::Found(record) = answer {
-                        found(&record)
-                    } else if let ProductAnswer::Refused(problem) = answer {
-                        refusal(status, &problem)
-                    } else {
-                        Err(unread("Product"))
-                    }
-                }) as Reading
-            }) as Reader
-        }),
-        ("Device", {
-            use crate::devices::handlers::{self, DeviceAnswer};
+                    Box::pin(async move {
+                        let answer = handlers::read(&*repository, &key).await?;
+                        let status = answer.status();
 
-            let repository = Arc::new(repositories.devices);
+                        if let ProductAnswer::Found(body) = answer {
+                            found(&body)
+                        } else if let ProductAnswer::Refused(problem) = answer {
+                            refusal(status, &problem)
+                        } else {
+                            Err(unread("Product"))
+                        }
+                    }) as Reading
+                }) as Reader
+            }),
+            ("Device", {
+                use crate::devices::handlers::{self, DeviceAnswer};
 
-            Box::new(move |key: String| {
-                let repository = Arc::clone(&repository);
+                let repository = Arc::clone(&r3);
 
-                Box::pin(async move {
-                    let answer = handlers::read(&*repository, &key).await?;
-                    let status = answer.status();
+                Box::new(move |key: String| {
+                    let repository = Arc::clone(&repository);
 
-                    if let DeviceAnswer::Found(record) = answer {
-                        found(&record)
-                    } else if let DeviceAnswer::Refused(problem) = answer {
-                        refusal(status, &problem)
-                    } else {
-                        Err(unread("Device"))
-                    }
-                }) as Reading
-            }) as Reader
-        }),
-        ("Seat", {
-            use crate::seats::handlers::{self, SeatAnswer};
+                    Box::pin(async move {
+                        let answer = handlers::read(&*repository, &key).await?;
+                        let status = answer.status();
 
-            let repository = Arc::new(repositories.seats);
+                        if let DeviceAnswer::Found(body) = answer {
+                            found(&body)
+                        } else if let DeviceAnswer::Refused(problem) = answer {
+                            refusal(status, &problem)
+                        } else {
+                            Err(unread("Device"))
+                        }
+                    }) as Reading
+                }) as Reader
+            }),
+            ("Seat", {
+                use crate::seats::handlers::{self, SeatAnswer};
 
-            Box::new(move |key: String| {
-                let repository = Arc::clone(&repository);
+                let repository = Arc::clone(&r4);
 
-                Box::pin(async move {
-                    let answer = handlers::read(&*repository, &key).await?;
-                    let status = answer.status();
+                Box::new(move |key: String| {
+                    let repository = Arc::clone(&repository);
 
-                    if let SeatAnswer::Found(record) = answer {
-                        found(&record)
-                    } else if let SeatAnswer::Refused(problem) = answer {
-                        refusal(status, &problem)
-                    } else {
-                        Err(unread("Seat"))
-                    }
-                }) as Reading
-            }) as Reader
-        }),
-        ("Tag", {
-            use crate::tags::handlers::{self, TagAnswer};
+                    Box::pin(async move {
+                        let answer = handlers::read(&*repository, &key).await?;
+                        let status = answer.status();
 
-            let repository = Arc::new(repositories.tags);
+                        if let SeatAnswer::Found(body) = answer {
+                            found(&body)
+                        } else if let SeatAnswer::Refused(problem) = answer {
+                            refusal(status, &problem)
+                        } else {
+                            Err(unread("Seat"))
+                        }
+                    }) as Reading
+                }) as Reader
+            }),
+            ("Tag", {
+                use crate::tags::handlers::{self, TagAnswer};
 
-            Box::new(move |key: String| {
-                let repository = Arc::clone(&repository);
+                let repository = Arc::clone(&r5);
 
-                Box::pin(async move {
-                    let answer = handlers::read(&*repository, &key).await?;
-                    let status = answer.status();
+                Box::new(move |key: String| {
+                    let repository = Arc::clone(&repository);
 
-                    if let TagAnswer::Found(record) = answer {
-                        found(&record)
-                    } else if let TagAnswer::Refused(problem) = answer {
-                        refusal(status, &problem)
-                    } else {
-                        Err(unread("Tag"))
-                    }
-                }) as Reading
-            }) as Reader
-        }),
-        ("Oddity", {
-            use crate::oddities::handlers::{self, OddityAnswer};
+                    Box::pin(async move {
+                        let answer = handlers::read(&*repository, &key).await?;
+                        let status = answer.status();
 
-            let repository = Arc::new(repositories.oddities);
+                        if let TagAnswer::Found(body) = answer {
+                            found(&body)
+                        } else if let TagAnswer::Refused(problem) = answer {
+                            refusal(status, &problem)
+                        } else {
+                            Err(unread("Tag"))
+                        }
+                    }) as Reading
+                }) as Reader
+            }),
+            ("Oddity", {
+                use crate::oddities::handlers::{self, OddityAnswer};
 
-            Box::new(move |key: String| {
-                let repository = Arc::clone(&repository);
+                let repository = Arc::clone(&r6);
 
-                Box::pin(async move {
-                    let answer = handlers::read(&*repository, &key).await?;
-                    let status = answer.status();
+                Box::new(move |key: String| {
+                    let repository = Arc::clone(&repository);
 
-                    if let OddityAnswer::Found(record) = answer {
-                        found(&record)
-                    } else if let OddityAnswer::Refused(problem) = answer {
-                        refusal(status, &problem)
-                    } else {
-                        Err(unread("Oddity"))
-                    }
-                }) as Reading
-            }) as Reader
-        }),
-        ("Visit", {
-            use crate::visits::handlers::{self, VisitAnswer};
+                    Box::pin(async move {
+                        let answer = handlers::read(&*repository, &key).await?;
+                        let status = answer.status();
 
-            let repository = Arc::new(repositories.visits);
+                        if let OddityAnswer::Found(body) = answer {
+                            found(&body)
+                        } else if let OddityAnswer::Refused(problem) = answer {
+                            refusal(status, &problem)
+                        } else {
+                            Err(unread("Oddity"))
+                        }
+                    }) as Reading
+                }) as Reader
+            }),
+            ("Visit", {
+                use crate::visits::handlers::{self, VisitAnswer};
 
-            Box::new(move |key: String| {
-                let repository = Arc::clone(&repository);
+                let repository = Arc::clone(&r7);
 
-                Box::pin(async move {
-                    let answer = handlers::read(&*repository, &key).await?;
-                    let status = answer.status();
+                Box::new(move |key: String| {
+                    let repository = Arc::clone(&repository);
 
-                    if let VisitAnswer::Found(record) = answer {
-                        found(&record)
-                    } else if let VisitAnswer::Refused(problem) = answer {
-                        refusal(status, &problem)
-                    } else {
-                        Err(unread("Visit"))
-                    }
-                }) as Reading
-            }) as Reader
-        }),
-        ("Token", {
-            use crate::tokens::handlers::{self, TokenAnswer};
+                    Box::pin(async move {
+                        let answer = handlers::read(&*repository, &key).await?;
+                        let status = answer.status();
 
-            let repository = Arc::new(repositories.tokens);
+                        if let VisitAnswer::Found(body) = answer {
+                            found(&body)
+                        } else if let VisitAnswer::Refused(problem) = answer {
+                            refusal(status, &problem)
+                        } else {
+                            Err(unread("Visit"))
+                        }
+                    }) as Reading
+                }) as Reader
+            }),
+            ("Token", {
+                use crate::tokens::handlers::{self, TokenAnswer};
 
-            Box::new(move |key: String| {
-                let repository = Arc::clone(&repository);
+                let repository = Arc::clone(&r8);
 
-                Box::pin(async move {
-                    let answer = handlers::read(&*repository, &key).await?;
-                    let status = answer.status();
+                Box::new(move |key: String| {
+                    let repository = Arc::clone(&repository);
 
-                    if let TokenAnswer::Found(record) = answer {
-                        found(&record)
-                    } else if let TokenAnswer::Refused(problem) = answer {
-                        refusal(status, &problem)
-                    } else {
-                        Err(unread("Token"))
-                    }
-                }) as Reading
-            }) as Reader
-        }),
-    ])
+                    Box::pin(async move {
+                        let answer = handlers::read(&*repository, &key).await?;
+                        let status = answer.status();
+
+                        if let TokenAnswer::Found(body) = answer {
+                            found(&body)
+                        } else if let TokenAnswer::Refused(problem) = answer {
+                            refusal(status, &problem)
+                        } else {
+                            Err(unread("Token"))
+                        }
+                    }) as Reading
+                }) as Reader
+            }),
+        ]),
+        list: HashMap::from([
+            ("Order", {
+                use crate::orders::handlers::{self, OrderAnswer};
+
+                let repository = Arc::clone(&r1);
+
+                Box::new(move |query: Query| {
+                    let repository = Arc::clone(&repository);
+
+                    Box::pin(async move {
+                        let answer = handlers::list(&*repository, &query, None).await?;
+                        let status = answer.status();
+
+                        if let OrderAnswer::Listed(body) = answer {
+                            found(&body)
+                        } else if let OrderAnswer::Refused(problem) = answer {
+                            refusal(status, &problem)
+                        } else {
+                            Err(unread("Order"))
+                        }
+                    }) as Reading
+                }) as Lister
+            }),
+            ("Product", {
+                use crate::products::handlers::{self, ProductAnswer};
+
+                let repository = Arc::clone(&r2);
+
+                Box::new(move |query: Query| {
+                    let repository = Arc::clone(&repository);
+
+                    Box::pin(async move {
+                        let answer = handlers::list(&*repository, &query, None).await?;
+                        let status = answer.status();
+
+                        if let ProductAnswer::Listed(body) = answer {
+                            found(&body)
+                        } else if let ProductAnswer::Refused(problem) = answer {
+                            refusal(status, &problem)
+                        } else {
+                            Err(unread("Product"))
+                        }
+                    }) as Reading
+                }) as Lister
+            }),
+            ("Device", {
+                use crate::devices::handlers::{self, DeviceAnswer};
+
+                let repository = Arc::clone(&r3);
+
+                Box::new(move |query: Query| {
+                    let repository = Arc::clone(&repository);
+
+                    Box::pin(async move {
+                        let answer = handlers::list(&*repository, &query, None).await?;
+                        let status = answer.status();
+
+                        if let DeviceAnswer::Listed(body) = answer {
+                            found(&body)
+                        } else if let DeviceAnswer::Refused(problem) = answer {
+                            refusal(status, &problem)
+                        } else {
+                            Err(unread("Device"))
+                        }
+                    }) as Reading
+                }) as Lister
+            }),
+            ("Seat", {
+                use crate::seats::handlers::{self, SeatAnswer};
+
+                let repository = Arc::clone(&r4);
+
+                Box::new(move |query: Query| {
+                    let repository = Arc::clone(&repository);
+
+                    Box::pin(async move {
+                        let answer = handlers::list(&*repository, &query, None).await?;
+                        let status = answer.status();
+
+                        if let SeatAnswer::Listed(body) = answer {
+                            found(&body)
+                        } else if let SeatAnswer::Refused(problem) = answer {
+                            refusal(status, &problem)
+                        } else {
+                            Err(unread("Seat"))
+                        }
+                    }) as Reading
+                }) as Lister
+            }),
+            ("Tag", {
+                use crate::tags::handlers::{self, TagAnswer};
+
+                let repository = Arc::clone(&r5);
+
+                Box::new(move |query: Query| {
+                    let repository = Arc::clone(&repository);
+
+                    Box::pin(async move {
+                        let answer = handlers::list(&*repository, &query, None).await?;
+                        let status = answer.status();
+
+                        if let TagAnswer::Listed(body) = answer {
+                            found(&body)
+                        } else if let TagAnswer::Refused(problem) = answer {
+                            refusal(status, &problem)
+                        } else {
+                            Err(unread("Tag"))
+                        }
+                    }) as Reading
+                }) as Lister
+            }),
+            ("Oddity", {
+                use crate::oddities::handlers::{self, OddityAnswer};
+
+                let repository = Arc::clone(&r6);
+
+                Box::new(move |query: Query| {
+                    let repository = Arc::clone(&repository);
+
+                    Box::pin(async move {
+                        let answer = handlers::list(&*repository, &query, None).await?;
+                        let status = answer.status();
+
+                        if let OddityAnswer::Listed(body) = answer {
+                            found(&body)
+                        } else if let OddityAnswer::Refused(problem) = answer {
+                            refusal(status, &problem)
+                        } else {
+                            Err(unread("Oddity"))
+                        }
+                    }) as Reading
+                }) as Lister
+            }),
+            ("Visit", {
+                use crate::visits::handlers::{self, VisitAnswer};
+
+                let repository = Arc::clone(&r7);
+
+                Box::new(move |query: Query| {
+                    let repository = Arc::clone(&repository);
+
+                    Box::pin(async move {
+                        let answer = handlers::list(&*repository, &query, None).await?;
+                        let status = answer.status();
+
+                        if let VisitAnswer::Listed(body) = answer {
+                            found(&body)
+                        } else if let VisitAnswer::Refused(problem) = answer {
+                            refusal(status, &problem)
+                        } else {
+                            Err(unread("Visit"))
+                        }
+                    }) as Reading
+                }) as Lister
+            }),
+            ("Token", {
+                use crate::tokens::handlers::{self, TokenAnswer};
+
+                let repository = Arc::clone(&r8);
+
+                Box::new(move |query: Query| {
+                    let repository = Arc::clone(&repository);
+
+                    Box::pin(async move {
+                        let answer = handlers::list(&*repository, &query, None).await?;
+                        let status = answer.status();
+
+                        if let TokenAnswer::Listed(body) = answer {
+                            found(&body)
+                        } else if let TokenAnswer::Refused(problem) = answer {
+                            refusal(status, &problem)
+                        } else {
+                            Err(unread("Token"))
+                        }
+                    }) as Reading
+                }) as Lister
+            }),
+        ]),
+    }
 }
 
-/// The fields of `Query`, and the type of the record each reads by its key.
-const ROOTS: &[(&str, &str)] = &[
+/// The fields of `Query` that read a record by its key, and the type of it.
+const RECORDS: &[(&str, &str)] = &[
     ("order", "Order"),
     ("product", "Product"),
     ("device", "Device"),
@@ -373,6 +584,18 @@ const ROOTS: &[(&str, &str)] = &[
     ("token", "Token"),
 ];
 
+/// The fields of `Query` that answer a page, and the type of the records in it.
+const LISTS: &[(&str, &str)] = &[
+    ("orders", "Order"),
+    ("products", "Product"),
+    ("devices", "Device"),
+    ("seats", "Seat"),
+    ("tags", "Tag"),
+    ("oddities", "Oddity"),
+    ("visits", "Visit"),
+    ("tokens", "Token"),
+];
+
 /// A field that answers the record another field points at: the type it is in
 /// and what it is called there, and then the field beside it that holds the
 /// key and the type of the record it answers.
@@ -380,13 +603,13 @@ type Follow = ((&'static str, &'static str), (&'static str, &'static str));
 
 const FOLLOWS: &[Follow] = &[];
 
-fn root(field: &str) -> Option<&'static str> {
-    ROOTS
+/// The type of the records a field of `Query` answers, among the fields of one kind.
+fn root(fields: &[(&str, &'static str)], field: &str) -> Option<&'static str> {
+    fields
         .iter()
         .find(|(name, _)| *name == field)
         .map(|(_, of)| *of)
 }
-
 /// The field that holds the key, and the type of the record it is the key of.
 fn follow(within: &str, field: &str) -> Option<(&'static str, &'static str)> {
     FOLLOWS
@@ -395,11 +618,11 @@ fn follow(within: &str, field: &str) -> Option<(&'static str, &'static str)> {
         .map(|(_, to)| *to)
 }
 
-/// A `read` that answered neither a record nor a refusal, which none does.
+/// A handler that answered neither what it is asked for nor a refusal, which
+/// none does.
 fn unread(of: &str) -> GraphFailure {
-    format!("the read of {of} answered neither a record nor a refusal").into()
+    format!("a handler of {of} answered neither what it was asked for nor a refusal").into()
 }
-
 /// A key as a handler is asked by it. One longer than `MAX_KEY` is cut there
 /// and ended with U+0000, which no key holds: every handler says of such a key
 /// that it names nothing, and asks storage nothing. Cut and left at that, it
@@ -450,24 +673,29 @@ fn sentence(status: u16) -> &'static str {
     }
 }
 
-/// A record a query asks for: the type it is of, and its key.
-type Wanted = (&'static str, String);
+/// What a query asks a handler for: the record of a type and a key, or a page
+/// of the records of a type.
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Wanted {
+    Record(&'static str, String),
+    Page(&'static str, Query),
+}
 
 /// What has been read for one request. One call for a record however many
-/// fields of the query point at it. Kept for this request and no longer.
+/// fields of the query point at it, and one for a page however many fields ask
+/// for the same one. Kept for this request and no longer.
 type Read = HashMap<Wanted, Answered>;
-
 /// One pass of the library over a query: what it is handed, and what it leaves.
 ///
-/// The library asks for a record in the middle of its own run, and the future
+/// The library asks a handler in the middle of its own run, and the future
 /// of a run that waits there cannot be moved between threads (`Send`), which
 /// axum asks of every handler's. So it never waits. A pass is made of what has
-/// been read so far, and says which records it had no answer for; those are
+/// been read so far, and says what it had no answer for; those are
 /// read, and the next pass is made. The last is the one that wanted nothing,
 /// and it alone is answered with (`Graph::run`).
 struct Pass<'a> {
     read: &'a Read,
-    /// The records this pass came to and has not got, in the order it came.
+    /// What this pass came to and has not got, in the order it came.
     wanted: RefCell<Vec<Wanted>>,
     /// Each field that was refused, in the order they were. The library's own
     /// error has room for a sentence and nothing else, so what it is handed is
@@ -502,20 +730,18 @@ impl Pass<'_> {
         }
     }
 
-    /// The record of a type and a key, as the field that asks for it answers it.
-    fn record(
-        &self,
-        of: &'static str,
-        key: &str,
-        info: &ResolveInfo<'_>,
-    ) -> Result<ResolvedValue<'_>, FieldError> {
-        let wanted = (of, keyed(key));
-
+    /// What a handler answered, as the field that asks it answers it: the object
+    /// of the field's own type.
+    fn asked<'a>(
+        &'a self,
+        wanted: Wanted,
+        info: &'a ResolveInfo<'a>,
+    ) -> Result<ResolvedValue<'a>, FieldError> {
         match self.read.get(&wanted) {
-            Some(Answered::Found(record)) => Ok(ResolvedValue::object(Place {
+            Some(Answered::Found(held)) => Ok(ResolvedValue::object(Place {
                 pass: self,
-                name: of,
-                held: Some(record),
+                name: info.field_definition().ty.inner_named_type().as_str(),
+                held: Some(held),
             })),
             Some(Answered::Missing) => Ok(ResolvedValue::null()),
             Some(Answered::Refused { status, body }) => {
@@ -532,9 +758,135 @@ impl Pass<'_> {
             }
         }
     }
+
+    /// A page, asked for with what a field is given. Its filter may hold what the
+    /// routes have no parameter to be told by, and is then refused here in the
+    /// words of a handler's own refusal.
+    fn page<'a>(
+        &'a self,
+        of: &'static str,
+        info: &'a ResolveInfo<'a>,
+    ) -> Result<ResolvedValue<'a>, FieldError> {
+        let (narrowing, issues) = narrowed_by(info);
+
+        if !issues.is_empty() {
+            return Err(self.refused(
+                info,
+                sentence(422),
+                json!({ "error": "invalid", "issues": issues }),
+            ));
+        }
+
+        self.asked(
+            Wanted::Page(of, query_of(info.arguments(), narrowing)),
+            info,
+        )
+    }
 }
 
-/// An object of an answer: the type it is of, and the record or the value inside
+// ---- A list, asked as the routes ask it -------------------------------------------
+
+/// The ways a filter narrows by a field, and what each adds to the field's name
+/// as a parameter of the routes.
+const WAYS: [(&str, &str); 4] = [
+    ("is", ""),
+    ("from", ".from"),
+    ("to", ".to"),
+    ("contains", ".contains"),
+];
+
+/// A value a list is narrowed by, as the text the routes take it as. Whether it
+/// is one the field can hold is the handler's to say, as it is of a parameter.
+/// A filter's values are text, numbers and yes or no, and `variables_of` and
+/// `texted` have let nothing else through. Should they ever, that is said as
+/// text nothing holds.
+fn text_of(value: &JsonValue) -> String {
+    match value {
+        JsonValue::String(text) => text.as_str().to_string(),
+        JsonValue::Number(number) => number_text(number),
+        JsonValue::Bool(value) => value.to_string(),
+        _ => "\0".to_string(),
+    }
+}
+
+/// A field's `filter` as the parameters the routes narrow a list by, and what is
+/// wrong with it that the routes have no parameter to be told by: a field given
+/// with nothing in it. Refused, since it would narrow nothing and look as if it
+/// had. In the order the schema has the fields, whatever order they were sent in.
+fn narrowed_by(info: &ResolveInfo<'_>) -> (Query, Vec<Issue>) {
+    let given = info
+        .arguments()
+        .get("filter")
+        .and_then(JsonValue::as_object);
+    let fields = info
+        .field_definition()
+        .argument_by_name("filter")
+        .and_then(|taken| info.schema().get_input_object(taken.ty.inner_named_type()))
+        .map(|filter| filter.fields.keys())
+        .into_iter()
+        .flatten();
+    let mut pairs = Query::new();
+    let mut issues = Vec::new();
+
+    for field in fields {
+        let Some(by) = given
+            .and_then(|given| given.get(field.as_str()))
+            .filter(|by| !by.is_null())
+        else {
+            continue;
+        };
+        let before = pairs.len();
+
+        pairs.extend(WAYS.iter().filter_map(|(way, suffix)| {
+            let value = by.get(*way).filter(|value| !value.is_null())?;
+
+            Some((format!("{field}{suffix}"), text_of(value)))
+        }));
+        if pairs.len() == before {
+            issues.push(issue(
+                &format!("filter.{field}"),
+                "Given with nothing in it, which narrows nothing",
+            ));
+        }
+    }
+
+    (pairs, issues)
+}
+
+/// What a list field is given as the query of the address a route would have
+/// been asked at: the same names, so the handler reads them as it reads a
+/// request's, clamps `limit` as it does there, and refuses what it refuses there.
+fn query_of(given: &JsonMap, narrowing: Query) -> Query {
+    let sort = given.get("sort").and_then(|sort| {
+        let by = sort.get("by").and_then(JsonValue::as_str)?;
+        let descending = sort.get("descending").and_then(JsonValue::as_bool) == Some(true);
+
+        Some(format!("{}{by}", if descending { "-" } else { "" }))
+    });
+    let said = |name: &str| {
+        given
+            .get(name)
+            .filter(|value| !value.is_null())
+            .map(text_of)
+    };
+
+    narrowing
+        .into_iter()
+        .chain(
+            [
+                ("sort", sort),
+                ("limit", said("limit")),
+                ("offset", said("offset")),
+                ("after", said("after")),
+            ]
+            .into_iter()
+            .filter_map(|(name, value)| Some((name.to_string(), value?))),
+        )
+        .collect()
+}
+
+// ---- What a field answers ---------------------------------------------------------
+/// An object of an answer: the type it is of, and the page, the record or the value inside
 /// one that it is read from. `Query` is read from none, and its fields ask the
 /// handlers.
 struct Place<'a> {
@@ -587,22 +939,29 @@ impl ObjectValue for Place<'_> {
     ) -> Result<ResolvedValue<'a>, FieldError> {
         let field = info.field_name();
         let Some(held) = self.held else {
-            let of = root(field).ok_or_else(|| self.unknown_field_error(info))?;
+            if let Some(of) = root(LISTS, field) {
+                return self.pass.page(of, info);
+            }
+
+            let of = root(RECORDS, field).ok_or_else(|| self.unknown_field_error(info))?;
             // Text whatever was sent: `texted` has seen to it.
             let key = info.arguments().get("id").and_then(JsonValue::as_str);
 
-            return self.pass.record(of, key.unwrap_or_default(), info);
+            return self
+                .pass
+                .asked(Wanted::Record(of, keyed(key.unwrap_or_default())), info);
         };
 
         if let Some((by, of)) = follow(self.name, field) {
-            return match held.get(by) {
-                Some(Value::String(key)) => self.pass.record(of, key, info),
-                Some(Value::Number(key)) => self.pass.record(of, &number_text(key), info),
+            let key = match held.get(by) {
+                Some(Value::String(key)) => keyed(key),
+                Some(Value::Number(key)) => number_text(key),
                 // A field that points at nothing has no record to ask for.
-                _ => Ok(ResolvedValue::null()),
+                _ => return Ok(ResolvedValue::null()),
             };
-        }
 
+            return self.pass.asked(Wanted::Record(of, key), info);
+        }
         let ty = &info.field_definition().ty;
         let value = held.get(field).unwrap_or(&Value::Null);
 
@@ -696,6 +1055,7 @@ fn sent_back(value: JsonValue) -> Value {
 struct Sum {
     cost: usize,
     calls: usize,
+    lists: usize,
     deep: bool,
     nested: bool,
     renamed: bool,
@@ -713,29 +1073,55 @@ impl Sum {
 #[derive(Clone, Copy)]
 enum Within {
     Query,
+    /// A page of the records of a type, and how many it may have.
+    Page(&'static str, usize),
     Record(&'static str),
     /// A value inside a record, which has no field that asks a handler.
     Inside,
 }
 
+/// Where a walk is: in which part of the schema, how many fields deep, of how
+/// many records what it finds there is asked (one, or a page's worth below
+/// `items`), and inside how many fragments written where they stand since the
+/// last field.
+#[derive(Clone, Copy)]
+struct Spot {
+    within: Within,
+    level: usize,
+    each: usize,
+    inline: usize,
+}
+
 type Fragments<'a> = HashMap<&'a str, &'a [ast::Selection]>;
 
-/// A walk of a document: its fragments by name, those it is inside, and what
-/// it has found.
+/// How many records a page is, as the handlers read `limit`: a whole number
+/// from 1 to `MAX_LIMIT`, and `DEFAULT_LIMIT` for anything that is not one.
+fn paged(asked: f64) -> usize {
+    if asked.fract() == 0.0 && (0.0..=9_007_199_254_740_991.0).contains(&asked) {
+        (asked as usize).clamp(1, MAX_LIMIT)
+    } else {
+        DEFAULT_LIMIT
+    }
+}
+/// A walk of a document: its fragments by name, what the request gives its
+/// variables and what each is where nothing is given, the fragments the walk is
+/// inside, and what it has found.
 struct Walk<'a> {
     fragments: Fragments<'a>,
+    variables: &'a Map<String, Value>,
+    defaults: HashMap<&'a str, &'a ast::Value>,
     open: Vec<&'a str>,
     sum: Sum,
 }
 
 impl<'a> Walk<'a> {
-    /// Counts a selection set, `level` fields deep and inside `inline`
-    /// fragments written where they stand since the last field.
-    fn selected(&mut self, set: &'a [ast::Selection], within: Within, level: usize, inline: usize) {
+    /// Counts a selection set. A fragment, spread or written where it stands,
+    /// counts as a field does: one for each record it is asked of.
+    fn selected(&mut self, set: &'a [ast::Selection], at: Spot) {
         if set.is_empty() {
             return;
         }
-        if level > MAX_DEPTH {
+        if at.level > MAX_DEPTH {
             self.sum.deep = true;
             return;
         }
@@ -745,19 +1131,33 @@ impl<'a> Walk<'a> {
                 return;
             }
 
-            self.sum.cost += 1;
+            self.sum.cost += at.each;
 
             match selection {
                 ast::Selection::Field(field) => {
-                    let inside = self.field(field, within);
+                    let (within, each) = self.field(field, at);
 
-                    self.selected(&field.selection_set, inside, level + 1, 0);
+                    self.selected(
+                        &field.selection_set,
+                        Spot {
+                            within,
+                            level: at.level + 1,
+                            each,
+                            inline: 0,
+                        },
+                    );
                 }
                 ast::Selection::InlineFragment(fragment) => {
-                    if inline >= MAX_DEPTH {
+                    if at.inline >= MAX_DEPTH {
                         self.sum.nested = true;
                     } else {
-                        self.selected(&fragment.selection_set, within, level, inline + 1);
+                        self.selected(
+                            &fragment.selection_set,
+                            Spot {
+                                inline: at.inline + 1,
+                                ..at
+                            },
+                        );
                     }
                 }
                 ast::Selection::FragmentSpread(spread) => {
@@ -767,7 +1167,7 @@ impl<'a> Walk<'a> {
                         && !self.open.contains(&name)
                     {
                         self.open.push(name);
-                        self.selected(set, within, level, inline);
+                        self.selected(set, at);
                         self.open.pop();
                     }
                 }
@@ -775,24 +1175,74 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// What one field adds, and where in the schema what is under it is.
-    fn field(&mut self, field: &ast::Field, within: Within) -> Within {
+    /// What one field adds besides itself, and where in the schema what is under
+    /// it is, and of how many records that is asked.
+    fn field(&mut self, field: &'a ast::Field, Spot { within, each, .. }: Spot) -> (Within, usize) {
         let name = field.name.as_str();
-        let of = match within {
-            Within::Query => {
-                self.sum.inward |= root(name).is_none() && is_inward(name);
-                root(name)
-            }
-            Within::Record(of) => follow(of, name).map(|(_, of)| of),
-            Within::Inside => None,
-        };
 
         self.sum.renamed |= !matches!(within, Within::Query) && field.alias.is_some();
-        self.sum.calls += usize::from(of.is_some());
-        of.map_or(Within::Inside, Within::Record)
+
+        let of = match within {
+            Within::Query => {
+                if let Some(of) = root(LISTS, name) {
+                    let many = self.many(field);
+
+                    // The page is read whether or not its records are asked for.
+                    self.sum.cost += each * many;
+                    self.sum.calls += each;
+                    self.sum.lists += each;
+                    return (Within::Page(of, many), each);
+                }
+
+                let of = root(RECORDS, name);
+
+                self.sum.inward |= of.is_none() && is_inward(name);
+                of
+            }
+            Within::Page(of, many) if name == "items" => {
+                return (Within::Record(of), each * many);
+            }
+            Within::Record(of) => follow(of, name).map(|(_, of)| of),
+            Within::Page(..) | Within::Inside => None,
+        };
+
+        match of {
+            Some(of) => {
+                self.sum.calls += each;
+                (Within::Record(of), each)
+            }
+            None => (Within::Inside, each),
+        }
+    }
+
+    /// How many records a list field asks for, read from its `limit` as the
+    /// document and the variables give it, before either is checked. Whatever
+    /// cannot be read as a number counts as the largest page: such a request is
+    /// refused when it is checked, and until then it is not given the benefit.
+    fn many(&self, field: &ast::Field) -> usize {
+        let literal = |given: Option<&ast::Value>| match given {
+            None | Some(ast::Value::Null) => DEFAULT_LIMIT,
+            Some(ast::Value::Int(asked)) => asked.as_str().parse().map_or(DEFAULT_LIMIT, paged),
+            Some(_) => MAX_LIMIT,
+        };
+        let given = field
+            .arguments
+            .iter()
+            .find(|argument| argument.name == "limit")
+            .map(|argument| argument.value.as_ref());
+        let Some(ast::Value::Variable(name)) = given else {
+            return literal(given);
+        };
+
+        match self.variables.get(name.as_str()) {
+            // One that was not sent is its default, where it declares one.
+            None => literal(self.defaults.get(name.as_str()).copied()),
+            Some(Value::Null) => DEFAULT_LIMIT,
+            Some(Value::Number(asked)) => asked.as_f64().map_or(DEFAULT_LIMIT, paged),
+            Some(_) => MAX_LIMIT,
+        }
     }
 }
-
 /// Whether a field asks the schema about itself. `__typename` does not: it
 /// says what the type of an object is called.
 fn is_inward(name: &str) -> bool {
@@ -817,6 +1267,10 @@ fn over_of(sum: &Sum) -> Option<String> {
     } else if sum.cost > MAX_COST {
         Some(format!(
             "Asks for more than {MAX_COST} fields in all, counting each for every record it is asked of"
+        ))
+    } else if sum.lists > MAX_LISTS {
+        Some(format!(
+            "Asks for more than {MAX_LISTS} lists, which are read one after another"
         ))
     } else if sum.calls > MAX_CALLS {
         Some(format!(
@@ -1256,10 +1710,24 @@ fn first_of(errors: &DiagnosticList) -> Option<usize> {
 
 // ---- What a query hands its fields, read before any is asked ---------------------
 
+/// Whether a scalar is one of the schema's own: a day, or a point in time. What
+/// one takes is text, and whether the text is a date is the handler's to say, as
+/// it is of a parameter. The library takes any value at all for one.
+fn is_own_scalar(schema: &Schema, name: &str) -> bool {
+    schema
+        .get_scalar(name)
+        .is_some_and(|scalar| !scalar.is_built_in())
+}
+
 /// A document with every whole number that stands where the schema has an `ID`
 /// written as text, which is what the language reads it as. The library leaves
-/// it a number, and cannot hold one of more digits than a number has.
-fn texted(document: Valid<ExecutableDocument>) -> Valid<ExecutableDocument> {
+/// it a number, and cannot hold one of more digits than a number has. Or where
+/// a value stands that is not what a scalar of the schema's own takes, which
+/// the library has let through.
+fn texted(
+    schema: &Schema,
+    document: Valid<ExecutableDocument>,
+) -> Result<Valid<ExecutableDocument>, Option<usize>> {
     let mut document = document.into_inner();
     let operations = &mut document.operations;
 
@@ -1273,57 +1741,117 @@ fn texted(document: Valid<ExecutableDocument>) -> Valid<ExecutableDocument> {
         for variable in &mut operation.variables {
             let variable = variable.make_mut();
 
-            if variable.ty.inner_named_type() == "ID"
-                && let Some(value) = &mut variable.default_value
-            {
-                as_text(value);
+            if let Some(value) = &mut variable.default_value {
+                as_typed(schema, &variable.ty, value)?;
             }
         }
-        texted_in(&mut operation.selection_set.selections);
+        texted_in(schema, &mut operation.selection_set.selections)?;
     }
     for fragment in document.fragments.values_mut() {
-        texted_in(&mut fragment.make_mut().selection_set.selections);
+        texted_in(schema, &mut fragment.make_mut().selection_set.selections)?;
     }
 
     // Valid as it was: text and a whole number are both an `ID`.
-    Valid::assume_valid(document)
+    Ok(Valid::assume_valid(document))
 }
 
-fn texted_in(set: &mut [executable::Selection]) {
-    for selection in set {
-        match selection {
-            executable::Selection::Field(field) => {
-                let field = field.make_mut();
-                let definition = field.definition.clone();
+fn texted_in(schema: &Schema, set: &mut [executable::Selection]) -> Result<(), Option<usize>> {
+    set.iter_mut().try_for_each(|selection| match selection {
+        executable::Selection::Field(field) => {
+            let field = field.make_mut();
+            let definition = field.definition.clone();
 
-                for argument in &mut field.arguments {
-                    let is_id = definition
-                        .argument_by_name(&argument.name)
-                        .is_some_and(|taken| taken.ty.inner_named_type() == "ID");
-
-                    if is_id {
-                        as_text(&mut argument.make_mut().value);
-                    }
+            for argument in &mut field.arguments {
+                if let Some(taken) = definition.argument_by_name(&argument.name) {
+                    as_typed(schema, &taken.ty, &mut argument.make_mut().value)?;
                 }
-                texted_in(&mut field.selection_set.selections);
             }
-            executable::Selection::InlineFragment(fragment) => {
-                texted_in(&mut fragment.make_mut().selection_set.selections);
-            }
-            executable::Selection::FragmentSpread(_) => {}
+            texted_in(schema, &mut field.selection_set.selections)
         }
+        executable::Selection::InlineFragment(fragment) => {
+            texted_in(schema, &mut fragment.make_mut().selection_set.selections)
+        }
+        executable::Selection::FragmentSpread(_) => Ok(()),
+    })
+}
+
+/// One value of a document, and each inside it where it is an object, as deep
+/// as the schema's own types go. No argument here takes a list.
+fn as_typed(
+    schema: &Schema,
+    ty: &ast::Type,
+    value: &mut Node<ast::Value>,
+) -> Result<(), Option<usize>> {
+    let name = ty.inner_named_type().as_str();
+    let at = value.location();
+
+    if let Some(taken) = schema.get_input_object(name) {
+        if let ast::Value::Object(fields) = value.make_mut() {
+            for (field, inside) in fields {
+                if let Some(taken) = taken.fields.get(field) {
+                    as_typed(schema, &taken.ty, inside)?;
+                }
+            }
+        }
+        return Ok(());
+    }
+
+    match value.as_ref() {
+        ast::Value::Int(number) if name == "ID" => {
+            let text = number.as_str().to_string();
+
+            *value.make_mut() = ast::Value::String(text);
+            Ok(())
+        }
+        ast::Value::String(_) | ast::Value::Null | ast::Value::Variable(_) => Ok(()),
+        _ if is_own_scalar(schema, name) => Err(offset_of(at)),
+        _ => Ok(()),
     }
 }
 
-fn as_text(value: &mut Node<ast::Value>) {
-    let text = match value.as_ref() {
-        ast::Value::Int(number) => number.as_str().to_string(),
-        _ => return,
-    };
+/// A value of a request as the library is handed it, or nothing where a scalar
+/// of the schema's own is sent anything but text.
+///
+/// JSON has one kind of number, and the library tells `7` from `7.0`: it takes
+/// no `ID` or `Int` that is spelled as the second, and no `Float` over what a
+/// double counts to that is spelled as the first. It would hand the `ID` on as
+/// a number, too.
+fn as_sent(schema: &Schema, ty: &ast::Type, value: &Value) -> Option<JsonValue> {
+    let name = ty.inner_named_type().as_str();
 
-    *value.make_mut() = ast::Value::String(text);
+    match (name, value) {
+        ("ID", Value::Number(number)) if is_whole(number) => {
+            Some(JsonValue::from(number_text(number)))
+        }
+        ("Int", Value::Number(_)) => {
+            Some(whole(value).map_or_else(|| JsonValue::from(value.clone()), JsonValue::from))
+        }
+        ("Float", Value::Number(number)) => number
+            .as_f64()
+            .and_then(Number::from_f64)
+            .map(JsonValue::Number),
+        (_, Value::Object(fields)) => match schema.get_input_object(name) {
+            Some(taken) => fields
+                .iter()
+                .map(|(name, inside)| {
+                    let inside = match taken.fields.get(name.as_str()) {
+                        Some(taken) => as_sent(schema, &taken.ty, inside)?,
+                        // One the type does not have, which the library refuses.
+                        None => JsonValue::Null,
+                    };
+
+                    Some((name.as_str().into(), inside))
+                })
+                .collect::<Option<JsonMap>>()
+                .map(JsonValue::Object),
+            None if is_own_scalar(schema, name) => None,
+            None => Some(JsonValue::from(value.clone())),
+        },
+        (_, Value::String(_) | Value::Null) => Some(JsonValue::from(value.clone())),
+        _ if is_own_scalar(schema, name) => None,
+        _ => Some(JsonValue::from(value.clone())),
+    }
 }
-
 /// The values of an operation's variables as it declares them, or where one
 /// is declared whose value does not fit.
 ///
@@ -1334,30 +1862,37 @@ fn variables_of(
     operation: &executable::Operation,
     sent: &Map<String, Value>,
 ) -> Result<Valid<JsonMap>, Option<usize>> {
-    let values: JsonMap = operation
+    // Each that was sent, and nothing for one that is not what a scalar of the
+    // schema's own takes.
+    let read: Vec<(&str, Option<JsonValue>)> = operation
         .variables
         .iter()
         .filter_map(|variable| {
             let name = variable.name.as_str();
-            let value = sent.get(name)?;
-            let value = match value {
-                Value::Number(number)
-                    if variable.ty.inner_named_type() == "ID" && is_whole(number) =>
-                {
-                    JsonValue::from(number_text(number))
-                }
-                _ => JsonValue::from(value.clone()),
-            };
 
-            Some((name.into(), value))
+            Some((name, as_sent(schema, &variable.ty, sent.get(name)?)))
         })
         .collect();
-
-    coerce_variable_values(schema, operation, &values).map_err(|_| {
+    let astray = |name: &str| {
+        read.iter()
+            .any(|(one, value)| *one == name && value.is_none())
+    };
+    let values: JsonMap = read
+        .iter()
+        .filter_map(|(name, value)| Some(((*name).into(), value.clone()?)))
+        .collect();
+    let coerced = coerce_variable_values(schema, operation, &values)
+        .ok()
+        .filter(|_| read.iter().all(|(_, value)| value.is_some()));
+    coerced.ok_or_else(|| {
         operation
             .variables
             .iter()
             .find(|variable| {
+                if astray(variable.name.as_str()) {
+                    return true;
+                }
+
                 let alone = executable::Operation {
                     variables: vec![(*variable).clone()],
                     ..operation.clone()
@@ -1381,6 +1916,7 @@ fn is_whole(number: &Number) -> bool {
 /// It goes where the query would be run: not into what `@skip` and `@include`
 /// leave out, nor into a fragment that is not spread.
 struct Handing<'a> {
+    schema: &'a Schema,
     document: &'a ExecutableDocument,
     variables: &'a JsonMap,
     through: HashSet<&'a str>,
@@ -1399,11 +1935,20 @@ impl<'a> Handing<'a> {
                         .definition
                         .arguments
                         .iter()
-                        .filter(|taken| taken.ty.is_non_null())
                         .filter_map(|taken| {
-                            field.arguments.iter().find(|one| one.name == taken.name)
+                            let argument =
+                                field.arguments.iter().find(|one| one.name == taken.name)?;
+
+                            Some((&taken.ty, &argument.value))
                         })
-                        .try_for_each(|argument| self.value(&argument.value).map(|_| ()))?;
+                        .try_for_each(|(ty, value)| {
+                            // Said of the whole of what the field is handed, as `graphql` says it.
+                            if self.handed(ty, value) {
+                                Ok(())
+                            } else {
+                                Err(offset_of(value.location()))
+                            }
+                        })?;
                     self.unfit_in(&field.selection_set.selections)
                 }
                 executable::Selection::InlineFragment(fragment) => {
@@ -1419,6 +1964,30 @@ impl<'a> Handing<'a> {
                 }
             }
         })
+    }
+
+    /// Whether a value holds something wherever its type says that there always is
+    /// something, inside an object too: `sort: { by: $by }`.
+    fn handed(&self, ty: &ast::Type, value: &Node<ast::Value>) -> bool {
+        match value.as_ref() {
+            ast::Value::Variable(name) => {
+                !ty.is_non_null()
+                    || self
+                        .variables
+                        .get(name.as_str())
+                        .is_some_and(|held| !held.is_null())
+            }
+            ast::Value::Object(fields) => {
+                let taken = self.schema.get_input_object(ty.inner_named_type());
+
+                fields.iter().all(|(name, inside)| {
+                    taken
+                        .and_then(|taken| taken.fields.get(name))
+                        .is_none_or(|taken| self.handed(&taken.ty, inside))
+                })
+            }
+            _ => true,
+        }
     }
 
     /// Whether a selection is run at all.
@@ -1453,18 +2022,18 @@ impl<'a> Handing<'a> {
 /// What answers a request, over the app's storage.
 pub struct Graph {
     schema: Valid<Schema>,
-    readers: Readers,
+    handlers: Handlers,
 }
 
 impl Graph {
-    fn over(readers: Readers) -> Self {
+    fn over(handlers: Handlers) -> Self {
         Self {
             // Built once, from the text a client is given, and held to the
             // rules for a schema. One that is not a schema ends the service as
             // it starts, and not at the first request.
             schema: Schema::parse_and_validate(SCHEMA_TEXT, "schema.graphql")
                 .expect("the schema this service was generated with"),
-            readers,
+            handlers,
         }
     }
 
@@ -1512,11 +2081,30 @@ impl Graph {
                     _ => None,
                 })
                 .collect(),
+            variables: &sent.variables,
+            defaults: operation
+                .variables
+                .iter()
+                .filter_map(|variable| {
+                    Some((
+                        variable.name.as_str(),
+                        variable.default_value.as_ref()?.as_ref(),
+                    ))
+                })
+                .collect(),
             open: Vec::new(),
             sum: Sum::default(),
         };
 
-        walk.selected(&operation.selection_set, Within::Query, 1, 0);
+        walk.selected(
+            &operation.selection_set,
+            Spot {
+                within: Within::Query,
+                level: 1,
+                each: 1,
+                inline: 0,
+            },
+        );
 
         if let Some(message) = over_of(&walk.sum) {
             return Err(invalid(&[issue("query", message)], None));
@@ -1540,7 +2128,7 @@ impl Graph {
             return Err(unfit(None));
         }
 
-        let document = texted(checked);
+        let document = texted(&self.schema, checked).map_err(|offset| unfit(at(offset)))?;
         let operation = document
             .operations
             .get(operation.name.as_deref())
@@ -1557,6 +2145,7 @@ impl Graph {
             })?;
 
         Handing {
+            schema: &self.schema,
             document: &document,
             variables: &variables,
             through: HashSet::new(),
@@ -1579,10 +2168,11 @@ impl Graph {
         })
     }
 
-    /// Runs a query: a pass, the records it wanted, one after another, and a
-    /// pass again, until one wants nothing. Each pass goes at least one record
-    /// further in than the last, so there are no more of them than a query is
-    /// deep (`MAX_DEPTH`) and one.
+    /// Runs a query: a pass, what it wanted, one after another, and a pass again,
+    /// until one wants nothing. So a query asks storage for one page and its count
+    /// at a time, as a request to a route does, and not for as many as it lists
+    /// together. Each pass goes at least one record further in than the last, so
+    /// there are no more of them than a query is deep (`MAX_DEPTH`) and one.
     async fn run(&self, ready: &Ready) -> Result<GraphAnswer, GraphFailure> {
         let mut read = Read::new();
 
@@ -1592,13 +2182,19 @@ impl Graph {
                 Passed::Wants(wanted) => wanted,
             };
 
-            for (of, key) in wanted {
-                let answer = match self.readers.get(of) {
-                    Some(reader) => reader(key.clone()).await?,
-                    None => return Err(unread(of)),
+            for one in wanted {
+                let (of, reading) = match &one {
+                    Wanted::Record(of, key) => {
+                        (of, self.handlers.read.get(of).map(|read| read(key.clone())))
+                    }
+                    Wanted::Page(of, query) => (
+                        of,
+                        self.handlers.list.get(of).map(|list| list(query.clone())),
+                    ),
                 };
+                let answer = reading.ok_or_else(|| unread(of))?.await?;
 
-                read.insert((of, key), answer);
+                read.insert(one, answer);
             }
         }
     }
@@ -1648,7 +2244,7 @@ impl Graph {
     }
 }
 
-/// What a pass came to: an answer, or the records it has yet to be handed.
+/// What a pass came to: an answer, or what it has yet to be handed.
 enum Passed {
     Whole(Value),
     Wants(Vec<Wanted>),
@@ -1713,5 +2309,5 @@ pub fn create_graph<
 >(
     repositories: Repositories<R1, R2, R3, R4, R5, R6, R7, R8>,
 ) -> Graph {
-    Graph::over(readers(repositories))
+    Graph::over(handlers(repositories))
 }

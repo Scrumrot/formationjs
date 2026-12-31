@@ -173,11 +173,11 @@ own.forEach((args) =>
 // which between them have a field of every kind a schema can give one.
 //
 // The emitters are called here and not through the CLI. The registry refuses
-// "graphql" beside axum by name, because what is built of it for Rust is one
-// record read by its key and nothing else: no list and no write. So each
-// resource is read here with that one operation, which is how the schema of
-// both services comes to have no `Mutation` and no list: it is `graphSchemaOf`
-// that leaves them out. What the CLI adds to a file is added here, in its words.
+// "graphql" beside axum by name, because what is built of it for Rust reads
+// records and lists of them and writes nothing. So each resource is read here
+// with those two operations, which is how the schema of both services comes to
+// have no `Mutation`: it is `graphSchemaOf` that leaves it out. What the CLI
+// adds to a file is added here, in its words.
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 
@@ -202,14 +202,14 @@ const filesOf = (what, { files, diagnostics }) => {
   return files;
 };
 
-/** Schemas as resources that can each be read by a key, told of one another as a project's are. */
+/** Schemas as resources that can each be listed and read by a key, told of one another as a project's are. */
 const readable = (entries) => {
   const forms = entries.map(({ schema, key }) => {
     const document = JSON.parse(readFileSync(join(here, schema), "utf8"));
 
     return {
       form: valueOf(schema, fromJsonSchema(document, { name: document.title })),
-      options: { operations: ["read"], ...(key === undefined ? {} : { key }) },
+      options: { operations: ["list", "read"], ...(key === undefined ? {} : { key }) },
     };
   });
   const others = forms.flatMap(({ form, options }) => targetFromForm(form, options));

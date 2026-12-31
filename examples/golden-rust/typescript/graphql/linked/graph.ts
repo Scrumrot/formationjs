@@ -200,7 +200,7 @@ const RULES = [...specifiedRules, NoSchemaIntrospectionCustomRule];
 
 /** The resources a record can be read of, and those that can be listed, by their key in `Repositories`. */
 type Readable = "teams" | "badges" | "desks" | "members";
-type Listable = never;
+type Listable = "teams" | "badges" | "desks" | "members";
 
 /** A field of `Query`: which handler it asks, of which resource, and the type of the record. */
 type Root =
@@ -214,9 +214,13 @@ type Follow = Readonly<{ by: string; of: Readable; type: string }>;
 // names and nowhere else.
 const ROOTS: ReadonlyMap<string, Root> = new Map<string, Root>([
   ["team", { operation: "read", of: "teams", type: "Team" }],
+  ["teams", { operation: "list", of: "teams", type: "Team" }],
   ["badge", { operation: "read", of: "badges", type: "Badge" }],
+  ["badges", { operation: "list", of: "badges", type: "Badge" }],
   ["desk", { operation: "read", of: "desks", type: "Desk" }],
+  ["desks", { operation: "list", of: "desks", type: "Desk" }],
   ["member", { operation: "read", of: "members", type: "Member" }],
+  ["members", { operation: "list", of: "members", type: "Member" }],
 ]);
 
 // By the type the field is in, and then by its name.
@@ -1143,6 +1147,14 @@ export const createGraph = (repositories: Repositories) => {
     desks: (key) => handlers.desks.read(key),
     members: (key) => handlers.members.read(key),
   };
+  // A page of each resource that has a `list`. The query is handed over as the
+  // address a route would have been asked at, and `Accept` as not sent: JSON.
+  const lists: Readonly<Record<Listable, (query: string) => Promise<Answered>>> = {
+    teams: (query) => handlers.teams.list(`/?${query}`, undefined),
+    badges: (query) => handlers.badges.list(`/?${query}`, undefined),
+    desks: (query) => handlers.desks.list(`/?${query}`, undefined),
+    members: (query) => handlers.members.list(`/?${query}`, undefined),
+  };
 
   return async (request: GraphRequest): Promise<GraphAnswer> => {
     const { body } = request;
@@ -1253,6 +1265,11 @@ export const createGraph = (repositories: Repositories) => {
     // one entry on record. Kept for this request and no longer: the next one is
     // somebody else's, and is asked again.
     const held = new Map<string, Promise<Answered>>();
+    // The lists of this request, one after another: each waits for the one asked
+    // before it, so a query asks storage for one page and its count at a time, as
+    // a request to a route does. Asked together, the lists of one query took
+    // every connection a pool had. Which was asked last changes as they are.
+    const turn = { last: Promise.resolve() };
     const asking: Asking = {
       read: (of, asked) => {
         const key = keyed(asked);
@@ -1263,9 +1280,17 @@ export const createGraph = (repositories: Repositories) => {
 
         return answer;
       },
-      // No resource of this project has a `list`, so no field of `Query` asks for a
-      // page: `Listable` has no name to be asked by.
-      list: () => Promise.resolve({ status: 404 }),
+      list: (of, query) => {
+        const answer = turn.last.then(() => lists[of](query));
+
+        // Whether it failed is its own field's to say: the next is asked either way.
+        turn.last = answer.then(
+          () => undefined,
+          () => undefined,
+        );
+
+        return answer;
+      },
     };
     const result = await execute({
       schema,

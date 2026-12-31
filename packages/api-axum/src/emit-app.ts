@@ -101,9 +101,9 @@ export type AxumMounted = Readonly<{
     needs?: readonly Readonly<{ field: string; of: string }>[];
   }>;
   /**
-   * Whether a copy of its in-memory repository is the same records: the app's
-   * other repositories ask it something (see `references.ts`). Left out where
-   * none does, which is most, and its repository is not one that copies.
+   * Whether the app's other in-memory repositories ask its one something,
+   * through a copy of it (see `references.ts`). Left out where none does, which
+   * is most, and the app then has no reason to copy it.
    */
   shared?: boolean;
   /**

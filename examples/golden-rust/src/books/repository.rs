@@ -174,10 +174,14 @@ pub type BookStorageError = Box<dyn std::error::Error + Send + Sync>;
 ///
 /// `update` replaces the whole book and resolves `None` when there is none
 /// with that key.
+/// `revise` shows `change` the record as it is held, and writes what it makes
+/// over that record and no other. It may be asked more than once, where a
+/// database had to begin again, so it decides and does nothing else.
 ///
 /// `remove` resolves whether there was a book to remove. `remove_if` shows
 /// `parting` the record as it is held, and removes that record and no other
-/// unless it refuses.
+/// unless it refuses. It may be asked more than once, where a database had to
+/// begin again, so it decides and does nothing else.
 pub trait BookRepository: Send + Sync + 'static {
     fn list(
         &self,
@@ -408,9 +412,12 @@ fn follows(place: &BookPlace, record: &Book, sort: Option<BookSort>) -> bool {
 
 /// Books held in memory: for tests, and for running the routes before a
 /// database is chosen. Nothing here survives a restart.
-#[derive(Debug, Default)]
+///
+/// A copy is the same records, as a copy of a pool is the same database: what
+/// is handed one reads what is written through another.
+#[derive(Debug, Default, Clone)]
 pub struct MemoryBookRepository {
-    held: Mutex<Held>,
+    held: std::sync::Arc<Mutex<Held>>,
 }
 
 impl MemoryBookRepository {
