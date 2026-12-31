@@ -2746,6 +2746,30 @@ const inContainers = (variant) => {
          * Each is asked briefly, so that a cluster in that state costs half a
          * minute here and not five for every line.
          */
+        /**
+         * The cluster's own log: the first errors in it, and then its last lines.
+         *
+         * Its last forty lines alone were what this gave, and twice on a runner
+         * they were forty of the same line: a pod whose sandbox could not be
+         * made because the name was held by an earlier attempt. What stopped
+         * the first attempt was a thousand lines up and was never printed, so
+         * the second failure said no more of its cause than the first had.
+         */
+        const clusterSaid = async () => {
+          const logged = await docker(`logs ${cluster}`, { timeout: 30 * SECOND });
+          const lines = logged.output.split("\n");
+          const wrong = lines.filter((line) => /^[EF]\d{4} |level=(?:error|fatal)/.test(line));
+
+          return {
+            ...logged,
+            output: [
+              `the first of ${wrong.length} errors in the cluster's log:`,
+              ...wrong.slice(0, 25),
+              "and its last lines:",
+              ...lines.slice(-40),
+            ].join("\n"),
+          };
+        };
         const state = async () =>
           (
             await Promise.all([
@@ -2755,7 +2779,7 @@ const inContainers = (variant) => {
                 `logs deployment/${slug} --tail 20`,
                 ...(front ? [`logs deployment/${slug}-web --tail 20`] : []),
               ].map((command) => ours(command, { timeout: 30 * SECOND })),
-              docker(`logs --tail 40 ${cluster}`, { timeout: 30 * SECOND }),
+              clusterSaid(),
             ])
           )
             .map((result) => result.output)
