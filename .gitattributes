@@ -2,3 +2,9 @@
 # Without this, a Windows checkout normalizes to CRLF and every snapshot fails
 # on one platform or the other.
 * text=auto eol=lf
+
+# A template's Gradle Wrapper is written into a project byte for byte. cmd.exe
+# misreads a batch file whose lines end in a line feed alone, and the jar is
+# let through by its hash.
+packages/project/templates/**/*.bat text eol=crlf
+packages/project/templates/**/*.jar binary

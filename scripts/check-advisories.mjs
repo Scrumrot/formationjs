@@ -295,6 +295,11 @@ const mavenDefaults = [
  * `group:name:version=` and the configurations it is in. Spring Boot chooses
  * nearly all of them, so no file but these says which they are.
  *
+ * The Java template carries the same two files to every project created from
+ * it, and the wrapper with them. They are not read here: a test holds each to
+ * the example's byte for byte (packages/cli/src/project-java.test.ts), so what
+ * is asked of one is asked of both.
+ *
  * Both by name and not looked for: one that is not there is a build whose
  * versions nobody is checking, and has to fail.
  */

@@ -350,7 +350,7 @@ describe("the kit and the build", () => {
     [...build().files, ...kit().files].forEach(({ path, content }) =>
       expect(content, path).not.toMatch(/liquibase|jdbc|hikari|DATABASE_URL|"memory"/i),
     );
-    expect(build().files).toHaveLength(3);
+    expect(build().files).toHaveLength(4);
   });
 
   it("name the licence of Liquibase where its version is chosen", () => {
@@ -390,6 +390,10 @@ describe("the kit and the build", () => {
   it("tell Spring who explains a failed start, by the package the kit is in", () => {
     expect(contentOf(kit("postgres").files, "/spring.factories")).toContain(
       "=com.example.shop.kit.NotReadyAnalyzer\n",
+    );
+    // And who puts the records in memory where no database is named.
+    expect(contentOf(kit("postgres").files, "/spring.factories")).toContain(
+      "org.springframework.boot.EnvironmentPostProcessor=com.example.shop.kit.MemoryByDefault\n",
     );
   });
 

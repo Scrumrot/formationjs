@@ -54,6 +54,7 @@ export const MADE_OF = {
     "templates/fullstack",
   ],
   "rust-service": ["templates/rust-service"],
+  "spring-service": ["templates/spring-service"],
   "rust-fullstack": [
     "templates/rust-service",
     "parts/web-app",
@@ -78,10 +79,11 @@ const TS_EXAMPLES = ["golden-apps"];
 const RUST_EXAMPLES = ["rust", "rust-apps"];
 
 /**
- * The job of the Java golden project. No template is made in Java yet, so no
- * journey goes with it.
+ * The job of the Java golden project and of the project made from the Java
+ * template. The template has no container and no deployment yet, so no
+ * clean-room journey goes with it.
  */
-const JAVA_EXAMPLE = ["java"];
+const JAVA_EXAMPLES = ["java"];
 
 /**
  * The jobs a project made from each template is checked by: the examples of
@@ -102,6 +104,7 @@ export const JOBS_OF = {
     "clean-room-rust-certificate",
     "clean-room-rust-oidc",
   ],
+  "spring-service": JAVA_EXAMPLES,
   "rust-fullstack": [
     ...RUST_EXAMPLES,
     "clean-room-rust-fullstack",
@@ -119,13 +122,15 @@ export const JOBS_OF = {
 const TS_TEMPLATES = ["service", "fullstack"];
 const RUST_TEMPLATES = ["rust-service", "rust-fullstack", "rust-fullstack-single"];
 
+const JAVA_TEMPLATES = ["spring-service"];
+
 const unique = (jobs) => [...new Set(jobs)];
 const jobsOf = (templates) => unique(templates.flatMap((id) => JOBS_OF[id]));
 const journeysOf = (templates) =>
   jobsOf(templates).filter((job) => ![...TS_EXAMPLES, ...RUST_EXAMPLES].includes(job));
 
 /** Every job a pull request may do without. */
-export const JOBS = unique([...jobsOf([...TS_TEMPLATES, ...RUST_TEMPLATES]), ...JAVA_EXAMPLE]);
+export const JOBS = jobsOf([...TS_TEMPLATES, ...RUST_TEMPLATES, ...JAVA_TEMPLATES]);
 
 /** The jobs that are never asked about: the last runs only weekly, and the others always. */
 export const NOT_CHOSEN = ["changes", "check", "goldens", "base-images"];
@@ -185,14 +190,16 @@ const RULES = [
     jobs: jobsOf(RUST_TEMPLATES),
   },
   {
-    why: "the Java output, which nothing but its golden project is made with",
+    why: "the Java output, which no project in another language has",
     under: /^packages\/api-spring\//,
-    jobs: JAVA_EXAMPLE,
+    jobs: jobsOf(JAVA_TEMPLATES),
   },
   {
-    why: "the Java golden project, which nothing else reads",
-    under: /^examples\/golden-java\//,
-    jobs: JAVA_EXAMPLE,
+    // Above the rule for the other golden apps, which would take the Java one
+    // for a TypeScript project.
+    why: "the Java examples and what goes through the one made from a template",
+    under: /^(examples\/(golden-java|golden-app-spring)\/|scripts\/golden-app-java\.mjs$)/,
+    jobs: JAVA_EXAMPLES,
   },
   {
     // The cases the Rust service is asked, and how each is sent, are asked of
@@ -203,7 +210,7 @@ const RULES = [
     why: "what the Rust service is made from and asked, which the Java one is too",
     under:
       /^examples\/golden-rust\/(spec\/(agreement|descriptions|journeys|serving)\.ts$|typescript\/|(linked\/)?schemas\/)/,
-    jobs: [...RUST_EXAMPLES, ...JAVA_EXAMPLE],
+    jobs: [...RUST_EXAMPLES, ...JAVA_EXAMPLES],
   },
   {
     why: "an example of the Rust output: it is the generator that wrote it that reaches further",
@@ -231,7 +238,7 @@ const RULES = [
     // generated server, and measured against the server's product schema.
     why: "the generated forms and server, which the Rust and Java golden projects are held to",
     under: /^examples\/(golden|golden-api)\//,
-    jobs: [...RUST_EXAMPLES, ...JAVA_EXAMPLE],
+    jobs: [...RUST_EXAMPLES, ...JAVA_EXAMPLES],
   },
   {
     why: "the TypeScript journeys' own script",

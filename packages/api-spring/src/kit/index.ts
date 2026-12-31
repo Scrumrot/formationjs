@@ -80,9 +80,10 @@ export const emitKit = (
         { path: at("NoteStatements", "test"), content: noteStatements(kit) },
         { path: at("OrdersTest", "test"), content: ordersTest(kit) },
         {
-          // Where Spring looks for who explains a failed start.
+          // Where Spring looks for who explains a failed start, and for who has a say in the
+          // settings before a bean is made.
           path: "src/main/resources/META-INF/spring.factories",
-          content: `org.springframework.boot.diagnostics.FailureAnalyzer=${kit}.NotReadyAnalyzer\n`,
+          content: `org.springframework.boot.diagnostics.FailureAnalyzer=${kit}.NotReadyAnalyzer\norg.springframework.boot.EnvironmentPostProcessor=${kit}.MemoryByDefault\n`,
         },
       ];
 };

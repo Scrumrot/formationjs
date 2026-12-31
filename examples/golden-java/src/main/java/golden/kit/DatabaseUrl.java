@@ -6,10 +6,14 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import com.zaxxer.hikari.HikariDataSource;
+import com.zaxxer.hikari.util.Credentials;
+
+import org.springframework.core.env.ConfigurableEnvironment;
 
 /**
  * The database {@code DATABASE_URL} names, in the form every other program takes it:
@@ -47,12 +51,28 @@ record DatabaseUrl(String jdbcUrl, String user, String password, Map<String, Str
                     "application_name", "ApplicationName",
                     "connect_timeout", "connectTimeout");
 
+    /**
+     * A setting as it was given, or null where it was not. Not what the environment says its
+     * property is: Spring fills in whatever stands between a dollar sign with an opening brace
+     * and a closing brace, and a password may hold those. A name it knows changes the password,
+     * and one it does not is a failure that repeats the whole value in a log.
+     */
+    static String given(ConfigurableEnvironment environment, String name) {
+        return environment.getPropertySources().stream()
+                .map(source -> source.getProperty(name))
+                .filter(Objects::nonNull)
+                .map(Object::toString)
+                .findFirst()
+                .orElse(null);
+    }
+
     static DatabaseUrl read(String url) {
         if (url == null) {
             throw new NotReady(
                     "DATABASE_URL is not set, and it says which database the records are in.",
-                    LOOKS_LIKE + " To try the service with no database, and lose every record when"
-                            + " it stops, start it with --spring.profiles.active=memory.");
+                    LOOKS_LIKE
+                            + " Only a migration needs one: started without the migrate profile and"
+                            + " with no DATABASE_URL, the service keeps its records in memory.");
         }
         if (url.isBlank()) {
             throw new NotReady(
@@ -99,6 +119,33 @@ record DatabaseUrl(String jdbcUrl, String user, String password, Map<String, Str
         pool.setPassword(password);
         // Handed to the driver as they are. In the URL each would have to be encoded again.
         settings.forEach(pool::addDataSourceProperty);
+        return pool;
+    }
+
+    /** The same, signing in with the password a file holds as each connection is opened. */
+    HikariDataSource pool(String passwordFile) {
+        if (!blank(password)) {
+            throw new NotReady(
+                    "DATABASE_PASSWORD_FILE is set, and DATABASE_URL has a password in it as well."
+                            + " The database's password is given one way, so that there is one"
+                            + " place to change it.",
+                    "Take it out of DATABASE_URL (postgres://user@host/database), or unset"
+                            + " DATABASE_PASSWORD_FILE.");
+        }
+        // The pool hands a password over only together with a user, and says nothing where it
+        // has left one out.
+        if (user == null) {
+            throw new NotReady(
+                    "DATABASE_PASSWORD_FILE is set, and DATABASE_URL names no user to sign in as.",
+                    "Name the user in DATABASE_URL: postgres://user@host/database.");
+        }
+        // Read once now, so that a file that is not there stops the start and not a request.
+        DatabasePassword.read(passwordFile);
+
+        HikariDataSource pool = pool();
+
+        pool.setCredentialsProvider(
+                () -> Credentials.of(user, DatabasePassword.read(passwordFile)));
         return pool;
     }
 

@@ -200,7 +200,7 @@ const compiled = (): Readonly<{ code: number | null; said: string }> => {
     writeFileSync(join(SCRATCH, path), content);
   });
   // The app itself, as it is: it finds whatever is under its package.
-  const own = ["GoldenApplication", "Services"].map((name) => `src/main/java/golden/${name}.java`);
+  const own = ["Application", "Services"].map((name) => `src/main/java/golden/${name}.java`);
 
   // With its settings, and the migrations of these resources in place of its own.
   cpSync(here("../src/main/resources"), join(SCRATCH, "classes"), { recursive: true });
@@ -234,11 +234,10 @@ type Served = Readonly<{ url: string; stop: () => void }>;
 
 const served = (database?: string): Promise<Served> =>
   new Promise((resolve, reject) => {
-    const child = spawn(
-      JAVA,
-      ["-cp", ["classes", LIBRARIES].join(delimiter), "golden.GoldenApplication"],
-      { cwd: SCRATCH, stdio: ["pipe", "pipe", "inherit"] },
-    );
+    const child = spawn(JAVA, ["-cp", ["classes", LIBRARIES].join(delimiter), "golden.Services"], {
+      cwd: SCRATCH,
+      stdio: ["pipe", "pipe", "inherit"],
+    });
 
     child.once("error", reject);
     child.once("exit", (code) => reject(new Error(`the JVM exited with ${code}`)));

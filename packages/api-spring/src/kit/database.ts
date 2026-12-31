@@ -611,10 +611,14 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import com.zaxxer.hikari.HikariDataSource;
+import com.zaxxer.hikari.util.Credentials;
+
+import org.springframework.core.env.ConfigurableEnvironment;
 
 /**
  * The database {@code DATABASE_URL} names, in the form every other program takes it:
@@ -652,12 +656,28 @@ record DatabaseUrl(String jdbcUrl, String user, String password, Map<String, Str
                     "application_name", "ApplicationName",
                     "connect_timeout", "connectTimeout");
 
+    /**
+     * A setting as it was given, or null where it was not. Not what the environment says its
+     * property is: Spring fills in whatever stands between a dollar sign with an opening brace
+     * and a closing brace, and a password may hold those. A name it knows changes the password,
+     * and one it does not is a failure that repeats the whole value in a log.
+     */
+    static String given(ConfigurableEnvironment environment, String name) {
+        return environment.getPropertySources().stream()
+                .map(source -> source.getProperty(name))
+                .filter(Objects::nonNull)
+                .map(Object::toString)
+                .findFirst()
+                .orElse(null);
+    }
+
     static DatabaseUrl read(String url) {
         if (url == null) {
             throw new NotReady(
                     "DATABASE_URL is not set, and it says which database the records are in.",
-                    LOOKS_LIKE + " To try the service with no database, and lose every record when"
-                            + " it stops, start it with --spring.profiles.active=memory.");
+                    LOOKS_LIKE
+                            + " Only a migration needs one: started without the migrate profile and"
+                            + " with no DATABASE_URL, the service keeps its records in memory.");
         }
         if (url.isBlank()) {
             throw new NotReady(
@@ -707,6 +727,33 @@ record DatabaseUrl(String jdbcUrl, String user, String password, Map<String, Str
         return pool;
     }
 
+    /** The same, signing in with the password a file holds as each connection is opened. */
+    HikariDataSource pool(String passwordFile) {
+        if (!blank(password)) {
+            throw new NotReady(
+                    "DATABASE_PASSWORD_FILE is set, and DATABASE_URL has a password in it as well."
+                            + " The database's password is given one way, so that there is one"
+                            + " place to change it.",
+                    "Take it out of DATABASE_URL (postgres://user@host/database), or unset"
+                            + " DATABASE_PASSWORD_FILE.");
+        }
+        // The pool hands a password over only together with a user, and says nothing where it
+        // has left one out.
+        if (user == null) {
+            throw new NotReady(
+                    "DATABASE_PASSWORD_FILE is set, and DATABASE_URL names no user to sign in as.",
+                    "Name the user in DATABASE_URL: postgres://user@host/database.");
+        }
+        // Read once now, so that a file that is not there stops the start and not a request.
+        DatabasePassword.read(passwordFile);
+
+        HikariDataSource pool = pool();
+
+        pool.setCredentialsProvider(
+                () -> Credentials.of(user, DatabasePassword.read(passwordFile)));
+        return pool;
+    }
+
     /** Without the password, which a record's own text would have in it. */
     @Override
     public String toString() {
@@ -753,6 +800,197 @@ record DatabaseUrl(String jdbcUrl, String user, String password, Map<String, Str
 
     private static String decoded(String text) {
         return text == null ? null : Texts.decoded(text);
+    }
+}
+`,
+  },
+  {
+    name: "DatabasePassword",
+    source: java`package %KIT%;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+
+import org.springframework.core.env.ConfigurableEnvironment;
+
+/**
+ * The database's password from a file, which {@code DATABASE_PASSWORD_FILE} names. A password in
+ * {@code DATABASE_URL} is the password for as long as the service runs. A file is read each time a
+ * connection is opened, so one that is changed where it is kept needs no restart.
+ *
+ * <p>What the file holds is the password as it is, with only the line's end taken off that a text
+ * editor puts there. Nothing said of a file that cannot be used repeats what is in it. And the
+ * file's name is repeated only where it is a whole path: the password itself has been given for
+ * it before now, and what is said goes to a log.
+ */
+final class DatabasePassword {
+    private static final String NAMED_BY = "DATABASE_PASSWORD_FILE";
+    private static final String HOLDS = "It holds the database's password and nothing else.";
+
+    /** More than any password is. A file past it is not the one that was meant. */
+    private static final int LONGEST = 65_536;
+
+    private DatabasePassword() {}
+
+    /** The file, or null where none is named. A name that is set and empty is one nobody set. */
+    static String file(ConfigurableEnvironment environment) {
+        String given = DatabaseUrl.given(environment, NAMED_BY);
+        String named = given == null ? "" : given.strip();
+
+        return named.isEmpty() ? null : named;
+    }
+
+    /** The password as the file holds it at this moment. */
+    static String read(String file) {
+        String at = NAMED_BY + " (" + (whole(file) ? file : "a path that is not a whole one") + ")";
+        String password = text(file, at).replaceAll("[\\r\\n]+\\z", "");
+
+        if (password.isEmpty()) {
+            throw new NotReady(
+                    at + " is empty. " + HOLDS,
+                    "Empty is most often a secret that has not arrived. Look at what writes the"
+                            + " file.");
+        }
+        return password;
+    }
+
+    /** Whether the name is a path from the root, which is what a file's name is given as. */
+    private static boolean whole(String file) {
+        try {
+            return Path.of(file).isAbsolute();
+        } catch (InvalidPathException unread) {
+            return false;
+        }
+    }
+
+    private static String text(String file, String at) {
+        try (InputStream opened = Files.newInputStream(Path.of(file))) {
+            byte[] held = opened.readNBytes(LONGEST + 1);
+
+            if (held.length > LONGEST) {
+                throw new NotReady(
+                        at + " holds more than " + LONGEST + " bytes. " + HOLDS,
+                        "Name the file that holds the password.");
+            }
+            return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(held)).toString();
+        } catch (CharacterCodingException notText) {
+            throw new NotReady(
+                    at + " is not text: what it holds is not valid UTF-8.",
+                    HOLDS + " Name a file that does.");
+        } catch (IOException | InvalidPathException unread) {
+            throw new NotReady(
+                    "The database's password could not be read from " + at + ": " + why(unread),
+                    HOLDS + " Name one this service can read, or unset " + NAMED_BY + ".");
+        }
+    }
+
+    private static String why(Exception unread) {
+        if (unread instanceof NoSuchFileException) {
+            return "there is no such file.";
+        }
+        return unread instanceof AccessDeniedException
+                ? "this service may not read it."
+                : unread.getMessage() + ".";
+    }
+}
+`,
+  },
+  {
+    name: "MemoryByDefault",
+    source: java`package %KIT%;
+
+import org.springframework.boot.EnvironmentPostProcessor;
+import org.springframework.boot.SpringApplication;
+import org.springframework.core.env.ConfigurableEnvironment;
+import org.springframework.core.env.Profiles;
+
+/**
+ * Starts a service that is told of no database with the {@code memory} profile, in which it keeps
+ * its records in memory and says so. Spring finds this class by its name in {@code
+ * META-INF/spring.factories}, and asks it once every setting has been read.
+ *
+ * <p>A {@code DATABASE_URL} that is set and empty is not one nobody set. It is most often a secret
+ * that was not found, and the service refuses to start on it: see {@link DatabaseUrl}. And nothing
+ * is chosen for a migration, which has nothing to do without a database: asked for in memory, it is
+ * refused.
+ */
+public class MemoryByDefault implements EnvironmentPostProcessor {
+    static final String PROFILE = "memory";
+
+    @Override
+    public void postProcessEnvironment(
+            ConfigurableEnvironment environment, SpringApplication application) {
+        boolean memory = environment.acceptsProfiles(Profiles.of(PROFILE));
+        boolean migrating = environment.acceptsProfiles(Profiles.of("migrate"));
+
+        if (memory && migrating) {
+            throw new NotReady(
+                    "The profiles memory and migrate are both set. A migration is of a database,"
+                            + " and in memory there is none: nothing would be brought up to date,"
+                            + " and the run would end as if it had been.",
+                    "Start the migration without the memory profile, and with DATABASE_URL set.");
+        }
+        if (memory || migrating || DatabaseUrl.given(environment, "DATABASE_URL") != null) {
+            return;
+        }
+        if (DatabasePassword.file(environment) != null) {
+            throw new NotReady(
+                    "DATABASE_PASSWORD_FILE is set and DATABASE_URL is not. A password is for a"
+                            + " database, and with no DATABASE_URL this service keeps its records"
+                            + " in memory: most often the URL is a setting that did not arrive.",
+                    "Set DATABASE_URL, or unset DATABASE_PASSWORD_FILE.");
+        }
+        environment.addActiveProfile(PROFILE);
+    }
+}
+`,
+  },
+  {
+    name: "MemoryConfiguration",
+    source: java`package %KIT%;
+
+import java.time.Clock;
+
+import org.apache.commons.logging.Log;
+import org.apache.commons.logging.LogFactory;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Lazy;
+import org.springframework.context.annotation.Profile;
+import org.springframework.core.env.ConfigurableEnvironment;
+
+/** Where the records are while the service runs with no database: see {@link MemoryByDefault}. */
+@Configuration(proxyBeanMethods = false)
+@Profile(MemoryByDefault.PROFILE)
+public class MemoryConfiguration {
+    private static final Log LOG = LogFactory.getLog(MemoryConfiguration.class);
+
+    /** Made as the service starts, however lazily it is started: it is what says so. */
+    @Bean
+    @Lazy(false)
+    Memory memory(ConfigurableEnvironment environment) {
+        LOG.warn(said(DatabaseUrl.given(environment, "DATABASE_URL") != null));
+        return new Memory(Clock.systemUTC());
+    }
+
+    /** What a start in memory says, and more where a database was named and is not the one used. */
+    static String said(boolean named) {
+        String kept =
+                "This service keeps its records in memory, and loses them when it stops. To keep"
+                        + " them in Postgres, start it with DATABASE_URL set and without the memory"
+                        + " profile.";
+
+        return named
+                ? kept + " DATABASE_URL is set and is not used: the memory profile is set as well."
+                : kept;
     }
 }
 `,
@@ -965,7 +1203,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.context.annotation.Profile;
-import org.springframework.core.env.Environment;
+import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.io.ResourceLoader;
 
 /**
@@ -973,7 +1211,8 @@ import org.springframework.core.io.ResourceLoader;
  *
  * <p>With none of them the service serves, and refuses to start on a database that is behind.
  * With {@code migrate} it brings the database up to date and ends, and serves nothing: that is
- * {@code application-migrate.properties}. With {@code memory} there is no database.
+ * {@code application-migrate.properties}. With {@code memory} there is no database, and that is
+ * how it starts where it is told of none: see {@link MemoryByDefault}.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties
@@ -983,8 +1222,11 @@ public class DatabaseConfiguration {
 
     @Bean
     @ConfigurationProperties("spring.datasource.hikari")
-    HikariDataSource dataSource(Environment environment) {
-        return DatabaseUrl.read(environment.getProperty("DATABASE_URL")).pool();
+    HikariDataSource dataSource(ConfigurableEnvironment environment) {
+        DatabaseUrl url = DatabaseUrl.read(DatabaseUrl.given(environment, "DATABASE_URL"));
+        String passwordFile = DatabasePassword.file(environment);
+
+        return passwordFile == null ? url.pool() : url.pool(passwordFile);
     }
 
     /**
@@ -1248,7 +1490,7 @@ public final class TestDatabase
     }
 
     /** The database and the schema in it, as a service is told them. */
-    String url() {
+    public String url() {
         String named = System.getenv(NAMED_BY).strip();
 
         return named
@@ -1916,14 +2158,22 @@ class MigrationsTest {
     source: java`package %KIT%;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.stream.Stream;
 
 import com.zaxxer.hikari.HikariDataSource;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.builder.SpringApplicationBuilder;
@@ -1952,8 +2202,8 @@ class DatabaseConfigurationTest {
         // Where nothing is and nobody listens: a start that read this one would not come up.
         System.setProperty("DATABASE_URL", "postgres://elsewhere@127.0.0.1:1/elsewhere");
         try {
-            start(Notes.PROFILE, "migrate").close();
-            start(Notes.PROFILE).close();
+            start("migrate").close();
+            start().close();
         } finally {
             if (before == null) {
                 System.clearProperty("DATABASE_URL");
@@ -1967,14 +2217,14 @@ class DatabaseConfigurationTest {
     void servesOnlyOnADatabaseThatHasBeenMigrated() {
         DATABASE.clear();
 
-        Exception refused = assertThrows(Exception.class, () -> start(Notes.PROFILE));
+        Exception refused = assertThrows(Exception.class, () -> start());
         Throwable cause = NestedExceptionUtils.getMostSpecificCause(refused);
 
         assertTrue(cause instanceof NotReady, cause.toString());
         assertTrue(cause.getMessage().startsWith("The database is behind"), cause.getMessage());
 
-        start(Notes.PROFILE, "migrate").close();
-        try (ConfigurableApplicationContext app = start(Notes.PROFILE)) {
+        start("migrate").close();
+        try (ConfigurableApplicationContext app = start()) {
             HikariDataSource pool = app.getBean(HikariDataSource.class);
 
             assertEquals(10, pool.getMaximumPoolSize());
@@ -1982,19 +2232,242 @@ class DatabaseConfigurationTest {
         }
     }
 
+    /** The password out of the URL and in a file, which has to do as well. */
+    @Test
+    void signsInWithThePasswordAFileHolds(@TempDir Path folder) throws IOException {
+        String url = DATABASE.url();
+        String password = DatabaseUrl.read(url).password();
+
+        assumeTrue(password != null, "TEST_DATABASE_URL has no password to put in a file");
+
+        Path file = Files.writeString(folder.resolve("password"), password + "\n");
+        String without = url.replaceFirst("://([^:/?#]*):[^/?#]*@", "://$1@");
+
+        assertNull(DatabaseUrl.read(without).password());
+        DATABASE.clear();
+        run(without, "--DATABASE_PASSWORD_FILE=" + file, "migrate").close();
+        run(without, "--DATABASE_PASSWORD_FILE=" + file, "default").close();
+    }
+
     private static ConfigurableApplicationContext start(String... profiles) {
+        return run(DATABASE.url(), "--DATABASE_PASSWORD_FILE=", profiles);
+    }
+
+    private static ConfigurableApplicationContext run(
+            String url, String passwordFile, String... profiles) {
         return new SpringApplicationBuilder(App.class)
                 .web(WebApplicationType.NONE)
                 .registerShutdownHook(false)
-                .profiles(profiles)
+                .profiles(Stream.concat(Stream.of(Notes.PROFILE), Stream.of(profiles))
+                        .toArray(String[]::new))
                 // As arguments, which Spring reads before anything the process inherits. Given
                 // as a default, the address would lose to a DATABASE_URL in the shell, and the
                 // shell's is most often the database a developer runs the service on: this test
                 // would have migrated that one. And as lazily as a project may ask to be
                 // started, since the check is not a thing that may wait to be asked for.
                 .run(
-                        "--DATABASE_URL=" + DATABASE.url(),
+                        "--DATABASE_URL=" + url,
+                        passwordFile,
                         "--spring.main.lazy-initialization=true");
+    }
+}
+`,
+  },
+  {
+    name: "DatabasePasswordTest",
+    test: true,
+    source: java`package %KIT%;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import com.zaxxer.hikari.HikariCredentialsProvider;
+import com.zaxxer.hikari.HikariDataSource;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.mock.env.MockEnvironment;
+
+/** A password from a file, and what the service does with no database to give it to. */
+class DatabasePasswordTest {
+    private static final String URL = "postgres://ann@db/shop";
+
+    @TempDir private Path folder;
+
+    private String holding(String password) throws IOException {
+        return Files.writeString(folder.resolve("password"), password).toString();
+    }
+
+    private static MockEnvironment told(String... settings) {
+        MockEnvironment environment = new MockEnvironment();
+
+        for (int at = 0; at < settings.length; at += 2) {
+            environment.setProperty(settings[at], settings[at + 1]);
+        }
+        return environment;
+    }
+
+    private static MockEnvironment settled(MockEnvironment environment) {
+        new MemoryByDefault().postProcessEnvironment(environment, null);
+        return environment;
+    }
+
+    @Test
+    void isWhatTheFileHoldsButForTheEndOfItsLine() throws IOException {
+        assertEquals(" p@ss/w#rd ", DatabasePassword.read(holding(" p@ss/w#rd \r\n")));
+        assertEquals("a\nb", DatabasePassword.read(holding("a\nb\n\n")));
+    }
+
+    @Test
+    void isReadAgainForEachConnection() throws IOException {
+        try (HikariDataSource pool = DatabaseUrl.read(URL).pool(holding("first"))) {
+            HikariCredentialsProvider asked = pool.getCredentialsProvider();
+
+            holding("second");
+            assertEquals("ann", asked.getCredentials().getUsername());
+            assertEquals("second", asked.getCredentials().getPassword());
+            holding("");
+            assertThrows(NotReady.class, asked::getCredentials);
+        }
+    }
+
+    @Test
+    void isGivenOneWay() throws IOException {
+        String file = holding("hunter");
+        DatabaseUrl twice = DatabaseUrl.read("postgres://ann:hunter@db/shop");
+        NotReady refused = assertThrows(NotReady.class, () -> twice.pool(file));
+
+        assertTrue(refused.getMessage().contains("DATABASE_URL has a password in it as well"));
+        assertFalse((refused.getMessage() + refused.remedy()).contains("hunter"));
+        // The pool signs in with a password only as somebody, and would have left it out.
+        assertThrows(NotReady.class, () -> DatabaseUrl.read("postgres://db/shop").pool(file));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "\n", "\r\n\n"})
+    void isNotNothing(String held) throws IOException {
+        String file = holding(held);
+        NotReady refused = assertThrows(NotReady.class, () -> DatabasePassword.read(file));
+
+        assertTrue(refused.getMessage().contains(" is empty."), refused.getMessage());
+    }
+
+    @Test
+    void isRefusedAtTheStartWhereItCannotBeRead() throws IOException {
+        Path file = Files.write(folder.resolve("bytes"), new byte[] {(byte) 0xc3, 0x28});
+        DatabaseUrl url = DatabaseUrl.read(URL);
+
+        for (String unread : new String[] {file.toString(), folder.resolve("none").toString()}) {
+            String said =
+                    assertThrows(NotReady.class, () -> url.pool(unread), unread).getMessage();
+
+            assertTrue(said.contains("DATABASE_PASSWORD_FILE (" + unread + ")"), said);
+        }
+        for (String unread : new String[] {"\0", "."}) {
+            String said =
+                    assertThrows(NotReady.class, () -> url.pool(unread), unread).getMessage();
+
+            assertTrue(said.contains("DATABASE_PASSWORD_FILE (a path that"), said);
+        }
+    }
+
+    /** Given where the file's name was meant, a password is not a path to repeat. */
+    @Test
+    void isNotRepeatedWhereItWasGivenForTheFilesName() {
+        NotReady refused = assertThrows(NotReady.class, () -> DatabasePassword.read("hunter2"));
+        String said = refused.getMessage() + refused.remedy();
+
+        assertTrue(said.contains("DATABASE_PASSWORD_FILE"), said);
+        assertFalse(said.contains("hunter2"), said);
+    }
+
+    @Test
+    void isNotReadPastWhatAPasswordCouldBe() throws IOException {
+        Path file = folder.resolve("long");
+        String longest = Files.writeString(file, "a".repeat(65_536)).toString();
+
+        assertEquals(65_536, DatabasePassword.read(longest).length());
+        Files.writeString(file, "a".repeat(65_537));
+
+        NotReady refused = assertThrows(NotReady.class, () -> DatabasePassword.read(longest));
+
+        assertTrue(refused.getMessage().contains("more than 65536 bytes"), refused.getMessage());
+    }
+
+    /** A password may hold a dollar sign and a brace, which Spring's own reading fills in. */
+    @Test
+    void isReadAsItWasGivenWhateverItHolds() {
+        String url = "postgres://ann:pa$" + "{x}word@db/shop";
+        String file = "/run/$" + "{y}";
+
+        assertEquals(url, DatabaseUrl.given(told("DATABASE_URL", url), "DATABASE_URL"));
+        assertNull(DatabaseUrl.given(told("DATABASE_URL", url), "DATABASE_URI"));
+        assertEquals(file, DatabasePassword.file(told("DATABASE_PASSWORD_FILE", file)));
+        // With a database named nothing is chosen, and nothing is said of the name.
+        assertEquals("", String.join(" ", settled(told("DATABASE_URL", url)).getActiveProfiles()));
+    }
+
+    /** A migration is of a database. In memory it would end as if it had been made. */
+    @Test
+    void migratesNothingInMemory() {
+        MockEnvironment both = told();
+
+        both.setActiveProfiles("memory", "migrate");
+
+        NotReady refused = assertThrows(NotReady.class, () -> settled(both));
+
+        assertTrue(refused.getMessage().contains("memory and migrate"), refused.getMessage());
+    }
+
+    @Test
+    void isInNoFileWhereTheNameIsEmpty() {
+        assertNull(DatabasePassword.file(told()));
+        assertNull(DatabasePassword.file(told("DATABASE_PASSWORD_FILE", " \n")));
+        assertEquals("/a", DatabasePassword.file(told("DATABASE_PASSWORD_FILE", "/a\n")));
+    }
+
+    @Test
+    void isRefusedWhereThereIsNoDatabase() {
+        MockEnvironment environment = told("DATABASE_PASSWORD_FILE", "/a");
+
+        assertThrows(NotReady.class, () -> settled(environment));
+    }
+
+    /** In memory where no database is named, and nowhere else: not where the name is empty. */
+    @Test
+    void leavesTheRecordsInMemoryOnlyWhereNoDatabaseIsNamed() {
+        MockEnvironment migrating = told();
+
+        migrating.setActiveProfiles("migrate");
+        assertEquals("memory", String.join(" ", settled(told()).getActiveProfiles()));
+        assertEquals("", String.join(" ", settled(told("DATABASE_URL", "")).getActiveProfiles()));
+        assertEquals("", String.join(" ", settled(told("DATABASE_URL", URL)).getActiveProfiles()));
+        assertEquals("migrate", String.join(" ", settled(migrating).getActiveProfiles()));
+    }
+
+    @Test
+    void makesTheOneMemoryEveryRepositoryIsIn() {
+        assertEquals(0, new MemoryConfiguration().memory(told()).now().getNano() % 1_000_000);
+    }
+
+    /** With the memory profile set by hand, a database that is named is not the one used. */
+    @Test
+    void saysSoWhereADatabaseIsNamedAndNotUsed() {
+        String unused = "DATABASE_URL is set and is not used";
+
+        assertFalse(MemoryConfiguration.said(false).contains(unused));
+        assertTrue(MemoryConfiguration.said(true).contains(unused));
+        assertFalse(MemoryConfiguration.said(true).contains(URL));
+        new MemoryConfiguration().memory(told("DATABASE_URL", URL));
     }
 }
 `,
@@ -2105,7 +2578,7 @@ class DatabaseUrlTest {
     void saysWhatToDoWhereNoneIsNamed() {
         NotReady refused = assertThrows(NotReady.class, () -> DatabaseUrl.read(null));
 
-        assertTrue(refused.remedy().contains("--spring.profiles.active=memory"));
+        assertTrue(refused.remedy().contains("without the migrate profile"));
     }
 
     @Test

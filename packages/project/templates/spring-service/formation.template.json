@@ -1,0 +1,20 @@
+{
+  "formation": 1,
+  "label": "Spring Boot service",
+  "summary": "An HTTP API in Java, on Spring Boot and Postgres, that keeps its records in memory until it is given a database",
+  "config": {
+    "server": {
+      "api": "spring",
+      "db": "postgres",
+      "out": "src/main/java/app",
+      "app": "src/main/java/app/Application.java",
+      "migrations": "src/main/resources/db/changelog/migrations",
+      "openapi": "/openapi.json"
+    },
+    "resources": [
+      {
+        "schema": "schemas/task.json"
+      }
+    ]
+  }
+}

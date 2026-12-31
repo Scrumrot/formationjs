@@ -601,6 +601,33 @@ describe("a whole project", () => {
     }
   });
 
+  it("creates a service in Java under the package it is told, and refuses one that is none", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "formation-mcp-java-"));
+
+    try {
+      const client = await connect(cwd);
+      const refused = await call(client, "create_project", {
+        directory: "bad",
+        template: "spring-service",
+        javaPackage: "../../outside",
+      });
+      const created = await call(client, "create_project", {
+        directory: "shop",
+        template: "spring-service",
+        javaPackage: "com.example.shop",
+      });
+
+      expect(refused.failed).toBe(true);
+      expect(created.failed).toBe(false);
+      expect(await readdir(cwd)).toEqual(["shop"]);
+      expect(
+        await readFile(join(cwd, "shop/src/main/java/com/example/shop/Application.java"), "utf8"),
+      ).toContain("package com.example.shop;");
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   // The tool's text said this template took no way of signing in, long after it did.
   it("offers a Rust service and its app in one container every way of auth, and says so", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "formation-mcp-single-"));

@@ -2,6 +2,7 @@ import * as fs from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 
 import type { Diagnostic, GeneratedFile } from "@formationjs/core";
+import { encodingOf } from "@formationjs/project";
 
 import { attempt, codeOf, messageOf } from "./cause.js";
 import type { Disk } from "./commit.js";
@@ -70,7 +71,7 @@ type Read =
  * create, and then failed at the write with half the run already on disk.
  */
 const readText = (path: string): Promise<Read> =>
-  fs.readFile(path, "utf8").then(
+  fs.readFile(path, encodingOf(path)).then(
     (text): Read => ({ kind: "read", text }),
     (cause: unknown): Read =>
       codeOf(cause) === "ENOENT"

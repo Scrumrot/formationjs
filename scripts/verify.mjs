@@ -14,8 +14,9 @@
 //   pnpm verify --no-rust                all but the two steps that need cargo
 //   pnpm verify --force                  take the lock from a run known to be gone
 //
-// `golden:java` needs a JDK, 17 or newer. Where there is none it is left out,
-// and the run says so at its start and again beside the step at its end.
+// `golden:java` and `golden:app:java` need a JDK, 17 or newer. Where there is
+// none they are left out, and the run says so at its start and again beside
+// each step at its end.
 //
 // `GOLDEN_DATABASE_URL` is passed on as it is. Without it the suites that
 // have a Postgres half skip that half, and this says so; on CI it is always
@@ -67,8 +68,11 @@ const STEPS = [
 /** The steps that compile Rust, which `--no-rust` leaves out for a machine with no cargo. */
 const RUST_STEPS = ["golden:app:rust", "golden:rust"];
 
-/** The step that compiles Java, which needs a JDK of this release or a newer one. */
-const JAVA_STEP = "golden:java";
+/**
+ * The steps that compile Java, which need a JDK of this release or a newer one.
+ * In this order: the second builds offline, from what the first fetched.
+ */
+const JAVA_STEPS = ["golden:java", "golden:app:java"];
 const OLDEST_JAVA = 17;
 
 // What each step writes that is committed: the paths CI's "are up to date"
@@ -121,6 +125,7 @@ const GENERATED = {
   ],
   // Hand-written files among them, as CI compares it: the whole folder.
   "golden:java": ["examples/golden-java"],
+  "golden:app:java": ["examples/golden-app-spring"],
 };
 
 // Under node_modules, which every checkout has and git never sees, so that a
@@ -147,7 +152,7 @@ const asked = () => {
       force: { type: "boolean" },
     },
   });
-  const known = [...STEPS, ...RUST_STEPS, JAVA_STEP];
+  const known = [...STEPS, ...RUST_STEPS, ...JAVA_STEPS];
   const only = values.only ?? [];
   const unknown = only.filter((step) => !known.includes(step));
 
@@ -813,22 +818,25 @@ const verified = async (steps, owner) => {
     );
   }
 
-  const why = steps.includes(JAVA_STEP) ? noJava() : undefined;
+  const java = steps.filter((step) => JAVA_STEPS.includes(step));
+  const why = java.length > 0 ? noJava() : undefined;
 
   // Left out and not left to fail, unlike the Rust steps: nobody has to have
   // Java to work here, and CI goes through it on three.
   if (why !== undefined) {
     console.log(
-      `${JAVA_STEP} is left out: it needs a JDK, ${OLDEST_JAVA} or newer, and ${why}. CI runs it.`,
+      `${java.join(" and ")} left out: a JDK is needed, ${OLDEST_JAVA} or newer, and ${why}. CI runs it.`,
     );
   }
 
   const ran = await runAll(
-    steps.filter((step) => why === undefined || step !== JAVA_STEP),
+    steps.filter((step) => why === undefined || !JAVA_STEPS.includes(step)),
     owner,
   ).finally(() => release(owner));
   const results =
-    why === undefined ? ran : [...ran, { step: JAVA_STEP, code: undefined, seconds: 0, why }];
+    why === undefined
+      ? ran
+      : [...ran, ...java.map((step) => ({ step, code: undefined, seconds: 0, why }))];
   const width = Math.max(...results.map((result) => result.step.length));
 
   console.log(

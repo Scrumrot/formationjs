@@ -74,7 +74,7 @@ describe("create --tests", () => {
         ),
       );
 
-      expect(others).toEqual(["service", "rust-service"]);
+      expect(others).toEqual(["service", "rust-service", "spring-service"]);
       expect(
         refused.map((result) => errors(result).map(({ code, message }) => `${code}: ${message}`)),
       ).toEqual(

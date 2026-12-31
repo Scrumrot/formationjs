@@ -34,6 +34,8 @@ export type Entry = Readonly<Record<string, unknown>>;
 
 const AUDITED = '{"log":"audit",';
 
+const PROPERTIES_LAUNCHER = "org.springframework.boot.loader.launch.PropertiesLauncher";
+
 /**
  * One JVM for a whole run. It is told on its standard input to start a service
  * and says which port it is on, and it ends when that input does, which is
@@ -44,7 +46,13 @@ const startMachine = (): Machine => {
   // as it is started, and one named around that is most often the database a
   // developer works on, which no case here should reach.
   const { DATABASE_URL: _, ...inherited } = process.env;
-  const child: ChildProcessWithoutNullStreams = spawn(JAVA, ["-jar", JAR], { env: inherited });
+  const child: ChildProcessWithoutNullStreams = spawn(
+    JAVA,
+    // The jar's own class is the service. The one that hands out services is
+    // started by name, by the loader Boot puts in every jar.
+    ["-Dloader.main=golden.Services", "-cp", JAR, PROPERTIES_LAUNCHER],
+    { env: inherited },
+  );
   // Whoever is waiting for a port, in the order they asked: the JVM starts one
   // service at a time, in that order.
   const waiting: Readonly<{ resolve: (port: number) => void; reject: (why: Error) => void }>[] = [];

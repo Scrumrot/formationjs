@@ -103,7 +103,7 @@ class DatabaseUrlTest {
     void saysWhatToDoWhereNoneIsNamed() {
         NotReady refused = assertThrows(NotReady.class, () -> DatabaseUrl.read(null));
 
-        assertTrue(refused.remedy().contains("--spring.profiles.active=memory"));
+        assertTrue(refused.remedy().contains("without the migrate profile"));
     }
 
     @Test

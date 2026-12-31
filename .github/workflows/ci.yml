@@ -397,8 +397,8 @@ jobs:
       - name: Rust golden project is up to date
         run: git diff --exit-code -- examples/golden-rust/src examples/golden-rust/linked examples/golden-rust/followed examples/golden-rust/typescript examples/golden-rust/web examples/golden/src/generated/zustand-mui9-axum examples/golden-rust/Cargo.lock
 
-  # The Java target, in a job of its own for the reason Rust has one: a
-  # toolchain nothing else here needs.
+  # The Java target and the project made from its template, in a job of their
+  # own for the reason Rust has one: a toolchain nothing else here needs.
   #
   # The committed Java is what the generator writes, and its lock files are
   # what Gradle resolves. It compiles, passes the tests generated with it, and
@@ -419,10 +419,12 @@ jobs:
       matrix:
         java: [17, 21, 25]
     runs-on: ubuntu-latest
-    # Under two minutes on a developer's machine with everything downloaded,
-    # and a runner is a few times slower. With nothing cached it fetches Gradle
-    # and some hundred packages first. The limit is for a run that hangs.
-    timeout-minutes: 20
+    # The golden project is under two minutes on a developer's machine with
+    # everything downloaded, and the project made from the template about five:
+    # it is built again for each change and each fault put into it. A runner is
+    # a few times slower, and with nothing cached fetches Gradle and some
+    # hundred packages first. The limit is for a run that hangs.
+    timeout-minutes: 45
     # A Postgres server, for the reason the Rust job has one. The project's own
     # tests read TEST_DATABASE_URL and its spec GOLDEN_DATABASE_URL, and each
     # fails on CI when its own is not set, so neither can be dropped without a
@@ -478,6 +480,16 @@ jobs:
       # in it can have changed.
       - name: Java golden project is up to date
         run: git diff --exit-code -- examples/golden-java
+
+      # After the project above and in its job: this one builds offline, from
+      # what that one fetched, and both are held to the same lock files.
+      - name: The Java service template, created and gone through
+        run: pnpm golden:app:java
+        env:
+          GOLDEN_DATABASE_URL: postgres://postgres:golden@localhost:5432/postgres
+
+      - name: Java golden app is up to date
+        run: git diff --exit-code -- examples/golden-app-spring
 
   # The Rust templates, each made into a project and gone through, beside the
   # job above and not after it. The two were one, and took 47 minutes of its

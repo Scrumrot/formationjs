@@ -1,7 +1,7 @@
 import type { Diagnostic, GeneratedFile } from "@formationjs/core";
 import { planMigration, tableDefinition } from "@formationjs/db-postgres";
 import type { Resource } from "@formationjs/resource";
-import type { MigrationInput } from "@formationjs/server-kit";
+import type { MigrationInput, MigrationOutput } from "@formationjs/server-kit";
 
 import { folderClashes } from "./model.js";
 
@@ -27,7 +27,8 @@ import { folderClashes } from "./model.js";
  * was found at.
  */
 
-const CHANGELOG_FOLDER = "src/main/resources/db/changelog";
+/** What Liquibase reads a database's history from: the changelog, and the folder of migrations. */
+export const CHANGELOG_FOLDER = "src/main/resources/db/changelog";
 
 /** Where migrations are, for whoever lists the files there and reads the snapshot. */
 export const MIGRATIONS_FOLDER = `${CHANGELOG_FOLDER}/migrations`;
@@ -152,21 +153,18 @@ export type SpringMigrationsOutput = Readonly<{
   diagnostics: readonly Diagnostic[];
 }>;
 
-export const emitSpringMigrations = ({
-  resources,
-  previous,
-  existing,
-}: SpringMigrationsInput): SpringMigrationsOutput => {
-  const planned = planMigration({ previous, existing, tables: resources.map(tableDefinition) });
+/**
+ * What the planner every target uses made of the tables, as Liquibase reads
+ * it. For whoever has planned already, as the CLI has: it asks the plan what a
+ * rename would lose before anything is written.
+ */
+export const inLiquibase = (planned: MigrationOutput): SpringMigrationsOutput => {
   const { sql, refused } = unread(planned.migration?.content ?? "");
-  const refusals = [
-    ...folderClashes(resources),
-    ...refused.map((text): Diagnostic => ({
-      severity: "error",
-      code: "emit/capability-unsupported",
-      message: `The spring target cannot write this into a migration, because Liquibase would read a line of it as an instruction: ${JSON.stringify(text)}.`,
-    })),
-  ];
+  const refusals = refused.map((text): Diagnostic => ({
+    severity: "error",
+    code: "emit/capability-unsupported",
+    message: `The spring target cannot write this into a migration, because Liquibase would read a line of it as an instruction: ${JSON.stringify(text)}.`,
+  }));
   const { migration, snapshot } = planned;
 
   return refusals.length > 0 || snapshot === undefined
@@ -186,4 +184,17 @@ export const emitSpringMigrations = ({
         ],
         diagnostics: planned.diagnostics,
       };
+};
+
+export const emitSpringMigrations = ({
+  resources,
+  previous,
+  existing,
+}: SpringMigrationsInput): SpringMigrationsOutput => {
+  const clashes = folderClashes(resources);
+  const made = inLiquibase(
+    planMigration({ previous, existing, tables: resources.map(tableDefinition) }),
+  );
+
+  return clashes.length > 0 ? { files: [], diagnostics: [...made.diagnostics, ...clashes] } : made;
 };

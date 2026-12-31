@@ -2183,13 +2183,11 @@ UI kit (C#, Python, USWDS) is started until the list is done.
    - **It answers GraphQL too**, as an option beside the routes, through Spring for
      GraphQL, which takes a schema document as text.
 
-   Built (2026-12-30): `packages/api-spring`, not yet published, and
+   Built (2026-12-30): `packages/api-spring` and
    `examples/golden-java`, which the emitter is called for directly. Every resource the
    Rust example has, and the four that point at each other, in memory or in PostgreSQL,
    with every REST route: a list with filters, ranges, sort and cursor, read, create,
-   replace, revise and remove, with version tags and `If-Match`. The
-   registry lists `spring` as planned, so `--api spring` is refused as on the roadmap
-   and not as an unknown word. The Java program answers the cases the Rust program is
+   replace, revise and remove, with version tags and `If-Match`. The Java program answers the cases the Rust program is
    held to (`examples/golden-rust/spec/agreement.ts`, shared by both), with each
    difference from TypeScript pinned beside its reason.
 
@@ -2206,9 +2204,7 @@ UI kit (C#, Python, USWDS) is started until the list is done.
    connection to it is not encrypted. The 80% gate counts the PostgreSQL repository and
    is checked on every build. The tests that need a database run where
    `TEST_DATABASE_URL` names a server: without one the build says they did not run, and
-   on CI it fails. Not built yet: `DATABASE_PASSWORD_FILE`, which the other two services
-   read, and a service with no `DATABASE_URL` does not start, where they keep records in
-   memory. Both wait for the template.
+   on CI it fails.
 
    A field that holds another record's key is checked on every write, and a record that
    another points at is not removed (`on delete restrict`). In PostgreSQL the foreign
@@ -2255,15 +2251,56 @@ UI kit (C#, Python, USWDS) is started until the list is done.
    A remove deletes only the row it held and asked its rules of: one stored, or given to
    the caller, between its read and its delete is not there for it.
 
-   Owed when the command line gains this target: `resolveRecords` is run for every
-   resource, those that state no record rule too, and `folderClashes` is asked. Left to
-   the caller of `emitSpringResource`, a resource that points at a hidden record can be
-   written with plain links, and then a write tells a hidden key (201) from a missing one
-   (422).
+   The template and the command line are built (2026-12-31). `formation create --template
+spring-service` writes a Gradle project, and `formation sync` and `formation add` keep it
+   in step. The Java package is `--java-package`, or the project's name with each hyphen as
+   an underscore. The config says it once, as the folder in `"out"`, and `"app"` and
+   `"migrations"` are held to the layout Gradle and Liquibase read. A package or a project
+   name that is not one is refused before a path is made of it. The Java release is
+   `javaRelease` in `gradle.properties`: 17, 21 or 25. The class the service starts with and
+   its test are generated, so a created project passes its own coverage gate with no test
+   of its owner's, with a database and with none, and with no resource left in it.
+
+   With no `DATABASE_URL` the service keeps its records in memory and says so as it starts.
+   `DATABASE_PASSWORD_FILE` is read for each connection the pool opens. A `DATABASE_URL`
+   that is set and empty, a password given both ways, and a password file with no
+   `DATABASE_URL` each stop the start. So do the profiles `memory` and `migrate` together:
+   a migration of no database would end as if it had been made. Both settings are read as
+   they were given and not as Spring's properties, which fill in `${...}`: a password may
+   hold those characters, and Spring's failure on a name it does not know repeats the whole
+   value. The file's name is repeated in a message only where it is a whole path, since a
+   password has been given in its place before now, and no more than 64 KiB of it is read.
+   The TypeScript and the Rust service still repeat the name as it was given, and read the
+   whole file. `resolveRecords` is run for every resource, those
+   with no record rule too, so one that points at a hidden record is refused until it says
+   which of its records a caller is given. `folderClashes` is asked before a file is
+   written. A resource or the description under `/error` is refused, since Spring answers
+   there itself.
+
+   The Gradle Wrapper's jar is the one file of a template that is not text. A template may
+   carry it where its SHA-256 is the one Gradle published, and no other binary: no file of
+   a template may be at a path that ends as the jar's does, since what writes a project
+   goes by that. The file that tells the jar which Gradle to download is held to Gradle's
+   own host and to a hash. At an upgrade the project's name is asked again, for Rust too:
+   it is read from the project's manifest, and the template's files are written with it.
+   A package, or a resource's folder, may not be a name Windows keeps for a device. A test holds
+   the template's lock files, wrapper and build to `examples/golden-java`'s and the
+   emitter's, so what is looked up in an advisory database for one holds for both.
+   `examples/golden-app-spring` is the created project, held by
+   `scripts/golden-app-java.mjs`: created, built offline, run in memory and on PostgreSQL,
+   grown by a resource, a column and access rules, emptied, and broken on purpose.
 
    Not built, and each refused by name with no file written: CSV, a followed list, state
-   moves, a field only the app can fill. Not built, and with nothing to ask for them by:
-   sign-in (and `/whoami` with it), tools, GraphQL, and the templates.
+   moves, a field only the app can fill, every `--auth` choice (and `/whoami` with it),
+   GraphQL, tools, a typed client, a web app in front of a Java service, any database but
+   PostgreSQL, and `formation adopt` and `formation resource` in Java. CSV has no key in a
+   config: the emitter alone can be asked for it.
+
+   Not built, and with nothing to ask for them by: a health check, a container image,
+   deployment files and a clean-room journey, a CI workflow in the template, and an
+   analysis by SonarQube. There is no SonarQube plugin and no `sonar-project.properties`:
+   the README names the JaCoCo XML report a scanner reads
+   (`build/reports/jacoco/test/jacocoTestReport.xml`).
 
 3. **Constraints in the data model.** A unique constraint on one column or on several
    together, an exact decimal (`numeric`) where a schema holds money, and a choice of

@@ -85,7 +85,7 @@ in every brief.
   After changing such a section, read the page against it and `--accept "<page>"`, or
   the Site workflow goes red
 - Everything CI runs, and whether the base images are current: `pnpm verify`
-  (fourteen steps, about an hour; one run at a time on a machine). Before a
+  (fifteen steps, about an hour; one run at a time on a machine). Before a
   push, run the fast ones, recreate the examples a template change touches
   (and typecheck the TypeScript ones: a full-stack example is also checked
   against the browser's types), run `pnpm golden:server` and
@@ -109,7 +109,9 @@ in every brief.
 - Java in an example needs JDK 17 or newer. `pnpm golden:java` builds and tests it
   through the Gradle Wrapper, which downloads Gradle the first time. Run it where
   `packages/api-spring` changed, and where `examples/golden-rust/spec/agreement.ts`
-  did: the Rust and the Java program are both held to those cases
+  did: the Rust and the Java program are both held to those cases. `pnpm golden:app:java`
+  creates a Java project through the command line and walks it: run it where the
+  `spring-service` template or the CLI's Java side changed
 - A project created outside the repository needs a copy of `.prettierrc.json`
   in a folder above it
 
@@ -129,7 +131,7 @@ in every brief.
   hand, and edited directly: the tests in `examples/golden-api/src`,
   `examples/golden-rust/spec` and `examples/golden-java/spec`, the `package.json` of
   `golden`, `golden-api`, `golden-rust` and `golden-java`, and in `golden-java` the
-  classes `GoldenApplication`, `Services`, `ServicesTest` and `TablesTest`
+  classes `Services`, `ServicesTest` and `TablesTest`
 - `showcase/` holds apps created once and then only synced: generated files beside
   hand-written ones. After a change to an emitter, in `showcase/bellpull` run
   `npm run sync` and commit what it writes; never create one again and never sync with

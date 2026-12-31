@@ -10,6 +10,13 @@ import type { ProjectConfig } from "./config.js";
 import { withStarterAccess } from "./config.js";
 import type { Kept, Landing } from "./landing.js";
 import { compared, landing, landingOfFile, published } from "./landing.js";
+import {
+  WRAPPER_JAR,
+  WRAPPER_PROPERTIES,
+  encodingOf,
+  isWrapperJar,
+  wrapperProblem,
+} from "./wrapper-jar.js";
 
 /**
  * Project templates: the part of a new project that is decided once rather
@@ -58,7 +65,12 @@ import { compared, landing, landingOfFile, published } from "./landing.js";
 export type Status = "available" | "planned";
 
 export type TemplateId =
-  "service" | "rust-service" | "fullstack" | "rust-fullstack" | "rust-fullstack-single";
+  | "service"
+  | "rust-service"
+  | "spring-service"
+  | "fullstack"
+  | "rust-fullstack"
+  | "rust-fullstack-single";
 
 /**
  * The options a template leaves open. `api` and `auth` are each named for the
@@ -166,6 +178,32 @@ export const templates: Readonly<Record<TemplateId, Template>> = {
     // the provider's keys), and a project that does not check one is not
     // given them: the `oidc` layer has a `Cargo.toml` of its own.
     options: { auth: ["none", "oidc", "client-certificate"] },
+  },
+  // Its build is Gradle's, and its code is where Gradle looks for it: the
+  // config's paths are Java's layout and are held to it (`java.ts` in the
+  // CLI). The package here is one no project gets: a create writes the
+  // project's own in its place, in the config and wherever a file says
+  // `{{package}}`.
+  "spring-service": {
+    label: "Spring Boot service",
+    summary:
+      "An HTTP API in Java, on Spring Boot and Postgres, that keeps its records in memory until it is given a database",
+    status: "available",
+    config: {
+      server: {
+        api: "spring",
+        db: "postgres",
+        // No "auth": nothing is generated for one yet. Left out and not
+        // "none", which would say that nobody is ever asked, and refuse the
+        // rules of a project that brings its own way of asking.
+        out: "src/main/java/app",
+        app: "src/main/java/app/Application.java",
+        migrations: "src/main/resources/db/changelog/migrations",
+        openapi: "/openapi.json",
+      },
+      resources: [{ schema: "schemas/task.json" }],
+    },
+    options: {},
   },
   // The service with a web app in front of it, and not a second service that
   // happens to look like the first: it is laid over the service template's own
@@ -462,6 +500,7 @@ export type LaidOver = Readonly<
 export const LAID_OVER: Readonly<Record<TemplateId, readonly LaidOver[]>> = {
   service: [],
   "rust-service": [],
+  "spring-service": [],
   fullstack: [
     { kind: "template", id: "service" },
     { kind: "part", id: "web-app" },
@@ -671,6 +710,11 @@ export type TemplateVariables = Readonly<{
    * there (`my-api` is `my_api`). Only a Rust template uses it.
    */
   crate: string;
+  /**
+   * The package a Java project's classes are under (`my_api`, or the one that was asked
+   * for): what its config's "out" is the folder of. Empty for a project in another language.
+   */
+  package: string;
   /**
    * The name as something a cluster and an image registry both take: see
    * `slugOf`. It is what the Kubernetes files name everything by.
@@ -985,8 +1029,9 @@ const written = (path: string, value: string): string =>
   path.endsWith(".json") ? JSON.stringify(value).slice(1, -1) : value;
 
 const render = (path: string, text: string, variables: TemplateVariables): string =>
-  text.replace(/\{\{(name|cli|api|ui|crate|slug)\}\}/g, (_match, key: keyof TemplateVariables) =>
-    written(path, variables[key]),
+  text.replace(
+    /\{\{(name|cli|api|ui|crate|package|slug)\}\}/g,
+    (_match, key: keyof TemplateVariables) => written(path, variables[key]),
   );
 
 /**
@@ -1239,7 +1284,41 @@ const readLayer = async (
 
       if (found.link) return { problem: linkProblem(name, source) };
 
-      const text = textOf(await readFile(source));
+      const bytes = await readFile(source);
+
+      // The one file that is no text, let through by its hash alone: see
+      // `wrapper-jar.ts`. Any other jar at that path is refused for being
+      // another, which says more than that it is not UTF-8.
+      if (found.path === WRAPPER_JAR) {
+        return isWrapperJar(bytes)
+          ? {
+              file: {
+                path: under === undefined ? WRAPPER_JAR : `${under}/${WRAPPER_JAR}`,
+                content: bytes.toString(encodingOf(WRAPPER_JAR)),
+              },
+            }
+          : {
+              problem: invalidTemplate(
+                `"${name}" is not a Gradle Wrapper jar this version of formation knows by its hash. It is a program that runs on the machine of whoever builds the project, so no other is written into one.`,
+                source,
+              ),
+            };
+      }
+
+      // What writes a project asks `encodingOf` of the path a file lands at, and
+      // that goes by how the path ends: a layer may be laid under a folder. So no
+      // other file of a layer may end that way. Text that is a jar in base64 would
+      // be written as that jar, held to no hash and shown to nobody.
+      if (encodingOf(found.path) !== "utf8") {
+        return {
+          problem: invalidTemplate(
+            `"${name}" would be written into a project as a program and not as text: a file at a path that ends in ${WRAPPER_JAR} is. The Gradle Wrapper's jar is let through at that path alone, by its hash. Delete this one from the layer.`,
+            source,
+          ),
+        };
+      }
+
+      const text = textOf(bytes);
 
       if (text === undefined) {
         return {
@@ -1276,6 +1355,18 @@ const readLayer = async (
           typeof piece === "string" ? render(found.path, piece, variables) : piece.own,
         )
         .join("");
+
+      // Asked of what will be written, after the template's own words are put in.
+      const wrapper = found.path === WRAPPER_PROPERTIES ? wrapperProblem(content) : undefined;
+
+      if (wrapper !== undefined) {
+        return {
+          problem: invalidTemplate(
+            `"${name}" ${wrapper}. The Gradle Wrapper downloads the Gradle this file names and runs it on the machine of whoever builds the project.`,
+            source,
+          ),
+        };
+      }
 
       if (namesToolchain(path, content)) {
         return {

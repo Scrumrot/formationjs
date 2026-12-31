@@ -181,7 +181,7 @@ describe("a template of somebody's own", () => {
 
       expect(refused.problem).toBe("usage");
       expect(errors(refused).map((diagnostic) => diagnostic.message)).toEqual([
-        'Unknown template "mine". Known: service, rust-service, fullstack, rust-fullstack, rust-fullstack-single. A template of your own is given as its directory, written as a path: --template ./my-template.',
+        'Unknown template "mine". Known: service, rust-service, spring-service, fullstack, rust-fullstack, rust-fullstack-single. A template of your own is given as its directory, written as a path: --template ./my-template.',
       ]);
       expect(await exists(join(directory, "shop"))).toBe(false);
     }));
@@ -206,7 +206,7 @@ describe("a template of somebody's own", () => {
       byId.forEach((refused, at) => {
         expect(refused.problem).toBe("usage");
         expect(errors(refused).map((diagnostic) => diagnostic.message)).toEqual([
-          `Unknown template "${partIds[at] ?? ""}". Known: service, rust-service, fullstack, rust-fullstack, rust-fullstack-single. A template of your own is given as its directory, written as a path: --template ./my-template.`,
+          `Unknown template "${partIds[at] ?? ""}". Known: service, rust-service, spring-service, fullstack, rust-fullstack, rust-fullstack-single. A template of your own is given as its directory, written as a path: --template ./my-template.`,
         ]);
       });
 

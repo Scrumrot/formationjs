@@ -10,6 +10,7 @@ import {
   chooseOptions,
   compared,
   configFor,
+  encodingOf,
   isModule,
   readTemplate,
   templateIds,
@@ -22,6 +23,7 @@ import { NO_KEY, configWith, keyFlags, withPackages } from "./create-keys.js";
 import type { DeliveredFile, TemplateOutcome } from "./deliver.js";
 import { deliver, forget } from "./deliver.js";
 import { formatFiles } from "./format.js";
+import { javaNameProblem } from "./java.js";
 import { exclusively } from "./lock.js";
 import { speakingOf, withoutExample } from "./own-schemas.js";
 import { onPath } from "./on-path.js";
@@ -29,7 +31,9 @@ import type { ProjectRunOptions } from "./project.js";
 import {
   calledAs,
   claimedTwice,
+  crateNameProblem,
   isTemplatePath,
+  languageOf,
   missingConfig,
   readConfig,
   refusedCliRange,
@@ -157,7 +161,7 @@ const gitAt = (path: string, cwd: string, args: readonly string[]): Promise<Ran>
   });
 
 const textAt = async (path: string): Promise<string | undefined> => {
-  const read = await attempt(() => fs.readFile(path, "utf8"));
+  const read = await attempt(() => fs.readFile(path, encodingOf(path)));
 
   if (read.kind === "returned") return read.value;
   // Only what is not there reads as absent: what may not be read is for the
@@ -1366,6 +1370,28 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
 
   const frame = choices.value.ui;
   const name = manifest.template?.name ?? (await nameIn(cwd));
+  // At a create the name is typed, and checked there. Here it is read from a
+  // file of the project, which somebody may have changed since, and a Rust or
+  // a Java template has it between two quotes of a file that is a program's
+  // settings (Cargo.toml, settings.gradle, application.properties). So it is
+  // asked again, in the same words, before a template is read with it.
+  const language = languageOf(config.value);
+  const unusable =
+    language === "rust"
+      ? crateNameProblem(name)
+      : language === "java"
+        ? javaNameProblem(name)
+        : undefined;
+
+  if (unusable !== undefined) {
+    return failedRun(identity, "usage", [
+      {
+        severity: "error",
+        code: "project/name-invalid",
+        message: `${JSON.stringify(name.length > 100 ? `${name.slice(0, 100)}...` : name)} cannot be this project's name: ${unusable}. It is read from ${manifest.template?.name === undefined ? "the project's own manifest, or its directory's name" : `"name" under "template" in ${MANIFEST}`}, and the template's files (${language === "rust" ? "Cargo.toml" : "settings.gradle"} among them) are written with it as it is. Put the project's name back there, then run upgrade again.`,
+      },
+    ]);
+  }
   // With no range asked for, the template is written with the one the project
   // was, so that the line is the same on both sides of a merge and whatever
   // the project says there now is kept. No record of it, and it is the range

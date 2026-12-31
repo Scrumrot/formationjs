@@ -1,6 +1,8 @@
 import { promises as fs } from "node:fs";
 import { resolve } from "node:path";
 
+import { encodingOf } from "@formationjs/project";
+
 import type { DeliveredFile } from "./deliver.js";
 import { allAdded, unified } from "./diff.js";
 import type { RunResult } from "./run.js";
@@ -36,6 +38,8 @@ const changesTo = async (file: DeliveredFile, cwd: string): Promise<DeliveredFil
   // run's list and has no lines to set beside anything; one that is the same
   // has none that differ.
   if (file.status !== "planned") return file;
+  // Nor has one that is no text: its content is its bytes in base64.
+  if (encodingOf(file.path) !== "utf8") return file;
 
   const before = await held(resolve(cwd, file.path));
   const lines =

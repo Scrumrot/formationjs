@@ -1535,6 +1535,9 @@ importers:
       '@formationjs/api-hono':
         specifier: workspace:*
         version: link:../api-hono
+      '@formationjs/api-spring':
+        specifier: workspace:*
+        version: link:../api-spring
       '@formationjs/client-fetch':
         specifier: workspace:*
         version: link:../client-fetch

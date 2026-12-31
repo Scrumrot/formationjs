@@ -28,6 +28,7 @@ import {
   databaseAdapters,
   executeResource,
   generateResource,
+  javaEmitters,
   resourceEmitters,
   resourceToCommand,
   runResource,
@@ -136,13 +137,13 @@ describe("the registry and the server adapter maps agree", () => {
   it("has an API adapter for every available API framework, and for no planned one", () => {
     const available = apiFrameworkIds.filter((id) => apiFrameworks[id].status === "available");
 
-    expect([...Object.keys(apiAdapters), ...Object.keys(resourceEmitters)].sort()).toEqual(
-      [...available].sort(),
-    );
+    expect(
+      [apiAdapters, resourceEmitters, javaEmitters].flatMap((map) => Object.keys(map)).sort(),
+    ).toEqual([...available].sort());
   });
 
   it("binds the TypeScript kit for a TypeScript framework, and emits any other whole", () => {
-    // The two maps are two ways of generating a resource, and which one a
+    // The three maps are three ways of generating a resource, and which one a
     // framework is in follows from its language: a binding has a kit to bind
     // only where the kit is written in the framework's language.
     const inTypeScript = apiFrameworkIds.filter(
@@ -156,7 +157,9 @@ describe("the registry and the server adapter maps agree", () => {
     );
 
     expect(Object.keys(apiAdapters).sort()).toEqual([...inTypeScript].sort());
-    expect(Object.keys(resourceEmitters).sort()).toEqual([...inAnother].sort());
+    expect([resourceEmitters, javaEmitters].flatMap((map) => Object.keys(map)).sort()).toEqual(
+      [...inAnother].sort(),
+    );
   });
 
   it("has a client adapter for every available client, and for no planned one", () => {

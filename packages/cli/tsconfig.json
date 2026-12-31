@@ -57,6 +57,9 @@
       "path": "../api-hono"
     },
     {
+      "path": "../api-spring"
+    },
+    {
       "path": "../db-postgres"
     },
     {

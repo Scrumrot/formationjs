@@ -24,13 +24,13 @@ import type { Status } from "./catalog.js";
  * HTTP, so it goes with every available framework, in whatever language.
  */
 
-export type ApiFrameworkId = "hono" | "express" | "fastify" | "axum";
+export type ApiFrameworkId = "hono" | "express" | "fastify" | "axum" | "spring";
 
 /**
  * The language a framework's services are written in. Choosing a framework
  * chooses it, so there is no flag for it and no way to ask for Hono in Rust.
  */
-export type ServerLanguage = "typescript" | "rust";
+export type ServerLanguage = "typescript" | "rust" | "java";
 
 export type DatabaseId = "postgres" | "sqlite" | "mysql";
 
@@ -40,7 +40,7 @@ export type ApiClientId = "fetch" | "tanstack-query";
 export type ApiFramework = Readonly<{
   label: string;
   status: Status;
-  /** The package the generated routes import: from npm, or for Rust from crates.io. */
+  /** The package the generated routes import: from npm, for Rust from crates.io, for Java by its Maven coordinates. */
   package: string;
   language: ServerLanguage;
 }>;
@@ -57,44 +57,16 @@ export const apiFrameworks: Readonly<Record<ApiFrameworkId, ApiFramework>> = {
   express: { label: "Express", status: "available", package: "express", language: "typescript" },
   fastify: { label: "Fastify", status: "available", package: "fastify", language: "typescript" },
   axum: { label: "axum (Rust)", status: "available", package: "axum", language: "rust" },
-};
-
-/**
- * A framework that is planned, in a language nothing is generated in yet.
- *
- * Apart from `apiFrameworks`, and not an entry in it with another status. An
- * `ApiFrameworkId` is what a run resolves to, and everything that takes one
- * says what it does for each: which files, which dependencies, which layout.
- * An entry nothing can be resolved to would need an answer in all of those
- * places, and none of the answers could be checked. It moves up when it can be
- * chosen, and the compiler then asks for each answer by name.
- *
- * It is known all the same: asked for, it is refused as planned and not as a
- * word that was misspelt.
- */
-export type PlannedApiFrameworkId = "spring";
-
-export type PlannedApiFramework = Readonly<{
-  label: string;
-  status: Extract<Status, "planned">;
-  /** The package the generated routes import, by its Maven coordinates. */
-  package: string;
-  language: "java";
-}>;
-
-export const plannedApiFrameworks: Readonly<Record<PlannedApiFrameworkId, PlannedApiFramework>> = {
-  // Its emitter is there (`@formationjs/api-spring`) and writes a resource kept
-  // in memory. No database, no sign-in, no audit and no description yet.
   spring: {
     label: "Spring Boot (Java)",
-    status: "planned",
+    status: "available",
     package: "org.springframework.boot:spring-boot-starter-webmvc",
     language: "java",
   },
 };
 
 export const databases: Readonly<Record<DatabaseId, Database>> = {
-  postgres: { label: "Postgres", status: "available", languages: ["typescript", "rust"] },
+  postgres: { label: "Postgres", status: "available", languages: ["typescript", "rust", "java"] },
   sqlite: { label: "SQLite", status: "planned", languages: [] },
   mysql: { label: "MySQL", status: "planned", languages: [] },
 };
@@ -135,7 +107,7 @@ export const auths: Readonly<Record<AuthId, Auth>> = {
   none: {
     label: "None: every route is open",
     status: "available",
-    languages: ["typescript", "rust"],
+    languages: ["typescript", "rust", "java"],
   },
   // A token from an identity provider, checked against that provider's keys.
   // It is also how a smart-card login reaches an API: the provider reads the
@@ -249,9 +221,6 @@ export const agentSurfaces: Readonly<Record<AgentSurfaceId, AgentSurface>> = {
 };
 
 export const apiFrameworkIds = Object.keys(apiFrameworks) as readonly ApiFrameworkId[];
-export const plannedApiFrameworkIds = Object.keys(
-  plannedApiFrameworks,
-) as readonly PlannedApiFrameworkId[];
 export const authIds = Object.keys(auths) as readonly AuthId[];
 export const graphIds = Object.keys(graphs) as readonly GraphId[];
 export const agentSurfaceIds = Object.keys(agentSurfaces) as readonly AgentSurfaceId[];
@@ -324,11 +293,8 @@ const pick = <Id extends string>(
   value: string | undefined,
   ids: readonly Id[],
   statusOf: (id: Id) => Status,
-  /** Names that are planned and are not among the ids, since nothing resolves to one. */
-  planned: readonly string[] = [],
 ): Lookup<Id> => {
   if (value === undefined) return { kind: "absent" };
-  if (planned.includes(value)) return { kind: "problem", problem: onTheRoadmap(kind, value) };
 
   const match = ids.find((id) => id === value);
 
@@ -338,7 +304,7 @@ const pick = <Id extends string>(
       problem: {
         severity: "error",
         code: "stack/unknown-option",
-        message: `Unknown ${kind} "${value}". Known: ${[...ids, ...planned].join(", ")}.`,
+        message: `Unknown ${kind} "${value}". Known: ${ids.join(", ")}.`,
       },
     };
   }
@@ -362,13 +328,17 @@ const invalid = (problems: readonly ServerProblem[]): ServerResolution => ({
 const incompatible = (option: keyof ServerSelection, message: string): ServerResolution =>
   invalid([{ option, diagnostic: { severity: "error", code: "stack/incompatible", message } }]);
 
+/** What to do about callers where no way of identifying them is generated yet. */
+const INSTEAD_OF_AUTH: Readonly<Partial<Record<ServerLanguage, string>>> = {
+  java: ' Leave it out, say who may do what under "access" in each resource\'s entry, and give the service an Identify bean of your own, which is asked who is calling.',
+};
+
 export const resolveServer = (selection: ServerSelection): ServerResolution => {
   const api = pick(
     "API framework",
     selection.api,
     apiFrameworkIds,
     (id) => apiFrameworks[id].status,
-    plannedApiFrameworkIds,
   );
   const database = pick("database", selection.database, databaseIds, (id) => databases[id].status);
   const client = pick("client", selection.client, apiClientIds, (id) => apiClients[id].status);
@@ -389,7 +359,22 @@ export const resolveServer = (selection: ServerSelection): ServerResolution => {
   const problems = (Object.keys(looked) as readonly (keyof ServerSelection)[]).flatMap((option) => {
     const lookup = looked[option];
 
-    return lookup.kind === "problem" ? [{ option, diagnostic: lookup.problem }] : [];
+    if (lookup.kind !== "problem") return [];
+
+    // A Java service has no other to fall back on, so it is told which there is.
+    return option === "database" &&
+      api.kind === "found" &&
+      apiFrameworks[api.id].language === "java"
+      ? [
+          {
+            option,
+            diagnostic: {
+              ...lookup.problem,
+              message: `${lookup.problem.message} ${apiFrameworks[api.id].label} services are written for one database: --db postgres.`,
+            },
+          },
+        ]
+      : [{ option, diagnostic: lookup.problem }];
   });
 
   if (problems.length > 0) return invalid(problems);
@@ -470,8 +455,30 @@ export const resolveServer = (selection: ServerSelection): ServerResolution => {
   if (api.kind === "found" && lacking.length > 0) {
     return incompatible(
       lacking[0]?.option ?? "api",
-      `${apiFrameworks[api.id].label} services do not have ${lacking.map(({ flag }) => flag).join(" or ")} yet.`,
+      `${apiFrameworks[api.id].label} services do not have ${lacking.map(({ flag }) => flag).join(" or ")} yet.${lacking.some(({ option }) => option === "auth") ? (INSTEAD_OF_AUTH[language] ?? "") : ""}`,
     );
+  }
+
+  // Two more that hold for one language. A Java service is written with its
+  // tables, and is the one that also runs without them; and nothing in
+  // TypeScript is written beside one, so a client of it is made as a client
+  // of anybody's service is.
+  if (language === "java" && api.kind === "found") {
+    const { label } = apiFrameworks[api.id];
+
+    if (database.kind !== "found") {
+      return incompatible(
+        "database",
+        `${label} services are written with a database: add --db postgres. Started with no DATABASE_URL, the service keeps its records in memory.`,
+      );
+    }
+
+    if (client.kind === "found") {
+      return incompatible(
+        "client",
+        `${label} services do not have --client ${client.id} beside them yet. Leave it out, and write the client in the project that calls the service, from the service's own description: formation resource openapi.json --select <Name> --client ${client.id}.`,
+      );
+    }
   }
 
   if (api.kind !== "found" && database.kind !== "found" && client.kind !== "found") {

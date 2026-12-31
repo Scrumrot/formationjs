@@ -110,6 +110,8 @@ export const API_NEEDS: Readonly<Record<ApiFrameworkId, readonly Need[]>> = {
   fastify: [{ name: "fastify", range: "^5.12.8" }],
   // A crate and no package: see `CRATES`.
   axum: [],
+  // Nor a package of npm's: `adopt` refuses it before this is asked.
+  spring: [],
 };
 
 /** One with nothing here is one no adapter writes for yet. */
@@ -350,6 +352,8 @@ const MOUNTED: Readonly<Record<ApiFrameworkId, (routes: string) => string>> = {
   express: (routes) => `app.use("/api", ${routes})`,
   fastify: (routes) => `app.register(${routes}, { prefix: "/api" })`,
   axum: (routes) => `.nest("/api", ${routes})`,
+  // Never said: `adopt` refuses it, and Spring finds a controller by itself.
+  spring: () => "",
 };
 
 const under = (folder: string, path: string): string =>
@@ -432,7 +436,10 @@ const planPackage = (found: FoundPackage, choices: AdoptChoices, cli: string): A
       diagnostics: [
         refusal(
           `Nothing here that formation writes for: no ${listed(
-            apiFrameworkIds.map((id) => apiFrameworks[id].label),
+            // Java is written into a project formation created, and into no other.
+            apiFrameworkIds
+              .filter((id) => apiFrameworks[id].language !== "java")
+              .map((id) => apiFrameworks[id].label),
             "or",
           )} for routes, no Postgres client, and no React with MUI or shadcn/ui for pages. In a workspace, run this in the package that has them. To begin with one that is not installed yet, name it: --api hono, --db postgres or --ui mui.`,
         ),

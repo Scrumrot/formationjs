@@ -757,15 +757,20 @@ describe("the build", () => {
     });
 
   it("compiles for the release asked for, and nothing else changes with it", () => {
-    const plain = fileOf({ ...build(), files: build().files.map(rooted) }, "build.gradle");
+    const saying = (output: ReturnType<typeof build>): string =>
+      fileOf({ ...output, files: output.files.map(rooted) }, "gradle.properties");
+    const others = (output: ReturnType<typeof build>): unknown =>
+      output.files.filter(({ path }) => path !== "gradle.properties");
 
-    expect(plain).toContain("    options.release = 17\n");
+    expect(saying(build())).toMatch(/^javaRelease=17$/m);
+    expect(JAVA_RELEASES).toEqual([17, 21, 25]);
     JAVA_RELEASES.forEach((release) => {
-      const asked = fileOf({ ...build(), files: build(release).files.map(rooted) }, "build.gradle");
-
-      expect(asked).toContain(`    options.release = ${release}\n`);
-      expect(asked.replace(`options.release = ${release}`, "options.release = 17")).toBe(plain);
+      expect(saying(build(release))).toMatch(new RegExp(`^javaRelease=${release}$`, "m"));
+      expect(others(build(release))).toEqual(others(build()));
     });
+    // The build reads it there, and stops on one the service is not made for.
+    expect(build().files[0]?.content).toContain("if (!(javaRelease in ['17', '21', '25'])) {");
+    expect(build().files[0]?.content).toContain("options.release = javaRelease as int");
   });
 
   it.each([undefined, "postgres" as const])(
@@ -809,6 +814,7 @@ describe("the build", () => {
     expect(build().files.map((file) => file.path)).toEqual([
       "build.gradle",
       "settings.gradle",
+      "gradle.properties",
       "src/main/resources/application.properties",
     ]);
   });

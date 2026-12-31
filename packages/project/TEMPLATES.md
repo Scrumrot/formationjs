@@ -1,7 +1,7 @@
 # Writing a template
 
-`formation create` starts a project from a template. Five ship with the CLI (`service`,
-`rust-service`, `fullstack`, `rust-fullstack` and `rust-fullstack-single`). Any other is a directory, yours or
+`formation create` starts a project from a template. Six ship with the CLI (`service`,
+`rust-service`, `spring-service` from 0.9.0, `fullstack`, `rust-fullstack` and `rust-fullstack-single`). Any other is a directory, yours or
 somebody else's, and is given as a path:
 
 ```bash
@@ -274,8 +274,8 @@ three `X-Forwarded-` headers it writes itself, a header about the connection) st
 program when it starts. Whatever else hands requests to a service owes it the same.
 
 Which of them a template is laid over, and in what order, is fixed in the CLI for each
-of its templates, and is not something a manifest says. `service` and `rust-service` are
-laid over nothing. `fullstack` is laid over four things, in this order: the `service`
+of its templates, and is not something a manifest says. `service`, `rust-service` and
+`spring-service` are laid over nothing. `fullstack` is laid over four things, in this order: the `service`
 template, then the parts `web-app`, `web-front` and `web-door`. `rust-fullstack` is laid
 over the `rust-service` template and the same three parts, the first two of them placed
 under `web`. `rust-fullstack-single` is laid over the `rust-service` template and the
@@ -757,7 +757,10 @@ message names the file or the key.
 - **A file that is not text.** Every file is rendered and written as UTF-8 text. An image
   would not come out as it went in, so it is named and refused rather than written wrong.
   From 0.8.1 a file with a NUL character in it is not text either. A program has them, and a
-  text can write the character as an escape.
+  text can write the character as an escape. One file is let through (from 0.9.0): the
+  Gradle Wrapper's jar, at `gradle/wrapper/gradle-wrapper.jar`, where its SHA-256 is the one
+  Gradle published for 9.9.4. It is a program that runs with a project's first build, so a jar
+  that differs by a byte, or one at another path, is refused as any other is.
 - **A file that has a program run by being there** (from 0.8.1). There are two. A
   `rust-toolchain.toml` that names a toolchain by its path: formation starts the `rustfmt` of
   the toolchain named there, and at a path that can be any program. Name a channel. And a file

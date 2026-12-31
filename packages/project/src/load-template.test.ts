@@ -87,6 +87,7 @@ const variables = {
   api: "Express",
   ui: "MUI",
   crate: "shop",
+  package: "shop",
   slug: "shop",
 };
 
