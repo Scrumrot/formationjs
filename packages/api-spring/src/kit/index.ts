@@ -35,8 +35,10 @@ const FILES: readonly KitFile[] = [
  */
 export const KIT_CLASSES: readonly string[] = [
   ...[...FILES, ...DATABASE_FILES].filter((file) => file.test !== true).map((file) => file.name),
-  // Written with the description of the routes (`openapi.ts`), and here for the same reason.
+  // Written with the description of the routes (`openapi.ts`) and for a project that
+  // identifies its callers (`who-am-i.ts`), and here for the same reason.
   "OpenApi",
+  "WhoAmI",
 ];
 
 /** One of the validator's own patterns, as the inside of a Java literal. */

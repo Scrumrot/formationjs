@@ -162,7 +162,10 @@ describe("what a template is made of", () => {
     expect(blocks.java).toContain(`\n        java: [${JAVA_RELEASES.join(", ")}]\n`);
     expect(blocks.java).toContain("java-version: ${{ matrix.java }}\n");
     expect(blocks.java).toContain("run: git diff --exit-code -- examples/golden-java\n");
-    expect(blocks.java).toContain("run: git diff --exit-code -- examples/golden-app-spring\n");
+    // Every project the script makes, and not the first alone.
+    expect(blocks.java).toContain(
+      "run: git diff --exit-code -- examples/golden-app-spring examples/golden-app-spring-client-certificate examples/golden-app-spring-oidc\n",
+    );
   });
 
   // Its own tests go by one name and its spec by the other. Either left out is
@@ -447,7 +450,9 @@ describe("what a change reaches", () => {
 
   it("is the Java examples alone, for the Java output, its template and the projects themselves", () => {
     expect(jobsFor(["packages/project/templates/spring-service/base/build.gradle"])).toEqual(JAVA);
-    expect(jobsFor(["examples/golden-app-spring/README.md"])).toEqual(JAVA);
+    ["", "-client-certificate", "-oidc"].forEach((which) =>
+      expect(jobsFor([`examples/golden-app-spring${which}/README.md`]), which).toEqual(JAVA),
+    );
     expect(jobsFor(["scripts/golden-app-java.mjs"])).toEqual(JAVA);
     expect(jobsFor(["packages/api-spring/src/kit/web.ts"])).toEqual(JAVA);
     expect(jobsFor(["examples/golden-java/gradle.lockfile"])).toEqual(JAVA);

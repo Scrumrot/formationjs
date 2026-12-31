@@ -1,0 +1,99 @@
+{
+  "version": 1,
+  "migrations": ["0001_create_tasks.sql"],
+  "tables": [
+    {
+      "name": "tasks",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "gen_random_uuid()",
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "title",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "tasks_title_min_length",
+              "expression": "char_length(\"title\") >= 1"
+            },
+            {
+              "name": "tasks_title_max_length",
+              "expression": "char_length(\"title\") <= 200"
+            }
+          ]
+        },
+        {
+          "name": "notes",
+          "type": "text",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "tasks_notes_max_length",
+              "expression": "char_length(\"notes\") <= 2000"
+            }
+          ]
+        },
+        {
+          "name": "done",
+          "type": "boolean",
+          "nullable": true,
+          "default": "false",
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "priority",
+          "type": "text",
+          "nullable": true,
+          "default": "'normal'",
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "tasks_priority_in",
+              "expression": "\"priority\" in ('low', 'normal', 'high')"
+            }
+          ]
+        },
+        {
+          "name": "due_on",
+          "type": "date",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "default": "now()",
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "default": "now()",
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ]
+    }
+  ]
+}

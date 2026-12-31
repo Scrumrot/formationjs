@@ -22,7 +22,7 @@ public class MemoryConfiguration {
     @Bean
     @Lazy(false)
     Memory memory(ConfigurableEnvironment environment) {
-        LOG.warn(said(DatabaseUrl.given(environment, "DATABASE_URL") != null));
+        LOG.warn(said(GivenSettings.given(environment, "DATABASE_URL") != null));
         return new Memory(Clock.systemUTC());
     }
 

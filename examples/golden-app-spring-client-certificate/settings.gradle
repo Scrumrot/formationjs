@@ -1,0 +1,8 @@
+pluginManagement {
+    repositories {
+        // Spring Boot's plugin is published here too, so one host serves the whole build.
+        mavenCentral()
+    }
+}
+
+rootProject.name = 'golden-app-spring-client-certificate'

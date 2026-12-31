@@ -17,7 +17,7 @@ part, and `formation create --template spring-service` puts them together:
 | `emitSpringApp`        | the class the service is started with, and its test                                 |
 | `emitSpringOpenApi`    | the OpenAPI 3.1 document, and the route that serves it                              |
 | `emitSpringMigrations` | the next migration, as a Liquibase changelog (`inLiquibase` wraps one already made) |
-| `emitSpringBuild`      | the Gradle build and the service's settings                                         |
+| `emitSpringBuild`      | the Gradle build and the service's settings; `bearerTokens` adds what checks one    |
 
 The generated code keeps to the Java 17 language level and compiles for 17, 21 or 25. It uses
 Spring Boot 4.2 on Spring MVC, and with a database Spring's `JdbcClient`, HikariCP, the

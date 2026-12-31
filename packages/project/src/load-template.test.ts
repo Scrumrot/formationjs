@@ -774,6 +774,56 @@ describe("a template's files", () => {
       ]);
     }));
 
+  it("are written in the folders of a Java project's package, where a layer has a folder of that name", () =>
+    inTemplate(
+      {
+        ...whole,
+        "base/src/{{package}}/Own.java": "package {{package}};\n",
+        "api/express/src/{{package}}/kit/Own.java": "package {{package}}.kit;\n",
+      },
+      async (root) => {
+        const read = (basePackage: string) =>
+          readTemplate(root, { ...variables, package: basePackage }, { api: "express" });
+        const inPackage = await read("com.example.shop");
+
+        expect(inPackage.diagnostics).toEqual([]);
+        expect(
+          (inPackage.kind === "ok" ? inPackage.value : [])
+            .filter(({ path }) => path.endsWith(".java"))
+            .map(({ path, content }) => [path, content]),
+        ).toEqual(
+          expect.arrayContaining([
+            ["src/com/example/shop/Own.java", "package com.example.shop;\n"],
+            ["src/com/example/shop/kit/Own.java", "package com.example.shop.kit;\n"],
+          ]),
+        );
+        // Each is found again from where it was written, whatever the package was.
+        expect(
+          (await layerFileOf({ root }, { api: "express" }, "src/com/example/shop/kit/Own.java"))
+            ?.name,
+        ).toBe("api/express/src/{{package}}/kit/Own.java");
+        expect((await layerFileOf({ root }, { api: "express" }, "src/shop/Own.java"))?.name).toBe(
+          "base/src/{{package}}/Own.java",
+        );
+        expect(await layerFileOf({ root }, { api: "express" }, "src/Own.java")).toBeUndefined();
+
+        // A package is folders here, so what is no package is written nowhere.
+        await Promise.all(
+          ["", "../outside", "com..example", "/etc", "C:", "com/example"].map(
+            async (basePackage) => {
+              const refused = await read(basePackage);
+
+              expect(refused.kind, basePackage).toBe("failed");
+              expect(
+                refused.diagnostics.map(({ message }) => message).join(),
+                basePackage,
+              ).toContain("is a Java project's package, and this project has none");
+            },
+          ),
+        );
+      },
+    ));
+
   it("are written inside the folder a part is placed under, and a name that leads out of it is refused there too", () =>
     inDirectory(async (directory) => {
       const part = join(directory, "part");

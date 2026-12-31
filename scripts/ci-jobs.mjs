@@ -198,7 +198,8 @@ const RULES = [
     // Above the rule for the other golden apps, which would take the Java one
     // for a TypeScript project.
     why: "the Java examples and what goes through the one made from a template",
-    under: /^(examples\/(golden-java|golden-app-spring)\/|scripts\/golden-app-java\.mjs$)/,
+    under:
+      /^(examples\/(golden-java|golden-app-spring(-client-certificate|-oidc)?)\/|scripts\/golden-app-java\.mjs$)/,
     jobs: JAVA_EXAMPLES,
   },
   {

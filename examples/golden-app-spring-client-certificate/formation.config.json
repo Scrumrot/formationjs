@@ -1,0 +1,20 @@
+{
+  "server": {
+    "api": "spring",
+    "db": "postgres",
+    "auth": "client-certificate",
+    "out": "src/main/java/com/example/golden",
+    "app": "src/main/java/com/example/golden/Application.java",
+    "migrations": "src/main/resources/db/changelog/migrations",
+    "openapi": "/openapi.json"
+  },
+  "resources": [
+    {
+      "schema": "schemas/task.json",
+      "access": {
+        "read": "signed-in",
+        "write": "signed-in"
+      }
+    }
+  ]
+}

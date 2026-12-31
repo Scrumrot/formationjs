@@ -465,7 +465,7 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: java-${{ runner.os }}-${{ matrix.java }}-${{ hashFiles('examples/golden-java/gradle/wrapper/gradle-wrapper.properties', 'examples/golden-java/gradle.lockfile', 'examples/golden-java/buildscript-gradle.lockfile') }}
+          key: java-${{ runner.os }}-${{ matrix.java }}-${{ hashFiles('examples/golden-java/gradle/wrapper/gradle-wrapper.properties', 'examples/golden-java/gradle.lockfile', 'examples/golden-java/buildscript-gradle.lockfile', 'packages/project/templates/spring-service/auth/oidc/gradle.lockfile') }}
 
       # With no daemon: one left running after the step holds files in the
       # cache that is saved when the job ends.
@@ -482,14 +482,16 @@ jobs:
         run: git diff --exit-code -- examples/golden-java
 
       # After the project above and in its job: this one builds offline, from
-      # what that one fetched, and both are held to the same lock files.
+      # what that one fetched, and both are held to the same lock files. The
+      # project made to check bearer tokens has one library more, and its
+      # first build fetches it.
       - name: The Java service template, created and gone through
         run: pnpm golden:app:java
         env:
           GOLDEN_DATABASE_URL: postgres://postgres:golden@localhost:5432/postgres
 
-      - name: Java golden app is up to date
-        run: git diff --exit-code -- examples/golden-app-spring
+      - name: Java golden apps are up to date
+        run: git diff --exit-code -- examples/golden-app-spring examples/golden-app-spring-client-certificate examples/golden-app-spring-oidc
 
   # The Rust templates, each made into a project and gone through, beside the
   # job above and not after it. The two were one, and took 47 minutes of its

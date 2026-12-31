@@ -36,7 +36,7 @@ final class DatabasePassword {
 
     /** The file, or null where none is named. A name that is set and empty is one nobody set. */
     static String file(ConfigurableEnvironment environment) {
-        String given = DatabaseUrl.given(environment, NAMED_BY);
+        String given = GivenSettings.given(environment, NAMED_BY);
         String named = given == null ? "" : given.strip();
 
         return named.isEmpty() ? null : named;

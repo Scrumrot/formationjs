@@ -60,11 +60,11 @@ describe("resolving the server half of a stack", () => {
     expect(messages({ api: "spring", database: "postgres", client: "fetch" })).toEqual([
       "Spring Boot (Java) services do not have --client fetch beside them yet. Leave it out, and write the client in the project that calls the service, from the service's own description: formation resource openapi.json --select <Name> --client fetch.",
     ]);
-    // Each says what to do instead, and a project can do it.
     ["oidc", "client-certificate"].forEach((auth) => {
-      expect(messages({ api: "spring", database: "postgres", auth })).toEqual([
-        `Spring Boot (Java) services do not have --auth ${auth} yet. Leave it out, say who may do what under "access" in each resource's entry, and give the service an Identify bean of your own, which is asked who is calling.`,
-      ]);
+      expect(resolveServer({ api: "spring", database: "postgres", auth })).toEqual({
+        kind: "valid",
+        server: { api: "spring", database: "postgres", auth },
+      });
     });
     expect(messages({ api: "spring", database: "postgres", graphql: "graph" }).join()).toMatch(
       /graphql "graph" is built beside --api hono, express or fastify.*Beside --api spring it is on the roadmap/,

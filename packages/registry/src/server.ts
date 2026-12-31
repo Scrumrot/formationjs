@@ -115,7 +115,7 @@ export const auths: Readonly<Record<AuthId, Auth>> = {
   oidc: {
     label: "OpenID Connect: a signed token from an identity provider",
     status: "available",
-    languages: ["typescript", "rust"],
+    languages: ["typescript", "rust", "java"],
     challenge: "Bearer",
   },
   // The other way a certificate login arrives: a proxy in front of the service
@@ -128,7 +128,7 @@ export const auths: Readonly<Record<AuthId, Auth>> = {
   "client-certificate": {
     label: "A client certificate, checked by a proxy in front of the service",
     status: "available",
-    languages: ["typescript", "rust"],
+    languages: ["typescript", "rust", "java"],
     challenge: "ClientCertificate",
   },
 };
@@ -328,11 +328,6 @@ const invalid = (problems: readonly ServerProblem[]): ServerResolution => ({
 const incompatible = (option: keyof ServerSelection, message: string): ServerResolution =>
   invalid([{ option, diagnostic: { severity: "error", code: "stack/incompatible", message } }]);
 
-/** What to do about callers where no way of identifying them is generated yet. */
-const INSTEAD_OF_AUTH: Readonly<Partial<Record<ServerLanguage, string>>> = {
-  java: ' Leave it out, say who may do what under "access" in each resource\'s entry, and give the service an Identify bean of your own, which is asked who is calling.',
-};
-
 export const resolveServer = (selection: ServerSelection): ServerResolution => {
   const api = pick(
     "API framework",
@@ -455,7 +450,7 @@ export const resolveServer = (selection: ServerSelection): ServerResolution => {
   if (api.kind === "found" && lacking.length > 0) {
     return incompatible(
       lacking[0]?.option ?? "api",
-      `${apiFrameworks[api.id].label} services do not have ${lacking.map(({ flag }) => flag).join(" or ")} yet.${lacking.some(({ option }) => option === "auth") ? (INSTEAD_OF_AUTH[language] ?? "") : ""}`,
+      `${apiFrameworks[api.id].label} services do not have ${lacking.map(({ flag }) => flag).join(" or ")} yet.`,
     );
   }
 

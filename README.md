@@ -1510,6 +1510,20 @@ on a cluster and under its overlay for AWS.
 Two things the TypeScript checker has and this one does not, because the library that
 checks tokens here lacks them: `ES512`, and the post-quantum ML-DSA signatures.
 
+`--template spring-service` takes the same two (from 0.9.0). Its `ByCertificate.java` and its
+`ByToken.java` hold a caller to the same rules under the same settings, with the same `401`,
+`403` and `/whoami`. A client certificate adds no library. A bearer token adds one, Spring
+Security's token decoder (`spring-security-oauth2-jose`, with the four libraries it brings), and
+no filter of Spring Security's: who may do what is decided by the generated handlers alone. It
+takes RSA signatures and `ES256`, `ES384` and `ES512`, and neither EdDSA nor ML-DSA, which
+the decoder does not check as it comes. The authorities believed about the provider's certificate
+are the ones the Java that runs it trusts, or the ones in `OIDC_CA_FILE`.
+[`examples/golden-app-spring-oidc`](./examples/golden-app-spring-oidc) and
+[`examples/golden-app-spring-client-certificate`](./examples/golden-app-spring-client-certificate)
+are its committed output: CI asks each jar as nobody, as a caller without the role and as one
+with it, reads what was stored and what the audit record says, and puts faults into each that its
+own tests have to notice. Neither has been run against a real identity provider or a real proxy.
+
 A rule under `"access"` is about an operation on a resource, and knows nothing of the
 record. Which of a resource's records a caller is given is said beside it, under
 `"records"` (from 0.7.0), in a project with a TypeScript API that identifies its callers:
@@ -1998,12 +2012,15 @@ from. [`examples/golden-app-spring`](./examples/golden-app-spring) is its commit
 recreates it, builds it on Java 17, 21 and 25, runs it in memory and on a Postgres server, and
 puts faults into it that its own tests have to notice.
 
+`--auth oidc` and `--auth client-certificate` create one that authenticates its callers, by a
+bearer token or by what a proxy says of a client certificate ([Who may call it](#who-may-call-it)).
+With `"auth"` left out of the config, the rules are asked of a bean of the project's own
+(`Identify`), and until there is one a route that is not open to anyone answers 401.
+
 It has less than the other templates so far. It has no health check, container image, deployment
-files or CI workflow. It refuses by name, before a file is written, every `--auth`, a web app or
-a typed client, GraphQL, tools, CSV, a followed list, a state with moves, a field only the app
-can fill, and any database but Postgres. Access rules and record rules are generated, and the
-project supplies the bean that says who is calling (`Identify`): until it does, a route that is
-not open to anyone answers 401. `formation adopt` and `formation resource` do not write Java.
+files or CI workflow. It refuses by name, before a file is written, a web app or a typed client,
+GraphQL, tools, CSV, a followed list, a state with moves, a field only the app can fill, and any
+database but Postgres. `formation adopt` and `formation resource` do not write Java.
 
 `rust-fullstack` is that crate with the app in front of it, and is put together the way
 `fullstack` is: the `rust-service` template's files, with the same parts laid over them.

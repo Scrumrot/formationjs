@@ -1913,11 +1913,11 @@ const settleProject = async (
   const webOut = web.value?.out === undefined ? undefined : posixPath(web.value.out);
   // Set only when callers are identified: `none` and nothing resolve alike.
   const auth = resolution.server.auth;
-  // Who says who is calling, where anybody does. A Java project has no way of
-  // finding out that is generated, and has rules all the same: it brings its own
-  // (`Identify`), which no config can name. So there the rules are what says that
-  // callers are asked. One rule is enough, and every resource then has to have
-  // them. "none" written out is a project that says nobody is asked.
+  // Who says who is calling, where anybody does. A Java project can bring a way of
+  // its own (an `Identify` bean), which no config can name: it leaves "auth" out,
+  // and there the rules are what says that callers are asked. One rule is enough,
+  // and every resource then has to have them. "none" written out is a project that
+  // says nobody is asked.
   const asks: Asker | undefined =
     language === "java" &&
     config.server.auth === undefined &&
@@ -2653,6 +2653,7 @@ export const generateProject = async (
             resource.java === undefined ? [] : [resource.java],
           ),
           planned,
+          auth === undefined ? undefined : SECURITY_SCHEMES[auth],
         )
       : undefined;
 
@@ -3328,10 +3329,10 @@ const label = (config: ProjectConfig, count: number): string =>
   }`;
 
 /**
- * What a Rust service from a template of ours has to be told before it will
- * start, for each way of identifying callers: the settings its own
- * `src/auth.rs` stops for the want of
- * (`templates/rust-service/auth/<way>/src/auth.rs`, which a test holds these
+ * What a Rust or a Java service from a template of ours has to be told before
+ * it will start, for each way of identifying callers: the settings its own
+ * `src/auth.rs` stops for the want of, or its `ByToken.java` or
+ * `ByCertificate.java` (`templates/<id>/auth/<way>`, which a test holds these
  * names to). Exhaustive on purpose: a new way has to say what it will not
  * start without, or a create with it prints a line that ends in the service's
  * own refusal.
@@ -3342,7 +3343,7 @@ const TOLD_BEFORE_IT_STARTS: Readonly<Record<CallerAuthId, readonly string[]>> =
 };
 
 /**
- * The line that starts a Rust service, as the last of the steps a create
+ * The line that starts a Rust or a Java service, as the last of the steps a create
  * prints. With nobody identified it is the command and no more. A service
  * that identifies its callers stops at once when it has not been told how,
  * and no value the CLI could print is the answer: a provider's addresses are
@@ -3355,26 +3356,35 @@ const TOLD_BEFORE_IT_STARTS: Readonly<Record<CallerAuthId, readonly string[]>> =
  * something to type, and this one can still be typed as it stands.
  *
  * Asked of the files the template wrote and not of whose template it is, as
- * the other steps are. Somebody's own `src/auth.rs` may ask for other things
+ * the other steps are. Somebody's own class or module may ask for other things
  * or for nothing, and then nothing is said of it. A copy of ours asks for the
  * same, and is told the same.
  */
-const cargoRun = (auth: string | undefined, skeleton: readonly GeneratedFile[]): string => {
-  const says = (path: string, text: string): boolean =>
-    skeleton.find((file) => file.path === path)?.content.includes(text) === true;
+const startedWith = (
+  command: string,
+  auth: string | undefined,
+  skeleton: readonly GeneratedFile[],
+  /** Whether a file is among the ones that may read the settings. */
+  reads: (path: string) => boolean,
+): string => {
+  const readers = skeleton.filter(({ path }) => reads(path));
+  const reader = (name: string): GeneratedFile | undefined =>
+    readers.find(({ content }) => content.includes(`"${name}"`));
+  const readme = skeleton.find(({ path }) => path === "README.md")?.content;
   // Found by name: a config says how callers are identified in a word, and
   // `none`, nothing at all and a word that is no way of these all come to
   // nothing to set.
   const settings = Object.entries(TOLD_BEFORE_IT_STARTS).find(([way]) => way === auth)?.[1] ?? [];
   // Where the project says what each one is: its README, where that has the
   // section ours have, and otherwise the file that reads them.
-  const where = says("README.md", "\n## Who is calling\n")
-    ? '"Who is calling" in README.md'
-    : "src/auth.rs says what each is";
+  const where =
+    readme?.includes("\n## Who is calling\n") === true
+      ? '"Who is calling" in README.md'
+      : `${reader(settings[0] ?? "")?.path ?? ""} says what each is`;
 
-  return settings.length > 0 && settings.every((name) => says("src/auth.rs", `"${name}"`))
-    ? `cargo run  # set ${settings.join(", ")} first: ${where}`
-    : "cargo run";
+  return settings.length > 0 && settings.every((name) => reader(name) !== undefined)
+    ? `${command}  # set ${settings.join(", ")} first: ${where}`
+    : command;
 };
 
 /**
@@ -5178,7 +5188,12 @@ export const executeCreate = async (
               `cd ${quotedForShells(directory)}`,
               // What there is to run them with, in a template of anybody's.
               ...(skeleton.some(({ path }) => path === "gradlew")
-                ? ["./gradlew check", "./gradlew bootRun"]
+                ? [
+                    "./gradlew check",
+                    startedWith("./gradlew bootRun", config.server.auth, skeleton, (path) =>
+                      path.startsWith(config.server.out),
+                    ),
+                  ]
                 : []),
             ]
           : rust
@@ -5189,7 +5204,14 @@ export const executeCreate = async (
                 // where the one script starts both: the tests first all the
                 // same, since they build the service the app's own tests ask.
                 ...(app === undefined
-                  ? [cargoRun(config.server.auth, skeleton)]
+                  ? [
+                      startedWith(
+                        "cargo run",
+                        config.server.auth,
+                        skeleton,
+                        (path) => path === "src/auth.rs",
+                      ),
+                    ]
                   : [
                       `cd ${app}`,
                       "npm install",

@@ -60,6 +60,11 @@ public final class Intake {
     /** What is known of a request before it is answered. */
     private record Asked(String resource, Operation operation, String key, Arrival arrival) {}
 
+    /** Who sent a request, for the route that answers it. It is not put on record. */
+    Caller whoSent(HttpServletRequest request) {
+        return caller(request, new Asked("", Operation.READ, null, null));
+    }
+
     private Caller caller(HttpServletRequest request, Asked asked) {
         try {
             Caller caller = identify.identify(new Headers(request));

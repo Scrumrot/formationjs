@@ -1805,25 +1805,30 @@ describe("what this package's templates are put together from", () => {
   // A write that a page of another site had a browser send is refused where
   // a browser's request arrives, and what arrives first differs by project:
   // a TypeScript service's listener, the Node program in front of a service
-  // of either language, a Rust service's listener. So the rule is written
-  // three times, in two languages, and a rule kept in three places is three
-  // rules the day one of them is changed alone. These hold them to one.
+  // of either language, a Rust service's listener, a Java service's filter. So
+  // the rule is written four times, in three languages, and a rule kept in four
+  // places is four rules the day one of them is changed alone. These hold them
+  // to one.
   it("keeps one rule against a write from another site, wherever a project keeps it", async () => {
-    const [service, front, rust] = [
+    const [service, front, rust, spring] = [
       builtIn("service").root,
       part("web-front").root,
       builtIn("rust-service").root,
+      builtIn("spring-service").root,
     ];
     const held = (root: string, path: string): Promise<string> =>
       readFile(join(root, "base", path), "utf8");
-    const [rule, itsTest, inFront, inFrontTest, inRust, inRustTest] = await Promise.all([
-      held(service, "src/cross-site.ts"),
-      held(service, "test/cross-site.test.ts"),
-      held(front, "src/cross-site.ts"),
-      held(front, "test/cross-site.test.ts"),
-      held(rust, "src/cross_site.rs"),
-      held(rust, "tests/cross_site.rs"),
-    ]);
+    const [rule, itsTest, inFront, inFrontTest, inRust, inRustTest, inJava, inJavaTest] =
+      await Promise.all([
+        held(service, "src/cross-site.ts"),
+        held(service, "test/cross-site.test.ts"),
+        held(front, "src/cross-site.ts"),
+        held(front, "test/cross-site.test.ts"),
+        held(rust, "src/cross_site.rs"),
+        held(rust, "tests/cross_site.rs"),
+        held(spring, "src/main/java/{{package}}/CrossSite.java"),
+        held(spring, "src/test/java/{{package}}/CrossSiteTest.java"),
+      ]);
 
     // The two in TypeScript are one file, and one test: byte for byte. A
     // whole app has the part's laid over the service's, and it has to be
@@ -1837,16 +1842,16 @@ describe("what this package's templates are put together from", () => {
       'import type { RequestListener } from "node:http";',
     ]);
 
-    // The two languages are held to one list of cases: each line a request
-    // and what becomes of it, the same lines in the same order in both
-    // tests. The rule in each is whatever passes them.
+    // The languages are held to one list of cases: each line a request
+    // and what becomes of it, the same lines in the same order in each
+    // test. The rule in each is whatever passes them.
     const casesIn = (source: string, opens: string, closes: string): readonly string[] => {
       const from = source.indexOf(opens);
 
       return from < 0
         ? []
         : source
-            .slice(from + opens.length, source.indexOf(closes, from))
+            .slice(from + opens.length, source.indexOf(closes, from + opens.length))
             .split("\n")
             .map((line) => line.trim())
             .filter((line) => line !== "");
@@ -1854,6 +1859,10 @@ describe("what this package's templates are put together from", () => {
     const cases = casesIn(itsTest, "const CASES = `", "`;");
 
     expect(casesIn(inRustTest, 'const CASES: &str = r##"', '"##;')).toEqual(cases);
+    // Java's lines are 100 characters at most, so there the columns are not lined up.
+    expect(casesIn(inJavaTest, 'CASES =\n            """', '"""')).toEqual(
+      cases.map((line) => line.replace(/ +\| +/g, " | ")),
+    );
     expect(cases.length).toBeGreaterThan(70);
     expect(cases.every((line) => /^\S+ +\|.*\| (?:passes|refused)$/.test(line))).toBe(true);
     // Both verdicts, by each header, and the sibling of this site by name.
@@ -1861,7 +1870,7 @@ describe("what this package's templates are put together from", () => {
     expect(cases.filter((line) => line.endsWith("| passes")).length).toBeGreaterThan(20);
     expect(cases.some((line) => /^POST +\| same-site +\| - .*\| refused$/.test(line))).toBe(true);
 
-    // And both answer a refused write the same: the status, the word and
+    // And each answers a refused write the same: the status, the word and
     // the sentence.
     const sentence = /message:\s*"([^"]+)"/.exec(rule)?.[1];
 
@@ -1871,6 +1880,12 @@ describe("what this package's templates are put together from", () => {
     expect(inRust).toContain('pub const ERROR: &str = "cross_site";');
     expect(rule).toContain("export const REFUSED_STATUS = 403;");
     expect(inRust).toContain("StatusCode::FORBIDDEN,");
+    // A sentence longer than a line is several strings in Java.
+    expect(inJava.replace(/"\s*\+ "/g, "")).toContain(`"${sentence ?? ""}";`);
+    expect(inJava).toContain('{\\"error\\":\\"cross_site\\",');
+    expect(inJava).toContain("HttpServletResponse.SC_FORBIDDEN");
+    // Spring puts it in front of every route, by these two.
+    expect(inJava).toMatch(/^@Component\n@Order\(Ordered\.HIGHEST_PRECEDENCE\)$/m);
 
     // Each is kept where requests arrive: the three listeners of a
     // TypeScript service, the Node program in front, and the Rust listener.
