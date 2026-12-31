@@ -14,7 +14,7 @@ use std::task::{Context, Poll};
 use axum::body::{Body, Bytes, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use golden_rust::app::{MemoryRepositories, memory_repositories};
-use golden_rust::graphql::graph::{Graph, GraphBody, Repositories, create_graph};
+use golden_rust::graphql::graph::{Graph, GraphBody, MAX_DOCUMENT, Repositories, create_graph};
 use golden_rust::graphql::routes::graph_routes;
 use golden_rust::resources::members::model::MemberInput;
 use golden_rust::resources::members::repository::{MemberCreated, MemberRepository};
@@ -222,6 +222,63 @@ async fn nothing_is_asked_for_a_query_that_is_refused() {
         assert!([400, 422].contains(&answer.status), "{text}");
     }
     assert_eq!(reads.load(Ordering::SeqCst), 0);
+}
+
+/// Fails with only the operation that is run counted. The library holds every
+/// operation of a document to the schema, whichever is run, and the second one
+/// here unfolds to some thirty-five million fields as it does: about a gigabyte
+/// and seconds of one processor, for one request of eight thousand characters
+/// that asks for one badge. A security review of 2026-12-31 found it.
+#[tokio::test]
+async fn an_operation_that_is_not_run_is_counted_as_the_one_that_is() {
+    let (graph, reads) = counted(&memory_repositories(), false);
+    let letters: Vec<char> = ('a'..='z').collect();
+    let named = |at: usize| format!("{}{}", letters[at / 26], letters[at % 26]);
+    let members: String = (0..101)
+        .map(|at| format!("{0}:member(id:1){{{0}:id...F}}", named(at)))
+        .collect();
+    let teams: String = (0..202)
+        .map(|at| format!("{}:team{{...G}}", named(at + 110)))
+        .collect();
+    let unfolding = format!(
+        "query z{{badge(id:1){{code}}}}query b{{{members}}}fragment F on Member{{{teams}}}fragment G on Team{{{}}}",
+        "id ".repeat(874)
+    );
+
+    assert!(unfolding.len() <= MAX_DOCUMENT, "{}", unfolding.len());
+
+    let refused = [
+        unfolding.as_str(),
+        // Each limit that bounds what the library does, in what is not run.
+        r#"query z { __typename } query b { member(id: "x") { n: name } }"#,
+        r#"query z { __typename } query b { member(id: "x") { mentor { mentor { mentor { mentor { mentor { mentor { mentor { mentor { mentor { mentor { mentor { mentor { id } } } } } } } } } } } } } }"#,
+        r#"query z { __typename } query b { ...F } fragment F on Query { __schema { queryType { name } } }"#,
+        // And the fields of all of them together.
+        r#"query z { badges(limit: 100) { items { code colour code colour code colour code colour code colour code colour code colour code colour code colour code colour code colour code colour code colour code colour code colour code colour code colour code colour code colour code colour code colour code colour code colour code colour code colour } } } query b { badges(limit: 100) { items { code colour code colour code colour code colour code colour code colour code colour code colour code colour code colour code colour code colour code colour code colour code colour code colour code colour code colour code colour code colour code colour code colour code colour code colour code colour } } }"#,
+    ];
+
+    for text in refused {
+        let answer = graph
+            .answer(GraphBody::Json(
+                json!({ "query": text, "operationName": "z" }),
+            ))
+            .await
+            .expect("an answer");
+
+        assert_eq!(answer.status, 422, "{}", &text[..text.len().min(120)]);
+    }
+    assert_eq!(reads.load(Ordering::SeqCst), 0);
+
+    // Operations that are within them are no reason to refuse the one that is run.
+    let answer = graph
+        .answer(GraphBody::Json(json!({
+            "query": r#"query z { __typename } query b { badges(limit: 100) { items { code colour } } } query c { team(id: "x") { id name } }"#,
+            "operationName": "z",
+        })))
+        .await
+        .expect("an answer");
+
+    assert_eq!(answer.status, 200, "{}", answer.body);
 }
 
 async fn team(held: &MemoryRepositories, name: &str) -> String {

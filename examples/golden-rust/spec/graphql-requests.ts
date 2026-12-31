@@ -916,6 +916,9 @@ const apart = (
 const chain = (many: number): string =>
   `{ ...f0 } ${Array.from({ length: many }, (_, at) => `fragment f${at} on Query { ${at === many - 1 ? "__typename" : `...f${at + 1}`} }`).join(" ")}`;
 
+/** A page that costs a little over half of what a request may. */
+const HALF = `badges(limit: 100) { items { ${"code colour ".repeat(25)}} }`;
+
 /** What only one of the two services answers, or refuses with another status. None is run by Rust and refused by TypeScript but the last two. */
 export const APART: readonly Apart[] = [
   // The Rust parser takes a description before a definition of a schema and
@@ -989,6 +992,27 @@ export const APART: readonly Apart[] = [
     200,
     422,
     `{ desks(filter: { number: { from: 1e999 } }) { total } }`,
+  ),
+  // An operation that is not the one run. The Rust library holds every
+  // operation of a document to the schema, whichever is run, and what that
+  // takes grows with what an operation unfolds to: one of eight thousand
+  // characters took it half a minute and a gigabyte (`tests/graphql.rs`). So
+  // the Rust service counts each as it counts the one that is run, and the
+  // fields of all of them together. `graphql` has a budget of its own for
+  // that work, and answers these.
+  apart(
+    "another name below Query in an operation that is not the one run",
+    200,
+    422,
+    `query A { __typename } query B { ${ADA} { n: name } }`,
+    { operationName: "A" },
+  ),
+  apart(
+    "two operations that ask for more fields together than one may",
+    200,
+    422,
+    `query A { ${HALF} } query B { ${HALF} }`,
+    { operationName: "A" },
   ),
   // `graphql` compares two fields of one name with every other, and gives up
   // on a document that is much work: it refuses these. The Rust library groups

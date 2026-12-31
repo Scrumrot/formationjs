@@ -1125,6 +1125,28 @@ fn over_of(sum: &Sum) -> Option<String> {
     }
 }
 
+/// What a document is over once its other operations are counted in: the ones
+/// that are not run. The library holds every operation of a document to the
+/// schema, whichever is run, and what that takes grows with what an operation
+/// unfolds to. So each is walked as the one that is run was, and the document is
+/// held to the limits that bound that work: how deep, how many fragments inside
+/// one another, a name of its own below `Query`, and the fields of all of them
+/// together. Not to how many reads or lists: nothing of these is read. And one
+/// that asks the schema about itself is refused where the document is held to
+/// the schema, in the words that has for it (`inward_at`).
+fn over_beside(sum: &Sum) -> Option<String> {
+    over_of(&Sum {
+        cost: sum.cost,
+        deep: sum.deep,
+        nested: sum.nested,
+        renamed: sum.renamed,
+        ..Sum::default()
+    })
+    .map(|over| {
+        format!("{over}, counting the operations of the document that are not the one to run")
+    })
+}
+
 // ---- A request, read -------------------------------------------------------------
 
 /// One thing wrong with a request, as the routes say one: where, and what.
@@ -1955,7 +1977,48 @@ impl Graph {
             },
         );
 
-        let over = over_of(&walk.sum);
+        let over = match over_of(&walk.sum) {
+            Some(over) => Some(over),
+            // Walked on with what the one to run came to, so that the fields of all
+            // the document's operations are counted together (`over_beside`).
+            None => {
+                for beside in
+                    document
+                        .definitions
+                        .iter()
+                        .filter_map(|definition| match definition {
+                            Definition::OperationDefinition(beside)
+                                if !std::ptr::eq(beside.as_ref(), operation) =>
+                            {
+                                Some(beside)
+                            }
+                            _ => None,
+                        })
+                {
+                    walk.defaults = beside
+                        .variables
+                        .iter()
+                        .filter_map(|variable| {
+                            Some((
+                                variable.name.as_str(),
+                                variable.default_value.as_ref()?.as_ref(),
+                            ))
+                        })
+                        .collect();
+                    walk.selected(
+                        &beside.selection_set,
+                        Spot {
+                            within: Within::Query,
+                            level: 1,
+                            each: 1,
+                            inline: 0,
+                        },
+                    );
+                }
+
+                over_beside(&walk.sum)
+            }
+        };
         let operation = operation.clone();
 
         Ok(Weighed {

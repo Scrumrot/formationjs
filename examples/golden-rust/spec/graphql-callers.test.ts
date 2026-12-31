@@ -767,6 +767,7 @@ describe.skipIf(!isBuilt()).each(storages)("GraphQL on Rust, for callers, %s", (
       "a schema with nothing in it",
       "a schema's root with no type",
       "a selection 150 deep in an operation that is not the one run",
+      "another name below Query in an operation that is not the one run",
     ]);
   });
 
