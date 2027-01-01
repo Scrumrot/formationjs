@@ -12,6 +12,8 @@ packages:
 # one; it arrives via vitest, not as a direct dependency.
 allowBuilds:
   esbuild: true
+  # Refused: a gateway's library brings it to the tests of examples/golden-api, which use none of it.
+  "@apollo/protobufjs": false
 # formstand is this project's sibling library, and the golden project runs the
 # generated formstand forms against its current release — which is usually
 # younger than the minimum release age the rest of the tree is held to.

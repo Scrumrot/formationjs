@@ -20,6 +20,7 @@
     "@electric-sql/pglite": "^0.3.16",
     "@formationjs/cli": "workspace:*",
     "@formationjs/mcp": "workspace:*",
+    "@graphql-tools/federation": "^6.0.19",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@seriousme/openapi-schema-validator": "^2.12.0",
     "@theguild/federation-composition": "^0.30.0",

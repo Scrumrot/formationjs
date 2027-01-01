@@ -177,7 +177,15 @@ schema of `talks/` and with one written by hand, and is refused with a fault pla
 Records are asked for by their keys with the query a router sends, in memory and in
 Postgres, for each kind of caller, and held to the record's own route and to what goes on
 record. The requests and their answers are in `examples/golden-rust/spec/subgraph-requests.ts`,
-for the services in other languages to be held to. No gateway is run.
+for the services in other languages to be held to.
+
+**A gateway is run over subgraphs** (`src/gateway.test.ts`). `@graphql-tools/federation`
+plans queries over the composed schema of the service on Hono, `talks/` and a third service
+written by hand, which holds keys of the first one's records and adds a field to its teams.
+Its HTTP requests are handed to the apps in process. Each query is held to what the gateway
+answers, to the query and the representations each service was sent, and to what went on
+record: as each kind of caller, with names its caller gave, for keys that are not there, and
+for a fetch the service refuses.
 
 **A failure is a 500 whatever it carries** (`src/graphql-bindings.test.ts`). A repository, `identify` and
 the audit sink are each made to reject with an error that has a `status` of 403, a

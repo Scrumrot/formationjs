@@ -2207,16 +2207,49 @@ UI kit (C#, Python, USWDS) is started until the list is done.
    is there for Rust and Java to be held to. A project that says `"graph"` is written what
    it was.
 
+   Built, the second slice: **a gateway asks it**. `examples/golden-api/src/gateway.test.ts`
+   runs `@graphql-tools/federation` (MIT, a dev dependency of that example alone) over two
+   generated services and one written by hand that holds keys of the first one's records,
+   in process, and holds what the service was sent and what went on record beside what the
+   gateway answered. A field of a record may have an alias in a subgraph, which a gateway
+   passes on from its own caller and makes of its own where two types in one fetch have a
+   field of one name. What the refusal was for still holds: one field of one record has one
+   name, counted by its place in the answer and not by selection, since two selections of one
+   name are merged into one record. An alias is at most 64 characters (`MAX_NAME`), since it is
+   written once for each record: without that, eight thousand characters were room for an
+   answer of fifteen million. Running the gateway found one thing the rule did not have: it
+   asks for the key and `__typename` of a record under their own names whatever its caller
+   called them, so `{ team { ref: id } }` was refused. Those two may have two names. A project
+   that says `"graph"` takes no alias there, as before.
+
+   Reviewed on 2027-01-01 before it was pushed, for an answer larger than what was counted,
+   for work that grows faster than the document, and for a record read that was not counted
+   or not put on record. Nothing of the last two was found: 120,000 random documents gave no
+   value under more names than the rule allows and no 500, and the emitter's output for 400
+   random projects that are no subgraph is unchanged to the byte. The rule adds one thing to
+   the largest answer: a record's key may be written twice. From the review: the key and
+   `__typename` may be under any two names and not only their own besides one, since the
+   gateway makes up a name for the key where its caller gave the key's own to another field
+   (`{ team { id: name ref: id } }`), and a field written with its own name for an alias
+   (`total: total`) is no longer taken for renamed. Left: a name of a field of `Query` has no
+   limit of its own, in either kind of graph, and is repeated in the path of each error, so
+   one of 7,900 characters on 201 refused records is an answer of 1.6 MB. That is under what
+   other answers may be, and is for a later limit in both.
+
    Not built: the subgraph on Rust and Java, a field that points at an entity of another
    service (a stub type with `resolvable: false`), `@shareable`, `@external`, `@requires`,
-   `@provides`, `@override`, compound keys, and a gateway. Open, and the next slice, since a
-   subgraph no gateway can ask is not one: a field of a record takes no alias. A gateway
-   passes on the names its own caller gave fields, and Apollo's planner makes names of its own
-   where two entities in one fetch have a field of one name and two types. Either refuses
-   the whole fetch here. What has to hold when that is lifted is what the refusal is for:
-   one large value is not answered under a thousand names. So the same field twice in one
-   selection stays refused, under whatever names. That slice runs a gateway over two
-   generated services and is held by it.
+   `@provides`, `@override`, compound keys, and a gateway of ours. Open, and seen through the
+   gateway that was run:
+
+   - Two fields of the gateway's answer that are of one type are asked for in one selection,
+     so a field each gives a name of its own comes as one field under two names, and the fetch
+     is refused. Letting a field have a few names, and not one, would answer it, and is a
+     change to the rule to be decided.
+   - A field of a page under another name (`badges { many: total }`) is passed on and refused.
+   - A fetch of more than 201 records is sent as one and refused, and that gateway tells its
+     caller nothing of it where the field may be null. So its batches have to be held to that.
+
+   Apollo's own gateway and router were not run: their licence is not one this repository takes.
 
    Reviewed on 2027-01-01 before it was pushed. No way was found to a record past its `read`
    rule, to tell a record that is not the caller's from one that is not there, or to have a

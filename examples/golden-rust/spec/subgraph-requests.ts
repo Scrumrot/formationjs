@@ -1,3 +1,4 @@
+import { MAX_NAME } from "../../golden-api/joined/hono/src/graphql/graph";
 import { MAX_CALLS, MAX_KEY } from "../../golden-api/linked/src/graphql/graph";
 import type { Request } from "./graphql-requests";
 
@@ -315,29 +316,215 @@ export const COUNTED: readonly SubgraphRequest[] = [
     "Asks for more than 10000 fields in all, counting each for every record it is asked of",
   ),
   refused(
-    "a field of a record under another name",
-    routed("... on Badge { c: code }", [badge("B-1")]),
-    "query",
-    "Asks for _service, or a field below Query or Mutation, under another name, which only the other fields of those two may be",
-  ),
-  refused(
-    "the schema twice",
-    { query: "{ a: _service { sdl } b: _service { sdl } }" },
-    "query",
-    "Asks for _service, or a field below Query or Mutation, under another name, which only the other fields of those two may be",
-  ),
-  refused(
-    "the schema twice, in a fragment",
-    { query: "{ ...S } fragment S on Query { a: _service { sdl } b: _service { sdl } }" },
-    "query",
-    "Asks for _service, or a field below Query or Mutation, under another name, which only the other fields of those two may be",
-  ),
-  refused(
     "the schema about itself",
     { query: "{ _service { sdl } __schema { queryType { name } } }" },
     "query",
     "Asks the schema about itself, which this service does not answer",
   ),
+];
+
+/** A selection of the record of one member, asked for by its field. */
+const ofBob = (selection: string): string => `{ member(id: "<bob>") { ${selection} } }`;
+
+/** A name of so many characters. */
+const long = (characters: number): string => "n".repeat(characters);
+
+/**
+ * Fields of a record under another name, which a gateway passes on from its own
+ * caller: each is answered under the name it was given.
+ */
+export const RENAMED: readonly SubgraphRequest[] = [
+  entities(
+    "a field of a record under another name",
+    "... on Badge { c: code }",
+    [badge("B-1")],
+    [{ c: "B-1" }],
+  ),
+  entities(
+    "fields of two types under one name, and ones a router renames since their types differ",
+    "... on Team { x: name } ... on Member { x: name } ... on Badge { n_0: colour } ... on Desk { n_1: floor }",
+    [team("<core>"), member("<ada>"), badge("B-1"), desk(7)],
+    [{ x: CORE }, { x: "Ada" }, { n_0: "red" }, { n_1: 2 }],
+  ),
+  entities(
+    "one field of two types, under a name for each",
+    "... on Team { x: name } ... on Member { y: name }",
+    [team("<core>"), member("<bob>")],
+    [{ x: CORE }, { y: "Bob" }],
+  ),
+  entities(
+    "a field twice under one name, which the language makes one",
+    "... on Team { x: name } ... { ... on Team { x: name } }",
+    [team("<core>")],
+    [{ x: CORE }],
+  ),
+  request(
+    "a record that is pointed at under another name, and its fields",
+    { query: ofBob("chief: mentor { called: name pass: badgeCodeRecord { c: colour } } n: name") },
+    200,
+    {
+      data: { member: { chief: { called: "Ada", pass: { c: "red" } }, n: "Bob" } },
+    },
+  ),
+  request(
+    "one field of two records, under a name for each",
+    { query: ofBob("a: name mentor { b: name } team { c: name }") },
+    200,
+    { data: { member: { a: "Bob", mentor: { b: "Ada" }, team: { c: CORE } } } },
+  ),
+  request(
+    "the key and the type under their own names beside another, as a gateway asks for both",
+    { query: ofBob("ref: id id kind: __typename __typename team { __typename ref: id id }") },
+    200,
+    {
+      data: {
+        member: {
+          ref: "<bob>",
+          id: "<bob>",
+          kind: "Member",
+          __typename: "Member",
+          team: { __typename: "Team", ref: "<core>", id: "<core>" },
+        },
+      },
+    },
+  ),
+  request(
+    "the key and the type under two names that are not their own",
+    { query: ofBob("a: id b: id k: __typename l: __typename") },
+    200,
+    { data: { member: { a: "<bob>", b: "<bob>", k: "Member", l: "Member" } } },
+  ),
+  // A gateway makes up a name for the key where its caller gave the key's own to
+  // another field.
+  request(
+    "the key under two names, where its own is another field's",
+    { query: ofBob("id: name ref: id __typename __mesh_rss_id: id") },
+    200,
+    {
+      data: {
+        member: { id: "Bob", ref: "<bob>", __typename: "Member", __mesh_rss_id: "<bob>" },
+      },
+    },
+  ),
+  request(
+    "the fields of a page under their own names, written as names for them",
+    {
+      query:
+        '{ badges(filter: { code: { is: "B-1" } }) { total: total items: items { code: code } } }',
+    },
+    200,
+    { data: { badges: { total: 1, items: [{ code: "B-1" }] } } },
+  ),
+  request(
+    "the schema under its own name, written as a name for it",
+    { query: "{ _service: _service { __typename: __typename } }" },
+    200,
+    { data: { _service: { __typename: "_Service" } } },
+  ),
+  request(
+    "the fields of each record of a page",
+    { query: '{ badges(filter: { code: { is: "B-1" } }) { total items { c: code } } }' },
+    200,
+    { data: { badges: { total: 1, items: [{ c: "B-1" }] } } },
+  ),
+  request(
+    "two questions of one record, each with a name for the same field",
+    { query: '{ a: badge(id: "B-1") { x: colour } b: badge(id: "B-1") { y: colour } }' },
+    200,
+    { data: { a: { x: "red" }, b: { y: "red" } } },
+  ),
+  request("a name as long as one may be", { query: ofBob(`${long(MAX_NAME)}: name`) }, 200, {
+    data: { member: { [long(MAX_NAME)]: "Bob" } },
+  }),
+];
+
+const misnamed = (said: string, body: unknown): SubgraphRequest =>
+  refused(
+    said,
+    body,
+    "query",
+    `Gives a field a name it may not have: _service, what it answers and the fields of a page keep their own, and a field of a record is asked for under one name alone, of at most ${MAX_NAME} characters, or its key and __typename under two`,
+  );
+
+/**
+ * One value under two names, in each way two selections can come to be of one
+ * record. It would be one large value as often as a document has room for names.
+ */
+export const MISNAMED: readonly SubgraphRequest[] = [
+  misnamed("a field twice", { query: ofBob("a: name b: name") }),
+  misnamed("a field under its own name and another", { query: ofBob("name b: name") }),
+  misnamed("a field under another name and its own", { query: ofBob("b: name name") }),
+  misnamed("a field twice, in two fragments", {
+    query: `${ofBob("...A ...B")} fragment A on Member { a: name } fragment B on Member { b: name }`,
+  }),
+  misnamed("a field twice, in fragments inside fragments", {
+    query: `${ofBob("...A ... { ... on Member { ...C } }")} fragment A on Member { ...B } fragment B on Member { a: name } fragment C on Member { ... { b: name } }`,
+  }),
+  misnamed("a field twice, in two selections that are one record's", {
+    query: '{ member(id: "<bob>") { a: name } member(id: "<bob>") { b: name } }',
+  }),
+  misnamed("a field twice, of a record that is pointed at from two selections", {
+    query: ofBob("team { a: name } ... { team { b: name } }"),
+  }),
+  misnamed("a record that is pointed at, twice", {
+    query: ofBob("a: team { name } b: team { name }"),
+  }),
+  misnamed("a field twice, of each record of a page", {
+    query: "{ members { items { a: name } items { b: name } } }",
+  }),
+  misnamed("a field twice, of a record that was just written", {
+    query: 'mutation { createTeam(input: { name: "x" }) { a: name b: name } }',
+  }),
+  misnamed(
+    "a field twice, of the records a gateway asks for",
+    routed("... on Team { a: name b: name }", [team("<core>")]),
+  ),
+  misnamed(
+    "a field twice, in two fragments on the records a gateway asks for",
+    routed("... on Team { a: name } ... on Badge { code } ... { ... on Team { b: name } }", [
+      team("<core>"),
+    ]),
+  ),
+  misnamed(
+    "a field twice, where one of the two is left out",
+    routed("... on Team { a: name b: name @include(if: false) }", [team("<core>")]),
+  ),
+  misnamed("the key under three names", { query: ofBob("a: id b: id c: id") }),
+  misnamed("the key under its own name and two more", { query: ofBob("a: id id b: id") }),
+  misnamed("the key under three names, in two selections that are one record's", {
+    query: '{ member(id: "<bob>") { a: id b: id } member(id: "<bob>") { id } }',
+  }),
+  misnamed("the type under three names", {
+    query: ofBob("a: __typename b: __typename __typename"),
+  }),
+  misnamed("the key of another type under its own name and another", {
+    query: ofBob("teamId t: teamId"),
+  }),
+  // The count is made before a document is held to the schema, and no record
+  // here holds an object: so these two are of fields there are not.
+  misnamed("a field twice, of a value inside a record", {
+    query: ofBob("nothing { a: part b: part }"),
+  }),
+  misnamed("a field twice, of a value deeper inside a record", {
+    query: ofBob("nothing { more { a: part } more { b: part } }"),
+  }),
+  // Under one name it may be, and then it is the schema that refuses it.
+  refused(
+    "a field of a value inside a record, under one name",
+    { query: ofBob("nothing { a: part }") },
+    "query",
+    "Does not fit the schema",
+    [1, 56],
+  ),
+  misnamed("a name longer than one may be", { query: ofBob(`${long(MAX_NAME + 1)}: name`) }),
+  misnamed("how many a page is of", { query: "{ badges { many: total } }" }),
+  misnamed("the records of a page", { query: "{ badges { all: items { code } } }" }),
+  misnamed("the type of a record, asked of no type", routed("kind: __typename", [badge("B-1")])),
+  misnamed("the schema twice", { query: "{ a: _service { sdl } b: _service { sdl } }" }),
+  misnamed("the schema twice, in a fragment", {
+    query: "{ ...S } fragment S on Query { a: _service { sdl } b: _service { sdl } }",
+  }),
+  misnamed("the text of the schema", { query: "{ _service { text: sdl } }" }),
 ];
 
 /** One entry on record, as the services write one: with nothing of when, or of which request. */

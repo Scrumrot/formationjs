@@ -1,18 +1,18 @@
 import { readFile } from "node:fs/promises";
 
 import { PGlite } from "@electric-sql/pglite";
-import { composeServices } from "@theguild/federation-composition";
-import { parse } from "graphql";
 import { beforeAll, describe, expect, it, onTestFinished } from "vitest";
 
-import type { Keys, Said } from "../../golden-rust/spec/graphql-asking";
-import { askedBy, inTurn, JSON_TYPE, named, staffed } from "../../golden-rust/spec/graphql-asking";
+import type { Said } from "../../golden-rust/spec/graphql-asking";
+import { inTurn, JSON_TYPE } from "../../golden-rust/spec/graphql-asking";
 import type { SubgraphRequest } from "../../golden-rust/spec/subgraph-requests";
 import {
   ASKED_OF_ALL,
   BY_CALLER,
   COUNTED,
+  MISNAMED,
   onRecord,
+  RENAMED,
   repeated,
   REPRESENTED,
   routed,
@@ -22,16 +22,26 @@ import {
 import { createApp as createOnExpress } from "../joined/express/src/app";
 import { createApp as createOnFastify } from "../joined/fastify/src/app";
 import { createApp, memoryRepositories, postgresRepositories } from "../joined/hono/src/app";
-import type { Audit, AuditEntry, Identify, Repositories } from "../joined/hono/src/app";
-import { MAX_CALLS, MAX_KEY } from "../joined/hono/src/graphql/graph";
+import type { Audit, Identify, Repositories } from "../joined/hono/src/app";
+import { MAX_CALLS, MAX_KEY, MAX_NAME } from "../joined/hono/src/graphql/graph";
 import { schemaText } from "../joined/hono/src/graphql/schema";
-import {
-  createApp as createTalks,
-  memoryRepositories as memoryTalks,
-} from "../joined/talks/src/app";
 import { createApp as createLinked, memoryRepositories as memoryLinked } from "../linked/src/app";
 import { schemaText as linkedSchema } from "../linked/src/graphql/schema";
-import type { Ask } from "./serving";
+import type { Service } from "./joined";
+import {
+  as,
+  asking,
+  bare,
+  BOTH,
+  CALLERS,
+  codesOf,
+  composed,
+  filled,
+  inOrder,
+  sdlOf,
+  serving,
+  talks,
+} from "./joined";
 import { listening } from "./serving";
 
 // A federated subgraph (`"graphql": "subgraph"` under `server`): what a gateway
@@ -40,7 +50,8 @@ import { listening } from "./serving";
 // The proof that the schema is a subgraph's is that it composes: the text the
 // running service answers at `_service` is handed to what a gateway's schema is
 // put together by, alone and with the text of a second service. No gateway runs
-// here. What one sends is sent as it sends it (`routed`).
+// here: what one sends is sent as it sends it (`routed`). One is run in
+// `gateway.test.ts`.
 //
 // What is asked and what is answered is written down once for every language,
 // in `examples/golden-rust/spec/subgraph-requests.ts`.
@@ -49,65 +60,6 @@ import { listening } from "./serving";
 // generated module.
 
 // ---- The services ------------------------------------------------------------------
-
-type Headers = Readonly<Record<string, string>>;
-
-const as = (subject: string, ...roles: readonly string[]): Headers => ({
-  "x-golden-caller": subject,
-  "x-golden-roles": roles.join(","),
-});
-
-const BOTH = as("bo", "auditor", "clerk");
-
-/** The callers the Rust specs ask as (`graphql-services.ts`), by the same names. */
-const CALLERS: readonly (readonly [name: string, headers: Headers, caller: unknown])[] = [
-  ["nobody", {}, { kind: "anonymous" }],
-  ["a caller with no role", as("sam"), { kind: "identified", subject: "sam", roles: [] }],
-  ["a clerk", as("cleo", "clerk"), { kind: "identified", subject: "cleo", roles: ["clerk"] }],
-  ["an auditor", as("ada", "auditor"), { kind: "identified", subject: "ada", roles: ["auditor"] }],
-  [
-    "a clerk who is an auditor",
-    BOTH,
-    { kind: "identified", subject: "bo", roles: ["auditor", "clerk"] },
-  ],
-];
-
-const identify: Identify = async (header) => {
-  const subject = header("x-golden-caller");
-
-  return subject === undefined
-    ? { kind: "anonymous" }
-    : {
-        kind: "identified",
-        subject,
-        roles: (header("x-golden-roles") ?? "").split(",").filter((role) => role !== ""),
-      };
-};
-
-type Service = Readonly<{ ask: Ask; entries: AuditEntry[]; asked: string[] }>;
-
-/** An app with what it has put on record, and each time it asked who was calling. */
-const serving = async (
-  made: (identify: Identify, audit: Audit) => Promise<Ask>,
-): Promise<Service> => {
-  const entries: AuditEntry[] = [];
-  const asked: string[] = [];
-
-  return {
-    entries,
-    asked,
-    ask: await made(
-      (header) => {
-        asked.push("who");
-
-        return identify(header);
-      },
-      (entry) => {
-        entries.push(entry);
-      },
-    ),
-  };
-};
 
 const onHono = (repositories: Repositories): Promise<Service> =>
   serving(async (who, audit) => {
@@ -140,53 +92,14 @@ const STORAGES = [
   ["in Postgres", inPostgres],
 ] as const;
 
-/** The records the requests read, made by somebody who may, and nothing of it on record. */
-const filled = async (service: Service): Promise<Keys> => {
-  const keys = await staffed((path, init) =>
-    service.ask(path, { ...init, headers: { ...(init?.headers as Headers | undefined), ...BOTH } }),
-  );
-
-  service.entries.length = 0;
-  service.asked.length = 0;
-
-  return keys;
-};
-
-const asking = async (
-  service: Service,
-  keys: Keys,
-  body: unknown,
-  headers: Headers = BOTH,
-): Promise<Said> =>
-  (
-    await askedBy(service.ask, keys, typeof body === "string" ? body : JSON.stringify(body), {
-      ...JSON_TYPE,
-      ...headers,
-    })
-  ).said;
-
-/** An entry with nothing in it of when it was, or of which request. */
-const bare = (keys: Keys, entry: AuditEntry): unknown =>
-  JSON.parse(
-    named(
-      keys,
-      JSON.stringify(
-        Object.fromEntries(
-          Object.entries(entry).filter(([name]) => !["at", "request", "peer"].includes(name)),
-        ),
-      ),
-    ),
-  );
-
-const inOrder = (entries: readonly unknown[]): readonly string[] =>
-  entries.map((entry) => JSON.stringify(entry)).sort();
-
 // ---- What is answered ---------------------------------------------------------------
 
 const GROUPS: readonly (readonly [string, readonly SubgraphRequest[]])[] = [
   ["records by their keys", REPRESENTED],
   ["what is no representation", UNREPRESENTED],
   ["what is over a limit", COUNTED],
+  ["fields under another name", RENAMED],
+  ["fields under a name they may not have", MISNAMED],
 ];
 
 describe.each(STORAGES)("what a gateway asks a subgraph, %s", (_storage, made) => {
@@ -195,7 +108,7 @@ describe.each(STORAGES)("what a gateway asks a subgraph, %s", (_storage, made) =
     const keys = await filled(service);
     const answers = await inTurn(requests, ({ body }) => asking(service, keys, body));
 
-    expect(requests.length).toBeGreaterThan(7);
+    expect(requests.length).toBeGreaterThan(6);
     expect(answers.map(({ status, body }, at) => [requests[at]?.said, status, body])).toEqual(
       requests.map(({ said, due, answered }) => [said, due, answered]),
     );
@@ -458,6 +371,23 @@ describe("a request that is refused whole", () => {
         query: `query ($r: [_Any!]!) { _entities(representations: $r) { ...F0 } } ${Array.from({ length: 24 }, (_, at) => `fragment F${at} on Team { ...F${at + 1} ...F${at + 1} }`).join(" ")} fragment F24 on Team { id }`,
         variables: { r: [] },
       }),
+      // Records inside one another, four to each and ten deep, every one a place of its
+      // own in the answer: what the walk keeps the names of is made for each visit.
+      await timed({
+        query: `{ team(id: "x") { ...F0 } } ${Array.from({ length: 10 }, (_, at) => `fragment F${at} on Team { ${Array.from({ length: 4 }, (_, one) => `n${one}: x${one} { ...F${at + 1} }`).join(" ")} }`).join(" ")} fragment F10 on Team { id }`,
+      }),
+      // One record asked for thirteen hundred fields, eight times over: what it keeps of
+      // them is looked in at every visit, and would be this as well if it were copied.
+      await timed({
+        query: `{ team(id: "x") { ${"...A ".repeat(8)}} } fragment A on Team { ${Array.from({ length: 1_300 }, (_, at) => `x${at.toString(36)}`).join(" ")} }`,
+      }),
+      // One field of one record under seven hundred names, which is refused for that.
+      await timed({
+        query: `{ team(id: "x") { ${Array.from({ length: 700 }, (_, at) => `a${at}: name`).join(" ")} } }`,
+      }),
+      // Fields of one name nested in themselves, under another name, which is what
+      // takes the library longest to hold to the schema.
+      await timed({ query: `{ team(id: "x") { ${"a:b{a:b{a:b{a:b}}} ".repeat(440)} } }` }),
       // A list written in the document, which is read where it stands, under a field
       // with nothing asked of it, in a fragment that is spread thousands of times. Its
       // representations have to count as they are read: nothing below them does.
@@ -466,21 +396,104 @@ describe("a request that is refused whole", () => {
       }),
     ];
 
-    expect(answers.map(({ status }) => status)).toEqual([422, 422, 422, 422]);
+    expect(answers.map(({ status }) => status)).toEqual(answers.map(() => 422));
+    expect(answers).toHaveLength(8);
     // Generous: what is held is that none is the seconds it could be.
     answers.forEach(({ took }) => expect(took).toBeLessThan(1_000));
   });
 });
 
-// ---- Records that are somebody's -------------------------------------------------------
+/**
+ * What the rule about names is for: a value as large as a body may hold, which a
+ * document has room to ask for a thousand times over, in each way one record can
+ * be asked for the same field again.
+ */
+describe("one large value under as many names as a document has room for", () => {
+  const LARGE = "L".repeat(90_000);
+  const room = 7_700;
+  const aliases = (from: number, to: number): string =>
+    Array.from({ length: to - from }, (_, at) => `n${from + at}:name`).join(" ");
+  const MANY = Math.floor(room / aliases(1_000, 1_001).length / 1.2);
 
-/** The second service: threads, each given to the callers it lists. */
-const talks = (): Promise<Service> =>
-  serving(async (who, audit) => {
-    const app = createTalks(memoryTalks(), undefined, who, audit);
+  it("is refused, and nothing of it is answered", async () => {
+    const service = await inMemory();
+    const answer = await service.ask("/teams", {
+      method: "POST",
+      headers: { ...JSON_TYPE, ...BOTH },
+      body: JSON.stringify({ name: LARGE }),
+    });
+    const { id } = (await answer.json()) as Readonly<{ id: string }>;
+    const member = await service.ask("/members", {
+      method: "POST",
+      headers: { ...JSON_TYPE, ...BOTH },
+      body: JSON.stringify({ name: "Ada", teamId: id, mentorId: null }),
+    });
+    const { id: ada } = (await member.json()) as Readonly<{ id: string }>;
+    const all = aliases(0, MANY);
+    const half = Math.floor(MANY / 2);
+    const team = [{ __typename: "Team", id }];
+    const answers = await inTurn<unknown, Said>(
+      [
+        { query: `{ team(id: "${id}") { ${all} } }` },
+        {
+          query: `{ team(id: "${id}") { ...A ...B } } fragment A on Team { ${aliases(0, half)} } fragment B on Team { ${aliases(half, MANY)} }`,
+        },
+        {
+          query: `{ team(id: "${id}") { ${Array.from({ length: 300 }, (_, at) => `...{n${at}:name}`).join(" ")} } }`,
+        },
+        // One field of each: no selection has the same field twice, and the record has.
+        {
+          query: `{ member(id: "${ada}") { ${Array.from({ length: 180 }, (_, at) => `team { n${at}: name }`).join(" ")} } }`,
+        },
+        { query: `{ member(id: "${ada}") { team { ${all} } } }` },
+        { query: `{ teams { items { ${all} } } }` },
+        routed(`... on Team { ${all} }`, team),
+        routed(
+          Array.from({ length: 200 }, (_, at) => `... on Team { n${at}: name }`).join(" "),
+          team,
+        ),
+        // As many records of one key, which is one record read once.
+        routed("... on Team { a: name b: name }", repeated(200, { __typename: "Team", id })),
+      ],
+      (body) => asking(service, {}, body),
+    );
 
-    return async (path, init) => app.request(path, init);
+    expect([answer.status, member.status]).toEqual([201, 201]);
+    expect(MANY).toBeGreaterThan(500);
+    expect(answers).toHaveLength(9);
+    answers.forEach(({ status, body }) => {
+      expect(status).toBe(422);
+      expect(body).toContain("Gives a field a name it may not have");
+      expect(body.length).toBeLessThan(1_000);
+    });
+
+    // And under one name it is answered, once.
+    const { status, body } = await asking(service, {}, routed("... on Team { n: name }", team));
+
+    expect(status).toBe(200);
+    expect(JSON.parse(body)).toEqual({ data: { _entities: [{ n: LARGE }] } });
   });
+
+  // The other way to have a large answer out of names: the name itself, which is
+  // written once for each record it is asked of.
+  it("is refused where it is the name that is large, and a page of names is no more than they come to", async () => {
+    const service = await inMemory();
+    const keys = await filled(service);
+    const page = (name: string): unknown => ({
+      query: `{ ${Array.from({ length: 10 }, (_, at) => `l${at}: badges(limit: 200) { ...P }`).join(" ")} } fragment P on BadgePage { items { ${name}: code } }`,
+    });
+    const refused = await asking(service, keys, page("n".repeat(7_000)));
+    const answered = await asking(service, keys, page("n".repeat(MAX_NAME)));
+
+    expect(refused.status).toBe(422);
+    expect(refused.body.length).toBeLessThan(1_000);
+    expect(answered.status).toBe(200);
+    // Three badges in each of ten lists, and what a list is answered with besides.
+    expect(answered.body.split("n".repeat(MAX_NAME)).length - 1).toBe(30);
+  });
+});
+
+// ---- Records that are somebody's -------------------------------------------------------
 
 describe("a record that is not the caller's", () => {
   it("is null, and looks like one that is not there", async () => {
@@ -528,30 +541,6 @@ describe("a record that is not the caller's", () => {
 });
 
 // ---- The schema, and what composes it ---------------------------------------------------
-
-const SERVICE_ASKED = { query: "query SubgraphIntrospectQuery { _service { sdl } }" };
-
-/** The text a service answers a gateway that means to compose it, asked by nobody in particular. */
-const sdlOf = async (service: Service): Promise<string> => {
-  const { status, body } = await asking(service, {}, SERVICE_ASKED, {});
-
-  expect(status).toBe(200);
-
-  return (JSON.parse(body) as Readonly<{ data: Readonly<{ _service: Readonly<{ sdl: string }> }> }>)
-    .data._service.sdl;
-};
-
-const composed = (services: Readonly<Record<string, string>>) =>
-  composeServices(
-    Object.entries(services).map(([name, sdl]) => ({
-      name,
-      typeDefs: parse(sdl),
-      url: `http://${name}.invalid/graphql`,
-    })),
-  );
-
-const codesOf = (result: ReturnType<typeof composed>): readonly unknown[] =>
-  (result.errors ?? []).map((error) => error.extensions["code"]);
 
 // Written by hand: what another team's service says of a team it holds the key of.
 const ROTA = `extend schema @link(url: "https://specs.apollo.dev/federation/v2.3", import: ["@key"])

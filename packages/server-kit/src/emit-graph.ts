@@ -93,9 +93,28 @@ import {
  *   is that anybody may ask for: it is refused under another name, as a field
  *   below `Query` is. `_entities` may have one, since it takes arguments, and a
  *   gateway that puts several of its questions in one request uses that.
- * - A field of a record under another name stays refused, as in any graph here.
- *   Where a gateway passes such a name on, a query with one is refused through
- *   it. That a gateway does is expected and was not tried: none was run here.
+ * - A field of a record, and of a value inside one, may have another name, which
+ *   it may not in any other graph here: a gateway passes on the names its own
+ *   caller gave. What stays refused is one field of one record under two names,
+ *   which is the same value twice and so as often as a document has room for
+ *   names. One record is one place in the answer, and not one selection: fields
+ *   of one name are merged into it, through fragments or not, so the walk keeps
+ *   what each place was asked for (`Names`) and every selection of it shares
+ *   that. Two types inside one `_entities` are two places. A field under
+ *   `@skip` or `@include` counts as asked for, whatever those come to.
+ * - Two fields may have two names: a record's key and `__typename`. A gateway
+ *   asks for both of every record it may have to find again, whatever its
+ *   caller asked for, so `{ team { ref: id } }` comes as
+ *   `{ team { ref: id id __typename } }`. Refused, no caller could rename either.
+ *   And where its caller gave the key's own name to another field, the gateway
+ *   asks for the key under a name it makes up: `{ team { id: name ref: id } }`
+ *   comes as `{ team { id: name ref: id __typename __mesh_rss_id: id } }`. So
+ *   it is any two names and not the field's own besides one. Both were seen with
+ *   `@graphql-tools/federation`, in `gateway.test.ts` of `examples/golden-api`.
+ *   It is the value twice and never more.
+ * - And such a name has at most `name` characters (`GRAPH_LIMITS`). It is
+ *   written once for every record it is asked of, where a name of a field of
+ *   `Query` is written once. The fields of a page and `sdl` take no other name.
  * - Who is calling is found out where any entity named is of a resource that
  *   asks, and in the one order every request here is answered in: after the
  *   count and before any refusal that follows it, so that the refusal is on
@@ -193,6 +212,14 @@ export const GRAPH_DEPENDENCY = { name: "graphql", range: "^16.15.0" } as const;
  * many as Node takes in a request's first lines. A version is 18 characters,
  * so this is room for fifty, and one over it names no version.
  *
+ * `name`: how long a name a request gives a field of a record may be, in
+ * characters. Only a subgraph takes one. It is answered once for each record
+ * it is asked of, so without this one name as long as a document has room for,
+ * in a fragment that ten lists of the largest page spread, is fifteen million
+ * characters of names from eight thousand. Held to this, the names of an
+ * answer are `cost` times 64 characters at the most. It is as long as a
+ * column's name may be in Postgres, which is longer than anybody types.
+ *
  * `document`: how long a query may be, in characters, counted before it is
  * parsed. Checking a document against the schema takes time that grows
  * faster than its length, and the check is done before any handler asks who
@@ -219,6 +246,7 @@ export const GRAPH_LIMITS = {
   document: 8_000,
   key: 16_384,
   match: 1_024,
+  name: 64,
 } as const;
 
 /**
@@ -771,6 +799,10 @@ export const emitGraph = (input: GraphInput): string => {
     return of === undefined ? [] : [{ type: resource, of: of.name, by }];
   });
   const joins = entities.length > 0;
+  // What a field of a record that asks no handler holds, as the walk calls it. In
+  // a subgraph a value inside a record is told from any other, since its fields
+  // may have another name.
+  const inside = isSubgraph ? "part" : "value";
   // The scalars the schema declares for itself: a day, a point in time. Each
   // only where a field is one, so a project may have neither.
   const scalars = input.schema.definitions.flatMap((definition) =>
@@ -992,6 +1024,14 @@ export const emitGraph = (input: GraphInput): string => {
           " * of blanks in it, so one over this is not read, and names no version.",
         ]
       : []),
+    ...(isSubgraph
+      ? [
+          " *",
+          " * `MAX_NAME`: the characters of a name a request gives a field of a record. It",
+          " * is written in the answer once for every record it is asked of, so one as long",
+          " * as a document has room for would be an answer of little else.",
+        ]
+      : []),
     " */",
     `export const MAX_DOCUMENT = ${GRAPH_LIMITS.document.toLocaleString("en-US").replaceAll(",", "_")};`,
     `export const MAX_DEPTH = ${GRAPH_LIMITS.depth};`,
@@ -1005,6 +1045,7 @@ export const emitGraph = (input: GraphInput): string => {
           `export const MAX_MATCH = ${GRAPH_LIMITS.match.toLocaleString("en-US").replaceAll(",", "_")};`,
         ]
       : []),
+    ...(isSubgraph ? [`export const MAX_NAME = ${GRAPH_LIMITS.name};`] : []),
     "",
     "// A page as the routes read `limit`: this many where none is asked for, and",
     "// this many at most. Here to count what a list costs before it is read.",
@@ -1259,9 +1300,17 @@ export const emitGraph = (input: GraphInput): string => {
     " * What a walk of a document has found so far: `cost`, `calls` and `lists` as",
     " * `MAX_COST`, `MAX_CALLS` and `MAX_LISTS` count them, whether it went deeper",
     " * than `MAX_DEPTH` in fields, or in fragments written inside one another,",
-    " * whether a field below `Query` is asked for under another name, whether it",
-    " * asks the schema about itself, and whether it reaches a resource that asks",
-    " * who is calling.",
+    ...(isSubgraph
+      ? [
+          " * whether a field is asked for under a name it may not have (`misnamed`),",
+          " * whether it asks the schema about itself, and whether it reaches a resource",
+          " * that asks who is calling.",
+        ]
+      : [
+          " * whether a field below `Query` is asked for under another name, whether it",
+          " * asks the schema about itself, and whether it reaches a resource that asks",
+          " * who is calling.",
+        ]),
     ...(anyWrite ? [" *", " * `writes` is as `MAX_WRITES` counts them."] : []),
     " */",
     "type Sum = Readonly<{",
@@ -1299,6 +1348,13 @@ export const emitGraph = (input: GraphInput): string => {
           " * each. What is asked of one is asked inside a fragment that says of which.",
         ]
       : []),
+    ...(isSubgraph
+      ? [
+          " *",
+          " * A `part` is a value inside a record. Its fields are the record's own, and may",
+          " * have another name as a record's may. Those of any other value may not.",
+        ]
+      : []),
     " */",
     "type Within =",
     `| Readonly<{ kind: "query" }>`,
@@ -1306,13 +1362,54 @@ export const emitGraph = (input: GraphInput): string => {
     `| Readonly<{ kind: "page"; of: string; many: number }>`,
     `| Readonly<{ kind: "record"; of: string }>`,
     ...(joins ? [`| Readonly<{ kind: "entities"; counts: ReadonlyMap<string, number> }>`] : []),
+    ...(isSubgraph ? [`| Readonly<{ kind: "part" }>`] : []),
     `| Readonly<{ kind: "value" }>;`,
     "",
+    ...(isSubgraph
+      ? [
+          "/**",
+          " * What one place in the answer has been asked for so far: the name each field",
+          " * is answered under, and the places below it, by the names they are under.",
+          " *",
+          " * A place and not a selection. Fields of one name are merged into one record,",
+          " * from wherever in a document they are, so two selections that each give a field",
+          " * one name may together give it two. They find each other here.",
+          " *",
+          " * Added to as the walk goes, and made for one walk: copied at each field, it",
+          " * would be copied as many times as there are fields, and the work would be the",
+          " * square of the walk. So a visit costs a look in each of two tables, whatever",
+          " * they hold, and there are no more places than there are visits.",
+          " */",
+          "type Names = Readonly<{",
+          "fields: Map<string, string>;",
+          "// The second name of a field that may have two.",
+          "besides: Map<string, string>;",
+          "below: Map<string, Names>;",
+          "}>;",
+          "",
+          "const unnamed = (): Names => ({ fields: new Map(), besides: new Map(), below: new Map() });",
+          "",
+          "/** The place under another by its name: the one there is, or a new one that is there from now on. */",
+          "const placed = (names: Names, name: string): Names => {",
+          "const place = names.below.get(name) ?? unnamed();",
+          "",
+          "names.below.set(name, place);",
+          "",
+          "return place;",
+          "};",
+          "",
+        ]
+      : []),
     "/**",
     " * Where a walk is: in which part of the schema, how many fields deep, of how",
     " * many records what it finds there is asked (one, or a page's worth below",
     " * `items`), inside how many fragments written where they stand since the",
-    " * last field, and inside which fragments that are spread.",
+    ...(isSubgraph
+      ? [
+          " * last field, inside which fragments that are spread, and what has been asked",
+          " * for of the place in the answer it is at.",
+        ]
+      : [" * last field, and inside which fragments that are spread."]),
     " */",
     "type Place = Readonly<{",
     "within: Within;",
@@ -1320,6 +1417,7 @@ export const emitGraph = (input: GraphInput): string => {
     "each: number;",
     "inline: number;",
     "open: readonly string[];",
+    ...(isSubgraph ? ["names: Names;"] : []),
     "}>;",
     "",
     ...(joins
@@ -1328,15 +1426,21 @@ export const emitGraph = (input: GraphInput): string => {
           " * Where a fragment stands, by the type it is on. Among the records a gateway",
           " * asked for, one on a type is asked of the records of that type and no others.",
           " * It counts for one where there are none, since a selection that added nothing",
-          " * to the count would be walked for nothing. Anywhere else a record is of one",
-          " * type already, and a fragment changes nothing about where it is.",
+          " * to the count would be walked for nothing. Each type is a place of its own,",
+          " * since no record is of two. Anywhere else a record is of one type already, and",
+          " * a fragment changes nothing about where it is.",
           " */",
           "const among = (at: Place, condition: NamedTypeNode | undefined): Place => {",
           "const type = condition?.name.value;",
           "",
           `return at.within.kind !== "entities" || type === undefined || !ENTITIES.has(type)`,
           "? at",
-          `: { ...at, within: { kind: "record", of: type }, each: at.within.counts.get(type) ?? 1 };`,
+          ": {",
+          "...at,",
+          `within: { kind: "record", of: type },`,
+          "each: at.within.counts.get(type) ?? 1,",
+          "names: placed(at.names, type),",
+          "};",
           "};",
           "",
         ]
@@ -1423,13 +1527,84 @@ export const emitGraph = (input: GraphInput): string => {
     "}",
     "}, so);",
     "",
+    ...(isSubgraph
+      ? [
+          "/**",
+          " * Whether a field is asked for under a name it may not have.",
+          " *",
+          " * Below `Query` no field takes an argument, so the same field under a second",
+          " * name can only be the same value again: one large value, asked for under a",
+          " * thousand names, would be an answer a thousand times its size from one",
+          " * record. A gateway passes on the names its own caller gave, so a field of a",
+          " * record may have another name, and may have one: the first it is asked for",
+          " * under in a place is the one it has there. Its length is held to `MAX_NAME`.",
+          " *",
+          joins
+            ? " * A record's key and `__typename` may have two names: a gateway"
+            : " * `__typename` may have two names: a gateway",
+          joins
+            ? " * asks for both of every record, beside whatever its caller called them. That is"
+            : " * asks for it of every record, beside whatever its caller called it. That is",
+          " * the value twice at the most, since a third name is refused.",
+          " *",
+          " * A field written with its own name for an alias (`total: total`) is not renamed.",
+          " *",
+          " * The fields of a page, of `_service`, and of a record whose type is not said",
+          " * yet keep their names, which no gateway has a reason to change. So does",
+          " * `_service`, a field of `Query` that takes no argument: under another name it is",
+          " * the whole schema again, to anybody who asks.",
+          " */",
+          "const misnamed = (field: FieldNode, { within, names }: Place): boolean => {",
+          "const name = field.name.value;",
+          "const given = field.alias?.value;",
+          "",
+          "// No `default` arm: a new place in the schema has to say what names it takes.",
+          "switch (within.kind) {",
+          `case "query":`,
+          ...(anyWrite ? [`case "mutation":`] : []),
+          `return given !== undefined && given !== name && name === "_service";`,
+          `case "record":`,
+          `case "part": {`,
+          "const under = given ?? name;",
+          "const long = under !== name && under.length > MAX_NAME;",
+          "const first = names.fields.get(name) ?? under;",
+          "",
+          "names.fields.set(name, first);",
+          "",
+          "if (first === under) return long;",
+          joins
+            ? `if (name !== "__typename" && !(within.kind === "record" && ENTITIES.get(within.of)?.by === name)) return true;`
+            : `if (name !== "__typename") return true;`,
+          "",
+          "const second = names.besides.get(name) ?? under;",
+          "",
+          "names.besides.set(name, second);",
+          "",
+          "return second !== under || long;",
+          "}",
+          `case "page":`,
+          ...(joins ? [`case "entities":`] : []),
+          `case "value":`,
+          "return given !== undefined && given !== name;",
+          "}",
+          "};",
+          "",
+        ]
+      : []),
     "/**",
     " * What one field adds, with everything under it.",
     " *",
-    " * Below `Query` no field takes an argument, so the same field under another",
-    " * name can only be the same value again: one large value, asked for under a",
-    " * thousand names, would be an answer a thousand times its size from one",
-    " * record. It is counted like any field and refused besides (`renamed`).",
+    ...(isSubgraph
+      ? [
+          " * One that is asked for under a name it may not have is counted like any other",
+          " * and refused besides (`misnamed`).",
+        ]
+      : [
+          " * Below `Query` no field takes an argument, so the same field under another",
+          " * name can only be the same value again: one large value, asked for under a",
+          " * thousand names, would be an answer a thousand times its size from one",
+          " * record. It is counted like any field and refused besides (`renamed`).",
+        ]),
     " *",
     " * A field of `Query` may have another name, since it takes arguments and two",
     " * of one name are two questions. So one record can be asked for under as many",
@@ -1444,14 +1619,6 @@ export const emitGraph = (input: GraphInput): string => {
           " * two creates in one request are one field twice.",
         ]
       : []),
-    ...(isSubgraph
-      ? [
-          " *",
-          " * `_service` is a field of `Query` that takes no argument. Under another name it",
-          " * is the whole schema again, to anybody who asks, and is refused as a field",
-          " * below `Query` is.",
-        ]
-      : []),
     " */",
     "const fieldOf = (field: FieldNode, at: Place, reading: Reading, so: Sum): Sum => {",
     "const name = field.name.value;",
@@ -1461,14 +1628,16 @@ export const emitGraph = (input: GraphInput): string => {
     "...so,",
     "cost: so.cost + each,",
     isSubgraph
-      ? `renamed: so.renamed || (field.alias !== undefined && (${anyWrite ? `(within.kind !== "query" && within.kind !== "mutation")` : `within.kind !== "query"`} || name === "_service")),`
+      ? "renamed: so.renamed || misnamed(field, at),"
       : `renamed: so.renamed || (within.kind !== "query"${anyWrite ? ` && within.kind !== "mutation"` : ""} && field.alias !== undefined),`,
     "};",
     "// What is under it: in which part of the schema, and of how many records.",
     "const below = (inside: Within, found: Sum, of: number = each): Sum =>",
     "selected(",
     "field.selectionSet,",
-    "{ ...at, within: inside, level: at.level + 1, each: of, inline: 0 },",
+    isSubgraph
+      ? "{ ...at, within: inside, level: at.level + 1, each: of, inline: 0, names: field.selectionSet === undefined ? at.names : placed(at.names, field.alias?.value ?? name) },"
+      : "{ ...at, within: inside, level: at.level + 1, each: of, inline: 0 },",
     "reading,",
     "found,",
     ");",
@@ -1557,7 +1726,7 @@ export const emitGraph = (input: GraphInput): string => {
           "const follow = FOLLOWS.get(within.of)?.get(name);",
           "",
           "return follow === undefined",
-          `? below({ kind: "value" }, own)`,
+          `? below({ kind: "${inside}" }, own)`,
           ": below(",
           `{ kind: "record", of: follow.type },`,
           "{ ...own, calls: own.calls + each, asks: own.asks || SERVED[follow.of].guarded },",
@@ -1568,9 +1737,10 @@ export const emitGraph = (input: GraphInput): string => {
           ...(versionCost.length === 0 ? [`case "record":`] : [`case "record": {`, ...versionCost]),
           "// No resource of this project has a `read`, so no field answers the record",
           "// another points at, and every field of a record is a value.",
-          `return below({ kind: "value" }, own);`,
+          `return below({ kind: "${inside}" }, own);`,
           ...(versionCost.length === 0 ? [] : ["}"]),
         ]),
+    ...(isSubgraph ? [`case "part":`, `return below({ kind: "part" }, own);`] : []),
     ...(joins
       ? [
           `case "entities":`,
@@ -1636,13 +1806,13 @@ export const emitGraph = (input: GraphInput): string => {
     ": sum.renamed",
     "? {",
     `path: "query",`,
-    `message: ${tsString(
-      isSubgraph
-        ? `Asks for _service, or a field below Query${anyWrite ? " or Mutation" : ""}, under another name, which only the other fields of ${anyWrite ? "those two" : "Query"} may be`
-        : anyWrite
-          ? "Asks for a field below Query or Mutation under another name, which only a field of theirs may be"
-          : "Asks for a field below Query under another name, which only a field of Query may be",
-    )},`,
+    isSubgraph
+      ? "message: `Gives a field a name it may not have: _service, what it answers and the fields of a page keep their own, and a field of a record is asked for under one name alone, of at most ${MAX_NAME} characters, or its key and __typename under two`,"
+      : `message: ${tsString(
+          anyWrite
+            ? "Asks for a field below Query or Mutation under another name, which only a field of theirs may be"
+            : "Asks for a field below Query under another name, which only a field of Query may be",
+        )},`,
     "}",
     ": sum.cost > MAX_COST",
     "? {",
@@ -2550,9 +2720,12 @@ export const emitGraph = (input: GraphInput): string => {
           "each: 1,",
           "inline: 0,",
           "open: [],",
+          ...(isSubgraph ? ["names: unnamed(),"] : []),
           "},",
         ]
-      : [`{ within: { kind: "query" }, level: 1, each: 1, inline: 0, open: [] },`]),
+      : [
+          `{ within: { kind: "query" }, level: 1, each: 1, inline: 0, open: []${isSubgraph ? ", names: unnamed()" : ""} },`,
+        ]),
     joins
       ? "{ fragments, many: (field) => manyOf(field, sent.variables, defaults), represented },"
       : "{ fragments, many: (field) => manyOf(field, sent.variables, defaults) },",

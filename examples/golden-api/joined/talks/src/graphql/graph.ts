@@ -128,6 +128,10 @@ export const MAX_BODY_BYTES = 102400;
  * `MAX_MATCH`: the characters of the version a write is held to (`ifMatch`). A
  * version is 18. What reads one takes time that grows as the square of a run
  * of blanks in it, so one over this is not read, and names no version.
+ *
+ * `MAX_NAME`: the characters of a name a request gives a field of a record. It
+ * is written in the answer once for every record it is asked of, so one as long
+ * as a document has room for would be an answer of little else.
  */
 export const MAX_DOCUMENT = 8_000;
 export const MAX_DEPTH = 12;
@@ -137,6 +141,7 @@ export const MAX_WRITES = 10;
 export const MAX_COST = 10_000;
 export const MAX_KEY = 16_384;
 export const MAX_MATCH = 1_024;
+export const MAX_NAME = 64;
 
 // A page as the routes read `limit`: this many where none is asked for, and
 // this many at most. Here to count what a list costs before it is read.
@@ -504,9 +509,9 @@ const representedBy = (
  * What a walk of a document has found so far: `cost`, `calls` and `lists` as
  * `MAX_COST`, `MAX_CALLS` and `MAX_LISTS` count them, whether it went deeper
  * than `MAX_DEPTH` in fields, or in fragments written inside one another,
- * whether a field below `Query` is asked for under another name, whether it
- * asks the schema about itself, and whether it reaches a resource that asks
- * who is calling.
+ * whether a field is asked for under a name it may not have (`misnamed`),
+ * whether it asks the schema about itself, and whether it reaches a resource
+ * that asks who is calling.
  *
  * `writes` is as `MAX_WRITES` counts them.
  */
@@ -541,6 +546,9 @@ const NOTHING: Sum = {
  *
  * Or the records a gateway asked for, which are of several types, so many of
  * each. What is asked of one is asked inside a fragment that says of which.
+ *
+ * A `part` is a value inside a record. Its fields are the record's own, and may
+ * have another name as a record's may. Those of any other value may not.
  */
 type Within =
   | Readonly<{ kind: "query" }>
@@ -548,13 +556,46 @@ type Within =
   | Readonly<{ kind: "page"; of: string; many: number }>
   | Readonly<{ kind: "record"; of: string }>
   | Readonly<{ kind: "entities"; counts: ReadonlyMap<string, number> }>
+  | Readonly<{ kind: "part" }>
   | Readonly<{ kind: "value" }>;
+
+/**
+ * What one place in the answer has been asked for so far: the name each field
+ * is answered under, and the places below it, by the names they are under.
+ *
+ * A place and not a selection. Fields of one name are merged into one record,
+ * from wherever in a document they are, so two selections that each give a field
+ * one name may together give it two. They find each other here.
+ *
+ * Added to as the walk goes, and made for one walk: copied at each field, it
+ * would be copied as many times as there are fields, and the work would be the
+ * square of the walk. So a visit costs a look in each of two tables, whatever
+ * they hold, and there are no more places than there are visits.
+ */
+type Names = Readonly<{
+  fields: Map<string, string>;
+  // The second name of a field that may have two.
+  besides: Map<string, string>;
+  below: Map<string, Names>;
+}>;
+
+const unnamed = (): Names => ({ fields: new Map(), besides: new Map(), below: new Map() });
+
+/** The place under another by its name: the one there is, or a new one that is there from now on. */
+const placed = (names: Names, name: string): Names => {
+  const place = names.below.get(name) ?? unnamed();
+
+  names.below.set(name, place);
+
+  return place;
+};
 
 /**
  * Where a walk is: in which part of the schema, how many fields deep, of how
  * many records what it finds there is asked (one, or a page's worth below
  * `items`), inside how many fragments written where they stand since the
- * last field, and inside which fragments that are spread.
+ * last field, inside which fragments that are spread, and what has been asked
+ * for of the place in the answer it is at.
  */
 type Place = Readonly<{
   within: Within;
@@ -562,21 +603,28 @@ type Place = Readonly<{
   each: number;
   inline: number;
   open: readonly string[];
+  names: Names;
 }>;
 
 /**
  * Where a fragment stands, by the type it is on. Among the records a gateway
  * asked for, one on a type is asked of the records of that type and no others.
  * It counts for one where there are none, since a selection that added nothing
- * to the count would be walked for nothing. Anywhere else a record is of one
- * type already, and a fragment changes nothing about where it is.
+ * to the count would be walked for nothing. Each type is a place of its own,
+ * since no record is of two. Anywhere else a record is of one type already, and
+ * a fragment changes nothing about where it is.
  */
 const among = (at: Place, condition: NamedTypeNode | undefined): Place => {
   const type = condition?.name.value;
 
   return at.within.kind !== "entities" || type === undefined || !ENTITIES.has(type)
     ? at
-    : { ...at, within: { kind: "record", of: type }, each: at.within.counts.get(type) ?? 1 };
+    : {
+        ...at,
+        within: { kind: "record", of: type },
+        each: at.within.counts.get(type) ?? 1,
+        names: placed(at.names, type),
+      };
 };
 
 /** What a walk of a document is told: its fragments by name, how many records a list field asks for, and which a gateway's does. */
@@ -656,12 +704,68 @@ const selected = (set: SelectionSetNode | undefined, at: Place, reading: Reading
         }, so);
 
 /**
- * What one field adds, with everything under it.
+ * Whether a field is asked for under a name it may not have.
  *
- * Below `Query` no field takes an argument, so the same field under another
+ * Below `Query` no field takes an argument, so the same field under a second
  * name can only be the same value again: one large value, asked for under a
  * thousand names, would be an answer a thousand times its size from one
- * record. It is counted like any field and refused besides (`renamed`).
+ * record. A gateway passes on the names its own caller gave, so a field of a
+ * record may have another name, and may have one: the first it is asked for
+ * under in a place is the one it has there. Its length is held to `MAX_NAME`.
+ *
+ * A record's key and `__typename` may have two names: a gateway
+ * asks for both of every record, beside whatever its caller called them. That is
+ * the value twice at the most, since a third name is refused.
+ *
+ * A field written with its own name for an alias (`total: total`) is not renamed.
+ *
+ * The fields of a page, of `_service`, and of a record whose type is not said
+ * yet keep their names, which no gateway has a reason to change. So does
+ * `_service`, a field of `Query` that takes no argument: under another name it is
+ * the whole schema again, to anybody who asks.
+ */
+const misnamed = (field: FieldNode, { within, names }: Place): boolean => {
+  const name = field.name.value;
+  const given = field.alias?.value;
+
+  // No `default` arm: a new place in the schema has to say what names it takes.
+  switch (within.kind) {
+    case "query":
+    case "mutation":
+      return given !== undefined && given !== name && name === "_service";
+    case "record":
+    case "part": {
+      const under = given ?? name;
+      const long = under !== name && under.length > MAX_NAME;
+      const first = names.fields.get(name) ?? under;
+
+      names.fields.set(name, first);
+
+      if (first === under) return long;
+      if (
+        name !== "__typename" &&
+        !(within.kind === "record" && ENTITIES.get(within.of)?.by === name)
+      )
+        return true;
+
+      const second = names.besides.get(name) ?? under;
+
+      names.besides.set(name, second);
+
+      return second !== under || long;
+    }
+    case "page":
+    case "entities":
+    case "value":
+      return given !== undefined && given !== name;
+  }
+};
+
+/**
+ * What one field adds, with everything under it.
+ *
+ * One that is asked for under a name it may not have is counted like any other
+ * and refused besides (`misnamed`).
  *
  * A field of `Query` may have another name, since it takes arguments and two
  * of one name are two questions. So one record can be asked for under as many
@@ -672,10 +776,6 @@ const selected = (set: SelectionSetNode | undefined, at: Place, reading: Reading
  *
  * Nor is one of `Mutation` refused, for the reason a field of `Query` is not:
  * two creates in one request are one field twice.
- *
- * `_service` is a field of `Query` that takes no argument. Under another name it
- * is the whole schema again, to anybody who asks, and is refused as a field
- * below `Query` is.
  */
 const fieldOf = (field: FieldNode, at: Place, reading: Reading, so: Sum): Sum => {
   const name = field.name.value;
@@ -684,16 +784,23 @@ const fieldOf = (field: FieldNode, at: Place, reading: Reading, so: Sum): Sum =>
   const own: Sum = {
     ...so,
     cost: so.cost + each,
-    renamed:
-      so.renamed ||
-      (field.alias !== undefined &&
-        ((within.kind !== "query" && within.kind !== "mutation") || name === "_service")),
+    renamed: so.renamed || misnamed(field, at),
   };
   // What is under it: in which part of the schema, and of how many records.
   const below = (inside: Within, found: Sum, of: number = each): Sum =>
     selected(
       field.selectionSet,
-      { ...at, within: inside, level: at.level + 1, each: of, inline: 0 },
+      {
+        ...at,
+        within: inside,
+        level: at.level + 1,
+        each: of,
+        inline: 0,
+        names:
+          field.selectionSet === undefined
+            ? at.names
+            : placed(at.names, field.alias?.value ?? name),
+      },
       reading,
       found,
     );
@@ -776,12 +883,14 @@ const fieldOf = (field: FieldNode, at: Place, reading: Reading, so: Sum): Sum =>
       const follow = FOLLOWS.get(within.of)?.get(name);
 
       return follow === undefined
-        ? below({ kind: "value" }, own)
+        ? below({ kind: "part" }, own)
         : below(
             { kind: "record", of: follow.type },
             { ...own, calls: own.calls + each, asks: own.asks || SERVED[follow.of].guarded },
           );
     }
+    case "part":
+      return below({ kind: "part" }, own);
     case "entities":
     // Outside a fragment that says which type, `__typename` is all there is.
     case "value":
@@ -843,8 +952,7 @@ const overOf = (sum: Sum): GraphIssue | undefined =>
         : sum.renamed
           ? {
               path: "query",
-              message:
-                "Asks for _service, or a field below Query or Mutation, under another name, which only the other fields of those two may be",
+              message: `Gives a field a name it may not have: _service, what it answers and the fields of a page keep their own, and a field of a record is asked for under one name alone, of at most ${MAX_NAME} characters, or its key and __typename under two`,
             }
           : sum.cost > MAX_COST
             ? {
@@ -1872,6 +1980,7 @@ export const createGraph = (repositories: Repositories, audit?: Audit) => {
         each: 1,
         inline: 0,
         open: [],
+        names: unnamed(),
       },
       { fragments, many: (field) => manyOf(field, sent.variables, defaults), represented },
       NOTHING,
