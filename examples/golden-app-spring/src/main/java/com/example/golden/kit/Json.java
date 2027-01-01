@@ -29,6 +29,9 @@ import tools.jackson.databind.module.SimpleModule;
  * back as {@code 1}.
  */
 public final class Json {
+    /** The digits of an escape. One is written for each character of a text that needs it. */
+    private static final String HEX = "0123456789abcdef";
+
     /**
      * The reader's own limits are lifted: a body is already held to a number of bytes before it
      * is read, and past these limits the reader would call a body malformed that is only too deep.
@@ -180,7 +183,11 @@ public final class Json {
                                     // Half of a surrogate pair has no bytes of its own, so it is
                                     // sent as the escape JSON has for it.
                                     if (point < ' ' || Texts.isHalf(point)) {
-                                        out.append(String.format("\\u%04x", point));
+                                        out.append("\\u")
+                                                .append(HEX.charAt(point >> 12 & 15))
+                                                .append(HEX.charAt(point >> 8 & 15))
+                                                .append(HEX.charAt(point >> 4 & 15))
+                                                .append(HEX.charAt(point & 15));
                                     } else {
                                         out.appendCodePoint(point);
                                     }

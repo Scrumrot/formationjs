@@ -303,7 +303,7 @@ final class Versions {
     private Versions() {}
 
     /** A record's version: a hash of its JSON, which changes with anything a caller could see. */
-    static String of(Map<String, Object> record) {
+    static String of(Map<?, ?> record) {
         long hash = FNV_OFFSET;
 
         for (byte unit : Json.text(record).getBytes(StandardCharsets.UTF_8)) {
@@ -926,6 +926,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -941,6 +942,10 @@ import org.springframework.http.ResponseEntity;
  *
  * <p>Every one of these goes through the {@link Intake} and names its own operation there. That is
  * where the rules are kept, and there is no way to a repository here that is not behind it.
+ *
+ * <p>Each is asked in two ways. By a request to its address, which has the key, the body and the
+ * version in it, and by a request that asks several handlers, which hands over the same as data.
+ * What is made of them is written once for both.
  */
 public final class Handlers<K, R, I> {
     /** What cannot be the last segment of an address: a record so named could never be read. */
@@ -1022,82 +1027,120 @@ public final class Handlers<K, R, I> {
                 Operation.CREATE,
                 null,
                 request,
-                caller -> {
-                    Map<String, Object> read = valid(Bodies.read(request));
-                    Map<String, Object> made = keeping().including(caller, read);
-                    List<Issue> issues = new ArrayList<>(unstorable(read));
+                creating(() -> Bodies.read(request), request.getRequestURI() + "/"));
+    }
 
-                    issues.addAll(keeping().overfull(made));
-                    refuse(issues);
-                    return repository
-                            .create(caller, input(made))
-                            .map(record -> created(request, record))
-                            .orElse(Answer.CONFLICT);
-                });
+    /**
+     * The same, as data, of a body that came in a request for more than this. Nobody asked at the
+     * address records are made at, so the answer does not say where this one is.
+     *
+     * @param body asked for the body once the caller may send one, and throws {@link Refused}
+     *     where it is not one to be read
+     */
+    Answer create(Intake.By by, Supplier<Object> body) {
+        return intake.asked(resource, Operation.CREATE, null, by, creating(body, null));
+    }
+
+    private Function<Caller, Answer> creating(Supplier<Object> body, String under) {
+        return caller -> {
+            Map<String, Object> read = valid(body.get());
+            Map<String, Object> made = keeping().including(caller, read);
+            List<Issue> issues = new ArrayList<>(unstorable(read));
+
+            issues.addAll(keeping().overfull(made));
+            refuse(issues);
+            return repository
+                    .create(caller, input(made))
+                    .map(record -> created(record, under))
+                    .orElse(Answer.CONFLICT);
+        };
     }
 
     ResponseEntity<byte[]> replace(HttpServletRequest request) {
         return onOne(
                 Operation.UPDATE,
                 request,
-                (caller, key) -> {
-                    Map<String, Object> sent = valid(keyed(key, Bodies.read(request)));
-                    String asked = Versions.asked(request);
+                replacing(() -> Bodies.read(request), Versions.asked(request)));
+    }
 
-                    refuse(unstorable(sent));
-                    return written(
-                            caller,
-                            key,
-                            held -> {
-                                check(caller, keeping().update(), asked, held);
-                                refuse(keeping().lost(caller, held, sent));
-                                return sent;
-                            });
-                });
+    /**
+     * The same, as data.
+     *
+     * @param asked the version it is to go over, as an {@code If-Match} says one, or null
+     */
+    Answer replace(Intake.By by, String key, Supplier<Object> body, String asked) {
+        return intake.asked(
+                resource, Operation.UPDATE, key, by, onKey(key, replacing(body, asked)));
+    }
+
+    private BiFunction<Caller, K, Answer> replacing(Supplier<Object> body, String asked) {
+        return (caller, key) -> {
+            Map<String, Object> sent = valid(keyed(key, body.get()));
+
+            refuse(unstorable(sent));
+            return written(
+                    caller,
+                    key,
+                    held -> {
+                        check(caller, keeping().update(), asked, held);
+                        refuse(keeping().lost(caller, held, sent));
+                        return sent;
+                    });
+        };
     }
 
     ResponseEntity<byte[]> revise(HttpServletRequest request) {
         return onOne(
                 Operation.REVISE,
                 request,
-                (caller, key) -> {
-                    Object body = Bodies.read(request);
-                    String asked = Versions.asked(request);
+                revising(() -> Bodies.read(request), Versions.asked(request)));
+    }
 
-                    return written(
-                            caller,
-                            key,
-                            held -> {
-                                check(caller, keeping().update(), asked, held);
+    /** The same, as data: see {@link #replace(Intake.By, String, Supplier, String)}. */
+    Answer revise(Intake.By by, String key, Supplier<Object> body, String asked) {
+        return intake.asked(
+                resource, Operation.REVISE, key, by, onKey(key, revising(body, asked)));
+    }
 
-                                Map<String, Object> made = valid(keyed(key, revised(held, body)));
+    private BiFunction<Caller, K, Answer> revising(Supplier<Object> body, String asked) {
+        return (caller, key) -> {
+            Object sent = body.get();
 
-                                refuse(keeping().lost(caller, held, made));
-                                refuse(unstorable(made));
-                                return made;
-                            });
-                });
+            return written(
+                    caller,
+                    key,
+                    held -> {
+                        check(caller, keeping().update(), asked, held);
+
+                        Map<String, Object> made = valid(keyed(key, revised(held, sent)));
+
+                        refuse(keeping().lost(caller, held, made));
+                        refuse(unstorable(made));
+                        return made;
+                    });
+        };
     }
 
     ResponseEntity<byte[]> remove(HttpServletRequest request) {
-        return onOne(
-                Operation.REMOVE,
-                request,
-                (caller, key) -> {
-                    String asked = Versions.asked(request);
-                    boolean removed =
-                            repository.remove(
-                                    caller,
-                                    key,
-                                    current ->
-                                            check(
-                                                    caller,
-                                                    keeping().remove(),
-                                                    asked,
-                                                    Json.tree(current)));
+        return onOne(Operation.REMOVE, request, removing(Versions.asked(request)));
+    }
 
-                    return removed ? new Answer(204, null, Map.of()) : Answer.NOT_FOUND;
-                });
+    /** The same, as data: see {@link #replace(Intake.By, String, Supplier, String)}. */
+    Answer remove(Intake.By by, String key, String asked) {
+        return intake.asked(resource, Operation.REMOVE, key, by, onKey(key, removing(asked)));
+    }
+
+    private BiFunction<Caller, K, Answer> removing(String asked) {
+        return (caller, key) -> {
+            boolean removed =
+                    repository.remove(
+                            caller,
+                            key,
+                            current ->
+                                    check(caller, keeping().remove(), asked, Json.tree(current)));
+
+            return removed ? new Answer(204, null, Map.of()) : Answer.NOT_FOUND;
+        };
     }
 
     /**
@@ -1230,15 +1273,18 @@ public final class Handlers<K, R, I> {
         return new Answer(200, tree, Map.of("ETag", Versions.of(tree)));
     }
 
-    private Answer created(HttpServletRequest request, R record) {
+    /** @param under what its address begins with, or null where none is to be said */
+    private Answer created(R record, String under) {
         Map<String, Object> tree = Json.tree(record);
         String key = resource.key().apply(record).toString();
-        String address = request.getRequestURI() + "/" + Texts.encoded(key);
+        String version = Versions.of(tree);
 
         return new Answer(
                 201,
                 tree,
-                Map.of("ETag", Versions.of(tree), "Location", address),
+                under == null
+                        ? Map.of("ETag", version)
+                        : Map.of("ETag", version, "Location", under + Texts.encoded(key)),
                 key,
                 null);
     }

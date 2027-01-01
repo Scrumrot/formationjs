@@ -25,10 +25,10 @@ import graphql.language.Value;
 import graphql.language.VariableReference;
 
 /**
- * What a request asked of Query, for the record of one that no handler was asked for.
+ * What a request asked of Query or Mutation, for the record of one that no handler was asked for.
  *
  * @param type whose records it asked for
- * @param operation the handler it would have asked: a read or a list
+ * @param operation the handler it would have asked
  * @param key of which record, where it named one alone, or null
  */
 record GraphAsked(String type, Operation operation, String key) {
@@ -40,7 +40,7 @@ record GraphAsked(String type, Operation operation, String key) {
      * that is refused whole is on record as so many entries as the schema has fields, and never as
      * many as its sender wrote.
      *
-     * @param roots the fields of Query, in the schema's order
+     * @param roots the fields of Query or of Mutation, whichever is run, in the schema's order
      */
     static List<GraphAsked> of(
             GraphFields fields,
@@ -57,29 +57,39 @@ record GraphAsked(String type, Operation operation, String key) {
 
         for (Field field : atTheTop(run.getSelectionSet(), fragments)) {
             keys.computeIfAbsent(field.getName(), name -> new HashSet<>())
-                    .add(key(field, variables, text, held));
+                    .add(key(field, variables, text, GraphWalk.isWrite(run), held));
         }
         return roots.stream()
                 .filter(keys::containsKey)
-                .map(name -> named(fields, name, keys.get(name)))
+                .map(name -> named(asks(fields, run, name), keys.get(name)))
                 .toList();
     }
 
     /** Two keys that differ are as many as it takes for none to be named. */
-    private static GraphAsked named(GraphFields fields, String name, Set<String> keys) {
-        String list = fields.lists().get(name);
+    private static GraphAsked named(GraphFields.Write asks, Set<String> keys) {
+        boolean isOfOne =
+                asks.operation() != Operation.LIST && asks.operation() != Operation.CREATE;
 
-        return list == null
-                ? new GraphAsked(
-                        fields.records().get(name),
-                        Operation.READ,
-                        keys.size() == 1 ? keys.iterator().next() : null)
-                : new GraphAsked(list, Operation.LIST, null);
+        return new GraphAsked(
+                asks.type(),
+                asks.operation(),
+                isOfOne && keys.size() == 1 ? keys.iterator().next() : null);
+    }
+
+    /** The handler a field asks. Query and Mutation may each have a field of one name. */
+    private static GraphFields.Write asks(
+            GraphFields fields, OperationDefinition run, String name) {
+        if (GraphWalk.isWrite(run)) {
+            return fields.writes().get(name);
+        }
+        return fields.lists().containsKey(name)
+                ? new GraphFields.Write(Operation.LIST, fields.lists().get(name))
+                : new GraphFields.Write(Operation.READ, fields.records().get(name));
     }
 
     /**
-     * Every field an operation asks of Query, its own and those of the fragments it spreads there,
-     * each fragment read once however often it is spread.
+     * Every field an operation asks for itself, and those of the fragments it spreads there, each
+     * fragment read once however often it is spread.
      *
      * <p>Fragments written where they stand are gone into as deep as a query that is run may have
      * them, and no deeper. What is asked for inside more of them is not looked for: such a request
@@ -117,7 +127,11 @@ record GraphAsked(String type, Operation operation, String key) {
      * its handler would be asked by it, so that no more of a key is on record here than there.
      */
     private static String key(
-            Field field, Map<String, Object> variables, GraphText text, Map<String, String> held) {
+            Field field,
+            Map<String, Object> variables,
+            GraphText text,
+            boolean isWrite,
+            Map<String, String> held) {
         Value<?> id =
                 field.getArguments().stream()
                         .filter(argument -> argument.getName().equals("id"))
@@ -136,11 +150,16 @@ record GraphAsked(String type, Operation operation, String key) {
             return null;
         }
         // One that holds no key is looked at again, which is the look and nothing more.
-        return held.computeIfAbsent(name.getName(), variable -> keyOf(variables.get(variable)));
+        return held.computeIfAbsent(
+                name.getName(), variable -> keyOf(variables.get(variable), isWrite));
     }
 
     /** What a variable was sent as, as the key a handler would be asked by, or null. */
-    private static String keyOf(Object sent) {
+    private static String keyOf(Object sent, boolean isWrite) {
+        // Refused, and read as another key: nobody asked for that one's record to be written.
+        if (isWrite && sent instanceof Double number && GraphValues.isRounded(number)) {
+            return null;
+        }
         return sent instanceof String || sent instanceof Double
                 ? GraphRun.keyed(GraphRun.said(sent))
                 : null;

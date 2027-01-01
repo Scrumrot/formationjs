@@ -1,6 +1,6 @@
 import type { Diagnostic, GeneratedFile } from "@formationjs/core";
 import type { RecordScopes, Resource } from "@formationjs/resource";
-import type { Guard, GraphSchema } from "@formationjs/server-kit";
+import type { Guard, GraphOperation, GraphSchema, GraphWrite } from "@formationjs/server-kit";
 import {
   GRAPH_PATH,
   graphDiagnostic,
@@ -14,6 +14,7 @@ import { javaString } from "./java.js";
 import { GRAPH_FILES } from "./kit/graph.js";
 import { GRAPH_TEST_FILES } from "./kit/graph-tests.js";
 import { KIT_FOLDER } from "./kit/index.js";
+import { namesFor } from "./model.js";
 import { packageRefusal } from "./packages.js";
 
 /**
@@ -28,14 +29,22 @@ import { packageRefusal } from "./packages.js";
  * The build has to be told too (`graphql` of `emitSpringBuild`), since all of
  * it is written against a library no other project has.
  *
- * It answers queries. What it does not do yet is refused by name and written
- * for nobody: a schema with a `Mutation` in it would be a promise nothing here
- * keeps.
+ * It answers a query, and a mutation where a resource can be written.
  *
- * Who may read what, which records are a caller's and what is put on record are
- * in none of these files. The handlers a query asks say all three when the
- * service runs, so a rule changed there is changed here with nothing written
- * again, and a graph cannot hold to other rules than the routes beside it.
+ * Who may do what, which records are a caller's, what a record may hold, which
+ * version of one is written over and what is put on record are in none of these
+ * files. The handlers a field asks say all of it when the service runs, so a
+ * rule changed there is changed here with nothing written again, and a graph
+ * cannot hold to other rules than the routes beside it.
+ *
+ * Nor is which operations a resource has said a second time. They are the
+ * resource's, which its routes are written from too, and each field is written
+ * with the class of the routes that do the same (`GraphFields`). A handler
+ * answers whatever it is asked, so a graph handed a resource with a "create"
+ * that its routes were written without would have created, under a rule nobody
+ * wrote. That is not seen here, where the routes are somebody else's output. It
+ * is seen by Java: a class without the route is not one the field can be
+ * written with, and the project does not compile.
  */
 export type SpringGraphInput = Readonly<{
   basePackage: string;
@@ -44,7 +53,7 @@ export type SpringGraphInput = Readonly<{
 }>;
 
 export type SpringGraphServed = Readonly<{
-  /** With the operations GraphQL is to answer for it, which are its "list" and its "read". */
+  /** The resource its routes were generated from: GraphQL answers for the operations it has. */
   resource: Resource;
   /**
    * The rules its routes were generated with, or `undefined` for a resource
@@ -75,18 +84,8 @@ const refusal = (message: string): Diagnostic => ({
 
 const refusalsOf = (served: SpringGraphServed): readonly Diagnostic[] => {
   const { resource, records } = served;
-  const others = resource.operations.filter(
-    (operation) => operation !== "list" && operation !== "read",
-  );
 
   return [
-    ...(others.length === 0
-      ? []
-      : [
-          refusal(
-            `The GraphQL written for Spring answers queries and writes nothing yet: "${resource.name}" was given with ${others.map((each) => `"${each}"`).join(", ")} besides. Hand it over with "list" and "read" as its only operations. Its routes keep the others.`,
-          ),
-        ]),
     ...unasked(served, guardOf(served), keptOf(resource, records)).map(refusal),
     ...(resource.slug === SLUG
       ? [
@@ -107,6 +106,20 @@ const entries = (lines: readonly string[], indent: string): string =>
 const entry = (name: string, type: string): string =>
   `Map.entry(${javaString(name)}, ${javaString(type)})`;
 
+/**
+ * What `GraphFields` has each field of `Query` and `Mutation` said with. Each
+ * takes the routes that do the same and no others, and is exhaustive here: a
+ * new handler a field may ask has to say which route it goes with.
+ */
+const ASKS: Readonly<Record<GraphOperation | GraphWrite, string>> = {
+  read: "read",
+  list: "listed",
+  create: "created",
+  update: "replaced",
+  revise: "revised",
+  remove: "removed",
+};
+
 /** A follow, on one line where it fits on one and with each of its parts on its own where not. */
 const followed = (name: string, by: string, type: string, indent: string): string => {
   const line = `Map.entry(${javaString(name)}, new Follow(${javaString(by)}, ${javaString(type)}))`;
@@ -116,14 +129,50 @@ const followed = (name: string, by: string, type: string, indent: string): strin
     : `Map.entry(\n${indent}        ${javaString(name)},\n${indent}        new Follow(${javaString(by)}, ${javaString(type)}))`;
 };
 
-const rootsOf = (schema: GraphSchema, operation: "read" | "list"): readonly string[] =>
-  schema.query
-    .filter((field) => field.operation === operation)
-    .map((field) => entry(field.name, field.resource));
+/** A field of `Query` or `Mutation`, with the handler it asks and the routes that ask it too. */
+type Root = Readonly<{
+  name: string;
+  resource: string;
+  operation: GraphOperation | GraphWrite;
+}>;
 
-const servedOf = (kit: string, schema: GraphSchema): string => {
+/** One of them, on one line where it fits on one. Its indent is that of every root. */
+const rooted = ({ name, resource, operation }: Root, routes: string, indent: string): string => {
+  const asked = `GraphFields.${ASKS[operation]}(${javaString(resource)}, ${routes}.class)`;
+  const line = `Map.entry(${javaString(name)}, ${asked})`;
+  const inside = `${indent}        `;
+
+  return indent.length + line.length < 98
+    ? line
+    : `Map.entry(\n${inside}${javaString(name)},\n${
+        inside.length + asked.length < 98
+          ? `${inside}${asked}`
+          : `${inside}GraphFields.${ASKS[operation]}(\n${inside}        ${javaString(resource)},\n${inside}        ${routes}.class)`
+      })`;
+};
+
+const servedOf = (
+  basePackage: string,
+  kit: string,
+  schema: GraphSchema,
+  served: SpringGraphInput["served"],
+): string => {
   const types = [...new Set(schema.follows.map(({ type }) => type))];
   const at = " ".repeat(28);
+  const roots: readonly Root[] = [...schema.query, ...schema.mutation];
+  const named = new Map(served.map(({ resource }) => [resource.name, namesFor(resource)]));
+  const routesOf = (name: string): string => named.get(name)?.routes ?? name;
+  const asking = (...operations: readonly Root["operation"][]): string =>
+    entries(
+      roots
+        .filter(({ operation }) => operations.includes(operation))
+        .map((root) => rooted(root, routesOf(root.resource), at)),
+      at,
+    );
+  // Only of those with a field: one the schema leaves out whole has no use for its own.
+  const imports = [...named]
+    .filter(([name]) => roots.some(({ resource }) => resource === name))
+    .map(([, { folder, routes }]) => `import ${basePackage}.${folder}.${routes};`);
   const inside = " ".repeat(44);
   const follows = types.map(
     (type) =>
@@ -138,14 +187,24 @@ const servedOf = (kit: string, schema: GraphSchema): string => {
   return `package ${kit};
 
 import java.util.Map;
-${types.length === 0 ? "" : `\nimport ${kit}.GraphFields.Follow;\n`}
-/** The fields of the schema (${SCHEMA_FILE}) that ask a handler, and which. */
+
+${[...(types.length === 0 ? [] : [`import ${kit}.GraphFields.Follow;`]), ...imports].sort().join("\n")}
+
+/**
+ * The fields of the schema (${SCHEMA_FILE}) that ask a handler, and which. Each of Query and
+ * Mutation is said with the routes that ask the same: see {@link GraphFields}.
+ */
 final class GraphServed {
     static final GraphFields FIELDS =
             new GraphFields(
-                    ${entries(rootsOf(schema, "read"), " ".repeat(28))},
-                    ${entries(rootsOf(schema, "list"), " ".repeat(28))},
-                    ${entries(follows, " ".repeat(28))});
+                    ${asking("read")},
+                    ${asking("list")},
+                    ${asking("create", "update", "revise", "remove")},
+                    ${entries(
+                      schema.versions.map(({ type, name }) => entry(type, name)),
+                      at,
+                    )},
+                    ${entries(follows, at)});
 
     private GraphServed() {}
 }
@@ -175,7 +234,10 @@ export const emitSpringGraph = ({ basePackage, served }: SpringGraphInput): Spri
   return {
     files: [
       { path: `src/main/resources/${SCHEMA_FILE}`, content: graphSchemaText(schema) },
-      { path: at("GraphServed", "main"), content: servedOf(kit, schema) },
+      {
+        path: at("GraphServed", "main"),
+        content: servedOf(basePackage, kit, schema, served),
+      },
       ...[...GRAPH_FILES, ...GRAPH_TEST_FILES].map(({ name, test, source }) => ({
         path: at(name, test === true ? "test" : "main"),
         content: source.replaceAll("%KIT%", kit),

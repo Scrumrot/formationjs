@@ -22,7 +22,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
-import java.util.stream.Stream;
 
 import jakarta.servlet.http.HttpServletRequest;
 
@@ -31,25 +30,28 @@ import org.springframework.http.ResponseEntity;
 import graphql.language.Document;
 import graphql.language.OperationDefinition;
 import graphql.schema.GraphQLFieldDefinition;
+import graphql.schema.GraphQLObjectType;
 import graphql.schema.GraphQLSchema;
 
 /**
- * What {@code POST /graphql} answers. Every field that reads storage asks a resource's handlers,
- * the ones its routes ask: who may read what and which records are a caller's are decided there,
- * once, for both.
+ * What {@code POST /graphql} answers. Every field that reads or writes storage asks a resource's
+ * handlers, the ones its routes ask: who may do what, which records are a caller's, what a record
+ * may hold and which version a write goes over are decided there, once, for both.
  *
  * <p>In order: the body, as the routes read one; the request's shape; the document's length, and
  * then its syntax; which operation; what it would cost; who is calling, where anything it reaches
  * asks; whether it is over what one may cost; whether it fits the schema; whether its variables fit
- * what they are declared as, and where they are used; and then the fields. Nothing is read from
- * storage before the last, and nothing a request can say is left for the last to find wrong.
+ * what they are declared as, and where they are used; and then the fields. Storage is asked for
+ * nothing before the last, and nothing a request can say is left for the last to find wrong: a
+ * mutation that is refused whole wrote nothing.
  *
  * <p>Who is calling is asked before the request is refused for what it asks, because the refusal is
  * put on record as theirs. It is once for a request, whatever is in it: as often as any route asks.
  * A body that never came to ask for anything is refused with nobody asked and nothing on record.
  *
- * <p>It answers a query and nothing else. It does not describe itself either, and what it says of a
- * query that does not fit the schema is where, and never which names would have.
+ * <p>It answers a query, and a mutation where the schema has one: where a resource it is of can be
+ * written. Nothing is followed. It does not describe itself either, and what it says of a query
+ * that does not fit the schema is where, and never which names would have.
  */
 final class Graph {
     /** How long a document may be, in the units JavaScript counts text in. */
@@ -60,6 +62,14 @@ final class Graph {
      * it comes in a body. One over this names nothing.
      */
     static final int MAX_KEY = 16_384;
+
+    /**
+     * How long the version a write is held to may be. A route is handed one in a header, which a
+     * server takes only so much of, and here it comes in a body: one of a hundred thousand spaces
+     * would be read by a pattern that looks for a version in it. One over this names none, and
+     * nothing is written.
+     */
+    static final int MAX_MATCH = 1_024;
 
     /**
      * How many names a request does not have are said back to it, and after that only how many more
@@ -89,10 +99,7 @@ final class Graph {
     private final Intake intake;
     private final Map<String, Handlers<?, ?, ?>> handlers = new HashMap<>();
 
-    /** The fields of Query, in the schema's order. */
-    private final List<String> roots;
-
-    /** Whether anything a query reads is put on record, and so whether a request has an id. */
+    /** Whether anything asked here is put on record, and so whether a request has an id. */
     private final boolean records;
 
     /**
@@ -104,12 +111,8 @@ final class Graph {
         this.check = new GraphCheck(schema);
         this.fields = fields;
         this.intake = intake;
-        this.roots =
-                check.schema().getQueryType().getFieldDefinitions().stream()
-                        .map(GraphQLFieldDefinition::getName)
-                        .toList();
         all.forEach(each -> handlers.put(each.name(), each));
-        Stream.concat(fields.records().values().stream(), fields.lists().values().stream())
+        fields.types()
                 .filter(type -> !handlers.containsKey(type))
                 .findFirst()
                 .ifPresent(
@@ -117,13 +120,20 @@ final class Graph {
                             throw new IllegalStateException(
                                     "The GraphQL schema has " + type + ", and no routes serve it.");
                         });
+        // A write is always put on record, and a read where the resource says so.
         this.records =
-                Stream.concat(fields.records().values().stream(), fields.lists().values().stream())
-                        .anyMatch(type -> handlers.get(type).records(Operation.READ));
+                !fields.writes().isEmpty()
+                        || fields.types()
+                                .anyMatch(type -> handlers.get(type).records(Operation.READ));
     }
 
     GraphQLSchema schema() {
         return check.schema();
+    }
+
+    /** The type whose fields an operation asks for. */
+    GraphQLObjectType rootOf(OperationDefinition operation) {
+        return check.rootOf(operation);
     }
 
     GraphFields fields() {
@@ -169,7 +179,14 @@ final class Graph {
                 GraphWalk.of(fields, this::asks, document, run, sent.variables());
         List<GraphAsked> asked =
                 GraphAsked.of(
-                        fields, roots, run, GraphWalk.fragments(document), sent.variables(), text);
+                        fields,
+                        check.rootOf(run).getFieldDefinitions().stream()
+                                .map(GraphQLFieldDefinition::getName)
+                                .toList(),
+                        run,
+                        GraphWalk.fragments(document),
+                        sent.variables(),
+                        text);
         // Of what it names as well: the count stops at a limit, and a request that is refused there
         // is on record as theirs all the same.
         Caller caller =
@@ -260,7 +277,7 @@ final class Graph {
 
         try {
             variables =
-                    new GraphValues(text)
+                    new GraphValues(text, GraphWalk.isWrite(run))
                             .variables(schema(), run.getVariableDefinitions(), sent);
         } catch (GraphValues.Unfit unfit) {
             throw unfit("Do not fit what the query declares them as", unfit, text);
@@ -399,7 +416,7 @@ final class Graph {
     }
 
     /** The one operation a request runs: the one it names, or the only one the document has. */
-    private static OperationDefinition operation(Document document, String name) {
+    private OperationDefinition operation(Document document, String name) {
         List<OperationDefinition> all = GraphWalk.operations(document);
         List<OperationDefinition> named =
                 all.stream().filter(each -> name == null || name.equals(each.getName())).toList();
@@ -407,13 +424,17 @@ final class Graph {
         if (named.size() != 1) {
             throw invalid(List.of(new Issue("operationName", unnamed(all, name))), null);
         }
-        if (named.get(0).getOperation() != OperationDefinition.Operation.QUERY) {
+        // The schema has no type for an operation that nothing here answers.
+        if (check.rootOf(named.get(0)) == null) {
             throw invalid(
                     List.of(
                             new Issue(
                                     "query",
-                                    "Only a query is answered here: nothing is changed or followed"
-                                            + " over GraphQL")),
+                                    fields.writes().isEmpty()
+                                            ? "Only a query is answered here: nothing is changed"
+                                                    + " or followed over GraphQL"
+                                            : "Only a query or a mutation is answered here:"
+                                                    + " nothing is followed over GraphQL")),
                     null);
         }
         return named.get(0);
@@ -1163,23 +1184,77 @@ final class GraphGrammar {
     source: java`package %KIT%;
 
 import java.util.Map;
+import java.util.stream.Stream;
 
 /**
  * Which fields of a schema ask a handler, and for what.
  *
  * @param records the fields of Query that answer one record, each with the type it is of
  * @param lists the fields of Query that answer a page, each with the type of the records in it
+ * @param writes the fields of Mutation, each with the handler it asks
+ * @param versions by type, the field that answers a record's version, where its type has one
  * @param follows by type, the fields that answer the record another field of it points at
  */
 record GraphFields(
         Map<String, String> records,
         Map<String, String> lists,
+        Map<String, Write> writes,
+        Map<String, String> versions,
         Map<String, Map<String, Follow>> follows) {
+    /** The handler a field of Mutation asks, and the type of the record it writes. */
+    record Write(Operation operation, String type) {}
+
     /** The field beside it that holds the key, and the type of the record it is the key of. */
     record Follow(String by, String type) {}
 
     Follow follow(String type, String field) {
         return follows.getOrDefault(type, Map.of()).get(field);
+    }
+
+    /** Whether a field answers which version of its record this is, which no record holds. */
+    boolean isVersion(String type, String field) {
+        return field.equals(versions.get(type));
+    }
+
+    /** Every type with a field that asks its handlers, some of them more than once. */
+    Stream<String> types() {
+        return Stream.of(
+                        records.values().stream(),
+                        lists.values().stream(),
+                        writes.values().stream().map(Write::type))
+                .flatMap(each -> each);
+    }
+
+    // ---- What a field asks, said with the routes that do the same ----------------------------
+    //
+    // A handler answers whatever it is asked, whether or not there is a route for it. So a field
+    // for an operation its resource does not have would be answered, under a rule that nobody
+    // wrote for it. Each of these takes the class of the resource's routes, and takes none that
+    // lacks the route the field stands for: a schema that says more than the routes do does not
+    // compile.
+
+    static String read(String type, Class<? extends Routes.Read> routes) {
+        return type;
+    }
+
+    static String listed(String type, Class<? extends Routes.Listed> routes) {
+        return type;
+    }
+
+    static Write created(String type, Class<? extends Routes.Created> routes) {
+        return new Write(Operation.CREATE, type);
+    }
+
+    static Write replaced(String type, Class<? extends Routes.Updated> routes) {
+        return new Write(Operation.UPDATE, type);
+    }
+
+    static Write revised(String type, Class<? extends Routes.Updated> routes) {
+        return new Write(Operation.REVISE, type);
+    }
+
+    static Write removed(String type, Class<? extends Routes.Deleted> routes) {
+        return new Write(Operation.REMOVE, type);
     }
 }
 `,
@@ -1211,10 +1286,10 @@ import graphql.language.Value;
 import graphql.language.VariableReference;
 
 /**
- * What a request asked of Query, for the record of one that no handler was asked for.
+ * What a request asked of Query or Mutation, for the record of one that no handler was asked for.
  *
  * @param type whose records it asked for
- * @param operation the handler it would have asked: a read or a list
+ * @param operation the handler it would have asked
  * @param key of which record, where it named one alone, or null
  */
 record GraphAsked(String type, Operation operation, String key) {
@@ -1226,7 +1301,7 @@ record GraphAsked(String type, Operation operation, String key) {
      * that is refused whole is on record as so many entries as the schema has fields, and never as
      * many as its sender wrote.
      *
-     * @param roots the fields of Query, in the schema's order
+     * @param roots the fields of Query or of Mutation, whichever is run, in the schema's order
      */
     static List<GraphAsked> of(
             GraphFields fields,
@@ -1243,29 +1318,39 @@ record GraphAsked(String type, Operation operation, String key) {
 
         for (Field field : atTheTop(run.getSelectionSet(), fragments)) {
             keys.computeIfAbsent(field.getName(), name -> new HashSet<>())
-                    .add(key(field, variables, text, held));
+                    .add(key(field, variables, text, GraphWalk.isWrite(run), held));
         }
         return roots.stream()
                 .filter(keys::containsKey)
-                .map(name -> named(fields, name, keys.get(name)))
+                .map(name -> named(asks(fields, run, name), keys.get(name)))
                 .toList();
     }
 
     /** Two keys that differ are as many as it takes for none to be named. */
-    private static GraphAsked named(GraphFields fields, String name, Set<String> keys) {
-        String list = fields.lists().get(name);
+    private static GraphAsked named(GraphFields.Write asks, Set<String> keys) {
+        boolean isOfOne =
+                asks.operation() != Operation.LIST && asks.operation() != Operation.CREATE;
 
-        return list == null
-                ? new GraphAsked(
-                        fields.records().get(name),
-                        Operation.READ,
-                        keys.size() == 1 ? keys.iterator().next() : null)
-                : new GraphAsked(list, Operation.LIST, null);
+        return new GraphAsked(
+                asks.type(),
+                asks.operation(),
+                isOfOne && keys.size() == 1 ? keys.iterator().next() : null);
+    }
+
+    /** The handler a field asks. Query and Mutation may each have a field of one name. */
+    private static GraphFields.Write asks(
+            GraphFields fields, OperationDefinition run, String name) {
+        if (GraphWalk.isWrite(run)) {
+            return fields.writes().get(name);
+        }
+        return fields.lists().containsKey(name)
+                ? new GraphFields.Write(Operation.LIST, fields.lists().get(name))
+                : new GraphFields.Write(Operation.READ, fields.records().get(name));
     }
 
     /**
-     * Every field an operation asks of Query, its own and those of the fragments it spreads there,
-     * each fragment read once however often it is spread.
+     * Every field an operation asks for itself, and those of the fragments it spreads there, each
+     * fragment read once however often it is spread.
      *
      * <p>Fragments written where they stand are gone into as deep as a query that is run may have
      * them, and no deeper. What is asked for inside more of them is not looked for: such a request
@@ -1303,7 +1388,11 @@ record GraphAsked(String type, Operation operation, String key) {
      * its handler would be asked by it, so that no more of a key is on record here than there.
      */
     private static String key(
-            Field field, Map<String, Object> variables, GraphText text, Map<String, String> held) {
+            Field field,
+            Map<String, Object> variables,
+            GraphText text,
+            boolean isWrite,
+            Map<String, String> held) {
         Value<?> id =
                 field.getArguments().stream()
                         .filter(argument -> argument.getName().equals("id"))
@@ -1322,11 +1411,16 @@ record GraphAsked(String type, Operation operation, String key) {
             return null;
         }
         // One that holds no key is looked at again, which is the look and nothing more.
-        return held.computeIfAbsent(name.getName(), variable -> keyOf(variables.get(variable)));
+        return held.computeIfAbsent(
+                name.getName(), variable -> keyOf(variables.get(variable), isWrite));
     }
 
     /** What a variable was sent as, as the key a handler would be asked by, or null. */
-    private static String keyOf(Object sent) {
+    private static String keyOf(Object sent, boolean isWrite) {
+        // Refused, and read as another key: nobody asked for that one's record to be written.
+        if (isWrite && sent instanceof Double number && GraphValues.isRounded(number)) {
+            return null;
+        }
         return sent instanceof String || sent instanceof Double
                 ? GraphRun.keyed(GraphRun.said(sent))
                 : null;
@@ -1382,9 +1476,16 @@ final class GraphWalk {
 
     /**
      * How many times the handlers are asked. A record a field points at is one call for each record
-     * that has the field, so under a list it is one for each record of the page.
+     * that has the field, so under a list it is one for each record of the page. A record's version
+     * counts as one too: it is made of the whole record, as a read is.
      */
     static final int MAX_CALLS = 201;
+
+    /**
+     * How many of those calls write. Each is a transaction of its own, made once the one before it
+     * is, so what bounds them is how long the last of them may be waited for.
+     */
+    static final int MAX_WRITES = 10;
 
     /**
      * How many of those calls are for a list. A record is read by its key, which a database answers
@@ -1414,6 +1515,7 @@ final class GraphWalk {
 
     private enum Within {
         QUERY,
+        MUTATION,
         PAGE,
         RECORD,
         VALUE
@@ -1425,10 +1527,16 @@ final class GraphWalk {
      * fragments written where they stand since the last field.
      */
     private record Spot(Within within, String of, int many, int level, long each, int inline) {
-        static final Spot TOP = new Spot(Within.QUERY, null, 0, 1, 1, 0);
+        static Spot top(Within within) {
+            return new Spot(within, null, 0, 1, 1, 0);
+        }
 
         Spot below(Within inside, String type, int page, long asked) {
             return new Spot(inside, type, page, level + 1, asked, 0);
+        }
+
+        boolean isTop() {
+            return within == Within.QUERY || within == Within.MUTATION;
         }
     }
 
@@ -1451,6 +1559,7 @@ final class GraphWalk {
     private long cost;
     private long given;
     private long calls;
+    private long writes;
     private long lists;
     private boolean deep;
     private boolean nested;
@@ -1491,14 +1600,12 @@ final class GraphWalk {
     private String overBeside(Document document, OperationDefinition run) {
         // The library holds every operation of a document to the schema, whichever is run. So the
         // others are walked too, and held to the limits that bound that work. Not to how many
-        // reads or lists: nothing of them is read.
-        calls = 0;
-        lists = 0;
+        // reads, lists or writes: none of them is made.
+        forgetTheCalls();
         for (OperationDefinition beside : operations(document)) {
             if (beside != run) {
                 operation(beside);
-                calls = 0;
-                lists = 0;
+                forgetTheCalls();
                 inward = false;
             }
         }
@@ -1510,8 +1617,18 @@ final class GraphWalk {
                 : over + ", counting the operations of the document that are not the one to run";
     }
 
+    private void forgetTheCalls() {
+        calls = 0;
+        writes = 0;
+        lists = 0;
+    }
+
     static List<OperationDefinition> operations(Document document) {
         return document.getDefinitionsOfType(OperationDefinition.class);
+    }
+
+    static boolean isWrite(OperationDefinition operation) {
+        return operation.getOperation() == OperationDefinition.Operation.MUTATION;
     }
 
     static Map<String, FragmentDefinition> fragments(Document document) {
@@ -1529,7 +1646,13 @@ final class GraphWalk {
                 defaults.put(variable.getName(), variable.getDefaultValue());
             }
         }
-        selected(operation.getSelectionSet(), Spot.TOP);
+        // A mutation where nothing can be written is one that is not run, beside one that is.
+        selected(
+                operation.getSelectionSet(),
+                Spot.top(
+                        isWrite(operation) && !fields.writes().isEmpty()
+                                ? Within.MUTATION
+                                : Within.QUERY));
     }
 
     private String over() {
@@ -1543,8 +1666,11 @@ final class GraphWalk {
             return "Has more than " + MAX_DEPTH + " fragments written inside one another";
         }
         if (renamed) {
-            return "Asks for a field below Query under another name, which only a field of Query"
-                    + " may be";
+            return fields.writes().isEmpty()
+                    ? "Asks for a field below Query under another name, which only a field of Query"
+                            + " may be"
+                    : "Asks for a field below Query or Mutation under another name, which only a"
+                            + " field of theirs may be";
         }
         if (cost > MAX_COST) {
             return "Asks for more than "
@@ -1556,6 +1682,11 @@ final class GraphWalk {
                     + MAX_GIVEN
                     + " values and directives in all, counting each wherever a fragment is spread";
         }
+        if (writes > MAX_WRITES) {
+            return "Asks for more than "
+                    + MAX_WRITES
+                    + " writes, which are made one after another";
+        }
         if (lists > MAX_LISTS) {
             return "Asks for more than "
                     + MAX_LISTS
@@ -1565,6 +1696,10 @@ final class GraphWalk {
                 ? "Asks for more than "
                         + MAX_CALLS
                         + " reads, counting one for every record that points at another"
+                        + fields.versions().values().stream()
+                                .findFirst()
+                                .map(name -> " and one for every " + name)
+                                .orElse("")
                 : null;
     }
 
@@ -1621,15 +1756,15 @@ final class GraphWalk {
     /**
      * What one field adds besides itself, and where what is under it is.
      *
-     * <p>Below Query no field takes an argument, so the same field under another name can only be
-     * the same value again: one large value under a thousand names would be an answer a thousand
-     * times its size from one record.
+     * <p>Below Query and Mutation no field takes an argument, so the same field under another name
+     * can only be the same value again: one large value under a thousand names would be an answer a
+     * thousand times its size from one record.
      */
     private Spot field(Field field, Spot at) {
         String name = field.getName();
         String of = null;
 
-        renamed |= at.within() != Within.QUERY && field.getAlias() != null;
+        renamed |= !at.isTop() && field.getAlias() != null;
         if (at.within() == Within.QUERY && fields.lists().containsKey(name)) {
             int many = many(field);
 
@@ -1645,6 +1780,11 @@ final class GraphWalk {
         if (at.within() == Within.QUERY) {
             of = fields.records().get(name);
             inward |= isInward(name);
+        } else if (at.within() == Within.MUTATION && fields.writes().containsKey(name)) {
+            of = fields.writes().get(name).type();
+            writes += at.each();
+        } else if (at.within() == Within.RECORD && fields.isVersion(at.of(), name)) {
+            calls += at.each();
         } else if (at.within() == Within.RECORD) {
             GraphFields.Follow follow = fields.follow(at.of(), name);
 
@@ -1758,6 +1898,7 @@ import graphql.schema.CoercingParseLiteralException;
 import graphql.schema.GraphQLInputType;
 import graphql.schema.GraphQLList;
 import graphql.schema.GraphQLNonNull;
+import graphql.schema.GraphQLObjectType;
 import graphql.schema.GraphQLScalarType;
 import graphql.schema.GraphQLSchema;
 import graphql.schema.idl.RuntimeWiring;
@@ -1802,7 +1943,10 @@ final class GraphCheck {
     /** The two directives a query is answered with. The library knows others by itself. */
     private static final Set<String> DIRECTIVES = Set.of("skip", "include");
 
-    /** What the library says that is no fault of a document, or not where one is. */
+    /**
+     * What the library says that is no fault of a document, or not where one is. An operation the
+     * schema has no type for is not the one that is run, and there is nothing to hold it to.
+     */
     private static final Set<ValidationErrorType> SILENT =
             Set.of(
                     ValidationErrorType.UnknownOperation,
@@ -1844,6 +1988,15 @@ final class GraphCheck {
         return schema;
     }
 
+    /** The type whose fields an operation asks for, or null where the schema has none for it. */
+    GraphQLObjectType rootOf(OperationDefinition operation) {
+        return switch (operation.getOperation()) {
+            case QUERY -> schema.getQueryType();
+            case MUTATION -> schema.getMutationType();
+            case SUBSCRIPTION -> null;
+        };
+    }
+
     /** A document, or where it stops being one. */
     record Parsed(Document document, int brokenAt) {}
 
@@ -1881,7 +2034,6 @@ final class GraphCheck {
                                 rule -> true,
                                 Locale.ROOT,
                                 QueryComplexityLimits.NONE);
-        // A mutation that is not the one to run is nothing this schema has to say anything of.
         // Where there are as many errors as are looked for, there may be more, and it says so.
         List<ValidationError> telling =
                 errors.stream()
@@ -2433,8 +2585,8 @@ final class GraphPlaces {
     private void held(Node<?> node, GraphQLObjectType within) {
         GraphQLObjectType inside = within;
 
-        if (node instanceof OperationDefinition) {
-            inside = check.schema().getQueryType();
+        if (node instanceof OperationDefinition operation) {
+            inside = check.rootOf(operation);
         } else if (node instanceof FragmentDefinition fragment) {
             inside = named(fragment.getTypeCondition());
         } else if (node instanceof InlineFragment fragment && fragment.getTypeCondition() != null) {
@@ -2487,9 +2639,11 @@ final class GraphPlaces {
     name: "GraphValues",
     source: java`package %KIT%;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 import graphql.Scalars;
@@ -2512,6 +2666,7 @@ import graphql.schema.GraphQLEnumType;
 import graphql.schema.GraphQLInputObjectField;
 import graphql.schema.GraphQLInputObjectType;
 import graphql.schema.GraphQLInputType;
+import graphql.schema.GraphQLList;
 import graphql.schema.GraphQLNonNull;
 import graphql.schema.GraphQLSchema;
 import graphql.schema.GraphQLType;
@@ -2520,8 +2675,9 @@ import graphql.schema.InputValueWithState;
 /**
  * What a document and its variables hand a field, held to the schema and read.
  *
- * <p>Read here and not by the library, which makes of a number what Java has for one: what a filter
- * narrows by is handed to a handler as text, and is the text JavaScript writes of it.
+ * <p>Read here and not by the library, which makes of a number what Java has for one. What a filter
+ * narrows by is handed to a handler as text, and is the text JavaScript writes of it. What a write
+ * is handed is the tree a body of JSON would have been read into.
  */
 final class GraphValues {
     /** Something handed on that cannot be read as what it is handed to, and where it is. */
@@ -2543,14 +2699,28 @@ final class GraphValues {
     /** What stands for a value that does not fit its type. None of its own is this. */
     private static final Object NONE = new Object();
 
+    /** What stands for a field of an object that nothing was said of: not null, which was said. */
+    private static final Object UNSAID = new Object();
+
     private static final double MAX_INT = Integer.MAX_VALUE;
     private static final double MIN_INT = Integer.MIN_VALUE;
 
     private final GraphText text;
+    private final boolean isExact;
 
     /** For the values of one document, whose text says how each was written. */
     GraphValues(GraphText text) {
+        this(text, false);
+    }
+
+    /**
+     * @param isExact whether a whole number sent for a key has to be one that is read as itself.
+     *     Past 2^53 it is read as the nearest there is, whose digits are another key's: in a write
+     *     that is a record nobody named, to be changed or removed
+     */
+    GraphValues(GraphText text, boolean isExact) {
         this.text = text;
+        this.isExact = isExact;
     }
 
     /** How many values one value is, the ones inside a list or an object counted. */
@@ -2567,6 +2737,43 @@ final class GraphValues {
                 : Stream.empty();
     }
 
+    /** Whether a whole number may be another than the one that was sent. */
+    static boolean isRounded(double number) {
+        return Math.abs(number) > Numbers.MAX_SAFE;
+    }
+
+    /**
+     * How much of a room is left once a value is written into it, in characters and near enough, or
+     * less than nothing. Text is counted by its length without being read, so what one variable
+     * holds costs nothing to count however often it is named, and nothing more is looked at once
+     * the room is gone.
+     */
+    static long left(Object value, long room) {
+        if (room < 0) {
+            return room;
+        }
+        if (value instanceof String said) {
+            return room - said.length() - 2;
+        }
+        if (value instanceof List<?> items) {
+            long rest = room - 2;
+
+            for (Object item : items) {
+                rest = rest < 0 ? rest : left(item, rest - 1);
+            }
+            return rest;
+        }
+        if (value instanceof Map<?, ?> fields) {
+            long rest = room - 2;
+
+            for (Map.Entry<?, ?> field : fields.entrySet()) {
+                rest = left(field.getValue(), rest - field.getKey().toString().length() - 4);
+            }
+            return rest;
+        }
+        return room - 8;
+    }
+
     /** Refuses a value as it is written that its type does not take, and says which part of it. */
     void check(GraphQLInputType type, Value<?> value) {
         GraphQLType held = bare(type);
@@ -2577,6 +2784,13 @@ final class GraphValues {
         if (value instanceof NullValue) {
             if (type instanceof GraphQLNonNull) {
                 throw new Unfit(value);
+            }
+        } else if (held instanceof GraphQLList list) {
+            // One value where a list is taken is a list of it.
+            if (value instanceof ArrayValue items) {
+                items.getValues().forEach(item -> check(itemOf(list), item));
+            } else {
+                check(itemOf(list), value);
             }
         } else if (held instanceof GraphQLInputObjectType object) {
             checkFields(object, value);
@@ -2699,6 +2913,12 @@ final class GraphValues {
             read = variables.get(variable.getName());
         } else if (value instanceof NullValue) {
             read = null;
+        } else if (held instanceof GraphQLList list) {
+            List<?> items =
+                    value instanceof ArrayValue array ? array.getValues() : List.of(value);
+
+            // A variable that was not sent leaves a field out, and in a list it leaves null.
+            return eachOf(items, item -> written(itemOf(list), (Value<?>) item, variables));
         } else if (held instanceof GraphQLInputObjectType object) {
             return writtenFields(object, (ObjectValue) value, variables);
         } else {
@@ -2722,12 +2942,43 @@ final class GraphValues {
             if (held == NONE) {
                 return NONE;
             }
-            read.put(field.getName(), held);
+            put(read, field, held);
         }
         return read;
     }
 
-    /** What a field of an object holds that says nothing of it: its default, or nothing. */
+    /**
+     * A field nothing was said of is not there. Put there as null, a change that says nothing of a
+     * field would blank it.
+     */
+    private static void put(
+            Map<String, Object> read, GraphQLInputObjectField field, Object held) {
+        if (held != UNSAID) {
+            read.put(field.getName(), held);
+        }
+    }
+
+    /** Each item of a list, read, or {@link #NONE} where one of them is. */
+    private static Object eachOf(List<?> items, Function<Object, Object> one) {
+        List<Object> read = new ArrayList<>();
+
+        for (Object item : items) {
+            Object held = one.apply(item);
+
+            if (held == NONE) {
+                return NONE;
+            }
+            read.add(held);
+        }
+        return read;
+    }
+
+    /** What a list holds. Of an input, that is always something that can be sent. */
+    private static GraphQLInputType itemOf(GraphQLList list) {
+        return (GraphQLInputType) list.getWrappedType();
+    }
+
+    /** What a field of an object holds that says nothing of it: its default, where it has one. */
     private Object unsaid(GraphQLInputObjectField field) {
         InputValueWithState value = field.getInputFieldDefaultValue();
 
@@ -2736,7 +2987,7 @@ final class GraphValues {
         }
         return value.isSet()
                 ? written(field.getType(), (Value<?>) value.getValue(), Map.of())
-                : null;
+                : UNSAID;
     }
 
     /** A value as it was sent, in JSON, or {@link #NONE} where its type does not take it. */
@@ -2745,6 +2996,11 @@ final class GraphValues {
 
         if (value == null) {
             return type instanceof GraphQLNonNull ? NONE : null;
+        }
+        if (held instanceof GraphQLList list) {
+            List<?> items = value instanceof List<?> all ? all : List.of(value);
+
+            return eachOf(items, item -> sent(itemOf(list), item));
         }
         if (held instanceof GraphQLInputObjectType object) {
             return value instanceof Map<?, ?> map ? sentFields(object, map) : NONE;
@@ -2756,7 +3012,11 @@ final class GraphValues {
             return value instanceof Boolean ? value : NONE;
         }
         if (value instanceof Double number) {
-            return number.isInfinite() ? NONE : number(held, number, Numbers.text(number));
+            boolean isAnother = isExact && held == Scalars.GraphQLID && isRounded(number);
+
+            return number.isInfinite() || isAnother
+                    ? NONE
+                    : number(held, number, Numbers.text(number));
         }
         return value instanceof String && !isNumber(held) ? value : NONE;
     }
@@ -2776,7 +3036,7 @@ final class GraphValues {
             if (held == NONE) {
                 return NONE;
             }
-            read.put(field.getName(), held);
+            put(read, field, held);
         }
         return read;
     }
@@ -2859,21 +3119,26 @@ import graphql.schema.GraphQLInputObjectType;
 import graphql.schema.GraphQLList;
 import graphql.schema.GraphQLNonNull;
 import graphql.schema.GraphQLObjectType;
-import graphql.schema.GraphQLSchema;
 import graphql.schema.GraphQLType;
 import graphql.schema.GraphQLTypeUtil;
 
 /**
- * One query, run: a field that answers a record or a page asks the handler its own route asks.
+ * One query or mutation, run: a field that answers a record or a page, and one that writes, asks
+ * the handler its own route asks.
  *
  * <p>One after another, in the order the query has them. So at any moment a query asks a database
  * for what one request to the routes asks, and takes one connection however many lists it has. The
  * library would run a query too, with a fetcher for each field. It would read each number into what
  * Java has for one, choose the order itself, and say what went wrong in words of its own.
  *
+ * <p>So it is with writes, where the language asks for that order: each is made, and all that is
+ * asked of the record it answers is read, before the next is begun. One that is refused is that
+ * field's error, and the ones before it and after it are made.
+ *
  * <p>Once a handler has failed the request is a failure, whatever the rest would say, and no other
- * is asked: storage that does not answer would be waited for two hundred times over. What the query
- * still comes to is put on record, with the status the request is answered with.
+ * is asked: storage that does not answer would be waited for two hundred times over, and a caller
+ * who is told that the request failed is not to find that more of it was written since. What the
+ * query still comes to is put on record, with the status the request is answered with.
  */
 final class GraphRun {
     /** What a refusal says in an answer, by the status a route answers it with. */
@@ -2882,6 +3147,16 @@ final class GraphRun {
                     401, "Not answered: the service could not identify who is asking.",
                     403, "Not answered: this is not open to whoever is asking.",
                     422, "Not answered: what was asked for could not be read.");
+
+    /** What a refused write says, likewise. A write is answered no other status but a success. */
+    private static final Map<Integer, String> UNWRITTEN =
+            Map.of(
+                    401, "Not written: the service could not identify who is asking.",
+                    403, "Not written: this is not open to whoever is asking.",
+                    409, "Not written: it does not go with what is held now.",
+                    412, "Not written: the record has changed since the version that was named.",
+                    413, "Not written: what was sent is more than this takes.",
+                    422, "Not written: what was sent is not what this takes.");
 
     private static final String UNFIT =
             "Not answered: what is held here is not what the schema says this field holds.";
@@ -2910,7 +3185,7 @@ final class GraphRun {
         }
     }
 
-    private final GraphQLSchema schema;
+    private final Graph graph;
     private final GraphFields roots;
     private final Map<String, Handlers<?, ?, ?>> handlers;
     private final GraphText text;
@@ -2922,9 +3197,18 @@ final class GraphRun {
 
     /**
      * One call for a record however many fields point at it, and so one entry on record. For this
-     * request and no longer: the next is somebody else's.
+     * request and no longer: the next is somebody else's. And no longer than to the next write:
+     * what was read before one may be what it changed, or be out of the caller's reach since.
      */
     private final Map<List<String>, Answer> held = new HashMap<>();
+
+    /**
+     * What the writes of the request may still be handed, all together: what one body may be. A
+     * document names one variable in as many writes as it likes, and as often in each, so what it
+     * hands them has no bound in how long it is. Each given a body's worth would be read, checked
+     * and answered for apart, ten times what a request to a route may ask for.
+     */
+    private long room = Bodies.MAX_BYTES;
 
     /** What the first handler to say so asks a caller to come back with, or null. */
     private String challenge;
@@ -2953,7 +3237,7 @@ final class GraphRun {
             GraphText text,
             Map<String, Object> variables,
             Intake.By by) {
-        this.schema = graph.schema();
+        this.graph = graph;
         this.roots = graph.fields();
         this.handlers = graph.handlers();
         this.text = text;
@@ -2988,7 +3272,7 @@ final class GraphRun {
      * fragment once.
      */
     void read(OperationDefinition operation) {
-        read(operation.getSelectionSet(), schema.getQueryType(), new HashSet<>());
+        read(operation.getSelectionSet(), graph.rootOf(operation), new HashSet<>());
     }
 
     private void read(SelectionSet set, GraphQLObjectType within, Set<String> through) {
@@ -3062,7 +3346,7 @@ final class GraphRun {
         body.put(
                 "data",
                 object(
-                        schema.getQueryType(),
+                        graph.rootOf(operation),
                         null,
                         asked(List.of(operation.getSelectionSet())),
                         List.of()));
@@ -3148,14 +3432,18 @@ final class GraphRun {
 
         if (record == null) {
             Map<String, Object> given = arguments(definition, field);
+            // Query may have a field of the same name. The type it is asked of says which it is.
+            boolean isWrite = within == graph.schema().getMutationType();
 
-            String asked = roots.records().get(name);
-            Object found =
-                    asked == null
-                            ? page(roots.lists().get(name), given, spot)
-                            : one(asked, (String) given.get("id"), spot);
-
-            return completed(type, found, spot);
+            return completed(
+                    type,
+                    isWrite
+                            ? written(roots.writes().get(name), given, spot)
+                            : found(name, given, spot),
+                    spot);
+        }
+        if (roots.isVersion(within.getName(), name)) {
+            return Versions.of(record);
         }
 
         GraphFields.Follow follow = roots.follow(within.getName(), name);
@@ -3170,6 +3458,15 @@ final class GraphRun {
         Object value = record.get(name);
 
         return completed(type, fits(type, value) ? value : refused(UNFIT, "unfit", spot), spot);
+    }
+
+    /** What a field of Query answers: a record, or a page. */
+    private Object found(String name, Map<String, Object> given, Spot spot) {
+        String record = roots.records().get(name);
+
+        return record == null
+                ? page(roots.lists().get(name), given, spot)
+                : one(record, (String) given.get("id"), spot);
     }
 
     /** A value as its field answers it: each object in it with the fields that are asked of it. */
@@ -3251,17 +3548,97 @@ final class GraphRun {
 
     // ---- What the handlers are asked ----------------------------------------------------------
 
-    /** A key as a handler is asked by it, and as it is on record. */
+    /**
+     * A key as a handler is asked by it, and as it is on record. One that is longer than a route
+     * could be sent is ended with what no key holds: see {@link #cut}. One with half of a pair of
+     * code units in it is handed on as it is. No key holds that either, and {@link KeyType} says
+     * so: written as some whole character it would be another key, and might name a record.
+     */
     static String keyed(String asked) {
-        // One that is longer than a route could be sent is ended with what no key holds. Cut and
-        // left at that, it would be some other key, and might name a record.
-        String cut =
-                asked.length() > Graph.MAX_KEY ? asked.substring(0, Graph.MAX_KEY) + "\0" : asked;
+        return cut(asked, Graph.MAX_KEY);
+    }
 
-        // Half of a pair of code units is no character. The driver of a database writes a question
-        // mark for it, and the key would be another one, which may name a record. A route cannot
-        // be sent half of one: its address is bytes, and is read as this is.
-        return Texts.wellFormed(cut);
+    /**
+     * Text no longer than it may be. Cut and left at that, it would be some other text, and name
+     * what nobody asked for. So it is ended with U+0000, which is in no key and no version.
+     */
+    private static String cut(String text, int most) {
+        return text.length() > most ? text.substring(0, most) + "\0" : text;
+    }
+
+    /**
+     * What a write answers: the record as it is stored, true for one it removed, null where there
+     * is no such record or it is not the caller's to read, and otherwise nothing and why.
+     */
+    private Object written(GraphFields.Write write, Map<String, Object> given, Spot spot) {
+        Handlers<?, ?, ?> handler = handlers.get(write.type());
+        String key = given.get("id") instanceof String id ? keyed(id) : null;
+        String version =
+                given.get("ifMatch") instanceof String match ? cut(match, Graph.MAX_MATCH) : null;
+        Supplier<Object> body = handed(given.get("input"));
+        Answer answer =
+                answered(
+                        write.type(),
+                        write.operation(),
+                        key,
+                        () ->
+                                switch (write.operation()) {
+                                    case CREATE -> handler.create(by, body);
+                                    case UPDATE -> handler.replace(by, key, body, version);
+                                    case REVISE -> handler.revise(by, key, body, version);
+                                    case REMOVE -> handler.remove(by, key, version);
+                                    case READ, LIST ->
+                                            throw new IllegalStateException(
+                                                    "No field of Mutation only reads.");
+                                });
+
+        // Made, or not known to be: whatever is asked for from here on is read again.
+        held.clear();
+        return switch (answer.status()) {
+            case 200, 201 -> answer.body();
+            case 204 -> true;
+            case 404 -> null;
+            default -> unwritten(write, answer, spot);
+        };
+    }
+
+    private Object unwritten(GraphFields.Write write, Answer answer, Spot spot) {
+        String said = UNWRITTEN.get(answer.status());
+
+        if (said == null) {
+            failed =
+                    new IllegalStateException(
+                            "A write of "
+                                    + write.type()
+                                    + " was answered "
+                                    + answer.status()
+                                    + ", which none is.");
+            return null;
+        }
+        return refused(answer, said, spot);
+    }
+
+    /**
+     * An input as the body a handler reads, for it to judge: once it is asked for, which is not
+     * before it is known that the caller may send one. It is measured then and not before, so a
+     * write its caller may not make takes none of the room from the ones after it. One there is
+     * no room left for is refused as a body that is too large is, and leaves the room as it was.
+     * A handler asks for its input once.
+     */
+    private Supplier<Object> handed(Object input) {
+        // One that removes takes none, and leaves the room alone.
+        if (input == null) {
+            return () -> null;
+        }
+        return () -> {
+            long rest = GraphValues.left(input, room);
+
+            if (rest < 0) {
+                throw new Refused(Answer.TOO_LARGE);
+            }
+            room = rest;
+            return input;
+        };
     }
 
     /** The record of a key, or null where there is none that is the caller's. */
@@ -3365,19 +3742,20 @@ final class GraphRun {
 
     /** What a handler answered, or nothing and the error of the field that asked it. */
     private Object body(Answer answer, Spot spot) {
-        if (answer.status() == 200) {
-            return answer.body();
-        }
+        return answer.status() == 200
+                ? answer.body()
+                : refused(
+                        answer, SENTENCES.getOrDefault(answer.status(), "Not answered."), spot);
+    }
 
+    /** Nothing, and the handler's refusal as the error of the field that asked it. */
+    private Object refused(Answer answer, String said, Spot spot) {
         String asked = answer.headers().get(Access.CHALLENGE);
 
         if (challenge == null && asked != null && !asked.isEmpty()) {
             challenge = asked;
         }
-        return refused(
-                SENTENCES.getOrDefault(answer.status(), "Not answered."),
-                answer.body(),
-                spot);
+        return refused(said, answer.body(), spot);
     }
 
     private Object refused(String message, String error, Spot spot) {

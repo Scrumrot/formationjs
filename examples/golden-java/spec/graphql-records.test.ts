@@ -178,6 +178,38 @@ const DOCUMENTS: readonly string[] = [
   `{ thread(id: "<mine>") { nobody } threads { total } notices { total } }`,
 ];
 
+/**
+ * What each caller is asked to change, each in a service of its own: theirs,
+ * somebody else's, what somebody let them write and not read, and what may not
+ * be told them for having asked to write it.
+ */
+const MUTATIONS: readonly string[] = [
+  // By its key, where it is not the caller's, or only to read.
+  `mutation { a: reviseThread(id: "<mine>", input: { subject: "taken" }) { subject etag } b: reviseThread(id: "<ours>", input: { subject: "renamed" }) { subject members } }`,
+  `mutation { a: reviseMessage(id: "<in-closed>", input: { body: "x" }) { body } b: replaceMessage(id: "<in-ours>", input: { threadId: "<ours>", body: "y" }) { body thread { subject } } }`,
+  // Of a record that points at one they may not read, and moved under one.
+  `mutation { a: createReaction(input: { messageId: "<in-closed>", mark: yes }) { mark } b: createReaction(input: { messageId: "<in-also>", mark: no }) { mark author message { body thread { subject } } } }`,
+  `mutation { reviseReaction(id: "<hers>", input: { messageId: "<in-mine>" }) { messageId message { body } } }`,
+  `mutation { createMessage(input: { threadId: "<mine>", body: "in" }) { body author } }`,
+  // Changed by one, deleted by another, and both told what they may not do.
+  `mutation { a: reviseNote(id: "<note>", input: { text: "changed" }) { text author } b: deleteNote(id: "<note>") c: deleteNote(id: "<note>") }`,
+  `mutation { a: replaceShelf(id: "shelf/1", input: { code: "shelf/1", keepers: ["bob"] }) { keepers } b: deleteShelf(id: "shelf/1") }`,
+  `mutation { a: createNotice(input: { title: "N", weight: 1 }) { title } b: deleteNotice(id: "${NO_KEY}") }`,
+  // What a write changed is not answered from what was read before it, and nobody
+  // writes themselves out of a record.
+  `mutation { a: reviseReaction(id: "<anns>", input: { mark: no }) { message { body } } b: reviseMessage(id: "<in-ours>", input: { body: "since" }) { body } c: reviseReaction(id: "<anns>", input: { mark: yes }) { message { body } } d: reviseThread(id: "<ours>", input: { members: ["nobody"] }) { subject } }`,
+  // Of a record another points at, and one nobody may delete twice.
+  `mutation { deleteThread(id: "<also>") deleteMessage(id: "<in-also>") b: deleteThread(id: "<also>") }`,
+  // Refused whole.
+  `mutation { deleteThread(id: "<mine>") nobody createNotice(input: { title: "N", weight: 1 }) { title } }`,
+];
+
+/** All there is, between the two it is read back as. Each reaction is its author's alone. */
+const READ_BACK: readonly string[] = [
+  `{ threads(sort: { by: subject }) { items { id subject members etag } total } messages(sort: { by: body }) { items { body author threadId } total } }`,
+  `{ reactions(sort: { by: mark }) { items { mark messageId } total } notes { items { text editors } total } shelves { items { code keepers } total } notices { items { title } total } }`,
+];
+
 const storages = [
   bothInMemory,
   ...(DATABASE_URL === undefined ? [] : [bothInPostgres(DATABASE_URL)]),
@@ -219,6 +251,81 @@ describe.skipIf(!isBuilt()).each(storages)(
       // All under one request: an entry that named another would be missing here.
       expect(ts.map(({ answers }) => answers.flatMap(({ entries }) => entries).length)).toSatisfy(
         (many: readonly number[]) => many.length > 0 && many.every((each) => each > 20),
+      );
+      expect(ours).toEqual(ts);
+    });
+
+    it("writes, answers and puts on record as the TypeScript service does, for every caller", async () => {
+      /** A version is each service's own, and so is a key it made by being asked here. */
+      const alike = (text: string): string =>
+        text
+          .replace(/"etag":"\\"[0-9a-f]+\\""/g, `"etag":"<version>"`)
+          .replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, (key) => (key === NO_KEY ? key : "<made>"));
+      /** Each record as its text, in the order of that: two alike in a list go by their keys. */
+      const everything = async (service: Recorded, keys: Keys): Promise<readonly string[]> =>
+        (await inTurn([ANN, MIA], (reader) => asked(service, keys, reader, READ_BACK)))
+          .flat()
+          .flatMap((answer) =>
+            Object.entries(
+              dataOf(answer) as Readonly<
+                Record<string, Readonly<{ items: readonly unknown[]; total: number }>>
+              >,
+            ),
+          )
+          .flatMap(([name, { items, total }]) => [
+            `${name} ${total}`,
+            ...items.map((item) => `${name} ${alike(JSON.stringify(item))}`).sort(),
+          ]);
+      const [ts = [], ours = []] = await inTurn([typescript, java], async (start) =>
+        inTurn(CALLERS, async ([name, as]) => {
+          const service: Recorded = await start();
+          const keys = await filled(service);
+          const before = await everything(service, keys);
+
+          return {
+            name,
+            before,
+            answers: await inTurn(MUTATIONS, async (document) => {
+              const [answer] = await asked(service, keys, as, [document]);
+
+              if (!answer) throw new Error("not answered");
+
+              return {
+                document,
+                said: { ...answer.said, body: alike(answer.said.body) },
+                entries: answer.entries.map(alike),
+                stored: await everything(service, keys),
+              };
+            }),
+          };
+        }),
+      );
+
+      expect(ts.map(({ answers }) => answers.map(({ said }) => said.status))).toEqual(
+        CALLERS.map(() => MUTATIONS.map((_, at) => (at === MUTATIONS.length - 1 ? 422 : 200))),
+      );
+
+      // Whether anything was stored for each, so that two services that let a caller
+      // do alike what they may not are seen.
+      const changed = ours.map(({ name, before, answers }) => [
+        name,
+        answers.filter(
+          ({ stored }, at) =>
+            JSON.stringify(stored) !== JSON.stringify(answers[at - 1]?.stored ?? before),
+        ).length,
+      ]);
+
+      expect(Object.fromEntries(changed)).toEqual({
+        nobody: 0,
+        "a caller with no role": 1,
+        "one who owns them all": 8,
+        "one who was let in to some": 4,
+        "one who was let in to none": 1,
+        // Who is anyone signed in, where no name is kept.
+        "one whose name no record is kept under": 1,
+      });
+      expect(ours.every(({ answers }) => answers.every(({ entries }) => entries.length > 0))).toBe(
+        true,
       );
       expect(ours).toEqual(ts);
     });

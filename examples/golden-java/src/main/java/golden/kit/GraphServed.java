@@ -4,52 +4,313 @@ package golden.kit;
 
 import java.util.Map;
 
+import golden.badges.BadgeRoutes;
+import golden.books.BookRoutes;
+import golden.desks.DeskRoutes;
+import golden.devices.DeviceRoutes;
 import golden.kit.GraphFields.Follow;
+import golden.members.MemberRoutes;
+import golden.messages.MessageRoutes;
+import golden.notes.NoteRoutes;
+import golden.notices.NoticeRoutes;
+import golden.oddities.OddityRoutes;
+import golden.orders.OrderRoutes;
+import golden.products.ProductRoutes;
+import golden.reactions.ReactionRoutes;
+import golden.seats.SeatRoutes;
+import golden.shelves.ShelfRoutes;
+import golden.tags.TagRoutes;
+import golden.teams.TeamRoutes;
+import golden.threads.ThreadRoutes;
+import golden.tokens.TokenRoutes;
+import golden.visits.VisitRoutes;
 
-/** The fields of the schema (schema.graphqls) that ask a handler, and which. */
+/**
+ * The fields of the schema (schema.graphqls) that ask a handler, and which. Each of Query and
+ * Mutation is said with the routes that ask the same: see {@link GraphFields}.
+ */
 final class GraphServed {
     static final GraphFields FIELDS =
             new GraphFields(
                     Map.ofEntries(
-                            Map.entry("order", "Order"),
-                            Map.entry("product", "Product"),
-                            Map.entry("book", "Book"),
-                            Map.entry("device", "Device"),
-                            Map.entry("seat", "Seat"),
-                            Map.entry("tag", "Tag"),
-                            Map.entry("oddity", "Oddity"),
-                            Map.entry("visit", "Visit"),
-                            Map.entry("token", "Token"),
-                            Map.entry("team", "Team"),
-                            Map.entry("badge", "Badge"),
-                            Map.entry("desk", "Desk"),
-                            Map.entry("member", "Member"),
-                            Map.entry("thread", "Thread"),
-                            Map.entry("message", "Message"),
-                            Map.entry("reaction", "Reaction"),
-                            Map.entry("note", "Note"),
-                            Map.entry("shelf", "Shelf"),
-                            Map.entry("notice", "Notice")),
+                            Map.entry("order", GraphFields.read("Order", OrderRoutes.class)),
+                            Map.entry(
+                                    "product",
+                                    GraphFields.read("Product", ProductRoutes.class)),
+                            Map.entry("book", GraphFields.read("Book", BookRoutes.class)),
+                            Map.entry("device", GraphFields.read("Device", DeviceRoutes.class)),
+                            Map.entry("seat", GraphFields.read("Seat", SeatRoutes.class)),
+                            Map.entry("tag", GraphFields.read("Tag", TagRoutes.class)),
+                            Map.entry("oddity", GraphFields.read("Oddity", OddityRoutes.class)),
+                            Map.entry("visit", GraphFields.read("Visit", VisitRoutes.class)),
+                            Map.entry("token", GraphFields.read("Token", TokenRoutes.class)),
+                            Map.entry("team", GraphFields.read("Team", TeamRoutes.class)),
+                            Map.entry("badge", GraphFields.read("Badge", BadgeRoutes.class)),
+                            Map.entry("desk", GraphFields.read("Desk", DeskRoutes.class)),
+                            Map.entry("member", GraphFields.read("Member", MemberRoutes.class)),
+                            Map.entry("thread", GraphFields.read("Thread", ThreadRoutes.class)),
+                            Map.entry(
+                                    "message",
+                                    GraphFields.read("Message", MessageRoutes.class)),
+                            Map.entry(
+                                    "reaction",
+                                    GraphFields.read("Reaction", ReactionRoutes.class)),
+                            Map.entry("note", GraphFields.read("Note", NoteRoutes.class)),
+                            Map.entry("shelf", GraphFields.read("Shelf", ShelfRoutes.class)),
+                            Map.entry("notice", GraphFields.read("Notice", NoticeRoutes.class))),
                     Map.ofEntries(
-                            Map.entry("orders", "Order"),
-                            Map.entry("products", "Product"),
-                            Map.entry("books", "Book"),
-                            Map.entry("devices", "Device"),
-                            Map.entry("seats", "Seat"),
-                            Map.entry("tags", "Tag"),
-                            Map.entry("oddities", "Oddity"),
-                            Map.entry("visits", "Visit"),
-                            Map.entry("tokens", "Token"),
-                            Map.entry("teams", "Team"),
-                            Map.entry("badges", "Badge"),
-                            Map.entry("desks", "Desk"),
-                            Map.entry("members", "Member"),
-                            Map.entry("threads", "Thread"),
-                            Map.entry("messages", "Message"),
-                            Map.entry("reactions", "Reaction"),
-                            Map.entry("notes", "Note"),
-                            Map.entry("shelves", "Shelf"),
-                            Map.entry("notices", "Notice")),
+                            Map.entry("orders", GraphFields.listed("Order", OrderRoutes.class)),
+                            Map.entry(
+                                    "products",
+                                    GraphFields.listed("Product", ProductRoutes.class)),
+                            Map.entry("books", GraphFields.listed("Book", BookRoutes.class)),
+                            Map.entry(
+                                    "devices",
+                                    GraphFields.listed("Device", DeviceRoutes.class)),
+                            Map.entry("seats", GraphFields.listed("Seat", SeatRoutes.class)),
+                            Map.entry("tags", GraphFields.listed("Tag", TagRoutes.class)),
+                            Map.entry(
+                                    "oddities",
+                                    GraphFields.listed("Oddity", OddityRoutes.class)),
+                            Map.entry("visits", GraphFields.listed("Visit", VisitRoutes.class)),
+                            Map.entry("tokens", GraphFields.listed("Token", TokenRoutes.class)),
+                            Map.entry("teams", GraphFields.listed("Team", TeamRoutes.class)),
+                            Map.entry("badges", GraphFields.listed("Badge", BadgeRoutes.class)),
+                            Map.entry("desks", GraphFields.listed("Desk", DeskRoutes.class)),
+                            Map.entry(
+                                    "members",
+                                    GraphFields.listed("Member", MemberRoutes.class)),
+                            Map.entry(
+                                    "threads",
+                                    GraphFields.listed("Thread", ThreadRoutes.class)),
+                            Map.entry(
+                                    "messages",
+                                    GraphFields.listed("Message", MessageRoutes.class)),
+                            Map.entry(
+                                    "reactions",
+                                    GraphFields.listed("Reaction", ReactionRoutes.class)),
+                            Map.entry("notes", GraphFields.listed("Note", NoteRoutes.class)),
+                            Map.entry("shelves", GraphFields.listed("Shelf", ShelfRoutes.class)),
+                            Map.entry(
+                                    "notices",
+                                    GraphFields.listed("Notice", NoticeRoutes.class))),
+                    Map.ofEntries(
+                            Map.entry(
+                                    "createOrder",
+                                    GraphFields.created("Order", OrderRoutes.class)),
+                            Map.entry(
+                                    "replaceOrder",
+                                    GraphFields.replaced("Order", OrderRoutes.class)),
+                            Map.entry(
+                                    "reviseOrder",
+                                    GraphFields.revised("Order", OrderRoutes.class)),
+                            Map.entry(
+                                    "deleteOrder",
+                                    GraphFields.removed("Order", OrderRoutes.class)),
+                            Map.entry(
+                                    "createProduct",
+                                    GraphFields.created("Product", ProductRoutes.class)),
+                            Map.entry(
+                                    "replaceProduct",
+                                    GraphFields.replaced("Product", ProductRoutes.class)),
+                            Map.entry(
+                                    "reviseProduct",
+                                    GraphFields.revised("Product", ProductRoutes.class)),
+                            Map.entry(
+                                    "deleteProduct",
+                                    GraphFields.removed("Product", ProductRoutes.class)),
+                            Map.entry(
+                                    "createBook",
+                                    GraphFields.created("Book", BookRoutes.class)),
+                            Map.entry(
+                                    "replaceBook",
+                                    GraphFields.replaced("Book", BookRoutes.class)),
+                            Map.entry(
+                                    "reviseBook",
+                                    GraphFields.revised("Book", BookRoutes.class)),
+                            Map.entry(
+                                    "deleteBook",
+                                    GraphFields.removed("Book", BookRoutes.class)),
+                            Map.entry(
+                                    "reviseDevice",
+                                    GraphFields.revised("Device", DeviceRoutes.class)),
+                            Map.entry(
+                                    "deleteDevice",
+                                    GraphFields.removed("Device", DeviceRoutes.class)),
+                            Map.entry(
+                                    "createSeat",
+                                    GraphFields.created("Seat", SeatRoutes.class)),
+                            Map.entry(
+                                    "replaceSeat",
+                                    GraphFields.replaced("Seat", SeatRoutes.class)),
+                            Map.entry(
+                                    "reviseSeat",
+                                    GraphFields.revised("Seat", SeatRoutes.class)),
+                            Map.entry(
+                                    "deleteSeat",
+                                    GraphFields.removed("Seat", SeatRoutes.class)),
+                            Map.entry("createTag", GraphFields.created("Tag", TagRoutes.class)),
+                            Map.entry("replaceTag", GraphFields.replaced("Tag", TagRoutes.class)),
+                            Map.entry("reviseTag", GraphFields.revised("Tag", TagRoutes.class)),
+                            Map.entry("deleteTag", GraphFields.removed("Tag", TagRoutes.class)),
+                            Map.entry(
+                                    "createOddity",
+                                    GraphFields.created("Oddity", OddityRoutes.class)),
+                            Map.entry(
+                                    "replaceOddity",
+                                    GraphFields.replaced("Oddity", OddityRoutes.class)),
+                            Map.entry(
+                                    "reviseOddity",
+                                    GraphFields.revised("Oddity", OddityRoutes.class)),
+                            Map.entry(
+                                    "deleteOddity",
+                                    GraphFields.removed("Oddity", OddityRoutes.class)),
+                            Map.entry(
+                                    "deleteVisit",
+                                    GraphFields.removed("Visit", VisitRoutes.class)),
+                            Map.entry(
+                                    "deleteToken",
+                                    GraphFields.removed("Token", TokenRoutes.class)),
+                            Map.entry(
+                                    "createTeam",
+                                    GraphFields.created("Team", TeamRoutes.class)),
+                            Map.entry(
+                                    "replaceTeam",
+                                    GraphFields.replaced("Team", TeamRoutes.class)),
+                            Map.entry(
+                                    "reviseTeam",
+                                    GraphFields.revised("Team", TeamRoutes.class)),
+                            Map.entry(
+                                    "deleteTeam",
+                                    GraphFields.removed("Team", TeamRoutes.class)),
+                            Map.entry(
+                                    "createBadge",
+                                    GraphFields.created("Badge", BadgeRoutes.class)),
+                            Map.entry(
+                                    "replaceBadge",
+                                    GraphFields.replaced("Badge", BadgeRoutes.class)),
+                            Map.entry(
+                                    "reviseBadge",
+                                    GraphFields.revised("Badge", BadgeRoutes.class)),
+                            Map.entry(
+                                    "deleteBadge",
+                                    GraphFields.removed("Badge", BadgeRoutes.class)),
+                            Map.entry(
+                                    "createDesk",
+                                    GraphFields.created("Desk", DeskRoutes.class)),
+                            Map.entry(
+                                    "replaceDesk",
+                                    GraphFields.replaced("Desk", DeskRoutes.class)),
+                            Map.entry(
+                                    "reviseDesk",
+                                    GraphFields.revised("Desk", DeskRoutes.class)),
+                            Map.entry(
+                                    "deleteDesk",
+                                    GraphFields.removed("Desk", DeskRoutes.class)),
+                            Map.entry(
+                                    "createMember",
+                                    GraphFields.created("Member", MemberRoutes.class)),
+                            Map.entry(
+                                    "replaceMember",
+                                    GraphFields.replaced("Member", MemberRoutes.class)),
+                            Map.entry(
+                                    "reviseMember",
+                                    GraphFields.revised("Member", MemberRoutes.class)),
+                            Map.entry(
+                                    "deleteMember",
+                                    GraphFields.removed("Member", MemberRoutes.class)),
+                            Map.entry(
+                                    "createThread",
+                                    GraphFields.created("Thread", ThreadRoutes.class)),
+                            Map.entry(
+                                    "replaceThread",
+                                    GraphFields.replaced("Thread", ThreadRoutes.class)),
+                            Map.entry(
+                                    "reviseThread",
+                                    GraphFields.revised("Thread", ThreadRoutes.class)),
+                            Map.entry(
+                                    "deleteThread",
+                                    GraphFields.removed("Thread", ThreadRoutes.class)),
+                            Map.entry(
+                                    "createMessage",
+                                    GraphFields.created("Message", MessageRoutes.class)),
+                            Map.entry(
+                                    "replaceMessage",
+                                    GraphFields.replaced("Message", MessageRoutes.class)),
+                            Map.entry(
+                                    "reviseMessage",
+                                    GraphFields.revised("Message", MessageRoutes.class)),
+                            Map.entry(
+                                    "deleteMessage",
+                                    GraphFields.removed("Message", MessageRoutes.class)),
+                            Map.entry(
+                                    "createReaction",
+                                    GraphFields.created("Reaction", ReactionRoutes.class)),
+                            Map.entry(
+                                    "replaceReaction",
+                                    GraphFields.replaced("Reaction", ReactionRoutes.class)),
+                            Map.entry(
+                                    "reviseReaction",
+                                    GraphFields.revised("Reaction", ReactionRoutes.class)),
+                            Map.entry(
+                                    "deleteReaction",
+                                    GraphFields.removed("Reaction", ReactionRoutes.class)),
+                            Map.entry(
+                                    "createNote",
+                                    GraphFields.created("Note", NoteRoutes.class)),
+                            Map.entry(
+                                    "replaceNote",
+                                    GraphFields.replaced("Note", NoteRoutes.class)),
+                            Map.entry(
+                                    "reviseNote",
+                                    GraphFields.revised("Note", NoteRoutes.class)),
+                            Map.entry(
+                                    "deleteNote",
+                                    GraphFields.removed("Note", NoteRoutes.class)),
+                            Map.entry(
+                                    "createShelf",
+                                    GraphFields.created("Shelf", ShelfRoutes.class)),
+                            Map.entry(
+                                    "replaceShelf",
+                                    GraphFields.replaced("Shelf", ShelfRoutes.class)),
+                            Map.entry(
+                                    "reviseShelf",
+                                    GraphFields.revised("Shelf", ShelfRoutes.class)),
+                            Map.entry(
+                                    "deleteShelf",
+                                    GraphFields.removed("Shelf", ShelfRoutes.class)),
+                            Map.entry(
+                                    "createNotice",
+                                    GraphFields.created("Notice", NoticeRoutes.class)),
+                            Map.entry(
+                                    "replaceNotice",
+                                    GraphFields.replaced("Notice", NoticeRoutes.class)),
+                            Map.entry(
+                                    "reviseNotice",
+                                    GraphFields.revised("Notice", NoticeRoutes.class)),
+                            Map.entry(
+                                    "deleteNotice",
+                                    GraphFields.removed("Notice", NoticeRoutes.class))),
+                    Map.ofEntries(
+                            Map.entry("Order", "etag"),
+                            Map.entry("Product", "etag"),
+                            Map.entry("Book", "etag"),
+                            Map.entry("Device", "etag"),
+                            Map.entry("Seat", "etag"),
+                            Map.entry("Tag", "etag"),
+                            Map.entry("Oddity", "etag"),
+                            Map.entry("Visit", "etag"),
+                            Map.entry("Token", "etag"),
+                            Map.entry("Team", "etag"),
+                            Map.entry("Badge", "etag"),
+                            Map.entry("Desk", "etag"),
+                            Map.entry("Member", "etag"),
+                            Map.entry("Thread", "etag"),
+                            Map.entry("Message", "etag"),
+                            Map.entry("Reaction", "etag"),
+                            Map.entry("Note", "etag"),
+                            Map.entry("Shelf", "etag"),
+                            Map.entry("Notice", "etag")),
                     Map.ofEntries(
                             Map.entry(
                                     "Member",

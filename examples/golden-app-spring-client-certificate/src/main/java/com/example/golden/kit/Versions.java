@@ -25,7 +25,7 @@ final class Versions {
     private Versions() {}
 
     /** A record's version: a hash of its JSON, which changes with anything a caller could see. */
-    static String of(Map<String, Object> record) {
+    static String of(Map<?, ?> record) {
         long hash = FNV_OFFSET;
 
         for (byte unit : Json.text(record).getBytes(StandardCharsets.UTF_8)) {

@@ -56,7 +56,13 @@ import {
   resourceFromForm,
   targetFromForm,
 } from "@formationjs/resource";
-import { emitGraph, emitGraphSchema, graphSchemaOf } from "@formationjs/server-kit";
+import {
+  emitGraph,
+  emitGraphSchema,
+  graphIdentifies,
+  graphRecords,
+  graphSchemaOf,
+} from "@formationjs/server-kit";
 import { format } from "prettier";
 
 // Built before this runs, as for every golden that runs the CLI.
@@ -217,7 +223,8 @@ const table = (name, rows) => ({
 // ---- GraphQL ----------------------------------------------------------------------
 //
 // One graph over every resource, the thirteen that are open and the six with
-// rules. It reads and writes nothing. The spec holds it to three on Hono:
+// rules, with a mutation for each operation of theirs that writes. The spec holds
+// it to three on Hono:
 //
 //   typescript/graphql        over the thirteen, which nobody is asked about
 //   typescript/graphql-ruled  over seven of them under the Rust service's rules,
@@ -226,7 +233,9 @@ const table = (name, rows) => ({
 //
 // Three, because a TypeScript project puts its reads on record or does not, and
 // here the six do and the thirteen do not. The first two are made by the
-// emitters a project has its own from, and read only, as the Java one does.
+// emitters a project has its own from. Each is given the very resources the Java
+// routes are generated from, so that nothing here says a second time what may be
+// done with one.
 
 const TWIN = "typescript/graphql";
 const RULED_TWIN = "typescript/graphql-ruled";
@@ -275,26 +284,28 @@ const inFolder = (folder, files) =>
 const graphOver = ({ resources, app, handlers, guards }) => {
   const schema = valueOf(app, graphSchemaOf(resources));
   const guarded = guards !== undefined;
+  const input = {
+    schema,
+    served: named(resources).map(({ resource, name }) => ({
+      resource,
+      name,
+      handlers: handlers(name),
+      guarded: guarded && isGuarded(guards[resource.slug].access),
+    })),
+    app,
+    ...(guarded ? { audited: "reads-and-writes" } : {}),
+  };
 
   return [
     { path: "schema.ts", content: emitGraphSchema(schema) },
-    {
-      path: "graph.ts",
-      content: emitGraph({
-        schema,
-        served: named(resources).map(({ resource, name }) => ({
-          resource,
-          name,
-          handlers: handlers(name),
-          guarded: guarded && isGuarded(guards[resource.slug].access),
-        })),
-        app,
-        ...(guarded ? { audited: "reads-and-writes" } : {}),
-      }),
-    },
+    { path: "graph.ts", content: emitGraph(input) },
     {
       path: "routes.ts",
-      content: emitGraphRoutes({ app, identifies: guarded, records: guarded }),
+      content: emitGraphRoutes({
+        app,
+        identifies: graphIdentifies(input),
+        records: graphRecords(input),
+      }),
     },
   ];
 };
@@ -315,6 +326,10 @@ const openTwin = (open, all) =>
           ({ resource, name }) =>
             `import type { ${resource.name}Repository } from "${moduleOf(name, "repository")}";`,
         ),
+        "",
+        // What an entry on record is, which each golden's handlers declare for
+        // themselves, and alike. An app module says it once for all of its own.
+        'export type { Arrived, Audit, AuditEntry } from "../../../golden-api/linked/src/app";',
         "",
         "/** The storage of each resource, as an app module says it where there is one. */",
         "export type Repositories = Readonly<{",
@@ -376,11 +391,7 @@ const generate = async () => {
   ];
   const resources = await resourcesOf(entries);
   const rules = rulesOf(resources);
-  // All of them again, as a graph that reads and writes nothing is given them.
-  const readable = await resourcesOf(
-    entries.map((entry) => ({ ...entry, operations: ["list", "read"] })),
-  );
-  const open = readable.slice(0, SCHEMAS.length);
+  const open = resources.slice(0, SCHEMAS.length);
   const files = [
     ...filesOf(
       "build",
@@ -438,7 +449,7 @@ const generate = async () => {
       "graphql",
       emitSpringGraph({
         basePackage: BASE,
-        served: readable.map((resource) => ({
+        served: resources.map((resource) => ({
           resource,
           access: rules[resource.slug]?.access,
           records: rules[resource.slug]?.records,
@@ -472,13 +483,11 @@ const generate = async () => {
     ),
     table("patterns", patternTable()),
     table("numbers", numberTable()),
-    ...(await openTwin(open, readable)),
+    ...(await openTwin(open, resources)),
     ...(await ruledTwin(
       ruledAmong(open).map(({ resource }) => resource),
       Object.fromEntries(
-        // Of every operation, and not of the two a graph reads by: a resource that
-        // asks who is calling for one of them is handed the caller for all.
-        ruledAmong(resources).map(({ resource, access }) => [resource.slug, { access }]),
+        ruledAmong(open).map(({ resource, access }) => [resource.slug, { access }]),
       ),
     )),
   ];

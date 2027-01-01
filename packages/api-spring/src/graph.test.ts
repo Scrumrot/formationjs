@@ -54,6 +54,18 @@ const contentOf = (output: SpringGraphOutput, end: string): string => {
   return found.content;
 };
 
+/** Each field of `Query` and `Mutation`, with what it is said to ask and of which routes. */
+const entriesOf = (served: string): readonly (readonly string[])[] =>
+  [
+    ...served.matchAll(
+      /Map\.entry\(\s*"(\w+)",\s*GraphFields\.(\w+)\(\s*"(\w+)",\s*(\w+)Routes\.class\)/g,
+    ),
+  ].map(([, name = "", asks = "", type = "", routes]) => {
+    expect(routes).toBe(type);
+
+    return [name, asks, type];
+  });
+
 describe("emitSpringGraph", () => {
   it("writes the schema every other target has, as a file of the jar", () => {
     const schema = graphSchemaOf([NOTE]);
@@ -68,8 +80,10 @@ describe("emitSpringGraph", () => {
     const { files } = emit();
     const served = contentOf(emit(), "kit/GraphServed.java");
 
-    expect(served).toContain('Map.entry("note", "Note")');
-    expect(served).toContain('Map.entry("notes", "Note")');
+    expect(entriesOf(served)).toEqual([
+      ["note", "read", "Note"],
+      ["notes", "listed", "Note"],
+    ]);
     expect(files.length).toBeGreaterThan(12);
     files
       .filter(({ path }) => path.endsWith(".java"))
@@ -82,6 +96,50 @@ describe("emitSpringGraph", () => {
           path,
         ).toEqual([]);
       });
+  });
+
+  // A handler answers whatever it is asked, whether or not there is a route for it.
+  // So each field names the routes that do the same, and a field for an operation
+  // those lack does not compile. That is seen by Java: examples/golden-java is
+  // compiled with every resource it has.
+  it.each<readonly [NonNullable<ResourceOptions["operations"]>, readonly (readonly string[])[]]>([
+    [["read"], [["note", "read", "Note"]]],
+    [
+      ["create", "read"],
+      [
+        ["note", "read", "Note"],
+        ["createNote", "created", "Note"],
+      ],
+    ],
+    [
+      ["read", "update"],
+      [
+        ["note", "read", "Note"],
+        ["replaceNote", "replaced", "Note"],
+        ["reviseNote", "revised", "Note"],
+      ],
+    ],
+    [
+      ["list", "read", "create", "update", "delete"],
+      [
+        ["note", "read", "Note"],
+        ["notes", "listed", "Note"],
+        ["createNote", "created", "Note"],
+        ["replaceNote", "replaced", "Note"],
+        ["reviseNote", "revised", "Note"],
+        ["deleteNote", "removed", "Note"],
+      ],
+    ],
+  ])("writes a field for each operation of %j and for no other", (operations, due) => {
+    const output = emit({ served: [open(resourceOf("Note", { operations }))] });
+    const served = contentOf(output, "kit/GraphServed.java");
+    const schema = contentOf(output, "schema.graphqls");
+
+    expect(entriesOf(served)).toEqual(due);
+    expect(served).toContain("import com.example.shop.notes.NoteRoutes;\n");
+    expect(schema.includes("type Mutation {")).toBe(
+      due.some(([name]) => /^[a-z]+N/.test(name ?? "")),
+    );
   });
 
   it("holds a query to the limits every other target does", () => {
@@ -97,21 +155,37 @@ describe("emitSpringGraph", () => {
       calls: limit("MAX_CALLS"),
       lists: limit("MAX_LISTS"),
       cost: limit("MAX_COST"),
+      writes: limit("MAX_WRITES"),
+      key: limit("MAX_KEY"),
+      match: limit("MAX_MATCH"),
     }).toEqual({
       document: GRAPH_LIMITS.document,
       depth: GRAPH_LIMITS.depth,
       calls: GRAPH_LIMITS.calls,
       lists: GRAPH_LIMITS.lists,
       cost: GRAPH_LIMITS.cost,
+      writes: GRAPH_LIMITS.writes,
+      key: GRAPH_LIMITS.key,
+      match: GRAPH_LIMITS.match,
     });
   });
 
   it.each<readonly [string, Partial<SpringGraphInput>, RegExp]>([
     ["nothing to answer for", { served: [] }, /There is no resource for GraphQL to answer for/],
     [
-      "a write",
-      { served: [open(resourceOf("Note", { operations: ["list", "read", "delete"] }))] },
-      /writes nothing yet: "Note" was given with "delete" besides/,
+      "a write by nobody, of records that are some callers'",
+      {
+        served: [
+          {
+            resource: resourceOf("Note", { operations: ["read", "delete"] }),
+            access: {
+              access: { read: { kind: "signed-in" }, delete: { kind: "anyone" } },
+            },
+            records: { ...EVERY_RECORD, delete: { kind: "caller-field", field: "note" } },
+          },
+        ],
+      },
+      /nobody is asked who they are to delete\./,
     ],
     [
       "records that are some callers', where nobody is asked who they are",

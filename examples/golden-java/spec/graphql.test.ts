@@ -52,7 +52,7 @@ import * as twin from "../typescript/graphql/graph";
 import type { Repositories } from "../typescript/graphql/repositories";
 import { createGraphRoutes } from "../typescript/graphql/routes";
 import { schemaText } from "../typescript/graphql/whole";
-import { dueOf, PARTS } from "./graphql-parts";
+import { PARTS } from "./graphql-parts";
 import type { JavaStorage } from "./service";
 import {
   dropSchemas,
@@ -70,11 +70,11 @@ import {
 // answers is compared whole, its body to the character: so the order of `data`
 // and of `errors` is compared too, and every place an error says.
 //
-// One graph over every resource, which reads and writes nothing. This asks it for
-// the thirteen that are open, where nobody is asked who they are. What is for
-// some callers is asked for in `graphql-callers.test.ts` and
-// `graphql-records.test.ts`. Where the two part is in `PARTS`
-// (`graphql-parts.ts`), each with what both answer.
+// One graph over every resource. This asks it what the thirteen that are open hold,
+// where nobody is asked who they are. What is for some callers is asked for in
+// `graphql-callers.test.ts` and `graphql-records.test.ts`, and what is written in
+// `graphql-writes.test.ts`. Where the two part is in `PARTS` (`graphql-parts.ts`),
+// each with what both answer.
 
 const memory = (): Repositories => ({
   ...memoryRepositories(),
@@ -128,10 +128,19 @@ afterAll(async () => {
 });
 
 describe("the schema", () => {
-  it("is the TypeScript service's, and one that writes nothing says nothing of a write", () => {
+  it("is the TypeScript service's, with every write its resources have", () => {
     expect(textOf("../src/main/resources/schema.graphqls")).toBe(schemaText);
     expect(schemaText).toContain("  member(id: ID!): Member\n");
-    expect(schemaText).not.toMatch(/Mutation|etag|ifMatch/);
+
+    const mutation = buildSchema(schemaText).getMutationType()?.getFields() ?? {};
+
+    expect(Object.keys(mutation).filter((name) => name.endsWith("Member"))).toEqual([
+      "createMember",
+      "replaceMember",
+      "reviseMember",
+      "deleteMember",
+    ]);
+    expect(mutation["deleteMember"]?.args.map(({ name }) => name)).toEqual(["id", "ifMatch"]);
   });
 
   it("is asked under the limits the TypeScript and the Rust service have", () => {
@@ -144,7 +153,16 @@ describe("the schema", () => {
     );
     const java = kit.join("\n");
     const rust = textOf("../../golden-rust/src/graphql/graph.rs");
-    const shared = ["MAX_DOCUMENT", "MAX_DEPTH", "MAX_CALLS", "MAX_LISTS", "MAX_COST", "MAX_KEY"];
+    const shared = [
+      "MAX_DOCUMENT",
+      "MAX_DEPTH",
+      "MAX_CALLS",
+      "MAX_WRITES",
+      "MAX_LISTS",
+      "MAX_COST",
+      "MAX_KEY",
+      "MAX_MATCH",
+    ];
 
     expect(shared.map((name) => [name, limitIn(java, name)])).toEqual(
       shared.map((name) => [name, (twin as unknown as Record<string, number>)[name]]),
@@ -224,7 +242,7 @@ describe.skipIf(!isBuilt()).each(storages)("GraphQL on Java, $name", ({ service 
     expect(requests.length).toBeGreaterThan(10);
     // What each is due, so that two services that are wrong alike are seen.
     expect(ts.map(({ status }, at) => [requests[at]?.said, status])).toEqual(
-      requests.map((request) => [request.said, dueOf(request)]),
+      requests.map((request) => [request.said, request.due]),
     );
     expect(requests.map(({ said }, at) => ({ said, ...java[at] }))).toEqual(
       requests.map(({ said }, at) => ({ said, ...ts[at] })),
@@ -372,12 +390,14 @@ describe.skipIf(!isBuilt()).each(storages)("GraphQL on Java, $name", ({ service 
 
     expect(Object.keys(roots)).toEqual(expect.arrayContaining(SLUGS.flat()));
 
-    // A moment a server stamped is its own.
+    // A moment a server stamped is its own, and so is the version it gives a record.
     const stamped = (text: string): string =>
-      text.replace(
-        /"(createdAt|updatedAt|createdOn|modifiedAt)":"[^"]+"/g,
-        (_, name: string) => `"${name}":"<stamped>"`,
-      );
+      text
+        .replace(
+          /"(createdAt|updatedAt|createdOn|modifiedAt)":"[^"]+"/g,
+          (_, name: string) => `"${name}":"<stamped>"`,
+        )
+        .replace(/"etag":"\\"[0-9a-f]+\\""/g, `"etag":"<version>"`);
     const [ts = [], fromJava = []] = await Promise.all(
       [typescript(), await service()].map((ask) =>
         inTurn(SLUGS, async ([root, slug]) => {
@@ -405,7 +425,11 @@ describe.skipIf(!isBuilt()).each(storages)("GraphQL on Java, $name", ({ service 
             const { data } = JSON.parse(said.body) as Readonly<{
               data: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
             }>;
-            const answered = data[root] ?? {};
+            const { etag, ...answered } = data[root] ?? {};
+            const routed = await ask(`/${slug}/${encodeURIComponent(String(key))}`, {});
+
+            expect([slug, etag]).toEqual([slug, routed.headers.get("etag")]);
+            expect(etag).toMatch(/^"[0-9a-f]+"$/);
 
             // The route's own values, for each field the schema can say. A
             // nested value is held to TypeScript's below, since the schema
@@ -452,10 +476,12 @@ describe.skipIf(!isBuilt()).each(storages)("GraphQL on Java, $name", ({ service 
 
           expect(records.length).toBeGreaterThan(2);
 
-          // A value inside another is held to TypeScript's above.
+          // A value inside another is held to TypeScript's above, and a version to
+          // its route: no record of a list has one there.
           const names = Object.values(type.getFields())
             .filter((one) => !/[[]/.test(String(one.type)) && !isObjectType(getNamedType(one.type)))
-            .map(({ name }) => name);
+            .map(({ name }) => name)
+            .filter((name) => name !== "etag");
           const cursors = page.getFields()["next"] !== undefined;
           const takes = field.args.map(({ name, type: taken }) => `$${name}: ${String(taken)}`);
           const document = `query (${takes.join(", ")}) { ${slug}(${field.args.map(({ name }) => `${name}: $${name}`).join(", ")}) { items { ${names.join(" ")} } total${cursors ? " next" : ""} } }`;
