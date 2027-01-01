@@ -18,11 +18,13 @@ import { CLIPPY, complaintsOf, declaring, scratchCrate, SLOW } from "./crate";
 // A graph is written with a caller where a resource asks for one, and with a
 // record where the project keeps its reads, and with neither, or either alone.
 // What it has no use for is left out, and leaving out too little is a warning in
-// Rust, and too much an error. The committed graphs are the two ends: the linked
-// project's has neither and the guarded one's has both. So the four are compiled
-// here, each over a project of its own, with resources that are asked for in
-// every way there is: by a rule and by none, listed and not read, read and not
-// listed.
+// Rust, and too much an error. So the four are compiled here, each over a project
+// of its own, with resources that are asked for in every way there is: by a rule
+// and by none, listed and not read, read and not listed.
+//
+// And so with what a graph writes. One that only creates is handed no key and no
+// version, and one that only deletes no input. The committed graphs make every
+// write there is, or none.
 //
 // In the 2021 edition, as the other scratch crates are: the committed ones are
 // compiled in the 2024 one, and a graph may be written into either.
@@ -47,12 +49,33 @@ const ENTRIES: readonly Entry[] = [
   { schema: "../linked/schemas/member.json", operations: ["list", "read"], read: "signed-in" },
 ];
 
-const PROJECTS: readonly (readonly [module: string, asks: boolean, audited: Kept])[] = [
+type Project = readonly [
+  module: string,
+  asks: boolean,
+  audited: Kept,
+  writes?: readonly Operation[],
+];
+
+const PROJECTS: readonly Project[] = [
   ["neither", false, "writes"],
   ["who_alone", true, "writes"],
   ["record_alone", false, "reads-and-writes"],
   ["both", true, "reads-and-writes"],
+  ["creates", false, "writes", ["create"]],
+  ["deletes", true, "writes", ["delete"]],
+  ["updates", true, "reads-and-writes", ["update"]],
+  ["creates_kept", true, "reads-and-writes", ["create"]],
+  ["deletes_kept", false, "reads-and-writes", ["delete"]],
+  ["every_write", true, "writes", ["create", "update", "delete"]],
 ];
+
+/** What each resource of a project can be asked, and the last can only be written. */
+const entriesOf = (writes: readonly Operation[] = []): readonly Entry[] =>
+  ENTRIES.map((entry, at) => ({
+    ...entry,
+    operations:
+      writes.length > 0 && at === ENTRIES.length - 1 ? writes : [...entry.operations, ...writes],
+  }));
 
 const valueOf = <T>(
   outcome: Readonly<{ kind: "ok"; value: T }> | Readonly<{ kind: "failed" }>,
@@ -63,8 +86,8 @@ const valueOf = <T>(
 };
 
 /** The resources a graph is over, as the project's are, told of one another. */
-const resources = () => {
-  const forms = ENTRIES.map(({ schema, key, operations }) => {
+const resourcesOf = (entries: readonly Entry[]) => {
+  const forms = entries.map(({ schema, key, operations }) => {
     const document = JSON.parse(readFileSync(here(schema), "utf8")) as Readonly<{ title: string }>;
 
     return {
@@ -78,22 +101,23 @@ const resources = () => {
 };
 
 const accessOf = ({ read, operations }: Entry): Access => {
-  const resolved = resolveAccess({ read }, operations);
+  const resolved = resolveAccess({ read, write: "signed-in" }, operations);
 
   if (resolved.kind !== "resolved") throw new Error("an operation has no rule");
 
   return resolved.access;
 };
 
-const graphOf = (module: string, asks: boolean, audited: Kept): AxumGraphInput => {
+const graphOf = ([module, asks, audited, writes]: Project): AxumGraphInput => {
   const from = `crate::${module}::app`;
+  const entries = entriesOf(writes);
 
   return {
-    served: resources().map((resource, at) => ({
+    served: resourcesOf(entries).map((resource, at) => ({
       resource,
       module: `crate::${module}::resources::${resource.plural.toLowerCase()}`,
       ...(asks
-        ? { access: { from, challenge: "Bearer", access: accessOf(ENTRIES[at] as Entry) } }
+        ? { access: { from, challenge: "Bearer", access: accessOf(entries[at] as Entry) } }
         : {}),
     })),
     audited,
@@ -101,11 +125,9 @@ const graphOf = (module: string, asks: boolean, audited: Kept): AxumGraphInput =
   };
 };
 
-const configOf = (
-  module: string,
-  asks: boolean,
-  audited: Kept,
-): Parameters<typeof generateProject>[0] => ({
+const configOf = ([module, asks, audited, writes]: Project): Parameters<
+  typeof generateProject
+>[0] => ({
   server: {
     api: "axum",
     db: "postgres",
@@ -114,11 +136,13 @@ const configOf = (
     audit: audited,
     ...(asks ? { auth: "oidc" as const } : {}),
   },
-  resources: ENTRIES.map(({ schema, key, operations, read }) => ({
+  resources: entriesOf(writes).map(({ schema, key, operations, read }) => ({
     schema: here(schema),
     operations: [...operations],
     ...(key === undefined ? {} : { key }),
-    ...(asks ? { access: { read: typeof read === "string" ? read : [...read] } } : {}),
+    ...(asks
+      ? { access: { read: typeof read === "string" ? read : [...read], write: "signed-in" } }
+      : {}),
   })),
 });
 
@@ -128,9 +152,10 @@ describe("every way of writing a graph, in Rust", () => {
     async () => {
       const crate = await scratchCrate("graphs");
       const written = await Promise.all(
-        PROJECTS.map(async ([module, asks, audited]): Promise<readonly SourceFile[]> => {
-          const project = await generateProject(configOf(module, asks, audited), crate.root);
-          const graph = emitAxumGraph(graphOf(module, asks, audited));
+        PROJECTS.map(async (one): Promise<readonly SourceFile[]> => {
+          const [module, asks, audited, writes] = one;
+          const project = await generateProject(configOf(one), crate.root);
+          const graph = emitAxumGraph(graphOf(one));
 
           expect(
             [...project.diagnostics, ...graph.diagnostics]
@@ -144,7 +169,7 @@ describe("every way of writing a graph, in Rust", () => {
           expect([module, source.includes("Caller"), source.includes("AuditEntry")]).toEqual([
             module,
             asks,
-            audited === "reads-and-writes",
+            audited === "reads-and-writes" || writes !== undefined,
           ]);
 
           return [
@@ -161,7 +186,9 @@ describe("every way of writing a graph, in Rust", () => {
         }),
       );
 
-      expect(written.flat().filter(({ path }) => basename(path) === "graph.rs")).toHaveLength(4);
+      expect(written.flat().filter(({ path }) => basename(path) === "graph.rs")).toHaveLength(
+        PROJECTS.length,
+      );
       await crate.write([...written.flat(), declaring(PROJECTS.map(([module]) => module))]);
 
       const { code, output } = await crate.cargo(CLIPPY);

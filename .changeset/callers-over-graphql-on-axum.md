@@ -16,9 +16,9 @@ and the audit log now hold over `POST /graphql` on Rust as they do over the rout
 - With `"audit": "reads-and-writes"`, what a query reads is put on record as the routes
   put it there, all under the request's one id, and a request that is refused whole is on
   record as what it asked for. A request that cannot be put on record is not answered.
-  `create_graph` takes the `Audit` as its second argument, and `emitAxumGraph` takes
+  Where anything goes on record, `create_graph` takes the `Audit` as its second argument, and `emitAxumGraph` takes
   `audit`, the module that declares an entry.
 
 A graph over resources with neither is written with neither. Rules about one record are
-still refused, since the Rust routes have none, and so are mutations. A project cannot
-ask for GraphQL on Rust yet: `"graphql"` beside `--api axum` is still refused.
+still refused, since the Rust routes have none. A project cannot ask for GraphQL on Rust
+yet: `"graphql"` beside `--api axum` is still refused.

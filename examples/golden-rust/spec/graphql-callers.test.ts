@@ -1,36 +1,31 @@
 import { readFileSync } from "node:fs";
-import { request as httpRequest } from "node:http";
 import { fileURLToPath } from "node:url";
 
-import { Hono } from "hono";
-import { Client, Pool } from "pg";
-import { afterAll, describe, expect, it, onTestFinished, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { createGraphRoutes } from "../typescript/graphql/guarded/routes";
 import { schemaText as guardedText } from "../typescript/graphql/guarded/schema";
 import { schemaText as linkedText } from "../typescript/graphql/linked/schema";
-import type { AuditEntry, Identify, Repositories } from "../typescript/guarded/src/app";
-import {
-  createApp,
-  memoryRepositories,
-  postgresRepositories,
-  roles as ROLES,
-} from "../typescript/guarded/src/app";
-import type { Keys, Said } from "./graphql-asking";
-import {
-  askedBy,
-  GROUPS,
-  inTurn,
-  JSON_TYPE,
-  made,
-  named,
-  staffed,
-  withPlace,
-} from "./graphql-asking";
+import { memoryRepositories, roles as ROLES } from "../typescript/guarded/src/app";
+import { askedBy, inTurn, JSON_TYPE, made, named, withPlace, GROUPS } from "./graphql-asking";
 import type { Request } from "./graphql-requests";
 import { APART, nest } from "./graphql-requests";
-import type { Ask } from "./serving";
-import { DATABASE_URL, isBuilt, rustServiceHeard } from "./serving";
+import type { Headers } from "./graphql-services";
+import {
+  AUDITOR,
+  CALLERS,
+  CLERK,
+  NOBODY,
+  OUT_OF_REACH,
+  SIGNED_IN,
+  bare,
+  filled,
+  put,
+  query,
+  servedBy,
+  settled,
+  storages,
+} from "./graphql-services";
+import { isBuilt } from "./serving";
 
 // GraphQL on Rust over a project that asks who is calling and keeps its reads:
 // the linked project's four resources, with a rule on each (guarded/). Every
@@ -46,276 +41,6 @@ import { DATABASE_URL, isBuilt, rustServiceHeard } from "./serving";
 //   badges   anyone
 //   desks    whoever is signed in
 //   members  anyone lists them, a clerk or an auditor reads one
-
-type Headers = Readonly<Record<string, string>>;
-
-const as = (subject: string, ...roles: readonly string[]): Headers => ({
-  "x-golden-caller": subject,
-  "x-golden-roles": roles.join(","),
-});
-
-const NOBODY: Headers = {};
-const SIGNED_IN = as("sam");
-const CLERK = as("cleo", "clerk");
-const AUDITOR = as("ada", "auditor");
-const BOTH = as("bo", "auditor", "clerk");
-/** Whose request neither service can find the sender of: whatever knows its callers is down. */
-const OUT_OF_REACH = as("out-of-reach");
-
-const CALLERS: readonly (readonly [string, Headers])[] = [
-  ["nobody", NOBODY],
-  ["a caller with no role", SIGNED_IN],
-  ["a clerk", CLERK],
-  ["an auditor", AUDITOR],
-  ["a clerk who is an auditor", BOTH],
-];
-
-/** The TypeScript half of `ByHeader` in `src/main.rs`. */
-const identify: Identify = async (header) => {
-  const subject = header("x-golden-caller");
-
-  if (subject === undefined) return { kind: "anonymous" };
-  if (subject === "out-of-reach") throw new Error("nobody could be asked");
-
-  return {
-    kind: "identified",
-    subject,
-    roles: (header("x-golden-roles") ?? "").split(",").filter((role) => role !== ""),
-  };
-};
-
-/** A way to ask with exactly the header lines given, and be told the whole answer. */
-type AskInLines = (
-  lines: readonly string[],
-  body: string,
-) => Promise<Readonly<{ status: number; body: string }>>;
-
-/** One of the two services, and what it has put on record so far, an entry each. */
-type Service = Readonly<{
-  ask: Ask;
-  inLines: AskInLines;
-  entries: () => Promise<readonly Readonly<Record<string, unknown>>[]>;
-}>;
-
-const servedBy = (repositories: Repositories): Service => {
-  const entries: AuditEntry[] = [];
-  const audit = (entry: AuditEntry): void => {
-    entries.push(entry);
-  };
-  const app = new Hono()
-    .route("/graphql", createGraphRoutes(repositories, identify, audit))
-    .route("/", createApp(repositories, undefined, identify, audit));
-
-  return {
-    ask: async (path, init) => app.request(path, init),
-    inLines: async (lines, body) => {
-      const answer = await app.request(
-        "/graphql",
-        { method: "POST", body },
-        { incoming: { rawHeaders: lines } },
-      );
-
-      return { status: answer.status, body: await answer.text() };
-    },
-    entries: async () => entries.slice(),
-  };
-};
-
-const MIGRATION = fileURLToPath(
-  new URL("../guarded/migrations/0001_create_tables.sql", import.meta.url),
-);
-
-/** The TypeScript service over PostgreSQL, in a schema of its own that goes when the case does. */
-const inTheirPostgres = async (url: string): Promise<Service> => {
-  const schema = `golden_rust_callers_${process.pid}_${Date.now()}`;
-  const client = new Client({ connectionString: url });
-  const pool = new Pool({ connectionString: url, max: 4, options: `-c search_path=${schema}` });
-
-  await client.connect();
-  await client.query(`create schema "${schema}"`);
-  onTestFinished(async () => {
-    await pool.end();
-    await client.query(`drop schema if exists "${schema}" cascade`);
-    await client.end();
-  });
-  await pool.query(readFileSync(MIGRATION, "utf8"));
-
-  return servedBy(postgresRepositories(pool));
-};
-
-const inRust = async (environment: Readonly<Record<string, string>> = {}): Promise<Service> => {
-  const { ask, printed } = await rustServiceHeard({
-    GOLDEN_APP: "graphql-guarded",
-    ...environment,
-  });
-  const recorded = (): readonly Readonly<Record<string, unknown>>[] =>
-    printed()
-      .filter((line) => line.startsWith("{"))
-      .map((line) => JSON.parse(line) as Readonly<Record<string, unknown>>);
-
-  return {
-    ask,
-    inLines: async (lines, body) => {
-      const { port } = new URL((await ask("/badges")).url);
-
-      return new Promise((resolve, reject) => {
-        const sent = httpRequest(
-          {
-            port,
-            host: "127.0.0.1",
-            path: "/graphql",
-            method: "POST",
-            headers: [...lines, "host", "127.0.0.1", "content-length", String(body.length)],
-          },
-          (answer) => {
-            answer.setEncoding("utf8");
-            void answer
-              .toArray()
-              .then((parts) =>
-                resolve({ status: answer.statusCode ?? 0, body: parts.map(String).join("") }),
-              );
-          },
-        );
-
-        sent.once("error", reject);
-        sent.end(body);
-      });
-    },
-    // The service writes its entries as lines of its output, in order. So all
-    // that went before are here once one that is asked for now is.
-    entries: async () => {
-      const last = (await ask("/badges/the-last-one")).headers.get("x-request-id");
-
-      return vi.waitFor(
-        () => {
-          const all = recorded();
-          const at = all.findIndex(({ request }) => request === last);
-
-          expect(at).toBeGreaterThan(-1);
-
-          return all.slice(0, at);
-        },
-        { timeout: 20_000, interval: 5 },
-      );
-    },
-  };
-};
-
-const schemas: string[] = [];
-
-/** Both services over one kind of storage, each with nothing in it. */
-type Both = readonly [name: string, () => Promise<readonly [typescript: Service, rust: Service]>];
-
-const overPostgres = (url: string): Both => [
-  "in Postgres",
-  async () => {
-    const schema = `golden_rust_callers_${process.pid}_rust_${schemas.length + 1}`;
-
-    schemas.push(schema);
-
-    return [
-      await inTheirPostgres(url),
-      await inRust({ GOLDEN_DATABASE_URL: url, GOLDEN_SCHEMA: schema }),
-    ];
-  },
-];
-
-const storages: readonly Both[] = [
-  ["in memory", async () => [servedBy(memoryRepositories()), await inRust()]],
-  ...(DATABASE_URL === undefined ? [] : [overPostgres(DATABASE_URL)]),
-];
-
-afterAll(async () => {
-  if (DATABASE_URL === undefined) return;
-
-  const client = new Client({ connectionString: DATABASE_URL });
-
-  await client.connect();
-  await inTurn(schemas, (schema) => client.query(`drop schema if exists "${schema}" cascade`));
-  await client.end();
-});
-
-/** The records the requests read, made by somebody who may. */
-const filled = (ask: Ask): Promise<Keys> =>
-  staffed((path, init) =>
-    ask(path, { ...init, headers: { ...(init?.headers as Headers | undefined), ...BOTH } }),
-  );
-
-const query = (document: string, variables?: unknown): string =>
-  JSON.stringify({ query: document, ...(variables === undefined ? {} : { variables }) });
-
-/**
- * An entry as it was written, in the order its parts were, with nothing of when
- * or of which request, and nothing of where the connection came from: the
- * TypeScript service is asked in process here, where there is none.
- */
-const bare = (keys: Keys, entry: Readonly<Record<string, unknown>>): string =>
-  named(
-    keys,
-    JSON.stringify(
-      Object.fromEntries(
-        Object.entries(entry).filter(([name]) => !["log", "at", "request", "peer"].includes(name)),
-      ),
-    ),
-  );
-
-/**
- * What each request was answered, and what went on record of it: the entries
- * that name the id its answer says it had. In the order of their text and not of
- * their writing, since the TypeScript service reads the records of a page side
- * by side, and which is done first is the storage's to say.
- */
-const put = async (service: Service, keys: Keys, requests: readonly string[], headers: Headers) => {
-  const answers = await inTurn(requests, (body) =>
-    askedBy(service.ask, keys, body, { ...JSON_TYPE, ...headers }),
-  );
-  const entries = await service.entries();
-  // Once over the entries, of which there are tens of thousands.
-  const byRequest = new Map<unknown, readonly string[]>(
-    answers.map(({ request }) => [request, []]),
-  );
-
-  entries.forEach((entry) => {
-    const so = byRequest.get(entry["request"]);
-
-    if (so !== undefined) byRequest.set(entry["request"], so.concat(bare(keys, entry)));
-  });
-
-  return answers.map(({ said, request }) => ({
-    said,
-    request,
-    entries: [...(byRequest.get(request) ?? [])].sort(),
-  }));
-};
-
-/**
- * An answer with its errors in the order of where they are, for two answers to be
- * compared by what they say and not by which was said first. Where a query is
- * refused several things, `graphql` lists them as each is settled, which is as
- * the storage of each field answers, and so not one order for one query. The
- * Rust service asks one thing after another and lists them as the query has
- * them: that is asked for below, of a mixed query.
- */
-const settled = (said: Said): Said => {
-  if (!said.body.startsWith('{"data"')) return said;
-
-  const { data, errors } = JSON.parse(said.body) as Readonly<{
-    data: unknown;
-    errors?: readonly Readonly<{ path: unknown }>[];
-  }>;
-
-  if (errors === undefined || errors.length < 2) return said;
-
-  const at = (error: Readonly<{ path: unknown }>): string => JSON.stringify(error.path);
-
-  return {
-    ...said,
-    body: JSON.stringify({
-      data,
-      errors: [...errors].sort((a, b) => (at(a) < at(b) ? -1 : 1)),
-    }),
-  };
-};
 
 // What there is to ask of the record itself: how a request that is refused is
 // written down, and which key it is written down with.
@@ -422,14 +147,20 @@ const EVERY: readonly (readonly [string, readonly Request[]])[] = [
 ];
 
 describe("the two schemas", () => {
-  it("are one text, and it is the linked project's: a rule is no part of what may be asked", () => {
+  it("are one text, and say of a record what the linked project's does: a rule is no part of what may be asked", () => {
     const written = readFileSync(
       fileURLToPath(new URL("../guarded/src/guarded/graphql/schema.rs", import.meta.url)),
       "utf8",
     ).replaceAll("\r\n", "\n");
 
     expect(/r(#+)"([\s\S]*)"\1;/.exec(written)?.[2]).toBe(guardedText);
-    expect(guardedText).toBe(linkedText);
+    // All but the two roots, which have a field for each resource of a project.
+    const definitions = linkedText
+      .split("\n\n")
+      .filter((one) => !/^type (Query|Mutation) /m.test(one));
+
+    expect(definitions.length).toBeGreaterThan(20);
+    definitions.forEach((one) => expect(guardedText).toContain(one.trimEnd()));
     expect(ROLES).toEqual(["auditor", "clerk"]);
   });
 });

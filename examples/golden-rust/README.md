@@ -23,10 +23,12 @@ with a Hono API, to hold its answers against. `src/followed.rs`, `tests/followin
 
 `guarded/` is the linked project again (`linked/`: four resources whose records point at
 each other), with callers identified, an access rule of every kind on a list and on one
-record, and reads put on record. It is compiled in as `crate::guarded` (`src/guarded.rs`,
+record, and reads put on record. Three resources more are there to be written: an order,
+a product and an oddity. It is compiled in as `crate::guarded` (`src/guarded.rs`,
 by hand), and `typescript/guarded/` is the same project with a Hono API. Three graphs are
 written over what is here, each in Rust and in TypeScript (`typescript/graphql/`): over
-`linked/`, over eight of the resources in `src/`, and over `guarded/`.
+`linked/`, over eight of the resources in `src/`, which it only reads, and over
+`guarded/`.
 
 `web/` holds the web side of all nine: what the same run writes for a browser when it is
 told where (`--client fetch --web-out web`). Each folder is a typed client, the validator
@@ -119,9 +121,13 @@ pnpm golden:rust
     `spec/graphql-requests.ts`. `spec/graphql-callers.test.ts` sends the same requests to
     the guarded project as each kind of caller (nobody, no role, one role, the other, both)
     and compares the audit entries too, entry for entry. `spec/graphql-shapes.test.ts`
-    compiles a graph with callers, with a record, with both and with neither. What no
-    answer shows is asked in Rust (`tests/graphql.rs`, `tests/graphql_callers.rs`): how
-    often storage and the caller are asked, and when an entry is written.
+    compiles a graph with callers, with a record, with both and with neither, and with
+    each kind of write alone. `spec/graphql-writes.test.ts` sends some hundred and sixty
+    mutations to both as each kind of caller, and after each one compares every record
+    stored as well. What no answer shows is asked in Rust (`tests/graphql.rs`,
+    `tests/graphql_callers.rs`): how often storage and the caller are asked, when an entry
+    is written, and what is not written after a failure. `tests/held.rs` asks that a
+    mutation PostgreSQL ended is made again.
 
 ## The toolchain
 

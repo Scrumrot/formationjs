@@ -1,6 +1,8 @@
 // Not generated. What the Postgres repository answers to two writes made at the
 // same moment, each holding a record the other's foreign key asks about. The
-// spec asks one request after another, so nothing there is ever held.
+// spec asks one request after another, so nothing there is ever held. And that a
+// mutation is answered the same: it writes by the same handlers, and so by the
+// same locks.
 //
 // Over the linked project's own tables (linked/migrations), in a schema of its
 // own for each test, on the server `GOLDEN_DATABASE_URL` names. Without one
@@ -14,11 +16,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
 use std::time::Duration;
 
+use golden_rust::app::{Arrived, Unrecorded};
+use golden_rust::graphql::graph::{Graph, GraphBody, Repositories, create_graph};
 use golden_rust::resources::badges::model::BadgeInput;
 use golden_rust::resources::badges::postgres::PostgresBadgeRepository;
 use golden_rust::resources::badges::repository::{
     BadgeImportRefusal, BadgeImported, BadgeRepository,
 };
+use golden_rust::resources::desks::postgres::PostgresDeskRepository;
 use golden_rust::resources::members::model::{Member, MemberInput};
 use golden_rust::resources::members::postgres::PostgresMemberRepository;
 use golden_rust::resources::members::repository::{
@@ -27,6 +32,7 @@ use golden_rust::resources::members::repository::{
 use golden_rust::resources::teams::model::TeamInput;
 use golden_rust::resources::teams::postgres::PostgresTeamRepository;
 use golden_rust::resources::teams::repository::{TeamCreated, TeamRepository};
+use serde_json::{Value, json};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{AssertSqlSafe, PgPool};
 
@@ -279,17 +285,39 @@ async fn two_removes_of_each_others_mentor_are_both_told_so() {
 
 /// Fails with the same of a remove that is asked about nothing first: it is one
 /// statement, and holds the record it removes while it asks what points at it.
-///
-/// The other write is this test's own, on a connection that waits longer than
-/// the repository's before it looks for who waits for whom. So it is always
-/// the repository's write that the database ends.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_remove_that_is_ended_is_made_again() {
     let Some(tables) = Tables::made("one_remove").await else {
         return;
     };
     let (ada, bob) = tables.pair().await;
+    let members = tables.members();
+    let key = bob.id.clone();
+    let removed = ended_once(&tables, &ada, &bob, async move {
+        members.remove::<()>(key).await
+    })
+    .await;
 
+    assert_eq!(
+        removed.expect("an answer, and not a write the database ended"),
+        MemberRemoved::Referenced(MENTOR)
+    );
+    assert_eq!(tables.mentor_of(&ada).await, Some(bob.id.clone()));
+    tables.dropped().await;
+}
+
+/// Has a write that removes Bob ended by the database once, and says what it came
+/// to. Ada points at Bob, so to remove Bob is to ask for Ada, who is held.
+///
+/// The other write is this test's own, on a connection that waits longer than
+/// the repository's before it looks for who waits for whom. So it is always
+/// the repository's write that the database ends.
+async fn ended_once<T: Send + 'static>(
+    tables: &Tables,
+    ada: &Member,
+    bob: &Member,
+    removing: impl Future<Output = T> + Send + 'static,
+) -> T {
     pointed(
         tables.members(),
         ada.clone(),
@@ -298,7 +326,6 @@ async fn a_remove_that_is_ended_is_made_again() {
     )
     .await;
 
-    // Ada points at Bob, so to remove Bob is to ask for Ada.
     let mut beside = tables.pool.begin().await.expect("a transaction");
     let holder: i32 = sqlx::query_scalar("select pg_backend_pid()")
         .fetch_one(&mut *beside)
@@ -317,9 +344,7 @@ async fn a_remove_that_is_ended_is_made_again() {
         .await
         .expect("Ada held");
 
-    let members = tables.members();
-    let key = bob.id.clone();
-    let removing = tokio::spawn(async move { members.remove::<()>(key).await });
+    let removing = tokio::spawn(removing);
 
     tables.waits_for(holder).await;
     // Over once the database has ended the remove.
@@ -330,14 +355,112 @@ async fn a_remove_that_is_ended_is_made_again() {
         .expect("Bob held");
     beside.rollback().await.expect("both let go");
 
-    assert_eq!(
-        removing
-            .await
-            .expect("the remove")
-            .expect("an answer, and not a write the database ended"),
-        MemberRemoved::Referenced(MENTOR)
-    );
+    removing.await.expect("the remove")
+}
+
+/// The linked project's graph over the same tables.
+fn graph(tables: &Tables) -> Arc<Graph> {
+    Arc::new(create_graph(
+        Repositories {
+            teams: PostgresTeamRepository::new(tables.pool.clone()),
+            badges: PostgresBadgeRepository::new(tables.pool.clone()),
+            desks: PostgresDeskRepository::new(tables.pool.clone()),
+            members: tables.members(),
+        },
+        Unrecorded,
+    ))
+}
+
+/// What a request that is run is answered.
+async fn answered(graph: Arc<Graph>, query: String) -> Value {
+    let answer = graph
+        .answer(
+            GraphBody::Json(json!({ "query": query })),
+            Arrived {
+                request: "one".to_string(),
+                peer: None,
+                claimed: None,
+            },
+        )
+        .await
+        .expect("an answer, and not a write the database ended");
+
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    answer.body
+}
+
+/// Fails with a mutation that writes to storage by a way of its own, which nothing
+/// makes again: it is then a failure, for a write that could have been made.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_mutation_that_is_ended_is_made_again() {
+    let Some(tables) = Tables::made("mutation").await else {
+        return;
+    };
+    let (ada, bob) = tables.pair().await;
+    let body = ended_once(
+        &tables,
+        &ada,
+        &bob,
+        answered(
+            graph(&tables),
+            format!(r#"mutation {{ deleteMember(id: "{}") }}"#, bob.id),
+        ),
+    )
+    .await;
+
+    assert_eq!(body["data"], json!({ "deleteMember": null }));
+    assert_eq!(body["errors"][0]["extensions"]["error"], "referenced");
     assert_eq!(tables.mentor_of(&ada).await, Some(bob.id.clone()));
+    tables.dropped().await;
+}
+
+/// Fails with the version a mutation names not handed on, and with one that is
+/// looked at before the record is held: more than one is then written.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn of_mutations_held_to_one_version_one_is_written() {
+    let Some(tables) = Tables::made("one_version").await else {
+        return;
+    };
+    let (ada, _) = tables.pair().await;
+    let read = answered(
+        graph(&tables),
+        format!(r#"{{ member(id: "{}") {{ etag }} }}"#, ada.id),
+    )
+    .await;
+    let version = read["data"]["member"]["etag"].to_string();
+    let writing: Vec<_> = (0..8)
+        .map(|at| {
+            tokio::spawn(answered(
+                graph(&tables),
+                format!(
+                    r#"mutation {{ reviseMember(id: "{}", input: {{ name: "Ada {at}" }}, ifMatch: {version}) {{ name }} }}"#,
+                    ada.id
+                ),
+            ))
+        })
+        .collect();
+    let mut made = Vec::new();
+
+    for one in writing {
+        let body = one.await.expect("a mutation");
+
+        match body["data"]["reviseMember"]["name"].as_str() {
+            Some(name) => made.push(name.to_string()),
+            None => assert_eq!(
+                body["errors"][0]["extensions"]["error"], "changed",
+                "{body}"
+            ),
+        }
+    }
+
+    let stored = tables
+        .members()
+        .read(ada.id.clone())
+        .await
+        .expect("storage")
+        .expect("the member");
+
+    assert_eq!(made, [stored.name]);
     tables.dropped().await;
 }
 

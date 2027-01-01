@@ -15,7 +15,9 @@ use time::OffsetDateTime;
 use time::macros::format_description;
 
 /// The resources this app serves, each under a path of its own name.
-pub const RESOURCES: [&str; 4] = ["teams", "badges", "desks", "members"];
+pub const RESOURCES: [&str; 7] = [
+    "teams", "badges", "desks", "members", "orders", "products", "oddities",
+];
 
 /// The columns of each resource's CSV whose text is written as its JSON, in
 /// quotes: a field that holds a value of any kind, where a bare `5` could not
@@ -23,7 +25,8 @@ pub const RESOURCES: [&str; 4] = ["teams", "badges", "desks", "members"];
 /// file to send. A list or an object is its JSON in every column, so a field
 /// that is never anything else has no need to be here. A resource with no such
 /// field is not.
-pub const TEXT_AS_JSON: &[(&str, &[&str])] = &[];
+pub const TEXT_AS_JSON: &[(&str, &[&str])] =
+    &[("orders", &["metadata"]), ("oddities", &["value.from"])];
 
 /// A resource's generated example, with what a test needs to know in order to
 /// take it through every operation the resource has.
@@ -77,6 +80,42 @@ pub fn examples() -> Vec<ResourceExample> {
             ResourceExample {
                 resource: "desks",
                 key: "number",
+                operations: &["list", "read", "create", "update", "delete"],
+                create: example.create,
+                replace: example.replace,
+                refused: example.refused,
+            }
+        },
+        {
+            let example = crate::guarded::resources::orders::example::order_example();
+
+            ResourceExample {
+                resource: "orders",
+                key: "id",
+                operations: &["list", "read", "create", "update", "delete"],
+                create: example.create,
+                replace: example.replace,
+                refused: example.refused,
+            }
+        },
+        {
+            let example = crate::guarded::resources::products::example::product_example();
+
+            ResourceExample {
+                resource: "products",
+                key: "sku",
+                operations: &["list", "read", "create", "update", "delete"],
+                create: example.create,
+                replace: example.replace,
+                refused: example.refused,
+            }
+        },
+        {
+            let example = crate::guarded::resources::oddities::example::oddity_example();
+
+            ResourceExample {
+                resource: "oddities",
+                key: "id",
                 operations: &["list", "read", "create", "update", "delete"],
                 create: example.create,
                 replace: example.replace,
@@ -253,6 +292,36 @@ pub const GRANTS: &[(&str, &[(&str, Grant)])] = &[
             ("create", Grant::SignedIn),
             ("update", Grant::SignedIn),
             ("delete", Grant::SignedIn),
+        ],
+    ),
+    (
+        "orders",
+        &[
+            ("list", Grant::Anyone),
+            ("read", Grant::Anyone),
+            ("create", Grant::Roles(&["clerk"])),
+            ("update", Grant::SignedIn),
+            ("delete", Grant::Roles(&["auditor"])),
+        ],
+    ),
+    (
+        "products",
+        &[
+            ("list", Grant::SignedIn),
+            ("read", Grant::SignedIn),
+            ("create", Grant::Roles(&["clerk"])),
+            ("update", Grant::Roles(&["clerk"])),
+            ("delete", Grant::Roles(&["clerk"])),
+        ],
+    ),
+    (
+        "oddities",
+        &[
+            ("list", Grant::Anyone),
+            ("read", Grant::Anyone),
+            ("create", Grant::Anyone),
+            ("update", Grant::Anyone),
+            ("delete", Grant::Anyone),
         ],
     ),
 ];
@@ -735,8 +804,31 @@ pub fn memory_app_with<A: Audit, I: Identify>(audit: A, identify: I) -> Router {
             "/members",
             crate::guarded::resources::members::routes::member_routes(
                 repositories.members,
-                audit,
+                audit.clone(),
+                identify.clone(),
+            ),
+        )
+        .nest(
+            "/orders",
+            crate::guarded::resources::orders::routes::order_routes(
+                repositories.orders,
+                audit.clone(),
+                identify.clone(),
+            ),
+        )
+        .nest(
+            "/products",
+            crate::guarded::resources::products::routes::product_routes(
+                repositories.products,
+                audit.clone(),
                 identify,
+            ),
+        )
+        .nest(
+            "/oddities",
+            crate::guarded::resources::oddities::routes::oddity_routes(
+                repositories.oddities,
+                audit,
             ),
         )
 }
@@ -747,6 +839,9 @@ pub struct MemoryRepositories {
     pub badges: crate::guarded::resources::badges::repository::MemoryBadgeRepository,
     pub desks: crate::guarded::resources::desks::repository::MemoryDeskRepository,
     pub members: crate::guarded::resources::members::repository::MemoryMemberRepository,
+    pub orders: crate::guarded::resources::orders::repository::MemoryOrderRepository,
+    pub products: crate::guarded::resources::products::repository::MemoryProductRepository,
+    pub oddities: crate::guarded::resources::oddities::repository::MemoryOddityRepository,
 }
 
 /// The in-memory repositories, each handed what a database's foreign keys would
@@ -761,6 +856,9 @@ pub fn memory_repositories() -> MemoryRepositories {
         badges: crate::guarded::resources::badges::repository::MemoryBadgeRepository::new(),
         desks: crate::guarded::resources::desks::repository::MemoryDeskRepository::new(),
         members: crate::guarded::resources::members::repository::MemoryMemberRepository::new(),
+        orders: crate::guarded::resources::orders::repository::MemoryOrderRepository::new(),
+        products: crate::guarded::resources::products::repository::MemoryProductRepository::new(),
+        oddities: crate::guarded::resources::oddities::repository::MemoryOddityRepository::new(),
     };
 
     // Taken by each write that asks another repository: one for all of them.
@@ -856,6 +954,9 @@ pub fn memory_repositories() -> MemoryRepositories {
                 gate,
             },
         ),
+        orders: made.orders,
+        products: made.products,
+        oddities: made.oddities,
     }
 }
 
@@ -907,9 +1008,38 @@ pub fn postgres_app_with<A: Audit, I: Identify>(pool: PgPool, audit: A, identify
         .nest(
             "/members",
             crate::guarded::resources::members::routes::member_routes(
-                crate::guarded::resources::members::postgres::PostgresMemberRepository::new(pool),
-                audit,
+                crate::guarded::resources::members::postgres::PostgresMemberRepository::new(
+                    pool.clone(),
+                ),
+                audit.clone(),
+                identify.clone(),
+            ),
+        )
+        .nest(
+            "/orders",
+            crate::guarded::resources::orders::routes::order_routes(
+                crate::guarded::resources::orders::postgres::PostgresOrderRepository::new(
+                    pool.clone(),
+                ),
+                audit.clone(),
+                identify.clone(),
+            ),
+        )
+        .nest(
+            "/products",
+            crate::guarded::resources::products::routes::product_routes(
+                crate::guarded::resources::products::postgres::PostgresProductRepository::new(
+                    pool.clone(),
+                ),
+                audit.clone(),
                 identify,
+            ),
+        )
+        .nest(
+            "/oddities",
+            crate::guarded::resources::oddities::routes::oddity_routes(
+                crate::guarded::resources::oddities::postgres::PostgresOddityRepository::new(pool),
+                audit,
             ),
         )
 }

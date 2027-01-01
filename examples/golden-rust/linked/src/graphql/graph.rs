@@ -4,7 +4,8 @@
 //! no HTTP framework in it. `routes.rs` hands it a request's body and sends
 //! what it says.
 //!
-//! A field that answers a record or a page asks the handler its own route asks.
+//! A field that answers a record or a page, and one that writes, asks the handler
+//! its own route asks.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -21,13 +22,14 @@ use apollo_compiler::resolvers::{Execution, FieldError, ObjectValue, ResolveInfo
 use apollo_compiler::response::{GraphQLError, JsonMap, JsonValue, ResponseDataPathSegment};
 use apollo_compiler::schema::ExtendedType;
 use apollo_compiler::validation::{DiagnosticList, Valid};
-use apollo_compiler::{ExecutableDocument, Node, Schema};
+use apollo_compiler::{ExecutableDocument, Name, Node, Schema};
 use apollo_parser::cst::CstNode;
 use apollo_parser::{Lexer, SyntaxKind, TokenKind};
 use serde::Serialize;
 use serde_json::{Map, Number, Value, json};
 
 use super::schema::SCHEMA_TEXT;
+use crate::app::{Arrived, Audit, AuditEntry, AuditError, AuditOperation};
 
 /// The most bytes of a body that are read, as for a body the routes take.
 pub const MAX_BODY_BYTES: usize = 102_400;
@@ -48,12 +50,27 @@ pub const MAX_CALLS: usize = 201;
 /// database answers from an index. A list is a page and a count of every record it
 /// could hold, and either may be a read of the whole table.
 pub const MAX_LISTS: usize = 10;
+/// How many fields of `Mutation` a request may ask for. Each is a transaction of
+/// its own, made after the one before it. A file of records goes to the route that
+/// takes one, which stores all of it or none.
+pub const MAX_WRITES: usize = 10;
 /// The fields a query may have in all, a fragment's counted wherever it is spread,
 /// and each for every record it is asked of. A list counts each record of its page
 /// besides, asked for or not, since the page is read either way.
 pub const MAX_COST: usize = 10_000;
+/// The values and directives the fields and fragments of a document may be handed
+/// in all: what is in an argument, a list's and an object's own values counted,
+/// and each `@`. A fragment's are counted wherever it is spread, and those of an
+/// operation that is not run as those of the one that is. A document of
+/// `MAX_DOCUMENT` characters holds some four thousand, so this refuses none that
+/// says each thing once. The TypeScript service has no such limit and needs none:
+/// it stops holding a document to the schema at the first thing that is wrong.
+pub const MAX_GIVEN: usize = 10_000;
 /// The characters of a key a handler is asked by (`keyed`).
 pub const MAX_KEY: usize = 16_384;
+/// The characters of the version a write is held to (`ifMatch`). A version is 18.
+/// One over this is not read, and names no version (`matched`).
+pub const MAX_MATCH: usize = 1_024;
 
 /// A page as the routes read `limit`: this many records where none is asked for,
 /// and this many at most. Here to count what a list costs before it is read.
@@ -132,37 +149,77 @@ pub fn sends_json(content_type: Option<&str>) -> bool {
 
 // ---- What the fields ask ---------------------------------------------------------
 
+/// What says the version of a record a handler answered: its own, or the one at a
+/// place of its page. Asked where a field asks for one and not before, since it is
+/// the whole record written out and hashed.
+type Versions = Box<dyn Fn(usize) -> String + Send + Sync>;
+
 /// What a handler answered, as much of it as is read here.
-#[derive(Debug)]
 enum Answered {
-    /// 200: the record or the page, as the JSON a route sends.
-    Found(Value),
+    /// The record or the page, as the JSON a route sends, and what says its version.
+    Found(Value, Versions),
+    /// 204: the record is deleted.
+    Removed,
     /// 404: there is none of that key.
     Missing,
     /// Anything else: the status, and the body a route sends with it.
     Refused { status: u16, body: Value },
 }
 
+/// Whose a request is, for every handler it asks: found out once, and handed to
+/// each as its own route would hand it.
+#[derive(Clone)]
+struct By {
+    arrived: Arc<Arrived>,
+}
+
 type Reading = Pin<Box<dyn Future<Output = Result<Answered, GraphFailure>> + Send>>;
 
 /// Asks one resource's `read` handler for the record of a key.
-type Reader = Box<dyn Fn(String) -> Reading + Send + Sync>;
+type Reader = Box<dyn Fn(String, By) -> Reading + Send + Sync>;
 
 /// What a list is asked with: the parameters of the address a route would have
 /// been asked at, as the route hands them to its handler.
 type Query = Vec<(String, String)>;
 
 /// Asks one resource's `list` handler for a page.
-type Lister = Box<dyn Fn(Query) -> Reading + Send + Sync>;
+type Lister = Box<dyn Fn(Query, By) -> Reading + Send + Sync>;
 
-/// The handlers, by the name of the type of the records each answers.
+/// What a write is handed, as its route would hand it on.
+struct Handed {
+    /// The key its address would hold.
+    key: String,
+    /// Its body as JSON, or nothing where that is more than a body may be.
+    input: Option<Value>,
+    /// Its `If-Match`.
+    if_match: Option<String>,
+}
+
+/// Asks the one handler a field of `Mutation` stands for, and puts it on record.
+type Writer = Box<dyn Fn(Handed, By) -> Reading + Send + Sync>;
+
+type Recording = Pin<Box<dyn Future<Output = Result<(), AuditError>> + Send>>;
+
+/// Puts an entry on record, for what no handler was asked.
+type Recorder = Box<dyn Fn(AuditEntry) -> Recording + Send + Sync>;
+
+/// The handlers, by the name of the type of the records each answers, and those
+/// that write by the field of `Mutation` that asks each.
 struct Handlers {
     read: HashMap<&'static str, Reader>,
     list: HashMap<&'static str, Lister>,
+    write: HashMap<&'static str, Writer>,
+    record: Recorder,
 }
 
-fn found(body: &impl Serialize) -> Result<Answered, GraphFailure> {
-    Ok(Answered::Found(serde_json::to_value(body)?))
+fn found<T: Serialize + Send + Sync + 'static>(
+    body: T,
+    version: fn(&T, usize) -> String,
+) -> Result<Answered, GraphFailure> {
+    Ok(Answered::Found(
+        serde_json::to_value(&body)?,
+        Box::new(move |at| version(&body, at)),
+    ))
 }
 
 fn refusal(status: u16, problem: &impl Serialize) -> Result<Answered, GraphFailure> {
@@ -175,7 +232,7 @@ fn refusal(status: u16, problem: &impl Serialize) -> Result<Answered, GraphFailu
     })
 }
 
-/// The storage the fields read, one repository for each resource, by the name
+/// The storage the fields ask, one repository for each resource, by the name
 /// of its module.
 pub struct Repositories<R1, R2, R3, R4> {
     pub teams: R1,
@@ -187,13 +244,19 @@ pub struct Repositories<R1, R2, R3, R4> {
 /// The handlers the fields ask, by the type of the records each answers. A
 /// handler of one resource and a handler of another are different types to Rust,
 /// and what asks them here is one function, so each is put behind the same one.
+///
+/// Each that writes puts what it was asked on record before it answers, by the
+/// function the resource's own routes do that by. A field has no other way to ask,
+/// so none can write what is on record nowhere.
 fn handlers<
     R1: crate::resources::teams::repository::TeamRepository,
     R2: crate::resources::badges::repository::BadgeRepository,
     R3: crate::resources::desks::repository::DeskRepository,
     R4: crate::resources::members::repository::MemberRepository,
+    A: Audit,
 >(
     repositories: Repositories<R1, R2, R3, R4>,
+    audit: A,
 ) -> Handlers {
     let r1 = Arc::new(repositories.teams);
     let r2 = Arc::new(repositories.badges);
@@ -207,7 +270,7 @@ fn handlers<
 
                 let repository = Arc::clone(&r1);
 
-                Box::new(move |key: String| {
+                Box::new(move |key: String, _by: By| {
                     let repository = Arc::clone(&repository);
 
                     Box::pin(async move {
@@ -215,7 +278,7 @@ fn handlers<
                         let status = answer.status();
 
                         if let TeamAnswer::Found(body) = answer {
-                            found(&body)
+                            found(body, |record, _| handlers::version_of(record))
                         } else if let TeamAnswer::Refused(problem) = answer {
                             refusal(status, &problem)
                         } else {
@@ -229,7 +292,7 @@ fn handlers<
 
                 let repository = Arc::clone(&r2);
 
-                Box::new(move |key: String| {
+                Box::new(move |key: String, _by: By| {
                     let repository = Arc::clone(&repository);
 
                     Box::pin(async move {
@@ -237,7 +300,7 @@ fn handlers<
                         let status = answer.status();
 
                         if let BadgeAnswer::Found(body) = answer {
-                            found(&body)
+                            found(body, |record, _| handlers::version_of(record))
                         } else if let BadgeAnswer::Refused(problem) = answer {
                             refusal(status, &problem)
                         } else {
@@ -251,7 +314,7 @@ fn handlers<
 
                 let repository = Arc::clone(&r3);
 
-                Box::new(move |key: String| {
+                Box::new(move |key: String, _by: By| {
                     let repository = Arc::clone(&repository);
 
                     Box::pin(async move {
@@ -259,7 +322,7 @@ fn handlers<
                         let status = answer.status();
 
                         if let DeskAnswer::Found(body) = answer {
-                            found(&body)
+                            found(body, |record, _| handlers::version_of(record))
                         } else if let DeskAnswer::Refused(problem) = answer {
                             refusal(status, &problem)
                         } else {
@@ -273,7 +336,7 @@ fn handlers<
 
                 let repository = Arc::clone(&r4);
 
-                Box::new(move |key: String| {
+                Box::new(move |key: String, _by: By| {
                     let repository = Arc::clone(&repository);
 
                     Box::pin(async move {
@@ -281,7 +344,7 @@ fn handlers<
                         let status = answer.status();
 
                         if let MemberAnswer::Found(body) = answer {
-                            found(&body)
+                            found(body, |record, _| handlers::version_of(record))
                         } else if let MemberAnswer::Refused(problem) = answer {
                             refusal(status, &problem)
                         } else {
@@ -297,7 +360,7 @@ fn handlers<
 
                 let repository = Arc::clone(&r1);
 
-                Box::new(move |query: Query| {
+                Box::new(move |query: Query, _by: By| {
                     let repository = Arc::clone(&repository);
 
                     Box::pin(async move {
@@ -305,7 +368,12 @@ fn handlers<
                         let status = answer.status();
 
                         if let TeamAnswer::Listed(body) = answer {
-                            found(&body)
+                            found(body, |page, at| {
+                                page.items
+                                    .get(at)
+                                    .map(handlers::version_of)
+                                    .unwrap_or_default()
+                            })
                         } else if let TeamAnswer::Refused(problem) = answer {
                             refusal(status, &problem)
                         } else {
@@ -319,7 +387,7 @@ fn handlers<
 
                 let repository = Arc::clone(&r2);
 
-                Box::new(move |query: Query| {
+                Box::new(move |query: Query, _by: By| {
                     let repository = Arc::clone(&repository);
 
                     Box::pin(async move {
@@ -327,7 +395,12 @@ fn handlers<
                         let status = answer.status();
 
                         if let BadgeAnswer::Listed(body) = answer {
-                            found(&body)
+                            found(body, |page, at| {
+                                page.items
+                                    .get(at)
+                                    .map(handlers::version_of)
+                                    .unwrap_or_default()
+                            })
                         } else if let BadgeAnswer::Refused(problem) = answer {
                             refusal(status, &problem)
                         } else {
@@ -341,7 +414,7 @@ fn handlers<
 
                 let repository = Arc::clone(&r3);
 
-                Box::new(move |query: Query| {
+                Box::new(move |query: Query, _by: By| {
                     let repository = Arc::clone(&repository);
 
                     Box::pin(async move {
@@ -349,7 +422,12 @@ fn handlers<
                         let status = answer.status();
 
                         if let DeskAnswer::Listed(body) = answer {
-                            found(&body)
+                            found(body, |page, at| {
+                                page.items
+                                    .get(at)
+                                    .map(handlers::version_of)
+                                    .unwrap_or_default()
+                            })
                         } else if let DeskAnswer::Refused(problem) = answer {
                             refusal(status, &problem)
                         } else {
@@ -363,7 +441,7 @@ fn handlers<
 
                 let repository = Arc::clone(&r4);
 
-                Box::new(move |query: Query| {
+                Box::new(move |query: Query, _by: By| {
                     let repository = Arc::clone(&repository);
 
                     Box::pin(async move {
@@ -371,7 +449,12 @@ fn handlers<
                         let status = answer.status();
 
                         if let MemberAnswer::Listed(body) = answer {
-                            found(&body)
+                            found(body, |page, at| {
+                                page.items
+                                    .get(at)
+                                    .map(handlers::version_of)
+                                    .unwrap_or_default()
+                            })
                         } else if let MemberAnswer::Refused(problem) = answer {
                             refusal(status, &problem)
                         } else {
@@ -381,6 +464,617 @@ fn handlers<
                 }) as Lister
             }),
         ]),
+        write: HashMap::from([
+            ("createTeam", {
+                use crate::resources::teams::handlers::{self, TeamAnswer, TeamBody};
+
+                let repository = Arc::clone(&r1);
+                let audit = audit.clone();
+
+                Box::new(move |handed: Handed, by: By| {
+                    let repository = Arc::clone(&repository);
+                    let audit = audit.clone();
+
+                    Box::pin(async move {
+                        let body = std::future::ready(
+                            handed.input.map_or(TeamBody::TooLarge, TeamBody::Json),
+                        );
+                        let answer = handlers::create(&*repository, body).await;
+                        let answer = handlers::recorded(
+                            &audit,
+                            AuditOperation::Create,
+                            None,
+                            &by.arrived,
+                            answer,
+                        )
+                        .await?;
+                        let status = answer.status();
+
+                        if let TeamAnswer::Created { record: body, .. } = answer {
+                            found(body, |record, _| handlers::version_of(record))
+                        } else if let TeamAnswer::Refused(problem) = answer {
+                            refusal(status, &problem)
+                        } else {
+                            Err(unread("Team"))
+                        }
+                    }) as Reading
+                }) as Writer
+            }),
+            ("replaceTeam", {
+                use crate::resources::teams::handlers::{self, TeamAnswer, TeamBody};
+
+                let repository = Arc::clone(&r1);
+                let audit = audit.clone();
+
+                Box::new(move |handed: Handed, by: By| {
+                    let repository = Arc::clone(&repository);
+                    let audit = audit.clone();
+
+                    Box::pin(async move {
+                        let body = std::future::ready(
+                            handed.input.map_or(TeamBody::TooLarge, TeamBody::Json),
+                        );
+                        let answer = handlers::update(
+                            &*repository,
+                            &handed.key,
+                            body,
+                            handed.if_match.as_deref(),
+                        )
+                        .await;
+                        let answer = handlers::recorded(
+                            &audit,
+                            AuditOperation::Update,
+                            Some(&handed.key),
+                            &by.arrived,
+                            answer,
+                        )
+                        .await?;
+                        let status = answer.status();
+
+                        if let TeamAnswer::Found(body) = answer {
+                            found(body, |record, _| handlers::version_of(record))
+                        } else if let TeamAnswer::Refused(problem) = answer {
+                            refusal(status, &problem)
+                        } else {
+                            Err(unread("Team"))
+                        }
+                    }) as Reading
+                }) as Writer
+            }),
+            ("reviseTeam", {
+                use crate::resources::teams::handlers::{self, TeamAnswer, TeamBody};
+
+                let repository = Arc::clone(&r1);
+                let audit = audit.clone();
+
+                Box::new(move |handed: Handed, by: By| {
+                    let repository = Arc::clone(&repository);
+                    let audit = audit.clone();
+
+                    Box::pin(async move {
+                        let body = std::future::ready(
+                            handed.input.map_or(TeamBody::TooLarge, TeamBody::Json),
+                        );
+                        let answer = handlers::revise(
+                            &*repository,
+                            &handed.key,
+                            body,
+                            handed.if_match.as_deref(),
+                        )
+                        .await;
+                        let answer = handlers::recorded(
+                            &audit,
+                            AuditOperation::Revise,
+                            Some(&handed.key),
+                            &by.arrived,
+                            answer,
+                        )
+                        .await?;
+                        let status = answer.status();
+
+                        if let TeamAnswer::Found(body) = answer {
+                            found(body, |record, _| handlers::version_of(record))
+                        } else if let TeamAnswer::Refused(problem) = answer {
+                            refusal(status, &problem)
+                        } else {
+                            Err(unread("Team"))
+                        }
+                    }) as Reading
+                }) as Writer
+            }),
+            ("deleteTeam", {
+                use crate::resources::teams::handlers::{self, TeamAnswer};
+
+                let repository = Arc::clone(&r1);
+                let audit = audit.clone();
+
+                Box::new(move |handed: Handed, by: By| {
+                    let repository = Arc::clone(&repository);
+                    let audit = audit.clone();
+
+                    Box::pin(async move {
+                        let answer =
+                            handlers::remove(&*repository, &handed.key, handed.if_match.as_deref())
+                                .await;
+                        let answer = handlers::recorded(
+                            &audit,
+                            AuditOperation::Remove,
+                            Some(&handed.key),
+                            &by.arrived,
+                            answer,
+                        )
+                        .await?;
+                        let status = answer.status();
+
+                        if let TeamAnswer::Removed = answer {
+                            Ok(Answered::Removed)
+                        } else if let TeamAnswer::Refused(problem) = answer {
+                            refusal(status, &problem)
+                        } else {
+                            Err(unread("Team"))
+                        }
+                    }) as Reading
+                }) as Writer
+            }),
+            ("createBadge", {
+                use crate::resources::badges::handlers::{self, BadgeAnswer, BadgeBody};
+
+                let repository = Arc::clone(&r2);
+                let audit = audit.clone();
+
+                Box::new(move |handed: Handed, by: By| {
+                    let repository = Arc::clone(&repository);
+                    let audit = audit.clone();
+
+                    Box::pin(async move {
+                        let body = std::future::ready(
+                            handed.input.map_or(BadgeBody::TooLarge, BadgeBody::Json),
+                        );
+                        let answer = handlers::create(&*repository, body).await;
+                        let answer = handlers::recorded(
+                            &audit,
+                            AuditOperation::Create,
+                            None,
+                            &by.arrived,
+                            answer,
+                        )
+                        .await?;
+                        let status = answer.status();
+
+                        if let BadgeAnswer::Created { record: body, .. } = answer {
+                            found(body, |record, _| handlers::version_of(record))
+                        } else if let BadgeAnswer::Refused(problem) = answer {
+                            refusal(status, &problem)
+                        } else {
+                            Err(unread("Badge"))
+                        }
+                    }) as Reading
+                }) as Writer
+            }),
+            ("replaceBadge", {
+                use crate::resources::badges::handlers::{self, BadgeAnswer, BadgeBody};
+
+                let repository = Arc::clone(&r2);
+                let audit = audit.clone();
+
+                Box::new(move |handed: Handed, by: By| {
+                    let repository = Arc::clone(&repository);
+                    let audit = audit.clone();
+
+                    Box::pin(async move {
+                        let body = std::future::ready(
+                            handed.input.map_or(BadgeBody::TooLarge, BadgeBody::Json),
+                        );
+                        let answer = handlers::update(
+                            &*repository,
+                            &handed.key,
+                            body,
+                            handed.if_match.as_deref(),
+                        )
+                        .await;
+                        let answer = handlers::recorded(
+                            &audit,
+                            AuditOperation::Update,
+                            Some(&handed.key),
+                            &by.arrived,
+                            answer,
+                        )
+                        .await?;
+                        let status = answer.status();
+
+                        if let BadgeAnswer::Found(body) = answer {
+                            found(body, |record, _| handlers::version_of(record))
+                        } else if let BadgeAnswer::Refused(problem) = answer {
+                            refusal(status, &problem)
+                        } else {
+                            Err(unread("Badge"))
+                        }
+                    }) as Reading
+                }) as Writer
+            }),
+            ("reviseBadge", {
+                use crate::resources::badges::handlers::{self, BadgeAnswer, BadgeBody};
+
+                let repository = Arc::clone(&r2);
+                let audit = audit.clone();
+
+                Box::new(move |handed: Handed, by: By| {
+                    let repository = Arc::clone(&repository);
+                    let audit = audit.clone();
+
+                    Box::pin(async move {
+                        let body = std::future::ready(
+                            handed.input.map_or(BadgeBody::TooLarge, BadgeBody::Json),
+                        );
+                        let answer = handlers::revise(
+                            &*repository,
+                            &handed.key,
+                            body,
+                            handed.if_match.as_deref(),
+                        )
+                        .await;
+                        let answer = handlers::recorded(
+                            &audit,
+                            AuditOperation::Revise,
+                            Some(&handed.key),
+                            &by.arrived,
+                            answer,
+                        )
+                        .await?;
+                        let status = answer.status();
+
+                        if let BadgeAnswer::Found(body) = answer {
+                            found(body, |record, _| handlers::version_of(record))
+                        } else if let BadgeAnswer::Refused(problem) = answer {
+                            refusal(status, &problem)
+                        } else {
+                            Err(unread("Badge"))
+                        }
+                    }) as Reading
+                }) as Writer
+            }),
+            ("deleteBadge", {
+                use crate::resources::badges::handlers::{self, BadgeAnswer};
+
+                let repository = Arc::clone(&r2);
+                let audit = audit.clone();
+
+                Box::new(move |handed: Handed, by: By| {
+                    let repository = Arc::clone(&repository);
+                    let audit = audit.clone();
+
+                    Box::pin(async move {
+                        let answer =
+                            handlers::remove(&*repository, &handed.key, handed.if_match.as_deref())
+                                .await;
+                        let answer = handlers::recorded(
+                            &audit,
+                            AuditOperation::Remove,
+                            Some(&handed.key),
+                            &by.arrived,
+                            answer,
+                        )
+                        .await?;
+                        let status = answer.status();
+
+                        if let BadgeAnswer::Removed = answer {
+                            Ok(Answered::Removed)
+                        } else if let BadgeAnswer::Refused(problem) = answer {
+                            refusal(status, &problem)
+                        } else {
+                            Err(unread("Badge"))
+                        }
+                    }) as Reading
+                }) as Writer
+            }),
+            ("createDesk", {
+                use crate::resources::desks::handlers::{self, DeskAnswer, DeskBody};
+
+                let repository = Arc::clone(&r3);
+                let audit = audit.clone();
+
+                Box::new(move |handed: Handed, by: By| {
+                    let repository = Arc::clone(&repository);
+                    let audit = audit.clone();
+
+                    Box::pin(async move {
+                        let body = std::future::ready(
+                            handed.input.map_or(DeskBody::TooLarge, DeskBody::Json),
+                        );
+                        let answer = handlers::create(&*repository, body).await;
+                        let answer = handlers::recorded(
+                            &audit,
+                            AuditOperation::Create,
+                            None,
+                            &by.arrived,
+                            answer,
+                        )
+                        .await?;
+                        let status = answer.status();
+
+                        if let DeskAnswer::Created { record: body, .. } = answer {
+                            found(body, |record, _| handlers::version_of(record))
+                        } else if let DeskAnswer::Refused(problem) = answer {
+                            refusal(status, &problem)
+                        } else {
+                            Err(unread("Desk"))
+                        }
+                    }) as Reading
+                }) as Writer
+            }),
+            ("replaceDesk", {
+                use crate::resources::desks::handlers::{self, DeskAnswer, DeskBody};
+
+                let repository = Arc::clone(&r3);
+                let audit = audit.clone();
+
+                Box::new(move |handed: Handed, by: By| {
+                    let repository = Arc::clone(&repository);
+                    let audit = audit.clone();
+
+                    Box::pin(async move {
+                        let body = std::future::ready(
+                            handed.input.map_or(DeskBody::TooLarge, DeskBody::Json),
+                        );
+                        let answer = handlers::update(
+                            &*repository,
+                            &handed.key,
+                            body,
+                            handed.if_match.as_deref(),
+                        )
+                        .await;
+                        let answer = handlers::recorded(
+                            &audit,
+                            AuditOperation::Update,
+                            Some(&handed.key),
+                            &by.arrived,
+                            answer,
+                        )
+                        .await?;
+                        let status = answer.status();
+
+                        if let DeskAnswer::Found(body) = answer {
+                            found(body, |record, _| handlers::version_of(record))
+                        } else if let DeskAnswer::Refused(problem) = answer {
+                            refusal(status, &problem)
+                        } else {
+                            Err(unread("Desk"))
+                        }
+                    }) as Reading
+                }) as Writer
+            }),
+            ("reviseDesk", {
+                use crate::resources::desks::handlers::{self, DeskAnswer, DeskBody};
+
+                let repository = Arc::clone(&r3);
+                let audit = audit.clone();
+
+                Box::new(move |handed: Handed, by: By| {
+                    let repository = Arc::clone(&repository);
+                    let audit = audit.clone();
+
+                    Box::pin(async move {
+                        let body = std::future::ready(
+                            handed.input.map_or(DeskBody::TooLarge, DeskBody::Json),
+                        );
+                        let answer = handlers::revise(
+                            &*repository,
+                            &handed.key,
+                            body,
+                            handed.if_match.as_deref(),
+                        )
+                        .await;
+                        let answer = handlers::recorded(
+                            &audit,
+                            AuditOperation::Revise,
+                            Some(&handed.key),
+                            &by.arrived,
+                            answer,
+                        )
+                        .await?;
+                        let status = answer.status();
+
+                        if let DeskAnswer::Found(body) = answer {
+                            found(body, |record, _| handlers::version_of(record))
+                        } else if let DeskAnswer::Refused(problem) = answer {
+                            refusal(status, &problem)
+                        } else {
+                            Err(unread("Desk"))
+                        }
+                    }) as Reading
+                }) as Writer
+            }),
+            ("deleteDesk", {
+                use crate::resources::desks::handlers::{self, DeskAnswer};
+
+                let repository = Arc::clone(&r3);
+                let audit = audit.clone();
+
+                Box::new(move |handed: Handed, by: By| {
+                    let repository = Arc::clone(&repository);
+                    let audit = audit.clone();
+
+                    Box::pin(async move {
+                        let answer =
+                            handlers::remove(&*repository, &handed.key, handed.if_match.as_deref())
+                                .await;
+                        let answer = handlers::recorded(
+                            &audit,
+                            AuditOperation::Remove,
+                            Some(&handed.key),
+                            &by.arrived,
+                            answer,
+                        )
+                        .await?;
+                        let status = answer.status();
+
+                        if let DeskAnswer::Removed = answer {
+                            Ok(Answered::Removed)
+                        } else if let DeskAnswer::Refused(problem) = answer {
+                            refusal(status, &problem)
+                        } else {
+                            Err(unread("Desk"))
+                        }
+                    }) as Reading
+                }) as Writer
+            }),
+            ("createMember", {
+                use crate::resources::members::handlers::{self, MemberAnswer, MemberBody};
+
+                let repository = Arc::clone(&r4);
+                let audit = audit.clone();
+
+                Box::new(move |handed: Handed, by: By| {
+                    let repository = Arc::clone(&repository);
+                    let audit = audit.clone();
+
+                    Box::pin(async move {
+                        let body = std::future::ready(
+                            handed.input.map_or(MemberBody::TooLarge, MemberBody::Json),
+                        );
+                        let answer = handlers::create(&*repository, body).await;
+                        let answer = handlers::recorded(
+                            &audit,
+                            AuditOperation::Create,
+                            None,
+                            &by.arrived,
+                            answer,
+                        )
+                        .await?;
+                        let status = answer.status();
+
+                        if let MemberAnswer::Created { record: body, .. } = answer {
+                            found(body, |record, _| handlers::version_of(record))
+                        } else if let MemberAnswer::Refused(problem) = answer {
+                            refusal(status, &problem)
+                        } else {
+                            Err(unread("Member"))
+                        }
+                    }) as Reading
+                }) as Writer
+            }),
+            ("replaceMember", {
+                use crate::resources::members::handlers::{self, MemberAnswer, MemberBody};
+
+                let repository = Arc::clone(&r4);
+                let audit = audit.clone();
+
+                Box::new(move |handed: Handed, by: By| {
+                    let repository = Arc::clone(&repository);
+                    let audit = audit.clone();
+
+                    Box::pin(async move {
+                        let body = std::future::ready(
+                            handed.input.map_or(MemberBody::TooLarge, MemberBody::Json),
+                        );
+                        let answer = handlers::update(
+                            &*repository,
+                            &handed.key,
+                            body,
+                            handed.if_match.as_deref(),
+                        )
+                        .await;
+                        let answer = handlers::recorded(
+                            &audit,
+                            AuditOperation::Update,
+                            Some(&handed.key),
+                            &by.arrived,
+                            answer,
+                        )
+                        .await?;
+                        let status = answer.status();
+
+                        if let MemberAnswer::Found(body) = answer {
+                            found(body, |record, _| handlers::version_of(record))
+                        } else if let MemberAnswer::Refused(problem) = answer {
+                            refusal(status, &problem)
+                        } else {
+                            Err(unread("Member"))
+                        }
+                    }) as Reading
+                }) as Writer
+            }),
+            ("reviseMember", {
+                use crate::resources::members::handlers::{self, MemberAnswer, MemberBody};
+
+                let repository = Arc::clone(&r4);
+                let audit = audit.clone();
+
+                Box::new(move |handed: Handed, by: By| {
+                    let repository = Arc::clone(&repository);
+                    let audit = audit.clone();
+
+                    Box::pin(async move {
+                        let body = std::future::ready(
+                            handed.input.map_or(MemberBody::TooLarge, MemberBody::Json),
+                        );
+                        let answer = handlers::revise(
+                            &*repository,
+                            &handed.key,
+                            body,
+                            handed.if_match.as_deref(),
+                        )
+                        .await;
+                        let answer = handlers::recorded(
+                            &audit,
+                            AuditOperation::Revise,
+                            Some(&handed.key),
+                            &by.arrived,
+                            answer,
+                        )
+                        .await?;
+                        let status = answer.status();
+
+                        if let MemberAnswer::Found(body) = answer {
+                            found(body, |record, _| handlers::version_of(record))
+                        } else if let MemberAnswer::Refused(problem) = answer {
+                            refusal(status, &problem)
+                        } else {
+                            Err(unread("Member"))
+                        }
+                    }) as Reading
+                }) as Writer
+            }),
+            ("deleteMember", {
+                use crate::resources::members::handlers::{self, MemberAnswer};
+
+                let repository = Arc::clone(&r4);
+                let audit = audit.clone();
+
+                Box::new(move |handed: Handed, by: By| {
+                    let repository = Arc::clone(&repository);
+                    let audit = audit.clone();
+
+                    Box::pin(async move {
+                        let answer =
+                            handlers::remove(&*repository, &handed.key, handed.if_match.as_deref())
+                                .await;
+                        let answer = handlers::recorded(
+                            &audit,
+                            AuditOperation::Remove,
+                            Some(&handed.key),
+                            &by.arrived,
+                            answer,
+                        )
+                        .await?;
+                        let status = answer.status();
+
+                        if let MemberAnswer::Removed = answer {
+                            Ok(Answered::Removed)
+                        } else if let MemberAnswer::Refused(problem) = answer {
+                            refusal(status, &problem)
+                        } else {
+                            Err(unread("Member"))
+                        }
+                    }) as Reading
+                }) as Writer
+            }),
+        ]),
+        record: Box::new(move |entry| {
+            let audit = audit.clone();
+
+            Box::pin(async move { audit.record(entry).await })
+        }),
     }
 }
 
@@ -398,6 +1092,40 @@ const LISTS: &[(&str, &str)] = &[
     ("badges", "Badge"),
     ("desks", "Desk"),
     ("members", "Member"),
+];
+
+/// Every field of `Mutation` in the schema's order, with the handler it asks and the
+/// type of the record it is asked about.
+const WRITES: &[(&str, AuditOperation, &str)] = &[
+    ("createTeam", AuditOperation::Create, "Team"),
+    ("replaceTeam", AuditOperation::Update, "Team"),
+    ("reviseTeam", AuditOperation::Revise, "Team"),
+    ("deleteTeam", AuditOperation::Remove, "Team"),
+    ("createBadge", AuditOperation::Create, "Badge"),
+    ("replaceBadge", AuditOperation::Update, "Badge"),
+    ("reviseBadge", AuditOperation::Revise, "Badge"),
+    ("deleteBadge", AuditOperation::Remove, "Badge"),
+    ("createDesk", AuditOperation::Create, "Desk"),
+    ("replaceDesk", AuditOperation::Update, "Desk"),
+    ("reviseDesk", AuditOperation::Revise, "Desk"),
+    ("deleteDesk", AuditOperation::Remove, "Desk"),
+    ("createMember", AuditOperation::Create, "Member"),
+    ("replaceMember", AuditOperation::Update, "Member"),
+    ("reviseMember", AuditOperation::Revise, "Member"),
+    ("deleteMember", AuditOperation::Remove, "Member"),
+];
+
+/// What a record's version is asked for by, and the types that have one. It is no
+/// field of the record: it is the tag its handlers send as an `ETag`.
+const VERSION: &str = "etag";
+const VERSIONED: &[&str] = &["Team", "Badge", "Desk", "Member"];
+
+/// What each type's records are called on record: the path their routes are under.
+const SLUGS: &[(&str, &str)] = &[
+    ("Team", "teams"),
+    ("Badge", "badges"),
+    ("Desk", "desks"),
+    ("Member", "members"),
 ];
 
 /// A field that answers the record another field points at: the type it is in
@@ -437,14 +1165,18 @@ fn unread(of: &str) -> GraphFailure {
 /// that it names nothing, and asks storage nothing. Cut and left at that, it
 /// would be some other key, and might name a record.
 fn keyed(key: &str) -> String {
-    if key.encode_utf16().nth(MAX_KEY).is_none() {
-        return key.to_string();
+    held_to(key, MAX_KEY)
+}
+
+fn held_to(text: &str, most: usize) -> String {
+    if text.encode_utf16().nth(most).is_none() {
+        return text.to_string();
     }
 
-    key.chars()
+    text.chars()
         .scan(0, |units, letter| {
             *units += letter.len_utf16();
-            (*units <= MAX_KEY).then_some(letter)
+            (*units <= most).then_some(letter)
         })
         .chain(['\0'])
         .collect()
@@ -482,6 +1214,20 @@ fn sentence(status: u16) -> &'static str {
     }
 }
 
+/// What a refused write says, by the status a route answers it with. Nothing for a
+/// status no write here is answered with.
+fn unwritten(status: u16) -> Option<&'static str> {
+    match status {
+        401 => Some("Not written: the service could not identify who is asking."),
+        403 => Some("Not written: this is not open to whoever is asking."),
+        409 => Some("Not written: it does not go with what is held now."),
+        412 => Some("Not written: the record has changed since the version that was named."),
+        413 => Some("Not written: what was sent is more than this takes."),
+        422 => Some("Not written: what was sent is not what this takes."),
+        _ => None,
+    }
+}
+
 /// What a query asks a handler for: the record of a type and a key, or a page
 /// of the records of a type, for the field of `Query` that is answered under a
 /// name.
@@ -507,6 +1253,8 @@ type Read = HashMap<Wanted, Answered>;
 /// and it alone is answered with (`Graph::run`).
 struct Pass<'a> {
     read: &'a Read,
+    /// What the write was answered, in a pass over a field of `Mutation`.
+    made: Option<&'a Answered>,
     /// What this pass came to and has not got, in the order it came.
     wanted: RefCell<Vec<Wanted>>,
     /// Each field that was refused, in the order they were. The library's own
@@ -550,15 +1298,7 @@ impl Pass<'_> {
         info: &'a ResolveInfo<'a>,
     ) -> Result<ResolvedValue<'a>, FieldError> {
         match self.read.get(&wanted) {
-            Some(Answered::Found(held)) => Ok(ResolvedValue::object(Place {
-                pass: self,
-                name: info.field_definition().ty.inner_named_type().as_str(),
-                held: Some(held),
-            })),
-            Some(Answered::Missing) => Ok(ResolvedValue::null()),
-            Some(Answered::Refused { status, body }) => {
-                Err(self.refused(info, sentence(*status), body.clone()))
-            }
+            Some(answer) => self.answered(answer, sentence, info),
             None => {
                 let mut all = self.wanted.borrow_mut();
 
@@ -567,6 +1307,30 @@ impl Pass<'_> {
                 }
                 // Nothing that is answered: this pass is not the last.
                 Ok(ResolvedValue::null())
+            }
+        }
+    }
+
+    /// The answer of a handler as a field's. `said` is what a refusal says, by its
+    /// status.
+    fn answered<'a>(
+        &'a self,
+        answer: &'a Answered,
+        said: fn(u16) -> &'static str,
+        info: &'a ResolveInfo<'a>,
+    ) -> Result<ResolvedValue<'a>, FieldError> {
+        match answer {
+            Answered::Found(held, versions) => Ok(ResolvedValue::object(Place {
+                pass: self,
+                name: info.field_definition().ty.inner_named_type().as_str(),
+                held: Some(held),
+                versions: Some(versions),
+                at: 0,
+            })),
+            Answered::Removed => Ok(ResolvedValue::leaf(true)),
+            Answered::Missing => Ok(ResolvedValue::null()),
+            Answered::Refused { status, body } => {
+                Err(self.refused(info, said(*status), body.clone()))
             }
         }
     }
@@ -731,26 +1495,35 @@ fn query_of(given: &JsonMap, narrowing: Query) -> Query {
 
 // ---- What a field answers ---------------------------------------------------------
 /// An object of an answer: the type it is of, and the page, the record or the value inside
-/// one that it is read from. `Query` is read from none, and its fields ask the
+/// one that it is read from. `Query` and `Mutation` are read from none, and their fields ask the
 /// handlers.
 struct Place<'a> {
     pass: &'a Pass<'a>,
     name: &'a str,
     held: Option<&'a Value>,
+    /// What says a version of what was answered here, and which record of it this is.
+    versions: Option<&'a Versions>,
+    at: usize,
 }
 
 impl Place<'_> {
-    /// A value that fits its type, as the library takes one.
+    /// A value that fits its type, as the library takes one. `at` is where in a list it is.
     fn written<'a>(
         &'a self,
         schema: &'a Schema,
         ty: &'a ast::Type,
         value: &'a Value,
+        at: usize,
     ) -> ResolvedValue<'a> {
         match (ty, value) {
             (_, Value::Null) => ResolvedValue::null(),
             (ast::Type::List(of) | ast::Type::NonNullList(of), Value::Array(items)) => {
-                ResolvedValue::list(items.iter().map(|item| self.written(schema, of, item)))
+                ResolvedValue::list(
+                    items
+                        .iter()
+                        .enumerate()
+                        .map(move |(at, item)| self.written(schema, of, item, at)),
+                )
             }
             _ => {
                 let name = ty.inner_named_type().as_str();
@@ -760,6 +1533,8 @@ impl Place<'_> {
                         pass: self.pass,
                         name,
                         held: Some(value),
+                        versions: self.versions,
+                        at,
                     })
                 } else {
                     ResolvedValue::Leaf(leaf(name, value))
@@ -777,12 +1552,23 @@ impl ObjectValue for Place<'_> {
     /// What a field answers. A field of `Query` asks a handler, and so does a
     /// field that answers the record another points at. Any other is read off
     /// the record it is a field of, by its own name.
+    ///
+    /// A field of `Mutation` asks nothing here. Its handler was asked before this
+    /// pass, and once (`Graph::made`): a pass is made as often as it takes.
     fn resolve_field<'a>(
         &'a self,
         info: &'a ResolveInfo<'a>,
     ) -> Result<ResolvedValue<'a>, FieldError> {
         let field = info.field_name();
         let Some(held) = self.held else {
+            if let Some(made) = self.pass.made {
+                // `made` has let no status through that has no words here.
+                return self.pass.answered(
+                    made,
+                    |status| unwritten(status).unwrap_or("Not written."),
+                    info,
+                );
+            }
             if let Some(of) = root(LISTS, field) {
                 return self.pass.page(of, info);
             }
@@ -796,6 +1582,13 @@ impl ObjectValue for Place<'_> {
                 .asked(Wanted::Record(of, keyed(key.unwrap_or_default())), info);
         };
 
+        if field == VERSION && VERSIONED.contains(&self.name) {
+            return Ok(ResolvedValue::leaf(
+                self.versions
+                    .map(|version| version(self.at))
+                    .unwrap_or_default(),
+            ));
+        }
         if let Some((by, of)) = follow(self.name, field) {
             let key = match held.get(by) {
                 Some(Value::String(key)) => keyed(key),
@@ -810,7 +1603,7 @@ impl ObjectValue for Place<'_> {
         let value = held.get(field).unwrap_or(&Value::Null);
 
         if fits(info.schema(), ty, value) {
-            Ok(self.written(info.schema(), ty, value))
+            Ok(self.written(info.schema(), ty, value, self.at))
         } else {
             Err(self.pass.refused(info, UNFIT, json!({ "error": "unfit" })))
         }
@@ -898,8 +1691,11 @@ fn sent_back(value: JsonValue) -> Value {
 #[derive(Default)]
 struct Sum {
     cost: usize,
+    /// The values and directives its fields and fragments are handed.
+    given: usize,
     calls: usize,
     lists: usize,
+    writes: usize,
     deep: bool,
     nested: bool,
     renamed: bool,
@@ -909,7 +1705,7 @@ struct Sum {
 impl Sum {
     /// Whether the walk is over: nothing more is visited.
     fn over(&self) -> bool {
-        self.cost > MAX_COST || self.deep || self.nested
+        self.cost > MAX_COST || self.given > MAX_GIVEN || self.deep || self.nested
     }
 }
 
@@ -917,6 +1713,7 @@ impl Sum {
 #[derive(Clone, Copy)]
 enum Within {
     Query,
+    Mutation,
     /// A page of the records of a type, and how many it may have.
     Page(&'static str, usize),
     Record(&'static str),
@@ -936,6 +1733,19 @@ struct Spot {
     inline: usize,
 }
 
+/// Where the walk of an operation starts.
+fn top(operation: &ast::OperationDefinition) -> Spot {
+    Spot {
+        within: match operation.operation_type {
+            OperationType::Mutation => Within::Mutation,
+            OperationType::Query | OperationType::Subscription => Within::Query,
+        },
+        level: 1,
+        each: 1,
+        inline: 0,
+    }
+}
+
 type Fragments<'a> = HashMap<&'a str, &'a [ast::Selection]>;
 
 /// How many records a page is, as the handlers read `limit`: a whole number
@@ -947,6 +1757,39 @@ fn paged(asked: f64) -> usize {
         DEFAULT_LIMIT
     }
 }
+
+/// How many values one value is, the ones inside a list or an object counted.
+fn values_in(value: &ast::Value) -> usize {
+    1 + match value {
+        ast::Value::List(inside) => inside.iter().map(|one| values_in(one)).sum::<usize>(),
+        ast::Value::Object(inside) => inside.iter().map(|(_, one)| values_in(one)).sum::<usize>(),
+        _ => 0,
+    }
+}
+
+/// How many values and directives a selection is handed: what is in a field's
+/// arguments, each directive written after a field or a fragment, and what is in
+/// a directive's arguments.
+fn handed(selection: &ast::Selection) -> usize {
+    let counted = |arguments: &[apollo_compiler::Node<ast::Argument>]| -> usize {
+        arguments
+            .iter()
+            .map(|argument| values_in(&argument.value))
+            .sum()
+    };
+    let (arguments, directives) = match selection {
+        ast::Selection::Field(field) => (counted(&field.arguments), &field.directives),
+        ast::Selection::InlineFragment(fragment) => (0, &fragment.directives),
+        ast::Selection::FragmentSpread(spread) => (0, &spread.directives),
+    };
+
+    arguments
+        + directives
+            .iter()
+            .map(|directive| 1 + counted(&directive.arguments))
+            .sum::<usize>()
+}
+
 /// A walk of a document: its fragments by name, what the request gives its
 /// variables and what each is where nothing is given, the fragments the walk is
 /// inside, and what it has found.
@@ -976,6 +1819,13 @@ impl<'a> Walk<'a> {
             }
 
             self.sum.cost += at.each;
+            // What a selection is handed is counted too, once for each place it is reached
+            // from and not for each record. The library holds every value and directive to
+            // the schema once for every operation that reaches it, and says one thing for
+            // each field an object lacks or should not have. An argument with two thousand
+            // empty objects in it, in a fragment that three hundred operations spread, was
+            // a million of those from one document.
+            self.sum.given += handed(selection);
 
             match selection {
                 ast::Selection::Field(field) => {
@@ -1024,9 +1874,16 @@ impl<'a> Walk<'a> {
     fn field(&mut self, field: &'a ast::Field, Spot { within, each, .. }: Spot) -> (Within, usize) {
         let name = field.name.as_str();
 
-        self.sum.renamed |= !matches!(within, Within::Query) && field.alias.is_some();
+        self.sum.renamed |=
+            !matches!(within, Within::Query | Within::Mutation) && field.alias.is_some();
 
         let of = match within {
+            Within::Mutation => {
+                let write = WRITES.iter().find(|(one, ..)| *one == name);
+
+                self.sum.writes += if write.is_some() { each } else { 0 };
+                write.map(|(.., of)| *of)
+            }
             Within::Query => {
                 if let Some(of) = root(LISTS, name) {
                     let many = self.many(field);
@@ -1045,6 +1902,11 @@ impl<'a> Walk<'a> {
             }
             Within::Page(of, many) if name == "items" => {
                 return (Within::Record(of), each * many);
+            }
+            // Its version is made of the whole record, and counts as a read of it does.
+            Within::Record(of) if name == VERSION && VERSIONED.contains(&of) => {
+                self.sum.calls += each;
+                return (Within::Inside, each);
             }
             Within::Record(of) => follow(of, name).map(|(_, of)| of),
             Within::Page(..) | Within::Inside => None,
@@ -1105,12 +1967,20 @@ fn over_of(sum: &Sum) -> Option<String> {
         ))
     } else if sum.renamed {
         Some(
-            "Asks for a field below Query under another name, which only a field of Query may be"
-                .to_string(),
-        )
+"Asks for a field below Query or Mutation under another name, which only a field of theirs may be"
+.to_string(),
+)
     } else if sum.cost > MAX_COST {
         Some(format!(
             "Asks for more than {MAX_COST} fields in all, counting each for every record it is asked of"
+        ))
+    } else if sum.given > MAX_GIVEN {
+        Some(format!(
+            "Hands its fields and fragments more than {MAX_GIVEN} values and directives in all, counting each wherever a fragment is spread"
+        ))
+    } else if sum.writes > MAX_WRITES {
+        Some(format!(
+            "Asks for more than {MAX_WRITES} writes, which are made one after another"
         ))
     } else if sum.lists > MAX_LISTS {
         Some(format!(
@@ -1118,7 +1988,7 @@ fn over_of(sum: &Sum) -> Option<String> {
         ))
     } else if sum.calls > MAX_CALLS {
         Some(format!(
-            "Asks for more than {MAX_CALLS} reads, counting one for every record that points at another"
+            "Asks for more than {MAX_CALLS} reads, counting one for every record that points at another and one for every etag"
         ))
     } else {
         None
@@ -1131,12 +2001,13 @@ fn over_of(sum: &Sum) -> Option<String> {
 /// unfolds to. So each is walked as the one that is run was, and the document is
 /// held to the limits that bound that work: how deep, how many fragments inside
 /// one another, a name of its own below `Query`, and the fields of all of them
-/// together. Not to how many reads or lists: nothing of these is read. And one
+/// together. Not to how many reads, lists or writes: none of these is made. And one
 /// that asks the schema about itself is refused where the document is held to
 /// the schema, in the words that has for it (`inward_at`).
 fn over_beside(sum: &Sum) -> Option<String> {
     over_of(&Sum {
         cost: sum.cost,
+        given: sum.given,
         deep: sum.deep,
         nested: sum.nested,
         renamed: sum.renamed,
@@ -1145,6 +2016,148 @@ fn over_beside(sum: &Sum) -> Option<String> {
     .map(|over| {
         format!("{over}, counting the operations of the document that are not the one to run")
     })
+}
+
+// ---- What was asked for, for the record -----------------------------------------
+
+/// What a request asked for that no handler was asked: which handler it would
+/// have been, of which type's records, and of which record where it named one
+/// alone.
+struct Asked {
+    operation: AuditOperation,
+    of: &'static str,
+    key: Option<String>,
+}
+
+/// Every field an operation asks of `Mutation`, its own and those of the fragments
+/// it spreads there, each fragment read once however often it is spread.
+///
+/// Fragments written where they stand are gone into `MAX_DEPTH` deep and no
+/// deeper, which is as deep as a query that is run may have them. What is asked
+/// for inside more of them than that is not looked for: such a request is
+/// refused whole, and is on record as what it asked above there.
+fn at_the_top<'a>(set: &'a [ast::Selection], fragments: &Fragments<'a>) -> Vec<&'a ast::Field> {
+    let mut fields = Vec::new();
+    let mut seen = HashSet::new();
+    let mut sets = vec![(set, 0)];
+
+    while let Some((set, inline)) = sets.pop() {
+        for selection in set {
+            match selection {
+                ast::Selection::Field(field) => fields.push(field.as_ref()),
+                ast::Selection::InlineFragment(fragment) => {
+                    if inline < MAX_DEPTH {
+                        sets.push((&fragment.selection_set, inline + 1));
+                    }
+                }
+                ast::Selection::FragmentSpread(spread) => {
+                    let name = spread.fragment_name.as_str();
+
+                    if seen.insert(name) {
+                        sets.extend(fragments.get(name).map(|set| (*set, 0)));
+                    }
+                }
+            }
+        }
+    }
+
+    fields
+}
+
+/// The key a field of `Mutation` names: its `id`, where that is a value or a
+/// variable that was sent as one. As its handler would be asked by it, so that
+/// no more of a key is on record here than there (`keyed`).
+fn key_of(field: &ast::Field, variables: &Map<String, Value>) -> Option<String> {
+    let id = field
+        .arguments
+        .iter()
+        .find(|argument| argument.name == "id")?;
+
+    match id.value.as_ref() {
+        ast::Value::String(key) => Some(keyed(key)),
+        ast::Value::Int(key) => Some(keyed(key.as_str())),
+        ast::Value::Variable(name) => match variables.get(name.as_str()) {
+            Some(Value::String(key)) => Some(keyed(key)),
+            Some(Value::Number(key)) => Some(keyed(&number_text(key))),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// What a request asked of `Mutation`, for the record: one for each handler of each
+/// resource, however many times it was asked, in the schema's order. So a request
+/// that is refused whole is on record as so many entries as the schema has
+/// fields, and never as many as its sender wrote. One that is about one record
+/// names it, where the request named one record of that resource to it and no
+/// other.
+///
+/// Nothing for a query: this project puts what changes a record on record, and not
+/// what only reads one.
+fn asked_of(
+    operation: &ast::OperationDefinition,
+    fragments: &Fragments<'_>,
+    variables: &Map<String, Value>,
+) -> Vec<Asked> {
+    if operation.operation_type != OperationType::Mutation {
+        return Vec::new();
+    }
+
+    let fields = at_the_top(&operation.selection_set, fragments);
+
+    WRITES
+        .iter()
+        .filter_map(|(name, operation, of)| {
+            let asked: Vec<&ast::Field> = fields
+                .iter()
+                .copied()
+                .filter(|field| field.name == *name)
+                .collect();
+            let mut keys: Vec<Option<String>> = Vec::new();
+
+            if asked.is_empty() {
+                return None;
+            }
+            if *operation != AuditOperation::Create {
+                // Two that differ are as many as it takes for none to be named.
+                for field in asked {
+                    let key = key_of(field, variables);
+
+                    if keys.len() < 2 && !keys.contains(&key) {
+                        keys.push(key);
+                    }
+                }
+            }
+
+            Some(Asked {
+                operation: *operation,
+                of,
+                key: if keys.len() == 1 {
+                    keys.remove(0)
+                } else {
+                    None
+                },
+            })
+        })
+        .collect()
+}
+
+/// An entry for what no handler was asked, as the handler would have written
+/// one.
+fn entry_of(asked: Asked, status: u16, arrived: &Arrived) -> AuditEntry {
+    AuditEntry {
+        resource: SLUGS
+            .iter()
+            .find(|(of, _)| *of == asked.of)
+            .map_or(asked.of, |(_, slug)| *slug),
+        operation: asked.operation,
+        key: asked.key,
+        caller: None,
+        status,
+        returned: None,
+        created: None,
+        arrived: arrived.clone(),
+    }
 }
 
 // ---- A request, read -------------------------------------------------------------
@@ -1507,12 +2520,12 @@ fn operation_of<'a>(
         ));
     };
 
-    if operation.operation_type == OperationType::Query {
+    if operation.operation_type != OperationType::Subscription {
         Ok(operation)
     } else {
         Err(issue(
             "query",
-            "Only a query is answered here: nothing is changed or followed over GraphQL",
+            "Only a query or a mutation is answered here: nothing is followed over GraphQL",
         ))
     }
 }
@@ -1641,13 +2654,21 @@ fn texted_in(schema: &Schema, set: &mut [executable::Selection]) -> Result<(), O
     })
 }
 
-/// One value of a document, and each inside it where it is an object, as deep
-/// as the schema's own types go. No argument here takes a list.
+/// One value of a document, and each inside it where it is an object or a list.
 fn as_typed(
     schema: &Schema,
     ty: &ast::Type,
     value: &mut Node<ast::Value>,
 ) -> Result<(), Option<usize>> {
+    if ty.is_list() && matches!(value.as_ref(), ast::Value::List(_)) {
+        return match value.make_mut() {
+            ast::Value::List(items) => items
+                .iter_mut()
+                .try_for_each(|item| as_typed(schema, ty.item_type(), item)),
+            _ => Ok(()),
+        };
+    }
+
     let name = ty.inner_named_type().as_str();
     let at = value.location();
 
@@ -1685,9 +2706,20 @@ fn as_typed(
 fn as_sent(schema: &Schema, ty: &ast::Type, value: &Value) -> Option<JsonValue> {
     let name = ty.inner_named_type().as_str();
 
+    if let (ast::Type::List(of) | ast::Type::NonNullList(of), Value::Array(items)) = (ty, value) {
+        return items
+            .iter()
+            .map(|item| as_sent(schema, of, item))
+            .collect::<Option<Vec<_>>>()
+            .map(JsonValue::Array);
+    }
+
     match (name, value) {
+        // A whole number for a key is its digits, and only while a number holds them
+        // all. Past that, what was sent is read as the nearest number there is, and its
+        // digits would name another record: one that may be there, to be removed.
         ("ID", Value::Number(number)) if is_whole(number) => {
-            Some(JsonValue::from(number_text(number)))
+            is_exact(number).then(|| JsonValue::from(number_text(number)))
         }
         ("Int", Value::Number(_)) => {
             Some(whole(value).map_or_else(|| JsonValue::from(value.clone()), JsonValue::from))
@@ -1774,6 +2806,13 @@ fn is_whole(number: &Number) -> bool {
     number.as_f64().is_some_and(|value| value.fract() == 0.0)
 }
 
+/// Whether a whole number is one that is read as itself and no other.
+fn is_exact(number: &Number) -> bool {
+    number
+        .as_f64()
+        .is_some_and(|value| value.abs() <= 9_007_199_254_740_991.0)
+}
+
 /// Where an operation hands a field or a directive nothing, and it needs a
 /// value: a variable that may be null and has a default may stand there, and
 /// was sent as null. The library finds that out when it comes to the field,
@@ -1852,7 +2891,51 @@ impl<'a> Handing<'a> {
                         .is_none_or(|taken| self.handed(&taken.ty, inside))
                 })
             }
+            ast::Value::List(items) => match ty {
+                ast::Type::List(of) | ast::Type::NonNullList(of) => {
+                    items.iter().all(|item| self.handed(of, item))
+                }
+                ast::Type::Named(_) | ast::Type::NonNullNamed(_) => true,
+            },
             _ => true,
+        }
+    }
+
+    /// The fields a selection asks for, put with those found before it: see
+    /// `fields_of`. All of it was gone through once (`unfit_in`), so what a directive
+    /// is told can be read.
+    fn gather(
+        &mut self,
+        set: &'a [executable::Selection],
+        fields: &mut Vec<Vec<Node<executable::Field>>>,
+    ) {
+        for selection in set {
+            if self.included(selection.directives()) != Ok(true) {
+                continue;
+            }
+
+            match selection {
+                executable::Selection::Field(field) => {
+                    match fields
+                        .iter_mut()
+                        .find(|one| one[0].response_key() == field.response_key())
+                    {
+                        Some(one) => one.push(field.clone()),
+                        None => fields.push(vec![field.clone()]),
+                    }
+                }
+                executable::Selection::InlineFragment(fragment) => {
+                    self.gather(&fragment.selection_set.selections, fields);
+                }
+                executable::Selection::FragmentSpread(spread) => {
+                    let first = self.through.insert(&spread.fragment_name);
+                    let fragment = self.document.fragments.get(&spread.fragment_name);
+
+                    if let Some(fragment) = fragment.filter(|_| first) {
+                        self.gather(&fragment.selection_set.selections, fields);
+                    }
+                }
+            }
         }
     }
 
@@ -1883,6 +2966,305 @@ impl<'a> Handing<'a> {
     }
 }
 
+// ---- What a mutation hands its handlers ------------------------------------------
+
+/// The field of `WRITES` a field of `Mutation` is. None for `__typename`.
+fn write_of(field: &executable::Field) -> Option<(&'static str, AuditOperation, &'static str)> {
+    WRITES
+        .iter()
+        .copied()
+        .find(|(name, ..)| *name == field.name.as_str())
+}
+
+/// The fields a mutation asks for, by the name each is answered under and in the
+/// order they are answered in: what `@skip` and `@include` leave out is left out,
+/// and the fields of a fragment stand where it is first spread. Two of one name are
+/// one field, asked for once, with what both ask of it.
+fn fields_of(schema: &Schema, ready: &Ready) -> Vec<Vec<Node<executable::Field>>> {
+    let mut fields = Vec::new();
+
+    Handing {
+        schema,
+        document: &ready.document,
+        variables: &ready.variables,
+        through: HashSet::new(),
+    }
+    .gather(&ready.operation.selection_set.selections, &mut fields);
+
+    fields
+}
+
+/// What stands in the place of what a write was given, once the write is made. No
+/// request can hold a variable of this name.
+const GIVEN: &str = "(given)";
+
+/// An operation that asks for one field and no other, for the library to answer.
+///
+/// The write is made by then, so what the field was given is not said again. The
+/// library would make it up once more for each pass, and it makes it up another way
+/// than the write was handed it (`Input`).
+fn alone(
+    operation: &executable::Operation,
+    field: Vec<Node<executable::Field>>,
+) -> Node<executable::Operation> {
+    let mut one = operation.clone();
+
+    one.selection_set.selections = field
+        .into_iter()
+        .map(|mut field| {
+            for argument in &mut field.make_mut().arguments {
+                argument.make_mut().value =
+                    Node::new(ast::Value::Variable(Name::new_static_unchecked(GIVEN)));
+            }
+
+            executable::Selection::Field(field)
+        })
+        .collect();
+
+    Node::new(one)
+}
+
+/// What a field of `Mutation` is given under a name, and the type it is taken as.
+fn given<'a>(
+    field: &'a executable::Field,
+    name: &str,
+) -> Option<(&'a ast::Type, &'a Node<ast::Value>)> {
+    let taken = field.definition.argument_by_name(name)?;
+    let argument = field
+        .arguments
+        .iter()
+        .find(|one| one.name.as_str() == name)?;
+
+    Some((&taken.ty, &argument.value))
+}
+
+/// The same, as text: an `id` or an `ifMatch`. Nothing for null and for a variable
+/// that was not sent. An `id` is text whatever was sent: `texted` has seen to it.
+fn text_given(field: &executable::Field, name: &str, variables: &JsonMap) -> Option<String> {
+    match given(field, name)?.1.as_ref() {
+        ast::Value::String(text) => Some(text.clone()),
+        ast::Value::Variable(name) => variables.get(name.as_str())?.as_str().map(str::to_string),
+        _ => None,
+    }
+}
+
+/// The version a write is held to, as a handler is handed the `If-Match` of a
+/// request. One longer than `MAX_MATCH` is cut and ended with U+0000, which no
+/// version holds: the handler reads it as one that names no version, and writes
+/// nothing.
+fn matched(version: &str) -> String {
+    held_to(version, MAX_MATCH)
+}
+
+/// What a write's handler is handed: what its route would hand it. An input is
+/// taken out of `left`, which is what the writes of the request may still be
+/// handed between them. One there is no room for is none, and leaves it as it was.
+fn handed_to(
+    schema: &Schema,
+    field: &executable::Field,
+    variables: &JsonMap,
+    left: &mut usize,
+) -> Handed {
+    Handed {
+        key: keyed(&text_given(field, "id", variables).unwrap_or_default()),
+        input: given(field, "input").and_then(|(ty, value)| {
+            let mut input = Input {
+                schema,
+                variables,
+                left: *left,
+            };
+            let read = input.read(ty, value).ok()?;
+
+            *left = input.left;
+            Some(read)
+        }),
+        if_match: text_given(field, "ifMatch", variables)
+            .as_deref()
+            .map(matched),
+    }
+}
+
+/// A write that is not made, since the request had failed before it: what is on
+/// record of it.
+fn unmade(field: &executable::Field, variables: &JsonMap) -> Option<Asked> {
+    let (_, operation, of) = write_of(field)?;
+
+    Some(Asked {
+        operation,
+        of,
+        key: text_given(field, "id", variables).as_deref().map(keyed),
+    })
+}
+
+/// An input on its way to being the body a route would have read: the values the
+/// document and the variables give it, and how much more of them there may be.
+///
+/// It is made here and not by the library, which differs from the language in one
+/// thing that is stored. A field given a variable that was not sent is a field left
+/// out. The library hands it on as null, and a revise would blank it.
+///
+/// And it is measured as it is made. A request is held to its length as it was
+/// sent, and a document may name one variable thousands of times: a list of one
+/// value of fifty thousand characters, named two thousand times, is a hundred
+/// million characters that were never sent. So nothing is copied that there is no
+/// room left for.
+struct Input<'a> {
+    schema: &'a Schema,
+    variables: &'a JsonMap,
+    /// In characters, and near enough: `MAX_BODY_BYTES` for all the writes of a
+    /// request, less what those before this one were handed.
+    left: usize,
+}
+
+/// An input that is more than a body may be.
+struct Over;
+
+impl Input<'_> {
+    fn spend(&mut self, many: usize) -> Result<(), Over> {
+        self.left = self.left.checked_sub(many).ok_or(Over)?;
+
+        Ok(())
+    }
+
+    /// A text costs its length and its quotes.
+    fn text(&mut self, text: &str) -> Result<Value, Over> {
+        self.spend(text.encode_utf16().count() + 2)?;
+
+        Ok(Value::from(text))
+    }
+
+    /// Any other value that has none inside it costs the same.
+    fn plain(&mut self, value: Value) -> Result<Value, Over> {
+        self.spend(8)?;
+
+        Ok(value)
+    }
+
+    /// The name of a field, before what it holds.
+    fn named(&mut self, name: &str) -> Result<(), Over> {
+        self.spend(name.encode_utf16().count() + 4)
+    }
+
+    /// A value of the document, as the type it stands for takes it.
+    fn read(&mut self, ty: &ast::Type, given: &Node<ast::Value>) -> Result<Value, Over> {
+        match (ty, given.as_ref()) {
+            (_, ast::Value::Variable(name)) => match self.variables.get(name.as_str()) {
+                Some(value) => self.sent(ty, value),
+                None => self.plain(Value::Null),
+            },
+            (_, ast::Value::Null) => self.plain(Value::Null),
+            // One value where a list is taken is a list of it.
+            (ast::Type::List(of) | ast::Type::NonNullList(of), value) => {
+                let items = match value {
+                    ast::Value::List(items) => items.as_slice(),
+                    _ => std::slice::from_ref(given),
+                };
+
+                self.spend(2)?;
+                items
+                    .iter()
+                    .map(|item| {
+                        self.spend(1)?;
+                        self.read(of, item)
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+                    .map(Value::Array)
+            }
+            (_, ast::Value::Object(fields)) => self.fields(ty, fields),
+            (_, ast::Value::String(text)) => self.text(text),
+            (_, ast::Value::Enum(name)) => self.text(name),
+            (_, ast::Value::Boolean(value)) => self.plain(Value::from(*value)),
+            (_, ast::Value::Int(number)) => self.plain(number_of(number.as_str())),
+            (_, ast::Value::Float(number)) => self.plain(number_of(number.as_str())),
+            // None stands here: a list was taken as one above, and one that stands where
+            // none is taken was refused with the document.
+            (_, ast::Value::List(_)) => self.plain(Value::Null),
+        }
+    }
+
+    /// The fields of an object, in the order the schema has them.
+    fn fields(
+        &mut self,
+        ty: &ast::Type,
+        given: &[(Name, Node<ast::Value>)],
+    ) -> Result<Value, Over> {
+        let taken = self.schema.get_input_object(ty.inner_named_type());
+        let mut held = Map::new();
+
+        self.spend(2)?;
+        for (name, field) in taken.iter().flat_map(|taken| &taken.fields) {
+            let value = given
+                .iter()
+                .find(|(one, _)| one == name)
+                .map(|(_, value)| value)
+                .filter(|value| match value.as_ref() {
+                    ast::Value::Variable(name) => self.variables.contains_key(name.as_str()),
+                    _ => true,
+                })
+                .or(field.default_value.as_ref());
+
+            if let Some(value) = value {
+                self.named(name)?;
+                held.insert(name.to_string(), self.read(&field.ty, value)?);
+            }
+        }
+
+        Ok(Value::Object(held))
+    }
+
+    /// The value of a variable, which the library has held to its type. One value
+    /// where a list is taken is made a list of it here too: the library sees to that
+    /// in what was sent, and not in a variable's default.
+    fn sent(&mut self, ty: &ast::Type, value: &JsonValue) -> Result<Value, Over> {
+        match (ty, value) {
+            (_, JsonValue::Null) => self.plain(Value::Null),
+            (ast::Type::List(of) | ast::Type::NonNullList(of), value) => {
+                let items = match value {
+                    JsonValue::Array(items) => items.as_slice(),
+                    _ => std::slice::from_ref(value),
+                };
+
+                self.spend(2)?;
+                items
+                    .iter()
+                    .map(|item| {
+                        self.spend(1)?;
+                        self.sent(of, item)
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+                    .map(Value::Array)
+            }
+            (_, JsonValue::String(text)) => self.text(text.as_str()),
+            (_, JsonValue::Object(given)) => {
+                let taken = self.schema.get_input_object(ty.inner_named_type());
+                let mut held = Map::new();
+
+                self.spend(2)?;
+                for (name, field) in taken.iter().flat_map(|taken| &taken.fields) {
+                    if let Some(value) = given.get(name.as_str()) {
+                        self.named(name)?;
+                        held.insert(name.to_string(), self.sent(&field.ty, value)?);
+                    }
+                }
+
+                Ok(Value::Object(held))
+            }
+            // A number as JSON writes one: `7` for `7.0`.
+            (_, other) => self.plain(sent_back(other.clone())),
+        }
+    }
+}
+
+/// A number of the document as the value JavaScript has for it, which is what the
+/// TypeScript service hands on. Every one is a number JSON can hold: one past the
+/// largest there is does not fit the schema.
+fn number_of(text: &str) -> Value {
+    text.parse::<f64>()
+        .ok()
+        .and_then(Number::from_f64)
+        .map_or(Value::Null, |number| sent_back(JsonValue::Number(number)))
+}
+
 // ---- A request, answered ----------------------------------------------------------
 
 /// What answers a request, over the app's storage.
@@ -1904,15 +3286,145 @@ impl Graph {
     }
 
     /// What a request is answered, or what failed.
-    pub async fn answer(&self, body: GraphBody) -> Result<GraphAnswer, GraphFailure> {
-        let weighed = match self.weighed(body) {
+    ///
+    /// `arrived` is how the request arrived, and goes on record with all it asks:
+    /// each handler's own entry, or, for a request that is refused before one is
+    /// asked, what it asked of `Mutation` with the status it is answered with.
+    pub async fn answer(
+        &self,
+        body: GraphBody,
+        arrived: Arrived,
+    ) -> Result<GraphAnswer, GraphFailure> {
+        let mut weighed = match self.weighed(body) {
             Ok(weighed) => weighed,
             Err(answer) => return Ok(answer),
         };
+        let asked = std::mem::take(&mut weighed.asked);
+        let arrived = Arc::new(arrived);
+        let by = By { arrived };
 
         match self.read(weighed) {
-            Ok(ready) => self.run(&ready).await,
-            Err(answer) => Ok(answer),
+            Ok(ready) if ready.operation.operation_type == OperationType::Mutation => {
+                self.written(&ready, &by).await
+            }
+            Ok(ready) => self.run(&ready, &ready.operation, None, &by).await,
+            // On record first, and then answered.
+            Err(answer) => {
+                self.record(asked, answer.status, &by.arrived).await?;
+                Ok(answer)
+            }
+        }
+    }
+
+    /// Puts on record what a request asked for and no handler was asked, one after
+    /// another, so that the entries are in one order.
+    async fn record(
+        &self,
+        asked: Vec<Asked>,
+        status: u16,
+        arrived: &Arrived,
+    ) -> Result<(), GraphFailure> {
+        for one in asked {
+            (self.handlers.record)(entry_of(one, status, arrived)).await?;
+        }
+
+        Ok(())
+    }
+
+    /// What a request failed with, once what it wanted and was not asked is on
+    /// record as the 500 it is answered with.
+    async fn failed(&self, failure: GraphFailure, unasked: Vec<Asked>, by: &By) -> GraphFailure {
+        match self.record(unasked, 500, &by.arrived).await {
+            Ok(()) => failure,
+            Err(unrecorded) => both(&failure, &unrecorded),
+        }
+    }
+
+    /// Runs a mutation: its fields one after another, in the order they are asked for.
+    /// Each is made, and all that is asked of what it answers is read, before the next
+    /// is begun. Nothing read before a write is used after it: it may be what the write
+    /// changed, or be out of the caller's reach since. So each field is a run of its
+    /// own, with what it read kept for it alone.
+    ///
+    /// A write that is refused leaves the ones before it made, and those after it are
+    /// made too. After a failure nothing more is written: the request is a 500, and what
+    /// it still asked for is on record as that.
+    async fn written(&self, ready: &Ready, by: &By) -> Result<GraphAnswer, GraphFailure> {
+        let mut fields = fields_of(&self.schema, ready).into_iter();
+        let mut data = Map::new();
+        let mut errors = Vec::new();
+        // What the writes of a request may be handed, all together: what one body may
+        // be. A document names one variable for as many writes as it likes, and each
+        // would otherwise be handed a body's worth, checked and answered for apart.
+        let mut left = MAX_BODY_BYTES;
+
+        while let Some(field) = fields.next() {
+            let mut answer = match self.one(ready, field, by, &mut left).await {
+                Ok(answer) => answer,
+                Err(failure) => {
+                    let unmade = fields
+                        .filter_map(|field| unmade(&field[0], &ready.variables))
+                        .collect();
+
+                    return Err(self.failed(failure, unmade, by).await);
+                }
+            };
+
+            if let Some(Value::Object(answered)) = answer.body.get_mut("data").map(Value::take) {
+                data.extend(answered);
+            }
+            if let Some(Value::Array(refused)) = answer.body.get_mut("errors").map(Value::take) {
+                errors.extend(refused);
+            }
+        }
+
+        let mut body = Map::new();
+
+        body.insert("data".to_string(), Value::Object(data));
+        if !errors.is_empty() {
+            body.insert("errors".to_string(), Value::Array(errors));
+        }
+
+        Ok(GraphAnswer {
+            status: 200,
+            body: Value::Object(body),
+        })
+    }
+
+    /// One field of `Mutation`, and all that is asked of what it answers.
+    async fn one(
+        &self,
+        ready: &Ready,
+        field: Vec<Node<executable::Field>>,
+        by: &By,
+        left: &mut usize,
+    ) -> Result<GraphAnswer, GraphFailure> {
+        let made = self.made(&field[0], &ready.variables, by, left).await?;
+
+        self.run(ready, &alone(&ready.operation, field), made.as_ref(), by)
+            .await
+    }
+
+    /// What the handler a field of `Mutation` stands for answered: the write itself.
+    /// Nothing for `__typename`, which asks none.
+    async fn made(
+        &self,
+        field: &executable::Field,
+        variables: &JsonMap,
+        by: &By,
+        left: &mut usize,
+    ) -> Result<Option<Answered>, GraphFailure> {
+        let Some((name, _, of)) = write_of(field) else {
+            return Ok(None);
+        };
+        let write = self.handlers.write.get(name).ok_or_else(|| unread(of))?;
+
+        match write(handed_to(&self.schema, field, variables, left), by.clone()).await? {
+            Answered::Refused { status, .. } if unwritten(status).is_none() => Err(format!(
+                "a handler of {of} answered a mutation {status}, which none is answered"
+            )
+            .into()),
+            answer => Ok(Some(answer)),
         }
     }
 
@@ -1967,16 +3479,9 @@ impl Graph {
             sum: Sum::default(),
         };
 
-        walk.selected(
-            &operation.selection_set,
-            Spot {
-                within: Within::Query,
-                level: 1,
-                each: 1,
-                inline: 0,
-            },
-        );
+        walk.selected(&operation.selection_set, top(operation));
 
+        let asked = asked_of(operation, &walk.fragments, &sent.variables);
         let over = match over_of(&walk.sum) {
             Some(over) => Some(over),
             // Walked on with what the one to run came to, so that the fields of all
@@ -2005,15 +3510,7 @@ impl Graph {
                             ))
                         })
                         .collect();
-                    walk.selected(
-                        &beside.selection_set,
-                        Spot {
-                            within: Within::Query,
-                            level: 1,
-                            each: 1,
-                            inline: 0,
-                        },
-                    );
+                    walk.selected(&beside.selection_set, top(beside));
                 }
 
                 over_beside(&walk.sum)
@@ -2027,6 +3524,7 @@ impl Graph {
             operation,
             deep,
             over,
+            asked,
         })
     }
 
@@ -2038,6 +3536,7 @@ impl Graph {
             operation,
             deep,
             over,
+            ..
         } = weighed;
         let query = sent.query.as_str();
         let at = |offset: Option<usize>| offset.map(|offset| place_of(query, offset));
@@ -2095,6 +3594,12 @@ impl Graph {
         })?;
 
         let operation = operation.clone();
+        let mut variables = variables.into_inner();
+
+        // See `alone`.
+        variables.insert(GIVEN, JsonValue::Bool(true));
+
+        let variables = Valid::assume_valid(variables);
 
         Ok(Ready {
             query: sent.query,
@@ -2104,7 +3609,7 @@ impl Graph {
         })
     }
 
-    /// Runs a query: a pass, what it wanted, one after another, and a pass again,
+    /// Runs a query, or one field of a mutation once its write is made (`made`): a pass, what it wanted,
     /// until one wants nothing. So a query asks storage for one page and its count
     /// at a time, as a request to a route does, and not for as many as it lists
     /// together. Each pass goes at least one record further in than the last, so
@@ -2113,17 +3618,23 @@ impl Graph {
     /// Nothing is asked once something has failed: the request is a 500 whatever the
     /// rest would say, and storage that does not answer is not asked two hundred
     /// times over, one after another, to be told so.
-    async fn run(&self, ready: &Ready) -> Result<GraphAnswer, GraphFailure> {
+    async fn run(
+        &self,
+        ready: &Ready,
+        operation: &Node<executable::Operation>,
+        made: Option<&Answered>,
+        by: &By,
+    ) -> Result<GraphAnswer, GraphFailure> {
         let mut read = Read::new();
 
         loop {
-            let wanted = match self.pass(ready, &read)? {
+            let wanted = match self.pass(ready, operation, made, &read)? {
                 Passed::Whole(answer) => return Ok(answer),
                 Passed::Wants(wanted) => wanted,
             };
 
             for one in wanted {
-                let answer = self.ask(&one).await?;
+                let answer = self.ask(&one, by).await?;
 
                 read.insert(one, answer);
             }
@@ -2131,14 +3642,21 @@ impl Graph {
     }
 
     /// Asks the one handler that answers what is wanted.
-    async fn ask(&self, wanted: &Wanted) -> Result<Answered, GraphFailure> {
+    async fn ask(&self, wanted: &Wanted, by: &By) -> Result<Answered, GraphFailure> {
         let (of, reading) = match wanted {
-            Wanted::Record(of, key) => {
-                (of, self.handlers.read.get(of).map(|read| read(key.clone())))
-            }
+            Wanted::Record(of, key) => (
+                of,
+                self.handlers
+                    .read
+                    .get(of)
+                    .map(|read| read(key.clone(), by.clone())),
+            ),
             Wanted::Page(of, _, query) => (
                 of,
-                self.handlers.list.get(of).map(|list| list(query.clone())),
+                self.handlers
+                    .list
+                    .get(of)
+                    .map(|list| list(query.clone(), by.clone())),
             ),
         };
 
@@ -2146,19 +3664,28 @@ impl Graph {
     }
 
     /// One pass over a query with what has been read for it.
-    fn pass(&self, ready: &Ready, read: &Read) -> Result<Passed, GraphFailure> {
+    fn pass(
+        &self,
+        ready: &Ready,
+        operation: &Node<executable::Operation>,
+        made: Option<&Answered>,
+        read: &Read,
+    ) -> Result<Passed, GraphFailure> {
         let pass = Pass {
             read,
+            made,
             wanted: RefCell::default(),
             refusals: RefCell::default(),
         };
         let response = Execution::new(&self.schema, &ready.document)
-            .operation(&ready.operation)
+            .operation(operation)
             .coerced_variable_values(&ready.variables)
             .execute_sync(&Place {
                 pass: &pass,
-                name: "Query",
+                name: operation.selection_set.ty.as_str(),
                 held: None,
+                versions: None,
+                at: 0,
             })
             .map_err(|error| error.message().to_string())?;
         let wanted = pass.wanted.into_inner();
@@ -2209,6 +3736,8 @@ struct Weighed {
     deep: bool,
     /// Which limit it is over, where it is over one.
     over: Option<String>,
+    /// What it asks of `Mutation`, for the record.
+    asked: Vec<Asked>,
 }
 
 /// A request that is ready to be run: nothing it says is left to be wrong.
@@ -2217,6 +3746,12 @@ struct Ready {
     document: Valid<ExecutableDocument>,
     operation: Node<executable::Operation>,
     variables: Valid<JsonMap>,
+}
+
+/// A failure, and that what the request asked for is not on record either. A
+/// route has one failure to write down, and neither of the two may be lost.
+fn both(failure: &GraphFailure, unrecorded: &AuditError) -> GraphFailure {
+    format!("{failure}, and what was asked for could not be put on record: {unrecorded}").into()
 }
 
 /// What was kept of a refusal the library was handed the place of.
@@ -2262,13 +3797,18 @@ fn error_of(
 
 /// A graph over an app's storage. Hand it the repositories the routes are
 /// handed: a copy of one is the same records.
+///
+/// `audit` is where what a mutation writes is put on record, and what a request that
+/// is refused asked for: hand it the one the routes are handed.
 pub fn create_graph<
     R1: crate::resources::teams::repository::TeamRepository,
     R2: crate::resources::badges::repository::BadgeRepository,
     R3: crate::resources::desks::repository::DeskRepository,
     R4: crate::resources::members::repository::MemberRepository,
+    A: Audit,
 >(
     repositories: Repositories<R1, R2, R3, R4>,
+    audit: A,
 ) -> Graph {
-    Graph::over(handlers(repositories))
+    Graph::over(handlers(repositories, audit))
 }

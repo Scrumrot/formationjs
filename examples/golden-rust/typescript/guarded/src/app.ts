@@ -39,6 +39,33 @@ import {
   memberRefused,
   memberInputSchema,
 } from "./members";
+import type { OrderRepository } from "./orders";
+import {
+  createMemoryOrderRepository,
+  createPostgresOrderRepository,
+  createOrderRoutes,
+  orderExample,
+  orderRefused,
+  orderInputSchema,
+} from "./orders";
+import type { ProductRepository } from "./products";
+import {
+  createMemoryProductRepository,
+  createPostgresProductRepository,
+  createProductRoutes,
+  productExample,
+  productRefused,
+  productInputSchema,
+} from "./products";
+import type { OddityRepository } from "./oddities";
+import {
+  createMemoryOddityRepository,
+  createPostgresOddityRepository,
+  createOddityRoutes,
+  oddityExample,
+  oddityRefused,
+  oddityInputSchema,
+} from "./oddities";
 import type { SqlClient } from "./teams";
 
 /** One repository per resource: everything the app asks of storage. */
@@ -47,6 +74,9 @@ export type Repositories = Readonly<{
   badges: BadgeRepository;
   desks: DeskRepository;
   members: MemberRepository;
+  orders: OrderRepository;
+  products: ProductRepository;
+  oddities: OddityRepository;
 }>;
 
 /** Storage that lives in memory: for tests, and for a first run with no database. */
@@ -60,6 +90,9 @@ export const memoryRepositories = (): Repositories => {
     badges: ReturnType<typeof createMemoryBadgeRepository>;
     desks: ReturnType<typeof createMemoryDeskRepository>;
     members: ReturnType<typeof createMemoryMemberRepository>;
+    orders: ReturnType<typeof createMemoryOrderRepository>;
+    products: ReturnType<typeof createMemoryProductRepository>;
+    oddities: ReturnType<typeof createMemoryOddityRepository>;
   }> = {
     teams: createMemoryTeamRepository({
       pointedAt: (key) =>
@@ -84,6 +117,9 @@ export const memoryRepositories = (): Repositories => {
         deskNumber: (key) => held.desks.has(key),
       },
     }),
+    orders: createMemoryOrderRepository(),
+    products: createMemoryProductRepository(),
+    oddities: createMemoryOddityRepository(),
   };
 
   return held;
@@ -95,12 +131,23 @@ export const postgresRepositories = (client: SqlClient): Repositories => ({
   badges: createPostgresBadgeRepository(client),
   desks: createPostgresDeskRepository(client),
   members: createPostgresMemberRepository(client),
+  orders: createPostgresOrderRepository(client),
+  products: createPostgresProductRepository(client),
+  oddities: createPostgresOddityRepository(client),
 });
 
 export type { SqlClient };
 
 /** The path each resource is mounted under, in the order they are mounted. */
-export const resources = ["teams", "badges", "desks", "members"] as const;
+export const resources = [
+  "teams",
+  "badges",
+  "desks",
+  "members",
+  "orders",
+  "products",
+  "oddities",
+] as const;
 
 /**
  * The resources that can be listed: a GET at such a resource's own path
@@ -113,6 +160,9 @@ export const listable: readonly (typeof resources)[number][] = [
   "badges",
   "desks",
   "members",
+  "orders",
+  "products",
+  "oddities",
 ];
 
 /**
@@ -124,7 +174,10 @@ export const listable: readonly (typeof resources)[number][] = [
  * anything else has no need to be here. A resource with no such field is not.
  */
 export const textAsJson: Readonly<Partial<Record<(typeof resources)[number], readonly string[]>>> =
-  {};
+  {
+    orders: ["metadata"],
+    oddities: ["value.from"],
+  };
 
 /**
  * What it takes to write to a resource, for a test that knows none of them.
@@ -186,6 +239,30 @@ export const examples: readonly ResourceExample[] = [
     bodies: deskExample,
     refused: deskRefused,
     accepted: (body) => deskInputSchema.parseAsync(body),
+  },
+  {
+    resource: "orders",
+    key: "id",
+    operations: ["list", "read", "create", "update", "delete"],
+    bodies: orderExample,
+    refused: orderRefused,
+    accepted: (body) => orderInputSchema.parseAsync(body),
+  },
+  {
+    resource: "products",
+    key: "sku",
+    operations: ["list", "read", "create", "update", "delete"],
+    bodies: productExample,
+    refused: productRefused,
+    accepted: (body) => productInputSchema.parseAsync(body),
+  },
+  {
+    resource: "oddities",
+    key: "id",
+    operations: ["list", "read", "create", "update", "delete"],
+    bodies: oddityExample,
+    refused: oddityRefused,
+    accepted: (body) => oddityInputSchema.parseAsync(body),
   },
 ];
 
@@ -303,6 +380,27 @@ export const grants: Readonly<
     create: "signed-in",
     update: "signed-in",
     delete: "signed-in",
+  },
+  orders: {
+    list: "anyone",
+    read: "anyone",
+    create: ["clerk"],
+    update: "signed-in",
+    delete: ["auditor"],
+  },
+  products: {
+    list: "signed-in",
+    read: "signed-in",
+    create: ["clerk"],
+    update: ["clerk"],
+    delete: ["clerk"],
+  },
+  oddities: {
+    list: "anyone",
+    read: "anyone",
+    create: "anyone",
+    update: "anyone",
+    delete: "anyone",
   },
 };
 
@@ -655,6 +753,9 @@ export const createApp = (
   app.route("/badges", createBadgeRoutes(repositories.badges, audit));
   app.route("/desks", createDeskRoutes(repositories.desks, identify, audit));
   app.route("/members", createMemberRoutes(repositories.members, identify, audit));
+  app.route("/orders", createOrderRoutes(repositories.orders, identify, audit));
+  app.route("/products", createProductRoutes(repositories.products, identify, audit));
+  app.route("/oddities", createOddityRoutes(repositories.oddities, audit));
 
   return app;
 };

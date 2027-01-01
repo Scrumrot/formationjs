@@ -39,6 +39,30 @@
         "read": ["clerk", "auditor"],
         "write": "signed-in"
       }
+    },
+    {
+      "schema": "../../../golden/schemas/order.json",
+      "access": {
+        "read": "anyone",
+        "create": ["clerk"],
+        "update": "signed-in",
+        "delete": ["auditor"]
+      }
+    },
+    {
+      "schema": "../../../golden-api/schemas/product.json",
+      "key": "sku",
+      "access": {
+        "read": "signed-in",
+        "write": ["clerk"]
+      }
+    },
+    {
+      "schema": "../../schemas/oddity.json",
+      "access": {
+        "read": "anyone",
+        "write": "anyone"
+      }
     }
   ]
 }

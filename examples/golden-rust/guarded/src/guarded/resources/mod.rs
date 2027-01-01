@@ -3,4 +3,7 @@
 pub mod badges;
 pub mod desks;
 pub mod members;
+pub mod oddities;
+pub mod orders;
+pub mod products;
 pub mod teams;

@@ -160,7 +160,6 @@ export const ANSWERED: readonly Request[] = [
   query(200, `query ($id: ID!) { desk(id: $id) { floor } }`, { variables: { id: 7 } }),
   query(200, `query ($id: ID!) { desk(id: $id) { floor } }`, { variables: { id: -0.5e1 } }),
   body(200, `{"query":"query ($id: ID!) { desk(id: $id) { floor } }","variables":{"id":7.0}}`),
-  body(200, `{"query":"query ($id: ID!) { desk(id: $id) { floor } }","variables":{"id":1e21}}`),
   body(200, `{"query":"query ($id: ID!) { desk(id: $id) { floor } }","variables":{"id":-0}}`),
   query(200, `query ($id: ID = "B-1") { badge(id: $id) { code } }`),
   query(200, `query ($id: ID = 7) { desk(id: $id) { floor } }`),
@@ -560,7 +559,6 @@ export const NO_FIT: readonly Request[] = [
     `{ badge(idd: "B-1") { code } }`,
     `{ badge(id: "B-1", also: 1) { code } }`,
     `{ ${ADA} { team } }`,
-    `{ ${ADA} { etag } }`,
     `{ ${ADA} { constructor } }`,
     `{ ${ADA} { __proto__ { x } } }`,
     // A value that is not one of its argument's.
@@ -647,10 +645,10 @@ export const NO_FIT: readonly Request[] = [
 
 /** One that is refused before it is held to the schema. */
 export const NO_RUN: readonly Request[] = [
+  ...placed(422, [[`mutation { deleteTeam(id: "<core>") { id } }`, 1, 12]]),
   ...each(422, [
-    // Nothing here is changed, and nothing followed.
-    `mutation { deleteTeam(id: "<core>") { id } }`,
-    `mutation { __typename }`,
+    // Nothing here is followed. What a mutation is answered is in
+    // graphql-writes.test.ts, and these write nothing.
     `mutation M { nobody }`,
     `subscription { teams { total } }`,
     `subscription { __typename }`,
@@ -710,8 +708,13 @@ export const NO_RUN: readonly Request[] = [
   query(422, `query A { __typename } query B { __typename }`, { operationName: "C" }),
   query(422, `query A { __typename }`, { operationName: "" }),
   query(422, `{ __typename }`, { operationName: "A" }),
+  // The one that is run, whichever is written first.
+  query(200, `mutation { __typename }`),
+  query(200, `query A { __typename } mutation B { __typename }`, { operationName: "B" }),
+  query(200, `mutation B { deleteTeam(id: "<core>") } query A { __typename }`, {
+    operationName: "A",
+  }),
   query(422, `query A { __typename } query A { __typename }`, { operationName: "A" }),
-  query(422, `query A { __typename } mutation B { __typename }`, { operationName: "B" }),
   query(422, `query A { __typename } subscription B { __typename }`, { operationName: "B" }),
 ];
 
@@ -1013,6 +1016,19 @@ export const APART: readonly Apart[] = [
     422,
     `query A { ${HALF} } query B { ${HALF} }`,
     { operationName: "A" },
+  ),
+  // A whole number for a key, past the ones a number holds exactly. JSON is read
+  // into numbers before anything of the TypeScript service sees it, so it takes
+  // the nearest there is, written as JavaScript writes it: `1e+21` here, and
+  // for 9007199254740993 the digits of another record. The Rust service reads
+  // the digits that were sent, and refuses what a number cannot be read back
+  // from (`tests/graphql_callers.rs`).
+  apart(
+    "a whole number for a key that no number holds exactly",
+    200,
+    422,
+    `query ($id: ID!) { desk(id: $id) { floor } }`,
+    { variables: { id: 1e21 } },
   ),
   // `graphql` compares two fields of one name with every other, and gives up
   // on a document that is much work: it refuses these. The Rust library groups

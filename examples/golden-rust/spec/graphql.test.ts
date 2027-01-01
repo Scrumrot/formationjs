@@ -51,9 +51,10 @@ import {
   rustServiceHeard,
 } from "./serving";
 
-// GraphQL on Rust, as far as it is built: one record by its key, a page of a
-// list, and the records the fields of either point at. It is held to the TypeScript service made from
-// the same schemas by the same command (`generate.mjs`): both are sent the
+// What a query reads over GraphQL on Rust: one record by its key, a page of a
+// list, and the records the fields of either point at. What a mutation writes is
+// in graphql-writes.test.ts. It is held to the TypeScript service made from the
+// same schemas by the same command (`generate.mjs`): both are sent the
 // same requests, and what each answers is compared whole, its body to the
 // character, so that the order of `data` and of `errors` is compared too.
 //
@@ -63,10 +64,9 @@ import {
 const quiet: Audit = () => undefined;
 
 const typescript = (repositories: Repositories = memoryRepositories()): Ask => {
-  // First, so that it is this graph that is asked and not the app's own,
-  // which has writes besides.
+  // First, so that it is this graph that is asked and not the app's own.
   const app = new Hono()
-    .route("/graphql", createGraphRoutes(repositories))
+    .route("/graphql", createGraphRoutes(repositories, quiet))
     .route("/", createApp(repositories, undefined, undefined, quiet));
 
   return async (url, init) => app.request(url, init);
@@ -87,12 +87,13 @@ describe("the two schemas", () => {
       readFileSync(fileURLToPath(new URL(file, import.meta.url)), "utf8").replaceAll("\r\n", "\n"),
     )?.[2] ?? "";
 
-  it("are one text, with nothing to write by", () => {
+  it("are one text, and one of a graph that writes nothing says nothing of a write", () => {
     expect(textIn("../linked/src/graphql/schema.rs")).toBe(linkedSchema);
     expect(textIn("../src/graphql/schema.rs")).toBe(ownSchema);
     expect(linkedSchema).toContain("  member(id: ID!): Member\n");
     expect(linkedSchema).toContain("  ): MemberPage\n");
-    expect(linkedSchema + ownSchema).not.toMatch(/Mutation|etag/);
+    expect(linkedSchema.match(/^ {2}(create|replace|revise|delete)\w+\(/gm)).toHaveLength(16);
+    expect(ownSchema).not.toMatch(/Mutation|etag|ifMatch/);
   });
 
   it("are asked under the same limits, which are the ones a project has", () => {
@@ -110,8 +111,10 @@ describe("the two schemas", () => {
       "MAX_DEPTH",
       "MAX_CALLS",
       "MAX_LISTS",
+      "MAX_WRITES",
       "MAX_COST",
       "MAX_KEY",
+      "MAX_MATCH",
     ] as const;
 
     expect(names.map((name) => [name, limit(name)])).toEqual(
@@ -561,6 +564,29 @@ describe.skipIf(!isBuilt()).each(ownStorages)("GraphQL on Rust, $name", ({ servi
     expect((both[0] ?? []).flat().length).toBeGreaterThan(50);
     expect(both[1]).toEqual(both[0]);
   }, 60_000);
+
+  it("refuses a mutation where the graph has none, as the TypeScript service does", async () => {
+    const documents = [
+      `mutation { deleteOrder(id: "x") }`,
+      `mutation { __typename }`,
+      `query A { __typename } mutation B { __typename }`,
+    ];
+    const [ts = [], rust = []] = await Promise.all(
+      [own(ownMemory()), await service()].map((ask) =>
+        inTurn(documents, (query) =>
+          asked(
+            ask,
+            {},
+            JSON.stringify({ query, operationName: query.includes("B") ? "B" : null }),
+          ),
+        ),
+      ),
+    );
+
+    expect(rust.map(({ status }) => status)).toEqual([422, 422, 422]);
+    expect(rust[0]?.body).toContain("Only a query is answered here");
+    expect(rust).toEqual(ts);
+  });
 
   it("takes a day, a number and one of a few words as the TypeScript service does, and nothing else for one", async () => {
     const [ts = [], rust = []] = await Promise.all(
