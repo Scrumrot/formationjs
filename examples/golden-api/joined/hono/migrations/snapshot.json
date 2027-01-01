@@ -1,0 +1,188 @@
+{
+  "version": 1,
+  "migrations": ["0001_create_tables.sql"],
+  "tables": [
+    {
+      "name": "badges",
+      "columns": [
+        {
+          "name": "code",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": true,
+          "identity": false,
+          "checks": [
+            {
+              "name": "badges_code_min_length",
+              "expression": "char_length(\"code\") >= 1"
+            }
+          ]
+        },
+        {
+          "name": "colour",
+          "type": "text",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ]
+    },
+    {
+      "name": "desks",
+      "columns": [
+        {
+          "name": "number",
+          "type": "bigint",
+          "nullable": false,
+          "primaryKey": true,
+          "identity": false,
+          "checks": [
+            {
+              "name": "desks_number_min",
+              "expression": "\"number\" >= 1"
+            }
+          ]
+        },
+        {
+          "name": "floor",
+          "type": "bigint",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ]
+    },
+    {
+      "name": "members",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "gen_random_uuid()",
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "members_name_min_length",
+              "expression": "char_length(\"name\") >= 1"
+            }
+          ]
+        },
+        {
+          "name": "team_id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "mentor_id",
+          "type": "uuid",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "badge_code",
+          "type": "text",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "desk_number",
+          "type": "bigint",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "members_team_id_fkey",
+          "column": "team_id",
+          "table": "teams",
+          "key": "id"
+        },
+        {
+          "name": "members_mentor_id_fkey",
+          "column": "mentor_id",
+          "table": "members",
+          "key": "id"
+        },
+        {
+          "name": "members_badge_code_fkey",
+          "column": "badge_code",
+          "table": "badges",
+          "key": "code"
+        },
+        {
+          "name": "members_desk_number_fkey",
+          "column": "desk_number",
+          "table": "desks",
+          "key": "number"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "members_team_id_idx",
+          "column": "team_id"
+        },
+        {
+          "name": "members_mentor_id_idx",
+          "column": "mentor_id"
+        },
+        {
+          "name": "members_badge_code_idx",
+          "column": "badge_code"
+        },
+        {
+          "name": "members_desk_number_idx",
+          "column": "desk_number"
+        }
+      ]
+    },
+    {
+      "name": "teams",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "gen_random_uuid()",
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "teams_name_min_length",
+              "expression": "char_length(\"name\") >= 1"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

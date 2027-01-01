@@ -2,7 +2,7 @@ import { jsonText, tsString } from "@formationjs/core";
 import type { Audited, Resource } from "@formationjs/resource";
 
 import type { GraphMutationField, GraphSchema, GraphWrite } from "./emit-graphql-schema.js";
-import { graphSchemaText } from "./emit-graphql-schema.js";
+import { graphFederationText, graphSchemaText } from "./emit-graphql-schema.js";
 import {
   CSV_LIMIT,
   DEFAULT_LIMIT,
@@ -49,6 +49,58 @@ import {
  * And a request is held to limits before anything is read for it. A query is
  * a program its sender wrote, and without them one request asks for as much
  * as its sender likes. See `GRAPH_LIMITS`.
+ *
+ * A subgraph (`GraphSchema.subgraph`) is the same surface with the two fields a
+ * gateway asks besides, `_service` and `_entities`. What was decided about them
+ * is listed here, for whoever writes them in another language.
+ *
+ * - `_entities` is a read. Each representation is one call of its resource's own
+ *   `read` handler, through the `held` every other read goes through, so the
+ *   guard, the record rules, the entry on record and the one call for a record
+ *   asked for twice are the ones there are. A record that is not there and one
+ *   that is not the caller's are both null. Any other refusal is that element's
+ *   error and null in its place, and the others are answered.
+ * - It is counted before anything is asked, from the variables where the
+ *   representations come in one (`representations` in the walk): one of
+ *   `calls` for each, and every field under it once for each record it is asked
+ *   of. What is asked of one type inside `... on Team` counts for as many
+ *   representations as are teams, and for one where none is: a selection that
+ *   counted nothing could be walked without end. What has no type of its own
+ *   around it counts for them all.
+ * - Each representation counts towards `cost` too, as a field does, when its list
+ *   is read and before anything under the field is looked at. A list written in
+ *   the document is read where it stands, on every visit of the walk, and with
+ *   nothing asked of it that was all the work there was and none of it counted:
+ *   a document of eight thousand characters, a list of 3,800 in a fragment spread
+ *   4,900 times, was over a second of one process, for nobody in particular.
+ * - A representation is `__typename`, naming an entity, and its key, which is
+ *   what an `ID` takes: text or a whole number. Nothing more, nothing less. One
+ *   that is anything else refuses the whole request, 422, as any variable that
+ *   does not fit does (and any value written in the document), in the same
+ *   words, which name nothing that was sent. The specification says what a
+ *   representation has to hold and not what becomes of one that does not.
+ *   Apollo's own library throws for a type it does not know, which fails the
+ *   whole of `_entities`, and with it `data`, since the field is never null. So
+ *   an error for the one element is not what a gateway is used to, and refusing
+ *   it before anything is asked costs no read. A gateway sends a bad one only
+ *   where it composed a schema this service no longer has, and that is worth
+ *   being loud about.
+ * - A representation written in the document takes values and no variable within
+ *   it. A gateway sends the list as a variable, and so may anybody else.
+ * - `_service { sdl }` asks no handler and nobody who is calling, is on no
+ *   record, and is the text of `graphSchemaText`. It takes no argument, so under
+ *   a second name it is the same text again, and it is the largest value there
+ *   is that anybody may ask for: it is refused under another name, as a field
+ *   below `Query` is. `_entities` may have one, since it takes arguments, and a
+ *   gateway that puts several of its questions in one request uses that.
+ * - A field of a record under another name stays refused, as in any graph here.
+ *   Where a gateway passes such a name on, a query with one is refused through
+ *   it. That a gateway does is expected and was not tried: none was run here.
+ * - Who is calling is found out where any entity named is of a resource that
+ *   asks, and in the one order every request here is answered in: after the
+ *   count and before any refusal that follows it, so that the refusal is on
+ *   record as theirs. A request refused whole is on record as a `read` of each
+ *   type it named, by the key where it named one of that type and no other.
  */
 
 /** The folder the modules are written into, beside the app module. */
@@ -242,6 +294,10 @@ const keepsReads = (audited: Audited | undefined): boolean => audited === "reads
 export const graphRecords = (input: Pick<GraphInput, "schema" | "audited">): boolean =>
   keepsReads(input.audited) || input.schema.mutation.length > 0;
 
+/** A text as the lines of an array in a generated module, a line of it to each. */
+const textLines = (text: string): readonly string[] =>
+  text.split("\n").map((line) => `${tsString(line)},`);
+
 /**
  * The schema as a module: the document, a line of it to a line of the file,
  * so that a change to the schema reads as one in a diff. Text and not a
@@ -254,14 +310,32 @@ export const emitGraphSchema = (schema: GraphSchema): string =>
     "/**",
     " * The GraphQL schema this service answers, as the document a client is given.",
     ` * \`POST ${GRAPH_PATH}\` builds the schema it executes from this text and from`,
-    " * nothing else, so what is written here is what is served.",
+    ...(schema.subgraph === undefined
+      ? [" * nothing else, so what is written here is what is served."]
+      : [
+          " * `federationText`, and answers a gateway this text alone (`_service`).",
+          " *",
+          " * It is written as a subgraph of Apollo Federation 2. A type with `@key` is an",
+          " * entity: a gateway may ask a record of it by that field alone.",
+        ]),
     " */",
     "export const schemaText = [",
-    ...graphSchemaText(schema)
-      .split("\n")
-      .map((line) => `${tsString(line)},`),
+    ...textLines(graphSchemaText(schema)),
     `].join("\\n");`,
     "",
+    ...(schema.subgraph === undefined
+      ? []
+      : [
+          "/**",
+          " * What the specification of a subgraph defines, and the fields of `Query` a",
+          " * gateway asks. Read after `schemaText` to build the schema that runs, and not",
+          " * sent to a gateway, which has these definitions of its own.",
+          " */",
+          "export const federationText = [",
+          ...textLines(graphFederationText(schema)),
+          `].join("\\n");`,
+          "",
+        ]),
   ].join("\n");
 
 /**
@@ -294,8 +368,11 @@ const WRITE_OPERATIONS: readonly GraphWrite[] = ["create", "update", "revise", "
  * one, whatever became of them. Left out of a project that puts neither on
  * record, where nothing would call it and what nothing calls does not compile
  * under `noUnusedLocals`.
+ *
+ * `joins` is whether a gateway may ask for records by their keys: what it asks
+ * is a read, and is on record as one where reads are kept.
  */
-const forTheRecord = (reads: boolean, writes: boolean): readonly string[] => [
+const forTheRecord = (reads: boolean, writes: boolean, joins: boolean): readonly string[] => [
   "// ---- What was asked for, for the record -----------------------------------------",
   "",
   `/** A field of ${rootsSaid(reads, writes)} a request asked for: of which resource, which handler, and of which record where it named one alone. */`,
@@ -411,6 +488,14 @@ const forTheRecord = (reads: boolean, writes: boolean): readonly string[] => [
         " * it and no other.",
       ]
     : [" * record where the request asked for one record of that resource and no other."]),
+  ...(reads && joins
+    ? [
+        " *",
+        " * A record a gateway asks for (`_entities`) is a read of it like any other, and",
+        " * is put with the reads of its resource. One of a type this service does not",
+        " * answer for is a read of nothing.",
+      ]
+    : []),
   ...(writes && !reads
     ? [
         " *",
@@ -423,6 +508,7 @@ const forTheRecord = (reads: boolean, writes: boolean): readonly string[] => [
   "operation: OperationDefinitionNode,",
   "fragments: ReadonlyMap<string, FragmentDefinitionNode>,",
   "variables: Readonly<Record<string, unknown>>,",
+  ...(reads && joins ? ["represented: (field: FieldNode) => Represented,"] : []),
   "): readonly Asked[] => {",
   ...(writes
     ? [
@@ -439,12 +525,30 @@ const forTheRecord = (reads: boolean, writes: boolean): readonly string[] => [
           : [""]),
       ]
     : ["const fields = atTheTop([operation.selectionSet], fragments, []);", ""]),
+  ...(reads && joins
+    ? [
+        "// Each list once, however many fields were handed it: a variable is one list.",
+        `const lists = new Set(fields.filter((field) => field.name.value === "_entities").map(represented));`,
+        "const named = [...lists].flatMap((list) => list.named);",
+        "",
+      ]
+    : []),
   `return [...${!writes ? "ROOTS" : reads ? "roots" : "WRITES"}].flatMap(([name, root]) => {`,
   "const asked = fields.filter((field) => field.name.value === name);",
-  "const keys = [...new Set(asked.map((field) => keyOf(field, variables)))];",
+  ...(reads && joins
+    ? [
+        `const joined = root.operation === "read" ? named.filter((one) => one.type === root.type) : [];`,
+        "const keys = [",
+        "...new Set([",
+        "...asked.map((field) => keyOf(field, variables)),",
+        "...joined.map(({ key }) => (key === undefined ? undefined : keyed(key))),",
+        "]),",
+        "];",
+      ]
+    : ["const keys = [...new Set(asked.map((field) => keyOf(field, variables)))];"]),
   "const [only] = keys;",
   "",
-  "return asked.length === 0",
+  reads && joins ? "return asked.length + joined.length === 0" : "return asked.length === 0",
   "? []",
   ": [",
   "{",
@@ -457,6 +561,143 @@ const forTheRecord = (reads: boolean, writes: boolean): readonly string[] => [
   "},",
   "];",
   "});",
+  "};",
+  "",
+];
+
+/**
+ * What reads the records a gateway asks for (`_entities`), in the module of a
+ * subgraph that has an entity: what one names, the scalar that refuses what
+ * names none, and how many there are of each type, which the walk counts.
+ */
+const representations: readonly string[] = [
+  "// ---- The records a gateway asks for ----------------------------------------------",
+  "",
+  "/** A record by its type and its key, as far as it could be read: a key that is no key is not here. */",
+  "type Representation = Readonly<{ type: string; of: Readable; key: string | undefined }>;",
+  "",
+  "/**",
+  " * What a representation names, or nothing where it names no type this service",
+  " * answers for. A key is read as an `ID` is: text, or a whole number. It looks at",
+  " * two names of whatever it is handed and no further, so it costs the same",
+  " * however much was sent.",
+  " */",
+  "const representationOf = (value: unknown): Representation | undefined => {",
+  `const own = (name: string): unknown => isRecord(value) && Object.hasOwn(value, name) ? value[name] : undefined;`,
+  `const type = own("__typename");`,
+  "",
+  `if (typeof type !== "string") return undefined;`,
+  "",
+  "const entity = ENTITIES.get(type);",
+  "",
+  "if (entity === undefined) return undefined;",
+  "",
+  "const key = own(entity.by);",
+  "",
+  "return {",
+  "type,",
+  "of: entity.of,",
+  `key: typeof key === "string" ? key : Number.isInteger(key) ? String(key) : undefined,`,
+  "};",
+  "};",
+  "",
+  "/**",
+  " * A representation written in the document, as the value it would have been sent",
+  " * as. One level of it: a key is no more than that. A variable inside one is not",
+  " * read, and so is no key.",
+  " */",
+  "const inDocument = (node: ValueNode): unknown =>",
+  "node.kind === Kind.OBJECT",
+  "? Object.fromEntries(",
+  "node.fields.map(({ name, value }) => [",
+  "name.value,",
+  "value.kind === Kind.STRING || value.kind === Kind.INT ? value.value : undefined,",
+  "]),",
+  ")",
+  ": undefined;",
+  "",
+  "/**",
+  " * What the scalar of a representation takes: a type that is an entity, its key,",
+  " * and nothing more. Told to the library by throwing, as it hears it. It refuses",
+  " * the whole request, before anything is asked for it: a gateway that sends",
+  " * anything else has composed a schema this service does not have, and every",
+  " * answer it put together from the rest would be a guess. What it is told is",
+  " * where, as for any variable that does not fit, and nothing of what it sent.",
+  " */",
+  "const represents = (value: unknown): unknown => {",
+  "if (isRecord(value) && representationOf(value)?.key !== undefined && Object.keys(value).length === 2) {",
+  "return value;",
+  "}",
+  "",
+  `throw new TypeError("Not a representation");`,
+  "};",
+  "",
+  "// Written to the library's own object, once, when the module loads: it has no",
+  "// other way to be told what a scalar of the document takes, and until it is told",
+  "// it takes anything.",
+  `const anyType = schema.getType("_Any");`,
+  "",
+  "if (anyType instanceof GraphQLScalarType) {",
+  "Object.assign(anyType, {",
+  "parseValue: represents,",
+  "parseLiteral: (value: ValueNode): unknown => represents(inDocument(value)),",
+  "});",
+  "}",
+  "",
+  "/**",
+  " * A list of representations, as the walk counts it: how many there are, whether",
+  " * they can be read or not, how many of each type, whether any is of a resource",
+  " * that asks who is calling, and what each that could be read names.",
+  " */",
+  "type Represented = Readonly<{",
+  "many: number;",
+  "counts: ReadonlyMap<string, number>;",
+  "asks: boolean;",
+  "named: readonly Representation[];",
+  "}>;",
+  "",
+  "/** A value that was sent as a list. One that is no list is a list of it, as the language reads one. */",
+  "const listedIn = (value: unknown): Represented => {",
+  "const all: readonly unknown[] = Array.isArray(value) ? value : [value];",
+  "const named = all.flatMap((one) => representationOf(one) ?? []);",
+  "const counts = named.reduce(",
+  "(found, { type }) => found.set(type, (found.get(type) ?? 0) + 1),",
+  "new Map<string, number>(),",
+  ");",
+  "",
+  "return {",
+  "many: all.length,",
+  "counts,",
+  "asks: named.some(({ of }) => SERVED[of].guarded),",
+  "named,",
+  "};",
+  "};",
+  "",
+  "/**",
+  " * The representations a field is handed, as the document and the variables give",
+  " * them, before either is checked: in a variable, which is how a gateway sends",
+  " * them, in that variable's default, or in the document, where one of a list may",
+  " * be a variable too. `lists` is each variable, read as a list already.",
+  " */",
+  "const representedBy = (",
+  "field: FieldNode,",
+  "variables: Readonly<Record<string, unknown>>,",
+  "lists: ReadonlyMap<string, Represented>,",
+  "defaults: ReadonlyMap<string, ValueNode>,",
+  "): Represented => {",
+  "const one = (node: ValueNode | undefined): unknown =>",
+  "node?.kind !== Kind.VARIABLE",
+  "? node && inDocument(node)",
+  ": Object.hasOwn(variables, node.name.value)",
+  "? variables[node.name.value]",
+  ": one(defaults.get(node.name.value));",
+  "const all = (node: ValueNode | undefined): unknown =>",
+  "node?.kind === Kind.LIST ? node.values.map(one) : one(node);",
+  `const value = field.arguments?.find((argument) => argument.name.value === "representations")?.value;`,
+  "",
+  "return value?.kind === Kind.VARIABLE",
+  "? (lists.get(value.name.value) ?? listedIn(all(defaults.get(value.name.value))))",
+  ": listedIn(all(value));",
   "};",
   "",
 ];
@@ -520,6 +761,16 @@ export const emitGraph = (input: GraphInput): string => {
           "",
         ];
   const byResource = (name: string) => served.find((one) => one.resource.name === name);
+  // Whether a gateway joins this schema to others, and the types it may then ask
+  // a record of by its key. There may be none of those, and then no more is
+  // written than what answers `_service`.
+  const isSubgraph = input.schema.subgraph !== undefined;
+  const entities = (input.schema.subgraph?.entities ?? []).flatMap(({ resource, key: by }) => {
+    const of = byResource(resource);
+
+    return of === undefined ? [] : [{ type: resource, of: of.name, by }];
+  });
+  const joins = entities.length > 0;
   // The scalars the schema declares for itself: a day, a point in time. Each
   // only where a field is one, so a project may have neither.
   const scalars = input.schema.definitions.flatMap((definition) =>
@@ -567,7 +818,7 @@ export const emitGraph = (input: GraphInput): string => {
     "import {",
     "GraphQLError,",
     "GraphQLIncludeDirective,",
-    ...(scalars.length === 0 ? [] : ["GraphQLScalarType,"]),
+    ...(scalars.length === 0 && !joins ? [] : ["GraphQLScalarType,"]),
     "GraphQLSkipDirective,",
     "Kind,",
     "NoSchemaIntrospectionCustomRule,",
@@ -594,6 +845,8 @@ export const emitGraph = (input: GraphInput): string => {
     "GraphQLFieldResolver,",
     "GraphQLNamedType,",
     "GraphQLOutputType,",
+    ...(joins ? ["GraphQLTypeResolver,"] : []),
+    ...(joins ? ["NamedTypeNode,"] : []),
     "OperationDefinitionNode,",
     "SelectionNode,",
     "SelectionSetNode,",
@@ -605,7 +858,7 @@ export const emitGraph = (input: GraphInput): string => {
       (one) =>
         `import { ${[...(overOf(one) === undefined ? [] : [`TOO_LARGE as ${overOf(one)}`]), serverNames(one.resource).handlersFactory].join(", ")} } from ${tsString(one.handlers)};`,
     ),
-    `import { schemaText } from "./${GRAPH_SCHEMA_MODULE}";`,
+    `import { ${isSubgraph ? "federationText, " : ""}schemaText } from "./${GRAPH_SCHEMA_MODULE}";`,
     "",
     "/**",
     ` * What \`POST ${GRAPH_PATH}\` answers, with no web framework in it. A binding hands`,
@@ -635,8 +888,31 @@ export const emitGraph = (input: GraphInput): string => {
           " * It answers a query and nothing else. Nothing is changed here and nothing is",
           " * followed: the schema has no mutation and no subscription. It does not",
         ]),
-    " * describe itself either (introspection is off), and what it says of a query",
-    " * that does not fit the schema is where, and never which names would have.",
+    ...(isSubgraph
+      ? [
+          " * answer introspection either, and what it says of a query that does not fit",
+          " * the schema is where, and never which names would have. Its schema is no",
+          " * secret for that: `_service` gives its text to whoever asks.",
+        ]
+      : [
+          " * describe itself either (introspection is off), and what it says of a query",
+          " * that does not fit the schema is where, and never which names would have.",
+        ]),
+    ...(isSubgraph
+      ? [
+          " *",
+          " * It is a subgraph: a gateway joins its schema to those of other services, and",
+          " * asks it on their callers' behalf. So it answers a gateway its schema, to",
+          " * compose (`_service`)" +
+            (joins
+              ? ", and the records another service's answer holds the keys"
+              : ". It has no record to be asked for by its key: no resource"),
+          joins
+            ? " * of (`_entities`). Each of those is a read of that record, asked of the handler"
+            : " * of it has both a `read` and a key the schema can say.",
+          ...(joins ? [" * its route asks, as whoever is calling."] : []),
+        ]
+      : []),
     " */",
     "",
     "/** The most bytes of a body that are read, as for a body the routes take. */",
@@ -671,6 +947,13 @@ export const emitGraph = (input: GraphInput): string => {
           " * one too, for each record it is asked of: it is the record written out and",
           " * hashed, as a read of it on the routes is.",
         ]),
+    ...(joins
+      ? [
+          " * A record a gateway asks for by its key (`_entities`) is one call, and what is",
+          " * asked of it counts towards `MAX_COST` once for each such record. They are",
+          " * counted as they were sent, in the variables too, before any is looked for.",
+        ]
+      : []),
     " *",
     ...(anyWrite
       ? [
@@ -795,7 +1078,9 @@ export const emitGraph = (input: GraphInput): string => {
     "",
     "// Built once, from the text a client is given. A schema that does not parse",
     "// fails here, when the service starts, and not at the first request.",
-    "const schema = buildSchema(schemaText);",
+    isSubgraph
+      ? "const schema = buildSchema(`${schemaText}\\n${federationText}`);"
+      : "const schema = buildSchema(schemaText);",
     "",
     "// And held to the rules for a schema here, which the library otherwise does",
     "// as it checks the first query. What that check throws is taken for the",
@@ -914,6 +1199,20 @@ export const emitGraph = (input: GraphInput): string => {
           ...versionLines("unknown"),
           "",
         ]),
+    ...(joins
+      ? [
+          "/** A type a gateway may ask a record of by its key: whose `read` answers, and the field the key is in. */",
+          "type Entity = Readonly<{ of: Readable; by: string }>;",
+          "",
+          "const ENTITIES: ReadonlyMap<string, Entity> = new Map<string, Entity>([",
+          ...entities.map(
+            ({ type, of, by }) =>
+              `[${tsString(type)}, { of: ${tsString(of)}, by: ${tsString(by)} }],`,
+          ),
+          "]);",
+          "",
+        ]
+      : []),
     "// By the type the field is in, and then by its name.",
     "const FOLLOWS: ReadonlyMap<string, ReadonlyMap<string, Follow>> = new Map<",
     "string,",
@@ -953,6 +1252,7 @@ export const emitGraph = (input: GraphInput): string => {
     "const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>",
     `typeof value === "object" && value !== null && !Array.isArray(value);`,
     "",
+    ...(joins ? representations : []),
     "// ---- What a query costs ---------------------------------------------------------",
     "",
     "/**",
@@ -992,12 +1292,20 @@ export const emitGraph = (input: GraphInput): string => {
     ` * Where in the schema a selection is: the fields of \`Query\`${anyWrite ? " or of `Mutation`" : ""}, a`,
     " * page of so many records of a type, a record of a type, or a value inside a",
     " * record, which has no field that asks a handler.",
+    ...(joins
+      ? [
+          " *",
+          " * Or the records a gateway asked for, which are of several types, so many of",
+          " * each. What is asked of one is asked inside a fragment that says of which.",
+        ]
+      : []),
     " */",
     "type Within =",
     `| Readonly<{ kind: "query" }>`,
     ...(anyWrite ? [`| Readonly<{ kind: "mutation" }>`] : []),
     `| Readonly<{ kind: "page"; of: string; many: number }>`,
     `| Readonly<{ kind: "record"; of: string }>`,
+    ...(joins ? [`| Readonly<{ kind: "entities"; counts: ReadonlyMap<string, number> }>`] : []),
     `| Readonly<{ kind: "value" }>;`,
     "",
     "/**",
@@ -1014,10 +1322,32 @@ export const emitGraph = (input: GraphInput): string => {
     "open: readonly string[];",
     "}>;",
     "",
-    "/** What a walk of a document is told: its fragments by name, and how many records a list field asks for. */",
+    ...(joins
+      ? [
+          "/**",
+          " * Where a fragment stands, by the type it is on. Among the records a gateway",
+          " * asked for, one on a type is asked of the records of that type and no others.",
+          " * It counts for one where there are none, since a selection that added nothing",
+          " * to the count would be walked for nothing. Anywhere else a record is of one",
+          " * type already, and a fragment changes nothing about where it is.",
+          " */",
+          "const among = (at: Place, condition: NamedTypeNode | undefined): Place => {",
+          "const type = condition?.name.value;",
+          "",
+          `return at.within.kind !== "entities" || type === undefined || !ENTITIES.has(type)`,
+          "? at",
+          `: { ...at, within: { kind: "record", of: type }, each: at.within.counts.get(type) ?? 1 };`,
+          "};",
+          "",
+        ]
+      : []),
+    joins
+      ? "/** What a walk of a document is told: its fragments by name, how many records a list field asks for, and which a gateway's does. */"
+      : "/** What a walk of a document is told: its fragments by name, and how many records a list field asks for. */",
     "type Reading = Readonly<{",
     "fragments: ReadonlyMap<string, FragmentDefinitionNode>;",
     "many: (field: FieldNode) => number;",
+    ...(joins ? ["represented: (field: FieldNode) => Represented;"] : []),
     "}>;",
     "",
     "/**",
@@ -1072,7 +1402,9 @@ export const emitGraph = (input: GraphInput): string => {
     "case Kind.INLINE_FRAGMENT:",
     "return at.inline >= MAX_DEPTH",
     "? { ...counted, nested: true }",
-    ": selected(selection.selectionSet, { ...at, inline: at.inline + 1 }, reading, counted);",
+    joins
+      ? ": selected(selection.selectionSet, { ...among(at, selection.typeCondition), inline: at.inline + 1 }, reading, counted);"
+      : ": selected(selection.selectionSet, { ...at, inline: at.inline + 1 }, reading, counted);",
     "case Kind.FRAGMENT_SPREAD: {",
     "const name = selection.name.value;",
     "const fragment = reading.fragments.get(name);",
@@ -1081,7 +1413,9 @@ export const emitGraph = (input: GraphInput): string => {
     "? counted",
     ": selected(",
     "fragment.selectionSet,",
-    "{ ...at, open: [...at.open, name] },",
+    joins
+      ? "{ ...among(at, fragment.typeCondition), open: [...at.open, name] },"
+      : "{ ...at, open: [...at.open, name] },",
     "reading,",
     "counted,",
     ");",
@@ -1110,6 +1444,14 @@ export const emitGraph = (input: GraphInput): string => {
           " * two creates in one request are one field twice.",
         ]
       : []),
+    ...(isSubgraph
+      ? [
+          " *",
+          " * `_service` is a field of `Query` that takes no argument. Under another name it",
+          " * is the whole schema again, to anybody who asks, and is refused as a field",
+          " * below `Query` is.",
+        ]
+      : []),
     " */",
     "const fieldOf = (field: FieldNode, at: Place, reading: Reading, so: Sum): Sum => {",
     "const name = field.name.value;",
@@ -1118,7 +1460,9 @@ export const emitGraph = (input: GraphInput): string => {
     "const own: Sum = {",
     "...so,",
     "cost: so.cost + each,",
-    `renamed: so.renamed || (within.kind !== "query"${anyWrite ? ` && within.kind !== "mutation"` : ""} && field.alias !== undefined),`,
+    isSubgraph
+      ? `renamed: so.renamed || (field.alias !== undefined && (${anyWrite ? `(within.kind !== "query" && within.kind !== "mutation")` : `within.kind !== "query"`} || name === "_service")),`
+      : `renamed: so.renamed || (within.kind !== "query"${anyWrite ? ` && within.kind !== "mutation"` : ""} && field.alias !== undefined),`,
     "};",
     "// What is under it: in which part of the schema, and of how many records.",
     "const below = (inside: Within, found: Sum, of: number = each): Sum =>",
@@ -1132,6 +1476,28 @@ export const emitGraph = (input: GraphInput): string => {
     "// No `default` arm: a new place in the schema has to say what its fields cost.",
     "switch (within.kind) {",
     `case "query": {`,
+    ...(joins
+      ? [
+          `if (name === "_entities") {`,
+          "const { many, counts, asks } = reading.represented(field);",
+          "",
+          "// One `read` for each, whether or not it names a record there is. And one of",
+          "// `cost` for each, here and not for what is asked of it: reading the list is",
+          "// work whatever is under the field, and under it there may be nothing.",
+          "return below(",
+          `{ kind: "entities", counts },`,
+          "{",
+          "...own,",
+          "cost: own.cost + each * many,",
+          "calls: own.calls + each * many,",
+          "asks: own.asks || asks,",
+          "},",
+          "each * Math.max(many, 1),",
+          ");",
+          "}",
+          "",
+        ]
+      : []),
     "const root = ROOTS.get(name);",
     "",
     "if (root === undefined) {",
@@ -1205,6 +1571,12 @@ export const emitGraph = (input: GraphInput): string => {
           `return below({ kind: "value" }, own);`,
           ...(versionCost.length === 0 ? [] : ["}"]),
         ]),
+    ...(joins
+      ? [
+          `case "entities":`,
+          "// Outside a fragment that says which type, `__typename` is all there is.",
+        ]
+      : []),
     `case "value":`,
     `return below({ kind: "value" }, own);`,
     "}",
@@ -1265,9 +1637,11 @@ export const emitGraph = (input: GraphInput): string => {
     "? {",
     `path: "query",`,
     `message: ${tsString(
-      anyWrite
-        ? "Asks for a field below Query or Mutation under another name, which only a field of theirs may be"
-        : "Asks for a field below Query under another name, which only a field of Query may be",
+      isSubgraph
+        ? `Asks for _service, or a field below Query${anyWrite ? " or Mutation" : ""}, under another name, which only the other fields of ${anyWrite ? "those two" : "Query"} may be`
+        : anyWrite
+          ? "Asks for a field below Query or Mutation under another name, which only a field of theirs may be"
+          : "Asks for a field below Query under another name, which only a field of Query may be",
     )},`,
     "}",
     ": sum.cost > MAX_COST",
@@ -1292,7 +1666,7 @@ export const emitGraph = (input: GraphInput): string => {
     ": sum.calls > MAX_CALLS",
     "? {",
     `path: "query",`,
-    `message: \`Asks for more than \${MAX_CALLS} reads, counting one for every record that points at another${version === undefined ? "" : ` and one for every ${version.name}`}\`,`,
+    `message: \`Asks for more than \${MAX_CALLS} reads, counting one for every record that points at another${version === undefined ? "" : ` and one for every ${version.name}`}${joins ? " and one for every representation" : ""}\`,`,
     "}",
     ": undefined;",
     "",
@@ -1367,7 +1741,7 @@ export const emitGraph = (input: GraphInput): string => {
           "",
         ]
       : []),
-    ...(keeps ? forTheRecord(keptReads, anyWrite) : []),
+    ...(keeps ? forTheRecord(keptReads, anyWrite, joins) : []),
     ...(keeps
       ? [
           "/**",
@@ -1813,6 +2187,30 @@ export const emitGraph = (input: GraphInput): string => {
     `extensions: { error: "unfit", [REFUSED]: "" },`,
     "});",
     "",
+    ...(joins
+      ? [
+          "/**",
+          " * What marks a record as one a gateway asked for, and holds which type it is of:",
+          " * the library has to be told, where a field may answer several. A symbol, so that",
+          " * it is no field of the record: a record's version is made of what JSON writes of",
+          " * it, and JSON writes no symbol.",
+          " */",
+          `const ENTITY = Symbol("entity");`,
+          "",
+          "/** A record as the answer to its representation. It is a copy that is marked: the record itself is kept for the request, and other fields answer it. */",
+          "const entityOf = (type: string, answer: Answered): unknown =>",
+          "answer.status === 200 && isRecord(answer.body)",
+          "? { ...answer.body, [ENTITY]: type }",
+          ": recordOf(answer);",
+          "",
+          "const typeOf: GraphQLTypeResolver<unknown, unknown> = (value) => {",
+          "const type = isRecord(value) ? (value as Readonly<Record<symbol, unknown>>)[ENTITY] : undefined;",
+          "",
+          `return typeof type === "string" ? type : undefined;`,
+          "};",
+          "",
+        ]
+      : []),
     "/** What a field asks with, for one request: the handlers, as whoever sent it. */",
     "type Asking = Readonly<{",
     "/** One record. Asked once for each record however many fields point at it. */",
@@ -1837,6 +2235,29 @@ export const emitGraph = (input: GraphInput): string => {
     "const args: Readonly<Record<string, unknown>> = given;",
     "",
     `if (info.parentType.name === "Query") {`,
+    ...(isSubgraph
+      ? [
+          "// The schema as it was written, and nothing that was read after it.",
+          `if (info.fieldName === "_service") return { sdl: schemaText };`,
+        ]
+      : []),
+    ...(joins
+      ? [
+          "// One read for each, in the order they were sent. They are asked side by",
+          "// side, as the records that the records of a page point at are.",
+          `if (info.fieldName === "_entities" && Array.isArray(args.representations)) {`,
+          "return args.representations.map((one: unknown) => {",
+          "const named = representationOf(one);",
+          "",
+          "// None is anything else by now: the scalar refused it with the request.",
+          "return named?.key === undefined",
+          "? null",
+          ": asking.read(named.of, named.key).then((answer) => entityOf(named.type, answer));",
+          "});",
+          "}",
+        ]
+      : []),
+    ...(isSubgraph ? [""] : []),
     "const root = ROOTS.get(info.fieldName);",
     "",
     "if (root === undefined) return undefined;",
@@ -2108,6 +2529,17 @@ export const emitGraph = (input: GraphInput): string => {
     ": [[variable.variable.name.value, variable.defaultValue] as const],",
     "),",
     ");",
+    ...(joins
+      ? [
+          "// The variables a gateway sent its representations in, each read once however",
+          "// many fields are handed it.",
+          "const sentLists = new Map(",
+          "Object.entries(sent.variables).map(([name, value]) => [name, listedIn(value)] as const),",
+          ");",
+          "const represented = (field: FieldNode): Represented =>",
+          "representedBy(field, sent.variables, sentLists, defaults);",
+        ]
+      : []),
     "const sum = selected(",
     "operation.selectionSet,",
     ...(anyWrite
@@ -2121,10 +2553,16 @@ export const emitGraph = (input: GraphInput): string => {
           "},",
         ]
       : [`{ within: { kind: "query" }, level: 1, each: 1, inline: 0, open: [] },`]),
-    "{ fragments, many: (field) => manyOf(field, sent.variables, defaults) },",
+    joins
+      ? "{ fragments, many: (field) => manyOf(field, sent.variables, defaults), represented },"
+      : "{ fragments, many: (field) => manyOf(field, sent.variables, defaults) },",
     "NOTHING,",
     ");",
-    ...(keeps ? ["const asked = askedOf(operation, fragments, sent.variables);"] : []),
+    ...(keeps
+      ? [
+          `const asked = askedOf(operation, fragments, sent.variables${keptReads && joins ? ", represented" : ""});`,
+        ]
+      : []),
     ...(keeps
       ? [
           "// What a request that is not run is on record as: each thing it asked of",
@@ -2235,6 +2673,9 @@ export const emitGraph = (input: GraphInput): string => {
                 "// Nor is any of it kept past a write: what was read before one may be what the",
                 "// write changed, or be out of the caller's reach since.",
               ]
+            : []),
+          ...(joins
+            ? ["// A record a gateway names is one of them: named twice, it is read once."]
             : []),
           "const held = new Map<string, Promise<Answered>>();",
         ]
@@ -2352,6 +2793,7 @@ export const emitGraph = (input: GraphInput): string => {
     "variableValues: sent.variables,",
     "operationName: operation.name?.value,",
     "fieldResolver: resolve,",
+    ...(joins ? ["typeResolver: typeOf,"] : []),
     "});",
     "const errors = result.errors ?? [];",
     "// An error nothing here made: a failure, of storage or of this",

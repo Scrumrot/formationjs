@@ -1360,7 +1360,7 @@ question the registry already asks, and is listed there as `planned` before it i
   `"graphql": "graph"` is taken where `"api"` is `hono`, `express` or `fastify` and the
   project has an `app` module, and is refused beside Spring in words that say where it is
   built.
-  `subgraph` stays planned. A run then writes three modules beside the app module
+  `subgraph` stayed planned until the slice after 0.8.2 that is described there. A run then writes three modules beside the app module
   (`src/graphql/schema.ts`, `graph.ts` and `routes.ts`) and mounts one route,
   `POST /graphql`, after the resources. The schema that is executed is built from the
   text `graphSchemaText` gives, kept as a module, so there is no second description to
@@ -1608,8 +1608,8 @@ question the registry already asks, and is listed there as `planned` before it i
   Known and not closed: a write by the graph does not wake a followed list, which finds it
   at its next look (two seconds), as it does one made through the tools for an agent.
 
-  Not built: typed unions and the subgraph. Rust has it too since, as the order of work
-  after 0.8.2 says below.
+  Not built: typed unions. Rust has it too since, and there is a subgraph, as the order of
+  work after 0.8.2 says below.
   `/graphql` is not in the OpenAPI document. Left as it was: a resource's routes on
   Express still read a body with Express's parser, so they inflate one and obey its
   charset, and Express finds their paths in any case. That is pinned in
@@ -2190,8 +2190,45 @@ UI kit (C#, Python, USWDS) is started until the list is done.
    Not built for Rust: rules about one record (`records`), held moves
    (`x-formation-moves`), a field for who is calling and a field only the app can fill,
    which the Rust routes do not have either. Each is refused by name as a diagnostic of the
-   run, and nothing is written. Nor is the subgraph, or tools for an agent (`"mcp"`), which
-   are built beside Hono alone.
+   run, and nothing is written. Nor is the subgraph, which is built beside Hono, Express and
+   Fastify (below), or tools for an agent (`"mcp"`), which are built beside Hono alone.
+
+   Built, the first slice of the **federated subgraph** (Apollo Federation 2), beside Hono,
+   Express and Fastify: `"graphql": "subgraph"`. A type whose resource has a `read` is an
+   entity (`@key`), `_service` answers the schema's text to anybody, and `_entities` answers
+   records by their keys through the same `read` handlers, with their access rules, record
+   rules and audit entries. Each representation counts as one read toward `MAX_CALLS` and
+   as one field toward `MAX_COST`, and its fields count toward `MAX_COST` once for each
+   representation of their type. A
+   representation that is not exactly a type and its key refuses the request with a 422
+   before any record is read. `examples/golden-api/src/subgraph.test.ts` composes the schema
+   with `@theguild/federation-composition`, a dev dependency of that example alone, and asks
+   the three frameworks the list in `examples/golden-rust/spec/subgraph-requests.ts`, which
+   is there for Rust and Java to be held to. A project that says `"graph"` is written what
+   it was.
+
+   Not built: the subgraph on Rust and Java, a field that points at an entity of another
+   service (a stub type with `resolvable: false`), `@shareable`, `@external`, `@requires`,
+   `@provides`, `@override`, compound keys, and a gateway. Open, and the next slice, since a
+   subgraph no gateway can ask is not one: a field of a record takes no alias. A gateway
+   passes on the names its own caller gave fields, and Apollo's planner makes names of its own
+   where two entities in one fetch have a field of one name and two types. Either refuses
+   the whole fetch here. What has to hold when that is lifted is what the refusal is for:
+   one large value is not answered under a thousand names. So the same field twice in one
+   selection stays refused, under whatever names. That slice runs a gateway over two
+   generated services and is held by it.
+
+   Reviewed on 2027-01-01 before it was pushed. No way was found to a record past its `read`
+   rule, to tell a record that is not the caller's from one that is not there, or to have a
+   record of one type answered as another. One fault was found and is fixed: a list of
+   representations written in the document was read again on every visit of the count, and
+   counted for nothing where nothing was asked of it. Eight thousand characters were 1.4
+   seconds of the one process, from nobody in particular. A representation counts toward
+   `MAX_COST` now, when its list is read. To know when a gateway is set up: 201 reads is
+   the most one fetch may ask for, counting each version and each record a field points at,
+   so its batches have to be that small; it has to be told to pass `Authorization` on; and
+   `_service` describes the schema to whoever can reach the service, which a project that
+   serves no OpenAPI description does nowhere else.
 
    A security review read the mutations on 2026-12-31 (the generated module line by line,
    against the routes, the TypeScript graph and the library's source). It found no way to

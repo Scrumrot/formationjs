@@ -418,7 +418,7 @@ yours is refused with it, since what your files say of your resources is not kno
 
 Two keys bring a package that no template has to list (from 0.8.0). `"data":
 "tanstack-query"` under `web` has the pages import `@tanstack/react-query`, and
-`"graphql": "graph"` under `server` has the app import `graphql`, or use the crates
+`"graphql": "graph"` (or `"subgraph"`) under `server` has the app import `graphql`, or use the crates
 `apollo-compiler` and `apollo-parser` where the API is written in Rust. Neither is an option
 of a template and neither has a layer. `formation create` takes them as `--data` and
 `--graphql`, for any template, and does three things in the one run: it writes the key

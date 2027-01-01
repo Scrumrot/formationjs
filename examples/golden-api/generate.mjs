@@ -158,3 +158,22 @@ execFileSync(process.execPath, [cli, "sync", "--force"], {
     cwd: fileURLToPath(new URL(`./moved/${project}`, import.meta.url)),
   }),
 );
+
+// And a federated subgraph (joined/): `"graphql": "subgraph"`, which a gateway
+// joins to other services. Teams, badges, desks and members, with a rule of
+// every kind on a list and on one record and with reads on record: the schemas
+// of linked/ under the rules of the guarded project of examples/golden-rust, so
+// that what is asked of this one can be asked of the same project in another
+// language. A gateway asks for records by their keys, and the handlers say who
+// may have one (`src/subgraph.test.ts`).
+//
+// Made three times with nothing different but `api`, the one on Hono with a
+// database besides. And `talks`, the service it is composed with, as a gateway
+// composes two: a thread is given to those it lists, and a message can be
+// listed and not read by its key, so it is no entity.
+["hono", "express", "fastify", "talks"].forEach((project) =>
+  execFileSync(process.execPath, [cli, "sync", "--force"], {
+    stdio: "inherit",
+    cwd: fileURLToPath(new URL(`./joined/${project}`, import.meta.url)),
+  }),
+);

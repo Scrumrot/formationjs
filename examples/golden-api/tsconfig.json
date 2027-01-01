@@ -27,6 +27,7 @@
     "linked/src",
     "followed",
     "moved",
+    "joined",
     "guarded/src",
     "guarded/express/src",
     "guarded/fastify/src"

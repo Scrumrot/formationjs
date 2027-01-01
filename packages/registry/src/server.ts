@@ -174,10 +174,13 @@ export const graphs: Readonly<Record<GraphId, Graph>> = {
     status: "available",
     frameworks: ["hono", "express", "fastify", "axum"],
   },
+  // The same with what a gateway asks besides (Apollo Federation 2). Beside the
+  // TypeScript frameworks first, where the graph went first: what answers from
+  // Rust has no `_entities` yet, so beside Axum it is refused by name.
   subgraph: {
     label: "GraphQL, as a subgraph a gateway joins to others",
-    status: "planned",
-    frameworks: [],
+    status: "available",
+    frameworks: ["hono", "express", "fastify"],
   },
 };
 

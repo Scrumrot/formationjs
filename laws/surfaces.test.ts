@@ -25,7 +25,7 @@ import {
   targetFromForm,
 } from "@formationjs/resource";
 import type { GraphSchema } from "@formationjs/server-kit";
-import { graphSchemaOf, graphSchemaText } from "@formationjs/server-kit";
+import { graphFederationText, graphSchemaOf, graphSchemaText } from "@formationjs/server-kit";
 import * as graphqlPlugin from "prettier/plugins/graphql";
 import ts from "typescript";
 import { afterAll, describe, expect, it } from "vitest";
@@ -1045,6 +1045,74 @@ describe("a project's resources as a GraphQL schema", () => {
     });
   });
 
+  it("says the same as a subgraph, with the key of each type that is read by one and nothing else", async () => {
+    const joined = (project: Parameters<typeof resourcesOf>[0]) => {
+      const resources = resourcesOf(project);
+      const outcome = graphSchemaOf(resources, { subgraph: true });
+
+      return { resources, outcome };
+    };
+    /** A type that says it is an entity, and by which field. */
+    const KEYED = /^type (\w+) @key\(fields: "(\w+)"\) \{$/;
+
+    await holds(anyProject, async (project) => {
+      const { resources, outcome } = joined(project);
+      const alone = written(resources);
+
+      expect(outcome.kind === "ok").toBe(alone !== undefined);
+      if (outcome.kind === "failed" || alone === undefined) return;
+
+      const schema = outcome.value;
+      const [link, blank, ...rest] = graphSchemaText(schema).split("\n");
+      const keyed = rest.flatMap((line) => {
+        const [, type, key] = KEYED.exec(line) ?? [];
+
+        return type === undefined || key === undefined ? [] : [{ resource: type, key }];
+      });
+
+      // Take out what is added and it is the document of a service on its own.
+      expect(link).toContain("extend schema @link(");
+      expect(blank).toBe("");
+      expect(rest.map((line) => line.replace(KEYED, "type $1 {")).join("\n")).toBe(alone.text);
+      // An entity is a type a field of `Query` answers by its key, or is told of.
+      expect(keyed).toEqual(schema.subgraph?.entities);
+      expect(
+        [
+          ...keyed.map(({ resource }) => resource),
+          ...schema.omissions.flatMap((one) => (one.kind === "entity" ? [one.resource] : [])),
+        ].sort(),
+      ).toEqual(
+        resources
+          .filter(
+            (one) =>
+              supports(one, "read") &&
+              !schema.omissions.some(
+                (left) => left.kind === "resource" && left.resource === one.name,
+              ),
+          )
+          .map((one) => one.name)
+          .sort(),
+      );
+      keyed.forEach(({ resource, key }) => {
+        expect(resources.find((one) => one.name === resource)?.key.name).toBe(key);
+      });
+      // And it is GraphQL, with what the specification adds after it.
+      expect((await read(`${graphSchemaText(schema)}${graphFederationText(schema)}`)).kind).toBe(
+        "read",
+      );
+    });
+
+    // Held against something: projects with an entity, and some with none.
+    const entities = casesOf(anyProject).flatMap(({ value }) => {
+      const { outcome } = joined(value);
+
+      return outcome.kind === "ok" ? [outcome.value.subgraph?.entities.length ?? 0] : [];
+    });
+
+    expect(entities.filter((many) => many > 0).length).toBeGreaterThan(entities.length / 3);
+    expect(entities.filter((many) => many === 0).length).toBeGreaterThan(0);
+  });
+
   it("says each thing it leaves out once, to the run, as a warning under its own code", async () => {
     // Exhaustive on purpose: a new kind of omission has to say here what it is said as.
     const codes: Readonly<Record<GraphSchema["omissions"][number]["kind"], string>> = {
@@ -1056,6 +1124,7 @@ describe("a project's resources as a GraphQL schema", () => {
       input: "graphql/input-left-out",
       mutation: "graphql/mutation-left-out",
       version: "graphql/version-unnamed",
+      entity: "graphql/entity-unkeyed",
     };
 
     await holds(anyProject, (project) => {
@@ -1911,12 +1980,28 @@ describe('"graphql" in a project\'s config', () => {
             ).size,
           ).toBe(3);
         }
-        expect(await generated(project, "subgraph")).toMatchObject({
-          kind: "failed",
-          diagnostics: [
-            { message: 'graphql "subgraph" is on the roadmap but not implemented yet.' },
-          ],
-        });
+        // As a subgraph it is generated where the graph is, and where that is
+        // refused for the same reasons: with the same route, and a schema and a
+        // module that answers that say more.
+        const joined = (await generated(project, "subgraph")) as Run;
+
+        expect(joined.kind).toBe(served.kind);
+        expect(joined.diagnostics.filter((one) => one.severity === "error")).toEqual(
+          served.diagnostics.filter((one) => one.severity === "error"),
+        );
+        if (served.kind === "ok") {
+          const differ = (joined.files ?? []).filter(
+            (file) => served.files?.find((one) => one.path === file.path)?.content !== file.content,
+          );
+
+          expect(joined.files?.map((file) => file.path)).toEqual(
+            served.files?.map((file) => file.path),
+          );
+          expect(differ.map((file) => file.path).sort()).toEqual([
+            "src/graphql/graph.ts",
+            "src/graphql/schema.ts",
+          ]);
+        }
         expect(await generated(project, "/graphql")).toMatchObject({
           kind: "failed",
           diagnostics: [{ message: 'Unknown graphql "/graphql". Known: none, graph, subgraph.' }],

@@ -527,7 +527,7 @@ const expect = (condition, message) => {
 };
 
 /** Whether the app answers GraphQL, as its config says. */
-const graph = config.server.graphql === "graph";
+const graph = ["graph", "subgraph"].includes(config.server.graphql);
 
 /**
  * A query, asked of the built server: the one task, by the list and by its

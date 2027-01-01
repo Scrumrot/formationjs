@@ -168,7 +168,18 @@ arrived, and an address a request line gives whole taken as it is. It is not tha
 package, which this example does not install, so what that server answers before the
 app is asked (a `Host` that is no host name, say) is not held here.
 
-**A failure is a 500 whatever it carries** (the same file). A repository, `identify` and
+**A subgraph answers its gateway what the routes answer** (`src/subgraph.test.ts`). Four
+projects with `"graphql": "subgraph"` are synced into `joined/`: the linked ones under rules
+about who may ask and with reads on record, on Hono, Express and Fastify, and `talks/`,
+whose threads are each given to the callers they list. The schema the running service
+answers at `_service` is composed with `@theguild/federation-composition`, alone, with the
+schema of `talks/` and with one written by hand, and is refused with a fault planted in it.
+Records are asked for by their keys with the query a router sends, in memory and in
+Postgres, for each kind of caller, and held to the record's own route and to what goes on
+record. The requests and their answers are in `examples/golden-rust/spec/subgraph-requests.ts`,
+for the services in other languages to be held to. No gateway is run.
+
+**A failure is a 500 whatever it carries** (`src/graphql-bindings.test.ts`). A repository, `identify` and
 the audit sink are each made to reject with an error that has a `status` of 403, a
 `statusCode` of 404, a status with headers to send, and the code of Fastify's own refusal
 of a `Content-Type`. Each is asked for on a resource's route and on `/graphql` (and
