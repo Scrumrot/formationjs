@@ -67,7 +67,7 @@ pub const MAX_COST: usize = 10_000;
 /// it stops holding a document to the schema at the first thing that is wrong.
 pub const MAX_GIVEN: usize = 10_000;
 /// The characters of a key a handler is asked by (`keyed`).
-pub const MAX_KEY: usize = 16_384;
+pub const MAX_KEY: usize = 1_024;
 /// The characters of the version a write is held to (`ifMatch`). A version is 18.
 /// One over this is not read, and names no version (`matched`).
 pub const MAX_MATCH: usize = 1_024;
@@ -1511,7 +1511,9 @@ fn at_the_top<'a>(set: &'a [ast::Selection], fragments: &Fragments<'a>) -> Vec<&
 
 /// The key a field of `Query` or `Mutation` names: its `id`, where that is a value or a
 /// variable that was sent as one. As its handler would be asked by it, so that
-/// no more of a key is on record here than there (`keyed`).
+/// no more of a key is on record here than there (`keyed`). A whole number past
+/// 2^53 is no key that was sent: it is refused (`is_exact`), and its digits as a
+/// number holds them are another record's.
 fn key_of(field: &ast::Field, variables: &Map<String, Value>) -> Option<String> {
     let id = field
         .arguments
@@ -1523,7 +1525,7 @@ fn key_of(field: &ast::Field, variables: &Map<String, Value>) -> Option<String> 
         ast::Value::Int(key) => Some(keyed(key.as_str())),
         ast::Value::Variable(name) => match variables.get(name.as_str()) {
             Some(Value::String(key)) => Some(keyed(key)),
-            Some(Value::Number(key)) => Some(keyed(&number_text(key))),
+            Some(Value::Number(key)) => is_exact(key).then(|| keyed(&number_text(key))),
             _ => None,
         },
         _ => None,

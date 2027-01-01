@@ -108,6 +108,7 @@ import { awsOverlay, hasFront, terraformChecks } from "./aws-stand-in.mjs";
 import { failureNoted, stepBegun, stepEnded } from "./job-summary.mjs";
 import { overlayFaults } from "./overlay-rules.mjs";
 import { keysOnThisMachine } from "./provider-stand-in.mjs";
+import { overARegistryLater } from "./registry-faults.mjs";
 import {
   FRONT_PORT,
   NODE_PORT,
@@ -418,7 +419,7 @@ const ending = ({ code, fault }) =>
   fault ?? (code === null ? "it was killed" : `it exited with code ${code}`);
 
 /** Runs a command to its end and resolves what happened. It never rejects: a failure is a value. */
-const run = async (command, cwd, { timeout = 5 * MINUTE, env = {} } = {}) => {
+const runOnce = async (command, cwd, { timeout = 5 * MINUTE, env = {} } = {}) => {
   const running = start(command, cwd, env);
   const first = await Promise.race([
     running.ended,
@@ -443,6 +444,16 @@ const run = async (command, cwd, { timeout = 5 * MINUTE, env = {} } = {}) => {
     output: running.text(),
   };
 };
+
+/**
+ * A command, run to its end. A docker command a registry failed is run again
+ * (`scripts/registry-faults.mjs`): twice in a day one pull of a run failed at
+ * Docker Hub while forty other jobs pulled the same images.
+ */
+const run = (command, cwd, options) =>
+  overARegistryLater(command, () => runOnce(command, cwd, options), {
+    pause: (wait) => sleep(wait),
+  });
 
 /** Resolves once nothing is left of a command's process group, or false when the deadline passed. */
 const emptied = async (child, deadline) => {

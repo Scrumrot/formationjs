@@ -1015,7 +1015,11 @@ const rejected = (issues: readonly ProductIssue[]): ProductAnswer => ({
 
 // No text column holds U+0000, so no record has a key with one in it, and a
 // database asked for such a key answers with an error where it should miss.
-const keyOf = (raw: string): ProductKey | undefined => (raw.includes("\u0000") ? undefined : raw);
+// Nor does one hold half of a surrogate pair. No address can be read as one,
+// but a key in a body can hold it, and the database's driver sends a whole
+// character in its place: the key of another record, to be read or removed.
+const keyOf = (raw: string): ProductKey | undefined =>
+  /\u0000|\p{Cs}/u.test(raw) ? undefined : raw;
 
 const NOT_FOUND: ProductAnswer = { status: 404, body: { error: "not_found" } };
 

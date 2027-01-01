@@ -61,7 +61,7 @@ pub const MAX_COST: usize = 10_000;
 /// it stops holding a document to the schema at the first thing that is wrong.
 pub const MAX_GIVEN: usize = 10_000;
 /// The characters of a key a handler is asked by (`keyed`).
-pub const MAX_KEY: usize = 16_384;
+pub const MAX_KEY: usize = 1_024;
 
 /// A page as the routes read `limit`: this many records where none is asked for,
 /// and this many at most. Here to count what a list costs before it is read.

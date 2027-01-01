@@ -57,6 +57,7 @@ import {
   WHO,
   standInProvider,
 } from "./provider-stand-in.mjs";
+import { overARegistry } from "./registry-faults.mjs";
 import { frontTold } from "./rollout.mjs";
 
 const SECOND = 1000;
@@ -77,7 +78,7 @@ const failed = (why, output = "") => ({ kind: "failed", why, output });
 const pause = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
 /** A command, waited for, as the modules beside this one run theirs. */
-const sh = (command, args, { timeout = 10 * MINUTE, input, env } = {}) => {
+const shOnce = (command, args, { timeout = 10 * MINUTE, input, env } = {}) => {
   const ran = spawnSync(command, args, {
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
@@ -95,6 +96,10 @@ const sh = (command, args, { timeout = 10 * MINUTE, input, env } = {}) => {
     said: `${ran.stdout ?? ""}${ran.stderr ?? ""}${ran.error === undefined ? "" : String(ran.error)}`,
   };
 };
+
+// Through `overARegistry`: a docker command a registry failed is run again
+// (`scripts/registry-faults.mjs`).
+const sh = overARegistry(shOnce, ({ said }) => said);
 
 /** Until a check holds, asked every so often, for so long. Resolves whether it ever did. */
 const within = async (check, milliseconds, every = 500) => {

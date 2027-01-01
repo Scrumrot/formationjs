@@ -206,6 +206,7 @@ import { awsOverlay, hasFront, terraformChecks } from "./aws-stand-in.mjs";
 import { failureNoted, stepBegun, stepEnded } from "./job-summary.mjs";
 import { overlayFaults } from "./overlay-rules.mjs";
 import { keysOnThisMachine } from "./provider-stand-in.mjs";
+import { overARegistry } from "./registry-faults.mjs";
 import {
   SIGN_INS as WAYS,
   PROVIDER,
@@ -648,7 +649,7 @@ const cutShort = (ran, timeout) => {
  * is read as one that said nothing, and with `cutShort`: why it did not end
  * of its own, which is empty where it did.
  */
-const sh = (command, args, { timeout = LIMIT, ...options } = {}) => {
+const shOnce = (command, args, { timeout = LIMIT, ...options } = {}) => {
   const ran = spawnSync(command, args, {
     encoding: "utf8",
     shell: WINDOWS && SCRIPTS.includes(command),
@@ -668,6 +669,10 @@ const sh = (command, args, { timeout = LIMIT, ...options } = {}) => {
     cutShort: cutShort(ran, timeout),
   };
 };
+
+// Through `overARegistry`: a docker command a registry failed is run again
+// (`scripts/registry-faults.mjs`).
+const sh = overARegistry(shOnce, ({ stdout, stderr }) => `${stdout}\n${stderr}`);
 
 /**
  * Something of docker's to be taken away when the journey is over, however it

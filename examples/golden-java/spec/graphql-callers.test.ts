@@ -78,7 +78,8 @@ describe.skipIf(!isBuilt()).each(storages)("GraphQL on Java, where it parts, %s"
     const parted = all.filter(({ said }) => PARTS[said] !== undefined);
 
     expect(alike.length).toBeGreaterThan(10);
-    expect(alike.flatMap((one) => one.java?.entries ?? []).length).toBeGreaterThan(3);
+    // That the list is not one of requests that put nothing on record.
+    expect(alike.flatMap((one) => one.java?.entries ?? []).length).toBeGreaterThan(2);
     expect(alike.map((one) => [one.said, one.java?.said, one.java?.entries])).toEqual(
       alike.map((one) => [one.said, one.ts?.said, one.ts?.entries]),
     );

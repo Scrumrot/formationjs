@@ -730,6 +730,19 @@ export const NO_VALUE: readonly Request[] = [
     query(422, `query ($v: Boolean!) { __typename @skip(if: $v) }`, { variables: { v } }),
   ),
   body(422, `{"query":${JSON.stringify(ONE)},"variables":{"v":${nest(100, "[", "]")}}}`),
+  // A whole number for a key, past the ones a number holds exactly. It is read
+  // as the nearest there is, whose digits are another record's key: `1e+21` as
+  // JavaScript writes the first, and 9007199254740992 for the second. Sent as
+  // text, or written in the document, a key is its digits.
+  query(422, `query ($id: ID!) { desk(id: $id) { floor } }`, { variables: { id: 1e21 } }),
+  body(
+    422,
+    `{"query":"query ($id: ID!) { desk(id: $id) { floor } }","variables":{"id":9007199254740993}}`,
+  ),
+  body(
+    422,
+    `{"query":"query ($f: BadgeFilter) { badges(filter: $f) { total } }","variables":{"f":{"code":{"is":9007199254740993}}}}`,
+  ),
   body(422, `{"query":"query ($toString: ID!) { team(id: $toString) { id } }","variables":{}}`),
   body(
     422,
@@ -1016,19 +1029,6 @@ export const APART: readonly Apart[] = [
     422,
     `query A { ${HALF} } query B { ${HALF} }`,
     { operationName: "A" },
-  ),
-  // A whole number for a key, past the ones a number holds exactly. JSON is read
-  // into numbers before anything of the TypeScript service sees it, so it takes
-  // the nearest there is, written as JavaScript writes it: `1e+21` here, and
-  // for 9007199254740993 the digits of another record. The Rust service reads
-  // the digits that were sent, and refuses what a number cannot be read back
-  // from (`tests/graphql_callers.rs`).
-  apart(
-    "a whole number for a key that no number holds exactly",
-    200,
-    422,
-    `query ($id: ID!) { desk(id: $id) { floor } }`,
-    { variables: { id: 1e21 } },
   ),
   // `graphql` compares two fields of one name with every other, and gives up
   // on a document that is much work: it refuses these. The Rust library groups
