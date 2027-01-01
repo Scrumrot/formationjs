@@ -2493,11 +2493,36 @@ spring-service` writes a Gradle project, and `formation sync` and `formation add
    to before the library validates it, the reading of values, and the run. Nothing the library
    says of a document is passed on. The service is sent the requests the Rust service is held
    by (`examples/golden-rust/spec/graphql-requests.ts`) and answers as the TypeScript service
-   does, body and places, but for six of them, each pinned with both answers in
-   `examples/golden-java/spec/graphql.test.ts`. Three are refused for an operation that is not
-   the one run, which is counted as it is in Rust. Left: mutations, a resource with access
-   rules, a project that puts its reads on record, and a way to ask for it in a config. Each
-   of the first three is refused by name.
+   does, body and places, but for six of them, each pinned with both answers and both records
+   in `examples/golden-java/spec/graphql-parts.ts`. Three are refused for an operation that is
+   not the one run, which is counted as it is in Rust.
+
+   Authentication, authorization and the audit record hold through a query as they do on a
+   route (2027-01-01). Who is calling is asked once for a request, and only where something it
+   names or reaches has a rule. It is asked once the document has been weighed and before it is
+   validated, since a request that is refused for a limit or for not fitting the schema is on
+   record as somebody's. A body that is no request, no JSON or no GraphQL is refused with
+   nobody asked and nothing on record. Each handler a query asks applies its own rule and its
+   record rule, and puts one entry on record: one for a record however many fields point at it,
+   and all under the id the answer names. The Java service is held to the TypeScript one for
+   every kind of caller, answer and record (`graphql-callers.test.ts`, whose cases are the Rust
+   service's, and `graphql-records.test.ts`). It parts from it in two places more. Once a handler
+   has failed no other is asked, and what the request still came to is on record as the 500 it
+   was answered with, as in Rust: TypeScript asks the rest, and has them as they went. And a key
+   with half a surrogate pair in it is on record with U+FFFD in its place, which is what the
+   handler was asked by. Left: mutations, which are refused by name, and a way to ask for
+   GraphQL in a config.
+
+   Reviewed on 2027-01-01 before it was pushed, for a record read by somebody who may not, and
+   for a record of what was asked that is not true. Nothing of either was found. Made faster:
+   what a refused request asked for is found for every request, and the key a variable holds
+   was made ready again for each field that named it. Left: one request from nobody may put up
+   to 201 entries on record, each with a key of up to 16,384 characters, where a route puts
+   one. That is the limit of all three languages. A failure of the library while it holds a
+   document to the schema, which no document is known to cause, is answered 500 with no entry,
+   where TypeScript has a 422 on record. And whoever opens this to a project has to hand the
+   graph the operations a resource has and no others: an open resource with no list of its
+   own would be listed.
 
    Reviewed on 2027-01-01 before it was pushed. One fault was found and is fixed: what is
    asked below a field was found again for every element of a list inside a record, which no

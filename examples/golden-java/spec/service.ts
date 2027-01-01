@@ -27,6 +27,8 @@ type Machine = Readonly<{
   listening: () => Promise<number>;
   /** What it put on record of a request, by the id the answer named, once that has arrived. */
   entry: (request: string) => Promise<Entry | undefined>;
+  /** All it put on record before that request, of every service it handed out, in order. */
+  before: (request: string) => Promise<readonly Entry[]>;
 }>;
 
 /** A line of the service's record, as the JSON it is. */
@@ -59,6 +61,8 @@ const startMachine = (): Machine => {
 
   // Every line it has put on record, whichever service of it did: a request has an id of its own.
   const audited = new Map<unknown, Entry>();
+  // And in the order they came: a query is one request, and has as many as it asked handlers.
+  const lines: Entry[] = [];
 
   child.stderr.pipe(process.stderr);
   child.once("error", (why) => waiting.splice(0).forEach(({ reject }) => reject(why)));
@@ -74,6 +78,7 @@ const startMachine = (): Machine => {
       const entry = JSON.parse(line) as Entry;
 
       audited.set(entry["request"], entry);
+      lines.push(entry);
     } else if (process.env["GOLDEN_JAVA_LOG"] !== undefined) console.log(line);
   });
 
@@ -87,6 +92,14 @@ const startMachine = (): Machine => {
       vi
         .waitUntil(() => audited.get(request), { timeout: 5_000, interval: 5 })
         .catch(() => undefined),
+    before: async (request) => {
+      await vi.waitUntil(() => audited.has(request), { timeout: 20_000, interval: 5 });
+
+      return lines.slice(
+        0,
+        lines.findIndex((entry) => entry["request"] === request),
+      );
+    },
   };
 };
 
@@ -108,7 +121,13 @@ const machine = (): Machine => {
 export type Heard = Readonly<{
   ask: Ask;
   inLines: AskInLines;
+  port: number;
   entry: Machine["entry"];
+  /**
+   * All that is on record. The service writes an entry as a line of its output, in order, so all
+   * that went before are here once one is that is asked for now: at an address whose reads are.
+   */
+  entries: (address: string) => Promise<readonly Entry[]>;
   /** A request in lines, for what the answer called it: its entry goes by that. */
   requestInLines: (
     path: string,
@@ -120,20 +139,25 @@ export type Heard = Readonly<{
 /**
  * The Java golden service on a port of its own with nothing stored, until the
  * case is over: in memory, or in the database an address names, which is
- * migrated first.
+ * migrated first. "ruled" is the one with rules on what is otherwise anyone's
+ * (`Ruled.java`).
  */
-const started = async (url?: string): Promise<Heard> => {
-  const { tell, listening, entry } = machine();
+const started = async (url?: string, how: "start" | "ruled" = "start"): Promise<Heard> => {
+  const { tell, listening, entry, before } = machine();
   const listens = listening();
 
-  tell(url === undefined ? "start" : `start ${url}`);
+  tell(url === undefined ? how : `${how} ${url}`);
 
   const port = await listens;
+  const ask: Ask = (path, init) => fetch(`http://127.0.0.1:${port}${path}`, init);
 
   onTestFinished(() => tell(`stop ${port}`));
 
   return {
-    ask: (path, init) => fetch(`http://127.0.0.1:${port}${path}`, init),
+    ask,
+    port,
+    entries: async (address) =>
+      before((await ask(address)).headers.get("x-request-id") ?? "no request was named"),
     inLines: async (path, method, lines, body) =>
       Number((await headOf(port, path, method, lines, body)).split(" ")[1]),
     requestInLines: async (path, method, lines) =>
@@ -204,6 +228,9 @@ export const javaServiceOn = async (url: string): Promise<Ask> => (await started
 
 /** The same, with what it puts on record. */
 export const javaHeardOn = (url: string): Promise<Heard> => started(url);
+
+/** The service under the rules of `Ruled.java`, in memory or over a schema a case made. */
+export const javaRuled = (url?: string): Promise<Heard> => started(url, "ruled");
 
 /**
  * A request in the very header lines given, over a connection of its own: see

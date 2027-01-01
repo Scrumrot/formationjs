@@ -11,8 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-
-import jakarta.servlet.http.HttpServletRequest;
+import java.util.function.Supplier;
 
 import graphql.Directives;
 import graphql.Scalars;
@@ -45,6 +44,10 @@ import graphql.schema.GraphQLTypeUtil;
  * for what one request to the routes asks, and takes one connection however many lists it has. The
  * library would run a query too, with a fetcher for each field. It would read each number into what
  * Java has for one, choose the order itself, and say what went wrong in words of its own.
+ *
+ * <p>Once a handler has failed the request is a failure, whatever the rest would say, and no other
+ * is asked: storage that does not answer would be waited for two hundred times over. What the query
+ * still comes to is put on record, with the status the request is answered with.
  */
 final class GraphRun {
     /** What a refusal says in an answer, by the status a route answers it with. */
@@ -88,11 +91,23 @@ final class GraphRun {
     private final GraphValues values;
     private final Map<String, FragmentDefinition> fragments;
     private final Map<String, Object> variables;
-    private final HttpServletRequest request;
+    private final Intake.By by;
     private final List<Map<String, Object>> errors = new ArrayList<>();
 
-    /** One call for a record however many fields point at it. For this request and no longer. */
+    /**
+     * One call for a record however many fields point at it, and so one entry on record. For this
+     * request and no longer: the next is somebody else's.
+     */
     private final Map<List<String>, Answer> held = new HashMap<>();
+
+    /** What the first handler to say so asks a caller to come back with, or null. */
+    private String challenge;
+
+    /** What a handler failed with first, or null. */
+    private Throwable failed;
+
+    /** Whether something could not be put on record once it had, and no more is tried. */
+    private boolean isUnkept;
 
     /**
      * What the fields at one place ask for below them, found once. A list in a record has an
@@ -104,15 +119,14 @@ final class GraphRun {
 
     /**
      * @param variables what each variable of the operation holds, as it is declared
-     * @param request what the query came in, which each handler is handed: who sent it is theirs
-     *     to ask
+     * @param by who sent the query, which each handler is handed: what they may is its to say
      */
     GraphRun(
             Graph graph,
             Document document,
             GraphText text,
             Map<String, Object> variables,
-            HttpServletRequest request) {
+            Intake.By by) {
         this.schema = graph.schema();
         this.roots = graph.fields();
         this.handlers = graph.handlers();
@@ -120,7 +134,12 @@ final class GraphRun {
         this.values = new GraphValues(text);
         this.fragments = GraphWalk.fragments(document);
         this.variables = variables;
-        this.request = request;
+        this.by = by;
+    }
+
+    /** What the answer says to come back with, where a handler could not tell who was asking. */
+    String challenge() {
+        return challenge;
     }
 
     private static List<Object> below(List<Object> path, Object step) {
@@ -207,7 +226,10 @@ final class GraphRun {
 
     // ---- The run ------------------------------------------------------------------------------
 
-    /** What the operation answers: its data, and an error for each field that has none. */
+    /**
+     * What the operation answers: its data, and an error for each field that has none. Throws what
+     * a handler failed with: nothing of it is for a caller, and nor is what the others said.
+     */
     Map<String, Object> answer(OperationDefinition operation) {
         Map<String, Object> body = new LinkedHashMap<>();
 
@@ -218,6 +240,12 @@ final class GraphRun {
                         null,
                         asked(List.of(operation.getSelectionSet())),
                         List.of()));
+        if (failed instanceof Error error) {
+            throw error;
+        }
+        if (failed != null) {
+            throw (RuntimeException) failed;
+        }
         if (!errors.isEmpty()) {
             body.put("errors", errors);
         }
@@ -387,7 +415,7 @@ final class GraphRun {
     }
 
     /** A value as text: a number as JavaScript writes it. */
-    private static String said(Object value) {
+    static String said(Object value) {
         if (!(value instanceof Double number)) {
             return value.toString();
         }
@@ -397,21 +425,62 @@ final class GraphRun {
 
     // ---- What the handlers are asked ----------------------------------------------------------
 
-    /** The record of a key, or null where there is none that is the caller's. */
-    private Object one(String type, String asked, Spot spot) {
+    /** A key as a handler is asked by it, and as it is on record. */
+    static String keyed(String asked) {
         // One that is longer than a route could be sent is ended with what no key holds. Cut and
         // left at that, it would be some other key, and might name a record.
         String cut =
                 asked.length() > Graph.MAX_KEY ? asked.substring(0, Graph.MAX_KEY) + "\0" : asked;
+
         // Half of a pair of code units is no character. The driver of a database writes a question
         // mark for it, and the key would be another one, which may name a record. A route cannot
         // be sent half of one: its address is bytes, and is read as this is.
-        String key = Texts.wellFormed(cut);
+        return Texts.wellFormed(cut);
+    }
+
+    /** The record of a key, or null where there is none that is the caller's. */
+    private Object one(String type, String asked, Spot spot) {
+        String key = keyed(asked);
         Answer answer =
                 held.computeIfAbsent(
-                        List.of(type, key), name -> handlers.get(type).read(request, key));
+                        List.of(type, key),
+                        name ->
+                                answered(
+                                        type,
+                                        Operation.READ,
+                                        key,
+                                        () -> handlers.get(type).read(by, key)));
 
         return answer.status() == 404 ? null : body(answer, spot);
+    }
+
+    private Answer list(String type, String query) {
+        return answered(
+                type, Operation.LIST, null, () -> handlers.get(type).list(by, query));
+    }
+
+    /**
+     * What a handler answers, or that there is nothing where it fails or one has before it. What is
+     * made of that is sent to nobody: see {@link #answer}.
+     */
+    private Answer answered(
+            String type, Operation operation, String key, Supplier<Answer> handler) {
+        if (failed == null) {
+            try {
+                return handler.get();
+            } catch (RuntimeException | Error failure) {
+                // On record already, by the handler.
+                failed = failure;
+            }
+        } else if (!isUnkept) {
+            try {
+                handlers.get(type).unasked(operation, key, by, 500);
+            } catch (RuntimeException unkept) {
+                isUnkept = true;
+                failed.addSuppressed(unkept);
+            }
+        }
+        return Answer.NOT_FOUND;
     }
 
     /**
@@ -451,11 +520,11 @@ final class GraphRun {
             add(query, name, given.get(name));
         }
         if (empty.isEmpty()) {
-            return body(handlers.get(type).list(request, String.join("&", query)), spot);
+            return body(list(type, String.join("&", query)), spot);
         }
 
         String twice = Texts.encoded(empty.get(0).path().substring("filter.".length())) + "=";
-        Answer answer = handlers.get(type).list(request, twice + "&" + twice);
+        Answer answer = list(type, twice + "&" + twice);
 
         return body(
                 answer.status() == 401 || answer.status() == 403 ? answer : Answer.invalid(empty),
@@ -472,6 +541,12 @@ final class GraphRun {
     private Object body(Answer answer, Spot spot) {
         if (answer.status() == 200) {
             return answer.body();
+        }
+
+        String asked = answer.headers().get(Access.CHALLENGE);
+
+        if (challenge == null && asked != null && !asked.isEmpty()) {
+            challenge = asked;
         }
         return refused(
                 SENTENCES.getOrDefault(answer.status(), "Not answered."),

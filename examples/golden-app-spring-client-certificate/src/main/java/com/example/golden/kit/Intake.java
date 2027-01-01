@@ -35,48 +35,87 @@ public final class Intake {
             String key,
             HttpServletRequest request,
             Function<Caller, Answer> made) {
-        Arrival arrival = arrival(resource, operation, request);
+        Arrival arrival = resource.guard().records(operation) ? arrived(request) : null;
+        Asked asked = asked(resource, operation, key, arrival);
+        Caller caller = resource.guard().access().asks() ? caller(request, asked) : null;
 
-        return asked(resource, operation, key, request, arrival, made)
+        return made(resource, asked, caller, made)
                 .response(arrival == null ? null : arrival.request());
     }
+
+    /**
+     * Who sent a request that asks several handlers, and how it arrived. Both are found out once
+     * and handed to every handler it asks, so that a query of two hundred records asks an identity
+     * provider once, and is on record under one id.
+     *
+     * @param caller who sent it, or null where that could not be found out
+     * @param arrival null where none of what it asks is put on record
+     */
+    record By(Caller caller, Arrival arrival) {}
 
     /** The same answer, as data, for a request that is not for this alone. */
     Answer asked(
             Resource<?, ?, ?> resource,
             Operation operation,
             String key,
-            HttpServletRequest request,
+            By by,
             Function<Caller, Answer> made) {
-        return asked(
-                resource, operation, key, request, arrival(resource, operation, request), made);
+        return made(
+                resource,
+                asked(resource, operation, key, by.arrival()),
+                known(resource, by),
+                made);
     }
 
-    /** How a request arrived, or null where nothing of it is put on record. */
-    private static Arrival arrival(
-            Resource<?, ?, ?> resource, Operation operation, HttpServletRequest request) {
-        Arrival arrival = resource.guard().records(operation) ? Arrival.of(request) : null;
+    /**
+     * Puts on record what a request asked for and no handler was asked, because the request was
+     * refused whole or had failed by then: with the status it was answered with.
+     */
+    void unasked(
+            Resource<?, ?, ?> resource, Operation operation, String key, By by, int status) {
+        put(
+                asked(resource, operation, key, by.arrival()),
+                known(resource, by),
+                new Answer(status, null, null));
+    }
 
-        if (arrival != null) {
-            // For the page a fault is answered with, which names its request too.
-            request.setAttribute(Arrival.REQUEST_ID, arrival.request());
-        }
+    /** Who is calling, where the resource asks. Where it does not, its entries name nobody. */
+    private static Caller known(Resource<?, ?, ?> resource, By by) {
+        return resource.guard().access().asks() ? by.caller() : null;
+    }
+
+    private static Asked asked(
+            Resource<?, ?, ?> resource, Operation operation, String key, Arrival arrival) {
+        return new Asked(
+                resource.slug(),
+                operation,
+                key,
+                resource.guard().records(operation) ? arrival : null);
+    }
+
+    /** How a request arrived, for one that is put on record. */
+    static Arrival arrived(HttpServletRequest request) {
+        Arrival arrival = Arrival.of(request);
+
+        // For the page a fault is answered with, which names its request too.
+        request.setAttribute(Arrival.REQUEST_ID, arrival.request());
         return arrival;
     }
 
-    private Answer asked(
+    private Answer made(
             Resource<?, ?, ?> resource,
-            Operation operation,
-            String key,
-            HttpServletRequest request,
-            Arrival arrival,
+            Asked asked,
+            Caller caller,
             Function<Caller, Answer> made) {
-        Asked asked = new Asked(resource.slug(), operation, key, arrival);
-        Caller caller = resource.guard().access().asks() ? caller(request, asked) : null;
         Answer answer;
 
         try {
-            answer = decided(resource, operation, caller == null ? Caller.NOBODY : caller, made);
+            answer =
+                    decided(
+                            resource,
+                            asked.operation(),
+                            caller == null ? Caller.NOBODY : caller,
+                            made);
         } catch (RuntimeException | Error failed) {
             putFailure(asked, caller, failed);
             throw failed;
@@ -88,7 +127,10 @@ public final class Intake {
     /** What is known of a request before it is answered. */
     private record Asked(String resource, Operation operation, String key, Arrival arrival) {}
 
-    /** Who sent a request, for the route that answers it. It is not put on record. */
+    /**
+     * Who sent a request, for the route that answers it. It is not put on record here, and neither
+     * is that it could not be found out.
+     */
     Caller whoSent(HttpServletRequest request) {
         return caller(request, new Asked("", Operation.READ, null, null));
     }

@@ -19,6 +19,8 @@ import golden.kit.ToOutput;
 /**
  * For this example's spec and for nothing else: it believes whatever a request says of its sender.
  * The Authorization header is a caller as JSON, so that a subject may hold any character at all.
+ * Without one, a caller is said as the Rust example's spec says them: a name and roles, each in a
+ * header of its own.
  */
 @Configuration
 public class TestCallers {
@@ -46,7 +48,7 @@ public class TestCallers {
         String said = headers.once("Authorization");
 
         if (said == null) {
-            return Caller.NOBODY;
+            return named(headers);
         }
         if (said.equals("boom")) {
             throw new IOException(PASSWORD);
@@ -57,5 +59,19 @@ public class TestCallers {
                 ((List<?>) caller.get("roles")).stream().map(Object::toString).toList();
 
         return new Caller((String) caller.get("subject"), roles, (String) caller.get("issuer"));
+    }
+
+    private static Caller named(Headers headers) throws IOException {
+        String subject = headers.once("x-golden-caller");
+        String roles = headers.once("x-golden-roles");
+
+        if (subject == null) {
+            return Caller.NOBODY;
+        }
+        if (subject.equals("out-of-reach")) {
+            throw new IOException(PASSWORD);
+        }
+        return Caller.of(
+                subject, roles == null || roles.isEmpty() ? new String[0] : roles.split(","));
     }
 }

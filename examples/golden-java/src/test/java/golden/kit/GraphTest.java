@@ -410,6 +410,11 @@ class GraphTest {
     void doesNotStartWithoutAResourceOfItsSchema() {
         assertThrows(
                 IllegalStateException.class,
-                () -> new Graph(GraphNotes.SCHEMA, GraphNotes.FIELDS, List.of()));
+                () ->
+                        new Graph(
+                                GraphNotes.SCHEMA,
+                                GraphNotes.FIELDS,
+                                List.of(),
+                                new Intake(headers -> Caller.NOBODY, entry -> {})));
     }
 }

@@ -1,19 +1,12 @@
 import type { Diagnostic, GeneratedFile } from "@formationjs/core";
-import type { Audited, Operation, RecordScopes, Resource } from "@formationjs/resource";
-import {
-  closedWhereUnstated,
-  exampleOf,
-  isGuarded,
-  managedWith,
-  refusedOf,
-  suppliedFields,
-  supports,
-} from "@formationjs/resource";
-import type { Guard, Kept } from "@formationjs/server-kit";
-import { keptOf, namesCaller } from "@formationjs/server-kit";
+import type { Audited, RecordScopes, Resource } from "@formationjs/resource";
+import { exampleOf, refusedOf, suppliedFields, supports } from "@formationjs/resource";
+import type { Guard } from "@formationjs/server-kit";
+import { keptOf } from "@formationjs/server-kit";
 
 import { unboundNames } from "./emit-postgres.js";
 import { emitResourceFiles } from "./emit-resource.js";
+import { guardOf, unasked } from "./guarded.js";
 import { emitKit } from "./kit/index.js";
 import { isTakenTypeName, namesFor, planModel } from "./model.js";
 import { isPackage, packageRefusal } from "./packages.js";
@@ -195,47 +188,6 @@ const notYet = (input: SpringInput): readonly NotYet[] => {
           },
         ]),
   ];
-};
-
-/** The rules as they are generated: with a grant for every operation there is, or none at all. */
-const guardOf = ({ resource, access }: SpringInput): SpringInput["access"] => {
-  if (access === undefined) return undefined;
-
-  const closed = closedWhereUnstated(access.access, resource.operations);
-
-  return isGuarded(closed) ? { ...access, access: closed } : undefined;
-};
-
-/**
- * What needs the name of whoever is calling, in an operation that asks nobody
- * for theirs. The CLI refuses each where it reads the config, and here there
- * is no CLI yet. What was generated would answer such a request 403, whoever
- * sent it.
- */
-const unasked = (
-  { resource, records }: SpringInput,
-  guard: SpringInput["access"],
-  kept: Kept | undefined,
-): readonly string[] => {
-  const named = namesCaller(kept);
-  const open = (["list", "read", "create", "update", "delete"] as const).filter(
-    (operation: Operation) =>
-      supports(resource, operation) &&
-      named[operation] &&
-      (guard === undefined || guard.access[operation]?.kind === "anyone"),
-  );
-  const stamped = managedWith(resource, "created-by").map((entry) => entry.name);
-
-  return open.length === 0
-    ? []
-    : [
-        `"${resource.name}" goes by who is calling (${[
-          ...(records === undefined ? [] : ['"records"']),
-          ...(stamped.length === 0 ? [] : [`${listed(stamped)}, "x-formation-caller"`]),
-        ].join(
-          " and ",
-        )}), and nobody is asked who they are to ${open.join(", ")}. Say who may under "access": "signed-in", or a list of roles.`,
-      ];
 };
 
 export const emitSpringResource = (input: SpringInput): SpringOutput => {

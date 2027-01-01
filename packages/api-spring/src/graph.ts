@@ -1,14 +1,15 @@
 import type { Diagnostic, GeneratedFile } from "@formationjs/core";
-import type { Audited, RecordScopes, Resource } from "@formationjs/resource";
-import { closedWhereUnstated, isGuarded } from "@formationjs/resource";
+import type { RecordScopes, Resource } from "@formationjs/resource";
 import type { Guard, GraphSchema } from "@formationjs/server-kit";
 import {
   GRAPH_PATH,
   graphDiagnostic,
   graphSchemaOf,
   graphSchemaText,
+  keptOf,
 } from "@formationjs/server-kit";
 
+import { guardOf, unasked } from "./guarded.js";
 import { javaString } from "./java.js";
 import { GRAPH_FILES } from "./kit/graph.js";
 import { GRAPH_TEST_FILES } from "./kit/graph-tests.js";
@@ -30,21 +31,30 @@ import { packageRefusal } from "./packages.js";
  * It answers queries. What it does not do yet is refused by name and written
  * for nobody: a schema with a `Mutation` in it would be a promise nothing here
  * keeps.
+ *
+ * Who may read what, which records are a caller's and what is put on record are
+ * in none of these files. The handlers a query asks say all three when the
+ * service runs, so a rule changed there is changed here with nothing written
+ * again, and a graph cannot hold to other rules than the routes beside it.
  */
 export type SpringGraphInput = Readonly<{
   basePackage: string;
   /** The resources the schema is of, in the order it is to have them. */
   served: readonly SpringGraphServed[];
-  /** What the project puts on record. Read only to be refused, for now. */
-  audited?: Audited;
 }>;
 
 export type SpringGraphServed = Readonly<{
   /** With the operations GraphQL is to answer for it, which are its "list" and its "read". */
   resource: Resource;
-  /** The rules its routes were generated with. Read only to be refused, for now. */
-  access?: Pick<Guard, "access">;
-  records?: RecordScopes;
+  /**
+   * The rules its routes were generated with, or `undefined` for a resource
+   * that is anyone's. Both have to be said, though the handlers hold them: a
+   * caller of this that forgot the rules of a resource, or forgot that it has
+   * to read them, does not compile, and two that cannot hold together are
+   * refused here as they are for the routes.
+   */
+  access: Pick<Guard, "access"> | undefined;
+  records: RecordScopes | undefined;
 }>;
 
 export type SpringGraphOutput = Readonly<{
@@ -63,7 +73,8 @@ const refusal = (message: string): Diagnostic => ({
   message,
 });
 
-const refusalsOf = ({ resource, access, records }: SpringGraphServed): readonly Diagnostic[] => {
+const refusalsOf = (served: SpringGraphServed): readonly Diagnostic[] => {
+  const { resource, records } = served;
   const others = resource.operations.filter(
     (operation) => operation !== "list" && operation !== "read",
   );
@@ -76,20 +87,7 @@ const refusalsOf = ({ resource, access, records }: SpringGraphServed): readonly 
             `The GraphQL written for Spring answers queries and writes nothing yet: "${resource.name}" was given with ${others.map((each) => `"${each}"`).join(", ")} besides. Hand it over with "list" and "read" as its only operations. Its routes keep the others.`,
           ),
         ]),
-    ...(access !== undefined && isGuarded(closedWhereUnstated(access.access, resource.operations))
-      ? [
-          refusal(
-            `The GraphQL written for Spring does not ask who is calling yet, and "${resource.name}" has access rules. Leave it out of the graph.`,
-          ),
-        ]
-      : []),
-    ...(records === undefined
-      ? []
-      : [
-          refusal(
-            `The GraphQL written for Spring gives every caller the same records, and "${resource.name}" states "records": which of them a caller is given. Leave it out of the graph.`,
-          ),
-        ]),
+    ...unasked(served, guardOf(served), keptOf(resource, records)).map(refusal),
     ...(resource.slug === SLUG
       ? [
           refusal(
@@ -154,26 +152,13 @@ final class GraphServed {
 `;
 };
 
-export const emitSpringGraph = ({
-  basePackage,
-  served,
-  audited,
-}: SpringGraphInput): SpringGraphOutput => {
+export const emitSpringGraph = ({ basePackage, served }: SpringGraphInput): SpringGraphOutput => {
   const refusals = [
     ...packageRefusal(basePackage),
     ...(served.length === 0
       ? [refusal("There is no resource for GraphQL to answer for, and a schema needs one.")]
       : []),
     ...served.flatMap(refusalsOf),
-    // A read that a project keeps on record and GraphQL does not would be the
-    // way to read without leaving a trace.
-    ...(audited === "reads-and-writes"
-      ? [
-          refusal(
-            'The GraphQL written for Spring does not put its reads on record under one request yet, and this project keeps them ("audit": "reads-and-writes").',
-          ),
-        ]
-      : []),
   ];
 
   if (refusals.length > 0) return { files: [], diagnostics: refusals };
