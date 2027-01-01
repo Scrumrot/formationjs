@@ -2,10 +2,11 @@ import type { Diagnostic, GeneratedFile } from "@formationjs/core";
 import type { Resource } from "@formationjs/resource";
 import { closedWhereUnstated, supports } from "@formationjs/resource";
 import type { Guard } from "@formationjs/server-kit";
-import { CALLER_PATH } from "@formationjs/server-kit";
+import { CALLER_PATH, HEALTH_PATH } from "@formationjs/server-kit";
 
 import { javaString } from "./java.js";
 import { java } from "./kit/file.js";
+import { READY_PATH } from "./kit/health.js";
 import { KIT_FOLDER } from "./kit/index.js";
 import { folderOf, packageRefusal, testFolderOf } from "./packages.js";
 import { whoAmIFiles } from "./who-am-i.js";
@@ -119,13 +120,14 @@ import %KIT%.PostgresRepository;
 import %KIT%.TestDatabase;
 
 /**
- * The service, started in memory and on a database, and asked for every list it has by somebody it
- * does not know. In memory by the profile's name: that it is what a start with no database comes
- * to is asked of {@code MemoryByDefault}.
+ * The service, started in memory and on a database, and asked by somebody it does not know: for
+ * every list it has, and for its health check, which has to answer whoever asks. In memory by the
+ * profile's name: that it is what a start with no database comes to is asked of {@code
+ * MemoryByDefault}.
  */
 class ApplicationTest {
     /** What each is answered with: 200, or 401 where the caller has to say who they are. */
-    private static final List<String> LISTS =
+    private static final List<String> ASKED =
             List.of(%LISTS%);
 
     private static final int RESOURCES = %COUNT%;
@@ -157,13 +159,13 @@ class ApplicationTest {
             int port = ((WebServerApplicationContext) app).getWebServer().getPort();
 
             assertEquals(RESOURCES, app.getBeansOfType(repositories).size());
-            for (String each : LISTS) {
-                String[] list = each.split(" ");
-                URI address = URI.create("http://127.0.0.1:" + port + list[1]);
+            for (String each : ASKED) {
+                String[] asked = each.split(" ");
+                URI address = URI.create("http://127.0.0.1:" + port + asked[1]);
                 HttpRequest request = HttpRequest.newBuilder(address).build();
 
                 assertEquals(
-                        Integer.parseInt(list[0]),
+                        Integer.parseInt(asked[0]),
                         client.send(request, BodyHandlers.ofString()).statusCode(),
                         each);
             }
@@ -192,6 +194,9 @@ export const emitSpringApp = (input: SpringAppInput): SpringAppOutput => {
   // Asked by a stranger, who is told that they are one.
   const lists = [
     ...listsOf(input),
+    // The health check asks nobody who they are, in a project that asks everybody else.
+    `200 ${HEALTH_PATH}`,
+    `200 ${READY_PATH}`,
     ...(input.identifies === true ? [`200 ${CALLER_PATH}`] : []),
   ].map((list) => `\n                    ${javaString(list)}`);
   const gaps: Readonly<Record<string, string>> = {

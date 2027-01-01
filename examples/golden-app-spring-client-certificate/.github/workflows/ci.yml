@@ -1,0 +1,75 @@
+name: CI
+
+# What `./gradlew check` checks on your machine, checked for every push and
+# pull request, with two things more: the Postgres repositories against a
+# Postgres server, and that the image still builds.
+#
+# What is not here is a check of the libraries against the vulnerabilities
+# known of them. Gradle has no command for it, and every way to have one is a
+# plugin or an action, which is yours to choose and to trust.
+#
+# This file is the project's own. Nothing regenerates it.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# A newer push to the same branch makes the older run's answer irrelevant.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # The database the tests set a schema up in, with this project's own
+    # migrations, and take every resource through.
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready --username postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The Java the image is built with, which has to be the release
+      # `javaRelease` in gradle.properties names or a newer one. Gradle is the
+      # project's own: the wrapper fetches it and checks it against the SHA-256
+      # it holds.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: corretto
+          java-version: 17
+
+      # Compiled, tested, and held to how much of it the tests reach. Every
+      # resource is written to and read back, in memory and in Postgres.
+      # Started through `sh`, so that it runs in a repository made on Windows,
+      # which does not know that the file is a program.
+      - name: Check
+        run: sh ./gradlew --no-daemon check
+        env:
+          TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/postgres
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Built and thrown away: this says the Dockerfile still works, and
+      # publishes nothing. Pushing an image to a registry is a decision about
+      # where this runs, which is yours to add.
+      - name: Build the image
+        run: docker build --tag api .

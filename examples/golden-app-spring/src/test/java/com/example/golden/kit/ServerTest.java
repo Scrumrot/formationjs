@@ -138,6 +138,11 @@ class ServerTest {
         ask("DELETE /notes", "", "");
         ask("DELETE /notes/a;b", "", "");
         ask("DELETE /%6Eotes/a", "", "");
+        // What asks after the service's health asks every few seconds, and changes nothing.
+        assertStatus(200, ask("GET " + Health.PATH, "", ""));
+        assertStatus(200, ask("GET " + Health.READY, "", ""));
+        assertStatus(200, ask("HEAD " + Health.READY, "", ""));
+        assertStatus(405, ask("POST " + Health.READY, JSON, "{}"));
         assertEquals(1, ENTRIES.size());
     }
 

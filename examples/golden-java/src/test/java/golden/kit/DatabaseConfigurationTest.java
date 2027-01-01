@@ -11,6 +11,10 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.stream.Stream;
 
 import com.zaxxer.hikari.HikariDataSource;
@@ -74,6 +78,54 @@ class DatabaseConfigurationTest {
 
             assertEquals(10, pool.getMaximumPoolSize());
             assertEquals(10_000, pool.getConnectionTimeout());
+        }
+    }
+
+    /** One that is busy has a database. Taken for one that has none, it would be sent nothing. */
+    @Test
+    void isReadyWithEveryConnectionAtWork() throws SQLException {
+        DATABASE.clear();
+        start("migrate").close();
+        try (ConfigurableApplicationContext app = start()) {
+            HikariDataSource pool = app.getBean(HikariDataSource.class);
+            List<Connection> held = new ArrayList<>();
+
+            for (int taken = 0; taken < pool.getMaximumPoolSize(); taken++) {
+                held.add(pool.getConnection());
+            }
+            assertEquals(10, pool.getHikariPoolMXBean().getActiveConnections());
+            assertTrue(app.getBean(DatabaseReady.class).isReady());
+            for (Connection each : held) {
+                each.close();
+            }
+        }
+    }
+
+    /** What a project tells the pool in Spring's way, the health check's connection is told. */
+    @Test
+    void asksTheDatabaseAsTheRequestsDoWhateverThePoolIsTold() {
+        String told = "spring.datasource.hikari.data-source-properties.ApplicationName";
+
+        DATABASE.clear();
+        start("migrate").close();
+        System.setProperty(told, "as-the-requests");
+        try (ConfigurableApplicationContext app = start()) {
+            DatabaseReady ready = app.getBean(DatabaseReady.class);
+            HikariDataSource asked = ready.source();
+
+            assertEquals(
+                    "as-the-requests",
+                    app.getBean(HikariDataSource.class)
+                            .getDataSourceProperties()
+                            .get("ApplicationName"));
+            assertEquals("as-the-requests", asked.getDataSourceProperties().get("ApplicationName"));
+            // And what is its own is still its own: the requests' pool is told ten and ten
+            // seconds (application.properties).
+            assertEquals(1, asked.getMaximumPoolSize());
+            assertEquals(2000, asked.getConnectionTimeout());
+            assertTrue(ready.isReady());
+        } finally {
+            System.clearProperty(told);
         }
     }
 

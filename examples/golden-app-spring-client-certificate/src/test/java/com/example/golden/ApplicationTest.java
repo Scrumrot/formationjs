@@ -23,15 +23,18 @@ import com.example.golden.kit.PostgresRepository;
 import com.example.golden.kit.TestDatabase;
 
 /**
- * The service, started in memory and on a database, and asked for every list it has by somebody it
- * does not know. In memory by the profile's name: that it is what a start with no database comes
- * to is asked of {@code MemoryByDefault}.
+ * The service, started in memory and on a database, and asked by somebody it does not know: for
+ * every list it has, and for its health check, which has to answer whoever asks. In memory by the
+ * profile's name: that it is what a start with no database comes to is asked of {@code
+ * MemoryByDefault}.
  */
 class ApplicationTest {
     /** What each is answered with: 200, or 401 where the caller has to say who they are. */
-    private static final List<String> LISTS =
+    private static final List<String> ASKED =
             List.of(
                     "401 /tasks",
+                    "200 /health",
+                    "200 /health/ready",
                     "200 /whoami");
 
     private static final int RESOURCES = 1;
@@ -63,13 +66,13 @@ class ApplicationTest {
             int port = ((WebServerApplicationContext) app).getWebServer().getPort();
 
             assertEquals(RESOURCES, app.getBeansOfType(repositories).size());
-            for (String each : LISTS) {
-                String[] list = each.split(" ");
-                URI address = URI.create("http://127.0.0.1:" + port + list[1]);
+            for (String each : ASKED) {
+                String[] asked = each.split(" ");
+                URI address = URI.create("http://127.0.0.1:" + port + asked[1]);
                 HttpRequest request = HttpRequest.newBuilder(address).build();
 
                 assertEquals(
-                        Integer.parseInt(list[0]),
+                        Integer.parseInt(asked[0]),
                         client.send(request, BodyHandlers.ofString()).statusCode(),
                         each);
             }

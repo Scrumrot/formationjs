@@ -2419,8 +2419,39 @@ spring-service` writes a Gradle project, and `formation sync` and `formation add
    of a Java service, any database but PostgreSQL, and `formation adopt` and `formation
 resource` in Java. CSV has no key in a config: the emitter alone can be asked for it.
 
-   Not built, and with nothing to ask for them by: a health check, a container image,
-   deployment files and a clean-room journey, a CI workflow in the template, and an
+   What a service needs in order to be deployed is built (2026-12-31). The health check is in
+   the kit, with no Actuator: `/health` (liveness), as the other two languages have it, and
+   `/health/ready` (readiness), which they do not have. Readiness asks the database over a
+   connection of its own, once a second at the most, so a service whose pool is busy is not
+   taken for one with no database, and a stranger who asks costs it nothing. A failure is 503
+   and `{"ok":false}`. The log says why by the SQLSTATE, once for each change. Neither half
+   asks for a caller or is put on record. The stop is graceful: `DRAIN_SECONDS` as in the
+   other two, not ready and `Connection: close` meanwhile, then 30 seconds for the requests in
+   flight, then the pool. There is no time limit on a request, which the other two have.
+
+   The image is built on Amazon Corretto 17 (Amazon Linux 2023): `17-al2023-jdk` to build and
+   `17-al2023-headless` to run, each by its digest. There is no official Corretto 17 image
+   with no shell, and none named a JRE. The heap may take half of the container's memory, and
+   the template gives a pod 768Mi. `compose.yaml`, a CI workflow and the Kubernetes base and
+   local overlay are the Rust service's, with what differs for Java said where it does. Java
+   17 has no post-quantum key exchange for TLS, so the Postgres of both offers a classical one
+   beside it. `scripts/clean-room-java.mjs` walks the image and compose for each `--auth`, in
+   three CI jobs.
+
+   A review read these files on 2027-01-01, against the Rust and the TypeScript templates'
+   own, and found nothing high. Four things were closed in the same change. Whoever asked for
+   readiness while one question to the database hung waited behind it, each on a thread of
+   the server's, and is now told the last answer at once. The health check's connection was
+   not told what a project tells the pool by `spring.datasource.hikari.*`, which can be
+   whether the server's certificate is checked. The image's health check went by way of a
+   proxy where Docker was told of one. And the README said the log never names the database's
+   host or user: that is so of the health check's own line, and not of the pool's warning or
+   of a failed request's error, and the README now says which. Said in the README and left as
+   it is: a migration that is killed leaves Liquibase's lock taken until it is let go by hand.
+
+   Not built, and with nothing to ask for them by: Terraform and the overlays for AWS, a walk
+   on a cluster (the Kubernetes files are built by kustomize and read, and have never been
+   applied), a check of the libraries' advisories in the created project's own CI, and an
    analysis by SonarQube. There is no SonarQube plugin and no `sonar-project.properties`:
    the README names the JaCoCo XML report a scanner reads
    (`build/reports/jacoco/test/jacocoTestReport.xml`).

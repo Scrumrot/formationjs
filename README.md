@@ -2017,8 +2017,20 @@ bearer token or by what a proxy says of a client certificate ([Who may call it](
 With `"auth"` left out of the config, the rules are asked of a bean of the project's own
 (`Identify`), and until there is one a route that is not open to anyone answers 401.
 
-It has less than the other templates so far. It has no health check, container image, deployment
-files or CI workflow. It refuses by name, before a file is written, a web app or a typed client,
+It is deployed as an image (from 0.9.0). The `Dockerfile` builds it with Amazon Corretto 17,
+through the project's own Gradle Wrapper and lock files, and what runs is a user that is not root
+on a Java with no compiler. `compose.yaml` puts it beside a Postgres, with the migrations as a
+step of their own, `deploy/kubernetes` has the base and the overlay for a cluster of your own that
+the other templates have, and a CI workflow checks it and builds the image. `GET /health` says the
+process is up. `GET /health/ready`, which the other two languages do not have, asks the database
+too, and is 503 while it is away or while the service is stopping. Told to stop, it answers the
+requests in flight, for 30 seconds at the most, before it closes its connections to the database.
+Clean-room journeys walk the image and the compose file for each `--auth`
+(`pnpm clean-room:java`). The Kubernetes files are built and read there, and have not been applied
+to a cluster yet.
+
+It has less than the other templates so far. It has no Terraform and no overlay for AWS. It refuses
+by name, before a file is written, a web app or a typed client,
 GraphQL, tools, CSV, a followed list, a state with moves, a field only the app can fill, and any
 database but Postgres. `formation adopt` and `formation resource` do not write Java.
 
@@ -4626,6 +4638,7 @@ pnpm golden       # build, regenerate examples/golden, typecheck and run every t
 pnpm golden:rust  # the Rust target: regenerate, clippy, and compare with the TypeScript service (needs cargo)
 pnpm golden:java  # the Java target: regenerate, lock its dependencies, build and test with Gradle, and compare with the TypeScript service (needs JDK 17 or newer)
 pnpm golden:app:java  # the Java project template: recreate it, build and test it with Gradle offline, run the jar, and plant faults in it (after golden:java)
+pnpm clean-room:java  # a created Java project from what would be published: its image, and compose with Postgres (needs Docker)
 pnpm golden:app:rust  # the Rust project template: recreate it, lint and test it, run the program, and its app in a browser (one step takes openssl, and is skipped without it)
 pnpm check:packages   # every tarball holds what its manifest's exports, bin and files promise
 pnpm check:advisories # no version a template names, or a lock file holds, has a known vulnerability (asks osv.dev)

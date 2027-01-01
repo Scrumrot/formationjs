@@ -358,6 +358,33 @@ describe("what a Java project's config may say", () => {
       expect(said(named)).toContain("would be served under /error");
       expect(said(described)).toContain('"openapi" is "/error"');
     }));
+
+  // Two answers at one path, and Spring does not start the service.
+  it("refuses a resource or a description where the service answers its health check", () =>
+    inJava(async (project) => {
+      const named = await syncedWith(
+        project,
+        (config) => ({
+          ...config,
+          resources: [{ schema: "schemas/check.json", plural: "health" }],
+        }),
+        { "check.json": schemaOf("Check") },
+      );
+
+      expect(said(named)).toContain("would be served under /health");
+
+      const described = async (openapi: string): Promise<string> =>
+        said(
+          await syncedWith(project, (config) => ({
+            resources: [{ schema: "schemas/task.json" }],
+            server: { ...config.server, openapi },
+          })),
+        );
+
+      // One after the other: each is a sync of the one project.
+      expect(await described("/health")).toContain('"openapi" is "/health"');
+      expect(await described("/health/ready")).toContain('"openapi" is "/health/ready"');
+    }));
 });
 
 describe("who may do what in a Java project", () => {

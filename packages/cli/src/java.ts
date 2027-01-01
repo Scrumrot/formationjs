@@ -18,6 +18,8 @@ import type { ProjectConfig } from "@formationjs/project";
 import type { Resource } from "@formationjs/resource";
 import type { Guard, MigrationOutput } from "@formationjs/server-kit";
 
+export { READY_PATH } from "@formationjs/api-spring";
+
 import { withHeader } from "./header.js";
 
 /**

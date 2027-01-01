@@ -295,13 +295,25 @@ export const parsed = (text) => {
 
 /**
  * Asks a server something. It never rejects: a connection that was refused,
- * or dropped, or left unanswered for half a minute, is a reply with status 0
- * whose text is what went wrong. `header` is one of the answer's headers,
- * empty where it has none.
+ * or dropped, or left unanswered for half a minute (or for `patience`), is a
+ * reply with status 0 whose text is what went wrong. `header` is one of the
+ * answer's headers, empty where it has none.
+ *
+ * The limit is a timer that keeps this process going, which the one in
+ * `AbortSignal.timeout` does not. Docker's proxy takes a connection for a
+ * container that does not listen yet and then shuts it, and Node's `fetch` has
+ * been seen to go on waiting after that. With nothing else to wait for, the
+ * whole run ended there (exit 13) and left its containers behind.
  */
-export const ask = async (url, init = {}) => {
+export const ask = async (url, init = {}, patience = ANSWERED_WITHIN) => {
+  const limit = new AbortController();
+  const timer = setTimeout(
+    () => limit.abort(new Error(`no answer in ${patience / SECOND} seconds`)),
+    patience,
+  );
+
   try {
-    const response = await fetch(url, { ...init, signal: AbortSignal.timeout(ANSWERED_WITHIN) });
+    const response = await fetch(url, { ...init, signal: limit.signal });
     const text = await response.text();
 
     return {
@@ -312,6 +324,8 @@ export const ask = async (url, init = {}) => {
     };
   } catch (cause) {
     return { status: 0, text: String(cause?.cause ?? cause), body: undefined, header: () => "" };
+  } finally {
+    clearTimeout(timer);
   }
 };
 

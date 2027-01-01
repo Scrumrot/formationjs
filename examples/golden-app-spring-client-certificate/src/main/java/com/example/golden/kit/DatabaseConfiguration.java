@@ -15,6 +15,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.LazyInitializationExcludeFilter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Lazy;
@@ -39,6 +41,27 @@ public class DatabaseConfiguration {
     @Bean
     @ConfigurationProperties("spring.datasource.hikari")
     HikariDataSource dataSource(ConfigurableEnvironment environment) {
+        return pool(environment);
+    }
+
+    /**
+     * What the health check asks the database with, over a connection of its own.
+     *
+     * <p>It is told what the requests' pool is told ({@code spring.datasource.hikari.*}), and then
+     * what is its own. A project can hand the driver a setting that way, and one of them is
+     * whether the server's certificate is checked: left out here, the requests would check whom
+     * they sign in to and this connection would sign in to whoever answered.
+     */
+    @Bean
+    @Profile("!migrate")
+    DatabaseReady databaseReady(ConfigurableEnvironment environment) {
+        HikariDataSource pool = pool(environment);
+
+        Binder.get(environment).bind("spring.datasource.hikari", Bindable.ofInstance(pool));
+        return DatabaseReady.over(pool);
+    }
+
+    private static HikariDataSource pool(ConfigurableEnvironment environment) {
         DatabaseUrl url = DatabaseUrl.read(GivenSettings.given(environment, "DATABASE_URL"));
         String passwordFile = DatabasePassword.file(environment);
 

@@ -1,0 +1,38 @@
+# A namespace of the project's own, and what the cluster holds every pod in
+# it to.
+#
+# Left in `default`, the project's pods sit beside whatever else was put
+# there, under whatever that namespace allows, which on most clusters is
+# anything. In a namespace of its own, the project's Secret is readable only
+# by who may read this namespace, a quota or a role can be given to it alone,
+# and the three labels below can be asked for without asking them of anybody
+# else's pods.
+#
+# The labels are Kubernetes's own Pod Security Standards, at `restricted`,
+# the strictest of the three: a pod here may not run as root, may not gain
+# privileges, drops every capability, keeps the runtime's seccomp profile,
+# and mounts nothing of the machine's. `enforce` is the one that refuses: a
+# pod that asks for more is not made, and the Deployment that asked says so
+# in its events (`kubectl describe replicaset --namespace {{slug}}`). `warn`
+# says it to whoever applies a file that would be refused, at the moment
+# they apply it, and `audit` writes it in the cluster's audit log. Every pod
+# in these files already meets it. What it is for is the next one: a pod
+# somebody adds, or a `securityContext` somebody loosens to get past an
+# error.
+#
+# No version is named, so it is the standard as the cluster's own version of
+# Kubernetes has it, and an upgrade of the cluster may ask for more. Pin it
+# (`pod-security.kubernetes.io/enforce-version: v1.34`) where an upgrade must
+# not be what stops a pod.
+#
+# A cluster older than 1.23, or one with this admission turned off, takes the
+# labels and does nothing with them.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: "{{slug}}"
+  labels:
+    app.kubernetes.io/name: "{{slug}}"
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted

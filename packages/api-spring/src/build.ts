@@ -294,6 +294,14 @@ spring.servlet.multipart.enabled=false
 # spring.mvc.servlet.path: the kit refuses an address with a letter of a route written as its code
 # (/%6Frders), counted from where the app starts, and that setting moves the routes without moving
 # the app.
+
+# How the service stops when it is told to (graceful shutdown). First it goes on answering for
+# DRAIN_SECONDS, which is 0 unless the environment says otherwise. Then it takes no new request,
+# and answers the ones in flight for as long as the second line here allows. Then it closes its
+# connections to the database. Whatever runs the service has to wait longer than all of that before
+# it kills it.
+server.shutdown=graceful
+spring.lifecycle.timeout-per-shutdown-phase=30s
 `;
 
 /** The settings of a service with a database, one file for each way it is started. */
@@ -317,7 +325,8 @@ spring.liquibase.change-log=classpath:/db/changelog/db.changelog-master.yaml
 spring.liquibase.analytics-enabled=false
 
 # How many connections one service holds. A Postgres server takes 100 in all until it is told
-# otherwise, so ten leaves room for a few of these, for a migration and for a person.
+# otherwise, so ten leaves room for a few of these, for a migration and for a person. The health
+# check has one more, of its own.
 spring.datasource.hikari.maximum-pool-size=10
 # How long a request waits for one of them, in milliseconds, before it is answered with a 500.
 # Hikari's own 30 seconds is longer than most of those who ask will wait.

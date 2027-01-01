@@ -149,7 +149,7 @@ describe("the class a service is started with", () => {
     expect(source).not.toMatch(/%[A-Z]+%/);
   });
 
-  it("is tested by asking every list, as somebody it does not know", () => {
+  it("is tested by asking every list and its health check, as somebody it does not know", () => {
     const anyone = { kind: "anyone" } as const;
     const signedIn = { kind: "signed-in" } as const;
     const source = contentOf(
@@ -169,10 +169,13 @@ describe("the class a service is started with", () => {
       "src/test/java/shop/ApplicationTest.java",
     );
 
-    expect([...source.matchAll(/"(\d+ \/\w+)"/g)].map((match) => match[1])).toEqual([
+    expect([...source.matchAll(/"(\d+ \/[\w/]+)"/g)].map((match) => match[1])).toEqual([
       "200 /orders",
       "401 /secrets",
       "200 /notices",
+      // Open to anyone, in a project that asks who is calling.
+      "200 /health",
+      "200 /health/ready",
     ]);
     // The one with no list is started with the rest all the same.
     expect(source).toContain("private static final int RESOURCES = 4;");
@@ -207,7 +210,7 @@ describe("the class a service is started with", () => {
       "ApplicationTest.java",
     );
 
-    expect(source).toContain("List.of()");
+    expect(source).toMatch(/List\.of\(\s*"200 \/health",\s*"200 \/health\/ready"\)/);
     expect(source).toContain("private static final int RESOURCES = 0;");
   });
 });

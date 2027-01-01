@@ -339,10 +339,10 @@ describe("the templates as they are", () => {
   it("names every image it is built on by a tag and a digest", () => {
     const built = named.filter((image) => image.where.endsWith("Dockerfile"));
 
-    // Four files: the Node service's, the Rust service's, the one image of
-    // the Rust project that serves its own app, and the image that serves
-    // the app of the one that does not.
-    expect(unique(built.map((image) => image.where))).toHaveLength(4);
+    // Five files: the Node service's, the Rust service's, the Java
+    // service's, the one image of the Rust project that serves its own app,
+    // and the image that serves the app of the one that does not.
+    expect(unique(built.map((image) => image.where))).toHaveLength(5);
     expect(built.filter((image) => image.kind !== "pinned")).toEqual([]);
   });
 
@@ -379,6 +379,8 @@ describe("the templates as they are", () => {
       );
 
     expect([...Object.keys(digests)].sort()).toEqual([
+      "amazoncorretto:17-al2023-headless",
+      "amazoncorretto:17-al2023-jdk",
       "debian:stable-slim",
       "node:26-slim",
       "rust:1-slim",
@@ -386,9 +388,15 @@ describe("the templates as they are", () => {
     Object.values(digests).forEach((each) => expect(each).toHaveLength(1));
   });
 
-  it("asks a registry about the three images they are built on, and about nothing else", () => {
+  it("asks a registry about the five images they are built on, and about nothing else", () => {
     expect(
       [...questionsOf(named).map((question) => `${question.name}:${question.tag}`)].sort(),
-    ).toEqual(["debian:stable-slim", "node:26-slim", "rust:1-slim"]);
+    ).toEqual([
+      "amazoncorretto:17-al2023-headless",
+      "amazoncorretto:17-al2023-jdk",
+      "debian:stable-slim",
+      "node:26-slim",
+      "rust:1-slim",
+    ]);
   });
 });

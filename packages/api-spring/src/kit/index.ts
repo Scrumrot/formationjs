@@ -1,5 +1,6 @@
 import type { GeneratedFile } from "@formationjs/core";
 import { ZOD_DATE, ZOD_DATE_TIME, ZOD_EMAIL, ZOD_UUID } from "@formationjs/core";
+import { HEALTH_PATH } from "@formationjs/server-kit";
 
 import { javaString } from "../java.js";
 import { translatePattern } from "../pattern.js";
@@ -7,6 +8,7 @@ import { DATABASE_FILES } from "./database.js";
 import type { KitFile } from "./file.js";
 import { GUARD_FILES } from "./guard.js";
 import { GUARD_TEST_FILES } from "./guard-tests.js";
+import { DATABASE_HEALTH_FILES, HEALTH_FILES, READY_PATH } from "./health.js";
 import { LIST_FILES } from "./list.js";
 import { noteStatements } from "./notes.js";
 import { RULE_FILES } from "./rules.js";
@@ -24,6 +26,7 @@ const FILES: readonly KitFile[] = [
   ...LIST_FILES,
   ...WEB_FILES,
   ...GUARD_FILES,
+  ...HEALTH_FILES,
   ...TEST_FILES,
   ...GUARD_TEST_FILES,
 ];
@@ -34,7 +37,9 @@ const FILES: readonly KitFile[] = [
  * resource's name should not stop being allowed on that day.
  */
 export const KIT_CLASSES: readonly string[] = [
-  ...[...FILES, ...DATABASE_FILES].filter((file) => file.test !== true).map((file) => file.name),
+  ...[...FILES, ...DATABASE_FILES, ...DATABASE_HEALTH_FILES]
+    .filter((file) => file.test !== true)
+    .map((file) => file.name),
   // Written with the description of the routes (`openapi.ts`) and for a project that
   // identifies its callers (`who-am-i.ts`), and here for the same reason.
   "OpenApi",
@@ -62,6 +67,10 @@ export const emitKit = (
     // With a database's libraries there, Spring looks for a database: the test
     // of the server says it wants none.
     "%PROFILES%": database === undefined ? "Notes.PROFILE" : '{Notes.PROFILE, "memory"}',
+    // The same, for a test that starts a server by itself.
+    "%STARTED%": database === undefined ? "Notes.PROFILE" : 'Notes.PROFILE, "memory"',
+    "%HEALTH%": javaString(HEALTH_PATH),
+    "%READY%": javaString(READY_PATH),
     "%EMAIL%": formatText(ZOD_EMAIL),
     "%UUID%": formatText(ZOD_UUID),
     "%DAY%": formatText(ZOD_DATE),
@@ -70,7 +79,10 @@ export const emitKit = (
 
   const at = (name: string, source: "main" | "test"): string =>
     `src/${source}/java/${kit.replaceAll(".", "/")}/${name}.java`;
-  const files = [...FILES, ...(database === undefined ? [] : DATABASE_FILES)].map((file) => ({
+  const files = [
+    ...FILES,
+    ...(database === undefined ? [] : [...DATABASE_FILES, ...DATABASE_HEALTH_FILES]),
+  ].map((file) => ({
     path: at(file.name, file.test === true ? "test" : "main"),
     content: file.source.replace(/%[A-Z]+%/g, (gap) => gaps[gap] ?? gap),
   }));

@@ -29,6 +29,7 @@ export {
   emitSpringBuild,
   isJavaRelease,
 } from "./build.js";
+export { READY_PATH } from "./kit/health.js";
 export { KIT_CLASSES, KIT_FOLDER } from "./kit/index.js";
 export type { SpringMigrationsInput, SpringMigrationsOutput } from "./migrations.js";
 export {
