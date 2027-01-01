@@ -23,7 +23,13 @@ final class GraphServed {
                             Map.entry("team", "Team"),
                             Map.entry("badge", "Badge"),
                             Map.entry("desk", "Desk"),
-                            Map.entry("member", "Member")),
+                            Map.entry("member", "Member"),
+                            Map.entry("thread", "Thread"),
+                            Map.entry("message", "Message"),
+                            Map.entry("reaction", "Reaction"),
+                            Map.entry("note", "Note"),
+                            Map.entry("shelf", "Shelf"),
+                            Map.entry("notice", "Notice")),
                     Map.ofEntries(
                             Map.entry("orders", "Order"),
                             Map.entry("products", "Product"),
@@ -37,7 +43,13 @@ final class GraphServed {
                             Map.entry("teams", "Team"),
                             Map.entry("badges", "Badge"),
                             Map.entry("desks", "Desk"),
-                            Map.entry("members", "Member")),
+                            Map.entry("members", "Member"),
+                            Map.entry("threads", "Thread"),
+                            Map.entry("messages", "Message"),
+                            Map.entry("reactions", "Reaction"),
+                            Map.entry("notes", "Note"),
+                            Map.entry("shelves", "Shelf"),
+                            Map.entry("notices", "Notice")),
                     Map.ofEntries(
                             Map.entry(
                                     "Member",
@@ -49,7 +61,17 @@ final class GraphServed {
                                                     new Follow("badgeCode", "Badge")),
                                             Map.entry(
                                                     "deskNumberRecord",
-                                                    new Follow("deskNumber", "Desk"))))));
+                                                    new Follow("deskNumber", "Desk")))),
+                            Map.entry(
+                                    "Message",
+                                    Map.ofEntries(
+                                            Map.entry("thread", new Follow("threadId", "Thread")))),
+                            Map.entry(
+                                    "Reaction",
+                                    Map.ofEntries(
+                                            Map.entry(
+                                                    "message",
+                                                    new Follow("messageId", "Message"))))));
 
     private GraphServed() {}
 }

@@ -209,11 +209,12 @@ const RULES = [
     // The cases the Rust service is asked, and how each is sent, are asked of
     // the Java one too: its spec imports these files. They import the servers
     // in `typescript/` in turn, so a change that breaks one of those stops the
-    // Java spec from loading. And two of its resources are made from schemas
-    // that are kept there. The rest of the project is Rust's alone.
+    // Java spec from loading. Two of its resources are made from schemas that are
+    // kept there, and the rules it is asked under, with the tables the TypeScript
+    // one keeps them in, are the guarded project's. The rest is Rust's alone.
     why: "what the Rust service is made from and asked, which the Java one is too",
     under:
-      /^examples\/golden-rust\/(spec\/(agreement|descriptions|graphql-asking|graphql-requests|journeys|serving)\.ts$|typescript\/|(linked\/)?schemas\/)/,
+      /^examples\/golden-rust\/(spec\/(agreement|descriptions|graphql-(asking|callers|requests|services)|journeys|serving)\.ts$|guarded\/(formation\.config\.json$|migrations\/)|typescript\/|(linked\/)?schemas\/)/,
     jobs: [...RUST_EXAMPLES, ...JAVA_EXAMPLES],
   },
   {

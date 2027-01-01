@@ -140,9 +140,8 @@ final class GraphNotes {
                         return super.list(caller, query);
                     }
                 };
-        Handlers<String, Note, Input> handlers =
-                new Handlers<>(
-                        resource, notes, new Intake(headers -> Caller.NOBODY, entry -> {}));
+        Intake intake = new Intake(headers -> Caller.NOBODY, entry -> {});
+        Handlers<String, Note, Input> handlers = new Handlers<>(resource, notes, intake);
         open =
                 new Handlers<>(
                         Notes.NOTE, notes, new Intake(headers -> Caller.NOBODY, entry -> {}));
@@ -156,7 +155,7 @@ final class GraphNotes {
             make(body);
         }
         asked.clear();
-        graph = new Graph(SCHEMA, FIELDS, List.of(handlers));
+        graph = new Graph(SCHEMA, FIELDS, List.of(handlers), intake);
     }
 
     void make(String body) {
@@ -190,7 +189,7 @@ final class GraphNotes {
         GraphText text = new GraphText(query);
         graphql.language.Document document = GraphCheck.parsed(text).document();
 
-        new GraphRun(graph, document, text, variables, request("/graphql", ""))
+        new GraphRun(graph, document, text, variables, new Intake.By(Caller.NOBODY, null))
                 .answer(
                         document.getDefinitionsOfType(graphql.language.OperationDefinition.class)
                                 .get(0));
@@ -212,7 +211,7 @@ final class GraphNotes {
     }
 
     String answer(HttpServletRequest request) {
-        ResponseEntity<byte[]> answer = graph.answer(request).response(null);
+        ResponseEntity<byte[]> answer = graph.answer(request);
 
         return answer.getStatusCode().value()
                 + " "

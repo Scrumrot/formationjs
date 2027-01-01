@@ -23,10 +23,10 @@ import golden.kit.Notes.Note;
 
 /** The schema of this project is one that can be served, at one address and by one method. */
 class GraphRoutesTest {
+    private static final Intake INTAKE = new Intake(headers -> Caller.NOBODY, entry -> {});
+
     /** Routes of everything the schema is of, which answer with the kit's notes. */
     private static List<Routes> routes() {
-        Intake intake = new Intake(headers -> Caller.NOBODY, entry -> {});
-
         return Stream.concat(
                         GraphServed.FIELDS.records().values().stream(),
                         GraphServed.FIELDS.lists().values().stream())
@@ -34,7 +34,7 @@ class GraphRoutesTest {
                 .<Routes>map(
                         type -> {
                             Handlers<?, ?, ?> handlers =
-                                    new Handlers<>(named(type), new Notes.Memory(), intake);
+                                    new Handlers<>(named(type), new Notes.Memory(), INTAKE);
 
                             return () -> handlers;
                         })
@@ -49,7 +49,8 @@ class GraphRoutesTest {
 
     private static MockHttpServletResponse asked(HttpMethod method, String address)
             throws Exception {
-        MockMvc service = MockMvcBuilders.standaloneSetup(new GraphRoutes(routes())).build();
+        MockMvc service =
+                MockMvcBuilders.standaloneSetup(new GraphRoutes(routes(), INTAKE)).build();
 
         return service.perform(
                         MockMvcRequestBuilders.request(method, address)
@@ -82,6 +83,7 @@ class GraphRoutesTest {
         List<Routes> all = routes();
 
         assertThrows(
-                IllegalStateException.class, () -> new GraphRoutes(all.subList(1, all.size())));
+                IllegalStateException.class,
+                () -> new GraphRoutes(all.subList(1, all.size()), INTAKE));
     }
 }

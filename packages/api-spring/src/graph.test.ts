@@ -1,9 +1,9 @@
-import type { Resource, ResourceOptions } from "@formationjs/resource";
+import type { RecordScopes, Resource, ResourceOptions } from "@formationjs/resource";
 import { EVERY_RECORD, resourceFromForm } from "@formationjs/resource";
 import { GRAPH_LIMITS, graphSchemaOf, graphSchemaText } from "@formationjs/server-kit";
 import { describe, expect, it } from "vitest";
 
-import type { SpringGraphInput, SpringGraphOutput } from "./index.js";
+import type { SpringGraphInput, SpringGraphOutput, SpringGraphServed } from "./index.js";
 import { emitSpringBuild, emitSpringGraph, emitSpringKit, KIT_CLASSES } from "./index.js";
 
 // What is written for GraphQL, and for what nothing is. What the Java answers
@@ -34,8 +34,18 @@ const resourceOf = (name: string, options: ResourceOptions = {}): Resource => {
 
 const NOTE = resourceOf("Note");
 
+/** Anyone's: no rule on it, and none on whose a record is. */
+const open = (resource: Resource): SpringGraphServed => ({
+  resource,
+  access: undefined,
+  records: undefined,
+});
+
+const OPEN = open(NOTE);
+const THEIRS: RecordScopes = { ...EVERY_RECORD, read: { kind: "caller-field", field: "note" } };
+
 const emit = (input: Partial<SpringGraphInput> = {}): SpringGraphOutput =>
-  emitSpringGraph({ basePackage: "com.example.shop", served: [{ resource: NOTE }], ...input });
+  emitSpringGraph({ basePackage: "com.example.shop", served: [OPEN], ...input });
 
 const contentOf = (output: SpringGraphOutput, end: string): string => {
   const found = output.files.find((file) => file.path.endsWith(end));
@@ -100,32 +110,30 @@ describe("emitSpringGraph", () => {
     ["nothing to answer for", { served: [] }, /There is no resource for GraphQL to answer for/],
     [
       "a write",
-      { served: [{ resource: resourceOf("Note", { operations: ["list", "read", "delete"] }) }] },
+      { served: [open(resourceOf("Note", { operations: ["list", "read", "delete"] }))] },
       /writes nothing yet: "Note" was given with "delete" besides/,
     ],
     [
-      "an access rule",
-      { served: [{ resource: NOTE, access: { access: { read: { kind: "signed-in" } } } }] },
-      /does not ask who is calling yet, and "Note" has access rules/,
+      "records that are some callers', where nobody is asked who they are",
+      { served: [{ ...OPEN, records: THEIRS }] },
+      /"Note" goes by who is calling \("records"\), and nobody is asked who they are to list, read/,
     ],
     [
-      "a rule that is open to everybody for one operation and closed for the other",
-      { served: [{ resource: NOTE, access: { access: { read: { kind: "anyone" } } } }] },
-      /"Note" has access rules/,
-    ],
-    [
-      "records that are some callers'",
-      { served: [{ resource: NOTE, records: EVERY_RECORD }] },
-      /gives every caller the same records, and "Note" states "records"/,
-    ],
-    [
-      "reads that are put on record",
-      { audited: "reads-and-writes" },
-      /does not put its reads on record/,
+      "the same, where a list is open and a record is not",
+      {
+        served: [
+          {
+            resource: NOTE,
+            access: { access: { list: { kind: "anyone" }, read: { kind: "signed-in" } } },
+            records: THEIRS,
+          },
+        ],
+      },
+      /nobody is asked who they are to list\./,
     ],
     [
       "a resource at its own address",
-      { served: [{ resource: resourceOf("Graph", { plural: "graphql" }) }] },
+      { served: [open(resourceOf("Graph", { plural: "graphql" }))] },
       /"Graph" has its routes at \/graphql/,
     ],
     ["a package that is none", { basePackage: "../etc" }, /package/],
@@ -137,19 +145,31 @@ describe("emitSpringGraph", () => {
     expect(diagnostics.map(({ message }) => message).join("\n")).toMatch(said);
   });
 
-  it("takes a resource whose every operation is open, and a project that records its writes", () => {
+  // The handlers ask and refuse. A graph that said so too could say another thing.
+  it("takes a resource under rules, and writes none of them", () => {
     const { files, diagnostics } = emit({
       served: [
         {
           resource: NOTE,
-          access: { access: { list: { kind: "anyone" }, read: { kind: "anyone" } } },
+          access: { access: { read: { kind: "roles", roles: ["clerk"] } } },
+          records: THEIRS,
         },
       ],
-      audited: "writes",
     });
 
-    expect(files.length).toBeGreaterThan(12);
-    expect(diagnostics.filter(({ severity }) => severity === "error")).toEqual([]);
+    expect(diagnostics).toEqual([]);
+    expect(files).toEqual(emit().files);
+  });
+
+  it("is not called without a word on who may read a resource, and whose its records are", () => {
+    // @ts-expect-error neither is said
+    const unsaid: SpringGraphServed = { resource: NOTE };
+    // @ts-expect-error whose they are is not said
+    const unkept: SpringGraphServed = { resource: NOTE, access: undefined };
+    // @ts-expect-error who may read is not said
+    const unruled: SpringGraphServed = { resource: NOTE, records: undefined };
+
+    expect([unsaid, unkept, unruled].map(({ resource }) => resource)).toEqual([NOTE, NOTE, NOTE]);
   });
 });
 

@@ -51,21 +51,25 @@ export type Service = Readonly<{
   entry: (request: string) => Promise<Entry | undefined>;
 }>;
 
+/** One that says all it put on record, asked for at an address whose reads are. See `Heard`. */
+export type Recorded = Service & Pick<Heard, "entries">;
+
 /** A service that is handed the header lines of a request as they arrived: see `AskInLines`. */
-export type InLines = Service & Pick<Heard, "requestInLines">;
+export type InLines = Recorded & Pick<Heard, "requestInLines">;
 
 const inHono = (repositories: Repositories): InLines => {
-  const entries = new Map<unknown, Entry>();
+  const entries: Entry[] = [];
   const audit = (entry: AuditEntry): void => {
     if (entry.claimed?.requestId === FULL) throw new Error(SECRET);
     // As the line it would be written on has it.
-    entries.set(entry.request, JSON.parse(JSON.stringify(entry)) as Entry);
+    entries.push(JSON.parse(JSON.stringify(entry)) as Entry);
   };
   const app = createApp(repositories, undefined, identify, audit);
 
   return {
     ask: async (path, init) => app.request(path, init),
-    entry: async (request) => entries.get(request),
+    entry: async (request) => entries.find((entry) => entry["request"] === request),
+    entries: async () => entries.slice(),
     // Where `@hono/node-server` hands over Node's own lines, which the routes look for there.
     requestInLines: async (path, method, lines) =>
       (

@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.PipedInputStream;
@@ -17,6 +18,7 @@ import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
@@ -62,6 +64,37 @@ class ServicesTest {
         }
     }
 
+    /** The rules are of the service that is asked for with them, and of no other. */
+    @Test
+    void handsOutOneWithRulesOnWhatIsOtherwiseAnyones() throws Exception {
+        ByteArrayOutputStream said = new ByteArrayOutputStream();
+        PipedOutputStream tell = new PipedOutputStream();
+        Thread serving =
+                new Thread(new Services(new PipedInputStream(tell), new PrintStream(said))::serve);
+
+        serving.start();
+        tell.write("ruled\nstart\n".getBytes());
+        tell.flush();
+        while (said.toString().lines().filter(line -> line.startsWith(LISTENING)).count() < 2) {
+            assertTrue(serving.isAlive());
+            Thread.sleep(20);
+        }
+
+        List<String> teams =
+                said.toString()
+                        .lines()
+                        .filter(line -> line.startsWith(LISTENING))
+                        .map(line -> address(line).replace("/orders", "/teams"))
+                        .toList();
+
+        assertEquals("{\"error\":\"unauthenticated\"}", list(teams.get(0)));
+        assertEquals("{\"items\":[],\"total\":0}", list(teams.get(0), "cleo", "clerk"));
+        assertEquals("{\"error\":\"forbidden\"}", list(teams.get(0), "ada", "auditor"));
+        assertEquals("{\"items\":[],\"total\":0}", list(teams.get(1)));
+        tell.close();
+        serving.join();
+    }
+
     private static String address(String line) {
         assertTrue(line.startsWith(LISTENING), line);
         return "http://127.0.0.1:" + line.substring(LISTENING.length()) + "/orders";
@@ -80,8 +113,18 @@ class ServicesTest {
     }
 
     private String list(String address) throws IOException, InterruptedException {
-        HttpRequest request = HttpRequest.newBuilder(URI.create(address)).build();
+        return list(HttpRequest.newBuilder(URI.create(address)));
+    }
 
-        return client.send(request, BodyHandlers.ofString()).body();
+    private String list(String address, String caller, String role)
+            throws IOException, InterruptedException {
+        return list(
+                HttpRequest.newBuilder(URI.create(address))
+                        .header("x-golden-caller", caller)
+                        .header("x-golden-roles", role));
+    }
+
+    private String list(HttpRequest.Builder request) throws IOException, InterruptedException {
+        return client.send(request.build(), BodyHandlers.ofString()).body();
     }
 }

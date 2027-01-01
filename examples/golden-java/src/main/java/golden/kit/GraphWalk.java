@@ -7,6 +7,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
 import graphql.language.Argument;
 import graphql.language.Directive;
@@ -95,7 +96,17 @@ final class GraphWalk {
         }
     }
 
+    /**
+     * What a walk came to.
+     *
+     * @param over what the operation that is run is over, or the document with it, or null
+     * @param asks whether that operation reaches a resource that asks who is calling, as far as
+     *     the walk went: one that stopped at a limit has not seen the rest
+     */
+    record Found(String over, boolean asks) {}
+
     private final GraphFields fields;
+    private final Predicate<String> asking;
     private final Map<String, Object> variables;
     private final Map<String, FragmentDefinition> fragments;
     private final Map<String, Value<?>> defaults = new HashMap<>();
@@ -109,42 +120,55 @@ final class GraphWalk {
     private boolean nested;
     private boolean renamed;
     private boolean inward;
+    private boolean asks;
 
-    private GraphWalk(GraphFields fields, Document document, Map<String, Object> variables) {
+    private GraphWalk(
+            GraphFields fields,
+            Predicate<String> asking,
+            Document document,
+            Map<String, Object> variables) {
         this.fields = fields;
+        this.asking = asking;
         this.variables = variables;
         this.fragments = fragments(document);
     }
 
-    /** What the one operation that is run is over, or the document with it, or null. */
-    static String over(
+    /** @param asking whether the resource of a type asks who is calling */
+    static Found of(
             GraphFields fields,
+            Predicate<String> asking,
             Document document,
             OperationDefinition run,
             Map<String, Object> variables) {
-        GraphWalk walk = new GraphWalk(fields, document, variables);
+        GraphWalk walk = new GraphWalk(fields, asking, document, variables);
 
         walk.operation(run);
 
+        // Before the others are walked: nothing of them is read, whoever is calling.
+        boolean asks = walk.asks;
         String over = walk.over();
 
-        if (over != null) {
-            return over;
-        }
+        return new Found(over == null ? walk.overBeside(document, run) : over, asks);
+    }
+
+    /** What a document is over with its other operations, where the one that is run is not. */
+    private String overBeside(Document document, OperationDefinition run) {
         // The library holds every operation of a document to the schema, whichever is run. So the
         // others are walked too, and held to the limits that bound that work. Not to how many
         // reads or lists: nothing of them is read.
-        walk.calls = 0;
-        walk.lists = 0;
+        calls = 0;
+        lists = 0;
         for (OperationDefinition beside : operations(document)) {
             if (beside != run) {
-                walk.operation(beside);
-                walk.calls = 0;
-                walk.lists = 0;
-                walk.inward = false;
+                operation(beside);
+                calls = 0;
+                lists = 0;
+                inward = false;
             }
         }
-        over = walk.over();
+
+        String over = over();
+
         return over == null
                 ? null
                 : over + ", counting the operations of the document that are not the one to run";
@@ -276,6 +300,7 @@ final class GraphWalk {
             cost += at.each() * many;
             calls += at.each();
             lists += at.each();
+            asks |= asking.test(fields.lists().get(name));
             return at.below(Within.PAGE, fields.lists().get(name), many, at.each());
         }
         if (at.within() == Within.PAGE && name.equals("items")) {
@@ -293,6 +318,7 @@ final class GraphWalk {
             return at.below(Within.VALUE, null, 0, at.each());
         }
         calls += at.each();
+        asks |= asking.test(of);
         return at.below(Within.RECORD, of, 0, at.each());
     }
 

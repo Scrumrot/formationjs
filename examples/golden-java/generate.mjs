@@ -47,6 +47,7 @@ import {
   emitSpringResource,
 } from "@formationjs/api-spring";
 import {
+  isGuarded,
   readAccess,
   readRecords,
   referrersAmong,
@@ -61,7 +62,7 @@ import { format } from "prettier";
 // Built before this runs, as for every golden that runs the CLI.
 import { ingestSchema } from "../../packages/cli/dist/index.js";
 
-import { callersClass } from "./callers.mjs";
+import { callersClass, ruledClass } from "./callers.mjs";
 import { numberTable, patternTable } from "./tables.mjs";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
@@ -109,6 +110,16 @@ const SCHEMAS = [
 /** The project the rules are in, whose TypeScript service the Java one is held to. */
 const GUARDED = join(here, "guarded");
 const guarded = JSON.parse(readFileSync(join(GUARDED, "formation.config.json"), "utf8"));
+
+/**
+ * The rules the Rust service's GraphQL is held under, over seven of the resources
+ * that are open here. The spec sends the same requests as the same callers under
+ * them (`spec/graphql-callers.test.ts`), to this service as it starts under the
+ * profile that puts them on it: see `ruledClass`.
+ */
+const ruled = JSON.parse(
+  readFileSync(join(here, "../golden-rust/guarded/formation.config.json"), "utf8"),
+);
 
 /** What the CLI hands each resource of a project whose callers sign in with a token. */
 const CHALLENGE = "Bearer";
@@ -205,13 +216,20 @@ const table = (name, rows) => ({
 
 // ---- GraphQL ----------------------------------------------------------------------
 //
-// One graph over the thirteen resources that are open, and a TypeScript one
-// over the same thirteen, made from the same schema by the emitters a project
-// on Hono has its own from: the spec holds the first to the second. It reads
-// and writes nothing. The six with rules are not in it, since the Java graph
-// does not ask who is calling yet and refuses a resource that has to know.
+// One graph over every resource, the thirteen that are open and the six with
+// rules. It reads and writes nothing. The spec holds it to three on Hono:
+//
+//   typescript/graphql        over the thirteen, which nobody is asked about
+//   typescript/graphql-ruled  over seven of them under the Rust service's rules,
+//                             which puts every read on record (see `ruled`)
+//   guarded/src/graphql       over the six, as the CLI writes it
+//
+// Three, because a TypeScript project puts its reads on record or does not, and
+// here the six do and the thirteen do not. The first two are made by the
+// emitters a project has its own from, and read only, as the Java one does.
 
 const TWIN = "typescript/graphql";
+const RULED_TWIN = "typescript/graphql-ruled";
 
 /** Where the TypeScript handlers of each open resource are, which are other goldens'. */
 const TWINS = {
@@ -235,52 +253,112 @@ const moduleOf = (name, file) => {
   return `../../../${TWINS[name]}/${name}/${file}`;
 };
 
-/** The TypeScript graph, as files of this example's. */
-const twinOf = async (schema, resources) => {
-  const named = resources.map((resource) => ({ resource, name: resource.plural.toLowerCase() }));
-  const app = "./repositories";
-  const files = [
+const named = (resources) =>
+  resources.map((resource) => ({ resource, name: resource.plural.toLowerCase() }));
+
+/** Files of this example's in TypeScript, as the CLI would have written them. */
+const inFolder = (folder, files) =>
+  Promise.all(
+    files.map(async ({ path, content }) => ({
+      path: `${folder}/${path}`,
+      // Named, since prettier writes an arrow's type parameter another way where
+      // it cannot tell the file from a `.tsx` one.
+      content: HEADER + (await format(content, { filepath: path, printWidth: 100 })),
+    })),
+  );
+
+/**
+ * A TypeScript graph over some of the resources. `handlers` says where those of
+ * each are, and `guards` has the rules of each that has any, by its slug. Where
+ * there are rules, every read is put on record.
+ */
+const graphOver = ({ resources, app, handlers, guards }) => {
+  const schema = valueOf(app, graphSchemaOf(resources));
+  const guarded = guards !== undefined;
+
+  return [
     { path: "schema.ts", content: emitGraphSchema(schema) },
     {
       path: "graph.ts",
       content: emitGraph({
         schema,
-        served: named.map(({ resource, name }) => ({
+        served: named(resources).map(({ resource, name }) => ({
           resource,
           name,
-          handlers: moduleOf(name, "handlers"),
-          guarded: false,
+          handlers: handlers(name),
+          guarded: guarded && isGuarded(guards[resource.slug].access),
         })),
         app,
+        ...(guarded ? { audited: "reads-and-writes" } : {}),
       }),
     },
-    { path: "routes.ts", content: emitGraphRoutes({ app, identifies: false, records: false }) },
+    {
+      path: "routes.ts",
+      content: emitGraphRoutes({ app, identifies: guarded, records: guarded }),
+    },
+  ];
+};
+
+/** The graph over the open resources, with the text of the schema of all of them. */
+const openTwin = (open, all) =>
+  inFolder(TWIN, [
+    ...graphOver({
+      resources: open,
+      app: "./repositories",
+      handlers: (name) => moduleOf(name, "handlers"),
+    }),
+    { path: "whole.ts", content: emitGraphSchema(valueOf("whole", graphSchemaOf(all))) },
     {
       path: "repositories.ts",
       content: [
-        ...named.map(
+        ...named(open).map(
           ({ resource, name }) =>
             `import type { ${resource.name}Repository } from "${moduleOf(name, "repository")}";`,
         ),
         "",
         "/** The storage of each resource, as an app module says it where there is one. */",
         "export type Repositories = Readonly<{",
-        ...named.map(({ resource, name }) => `${name}: ${resource.name}Repository;`),
+        ...named(open).map(({ resource, name }) => `${name}: ${resource.name}Repository;`),
         "}>;",
         "",
       ].join("\n"),
     },
-  ];
+  ]);
 
-  return Promise.all(
-    files.map(async ({ path, content }) => ({
-      path: `${TWIN}/${path}`,
-      // Named, since prettier writes an arrow's type parameter another way where
-      // it cannot tell the file from a `.tsx` one.
-      content: HEADER + (await format(content, { filepath: path, printWidth: 100 })),
-    })),
+const RULED_APP = "../../../golden-rust/typescript/guarded/src";
+
+/** The graph over the resources the Rust service's guarded project has, under its rules. */
+const ruledTwin = (resources, guards) =>
+  inFolder(
+    RULED_TWIN,
+    graphOver({
+      resources,
+      app: `${RULED_APP}/app`,
+      handlers: (name) => `${RULED_APP}/${name}/handlers`,
+      guards,
+    }),
   );
-};
+
+/**
+ * The resources of a list that another project's config has too, in its order, each
+ * with that project's rules for who may do what.
+ */
+const ruledAmong = (resources) =>
+  ruled.resources.map(({ schema, access }) => {
+    const at = SCHEMAS.findIndex(
+      (entry) => entry.schema.split("/").at(-1) === schema.split("/").at(-1),
+    );
+
+    if (at === -1) throw new Error(`${schema} is none of this example's`);
+    return {
+      resource: resources[at],
+      access: settled(
+        schema,
+        "resolved",
+        resolveAccess(settled(schema, "read", readAccess(access)).rules, resources[at].operations),
+      ).access,
+    };
+  });
 
 const generate = async () => {
   execFileSync(
@@ -289,19 +367,20 @@ const generate = async () => {
     { stdio: "inherit", cwd: GUARDED },
   );
 
-  const resources = await resourcesOf([
+  const entries = [
     ...SCHEMAS,
     ...guarded.resources.map(({ schema, access: _, records: __, ...options }) => ({
       schema: `guarded/${schema}`,
       ...options,
     })),
-  ]);
+  ];
+  const resources = await resourcesOf(entries);
   const rules = rulesOf(resources);
-  // The open ones again, as a graph that reads and writes nothing is given them.
+  // All of them again, as a graph that reads and writes nothing is given them.
   const readable = await resourcesOf(
-    SCHEMAS.map((entry) => ({ ...entry, operations: ["list", "read"] })),
+    entries.map((entry) => ({ ...entry, operations: ["list", "read"] })),
   );
-  const graph = valueOf("graphql", graphSchemaOf(readable));
+  const open = readable.slice(0, SCHEMAS.length);
   const files = [
     ...filesOf(
       "build",
@@ -359,10 +438,32 @@ const generate = async () => {
       "graphql",
       emitSpringGraph({
         basePackage: BASE,
-        served: readable.map((resource) => ({ resource })),
+        served: readable.map((resource) => ({
+          resource,
+          access: rules[resource.slug]?.access,
+          records: rules[resource.slug]?.records,
+        })),
       }),
     ),
     callersClass(BASE),
+    ruledClass(
+      BASE,
+      // The resource as the emitter writes it under those rules, for its rules to be taken from.
+      ruledAmong(resources).map(({ resource, access }) => ({
+        name: resource.name,
+        files: filesOf(
+          resource.slug,
+          emitSpringResource({
+            resource,
+            schemaOrigin: "generated",
+            basePackage: BASE,
+            database: DATABASE,
+            access: { access, challenge: CHALLENGE },
+            audit: ruled.server.audit,
+          }),
+        ),
+      })),
+    ),
     // From nothing each time, so this example has one migration however often
     // the schema changes. A project's are written once and added to.
     ...filesOf(
@@ -371,7 +472,15 @@ const generate = async () => {
     ),
     table("patterns", patternTable()),
     table("numbers", numberTable()),
-    ...(await twinOf(graph, readable)),
+    ...(await openTwin(open, readable)),
+    ...(await ruledTwin(
+      ruledAmong(open).map(({ resource }) => resource),
+      Object.fromEntries(
+        // Of every operation, and not of the two a graph reads by: a resource that
+        // asks who is calling for one of them is handed the caller for all.
+        ruledAmong(resources).map(({ resource, access }) => [resource.slug, { access }]),
+      ),
+    )),
   ];
 
   // Taken away first, so that a file no longer written is no longer there. Every
@@ -387,7 +496,9 @@ const generate = async () => {
     rmSync(join(here, "src", source, "resources"), { recursive: true, force: true }),
   );
 
-  rmSync(join(here, TWIN), { recursive: true, force: true });
+  [TWIN, RULED_TWIN].forEach((folder) =>
+    rmSync(join(here, folder), { recursive: true, force: true }),
+  );
 
   await Promise.all(
     files.map(async (file) => {

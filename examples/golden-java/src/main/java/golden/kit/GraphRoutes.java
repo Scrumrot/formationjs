@@ -34,7 +34,7 @@ public class GraphRoutes {
 
     private final Graph graph;
 
-    public GraphRoutes(List<Routes> routes) throws IOException {
+    public GraphRoutes(List<Routes> routes, Intake intake) throws IOException {
         List<Handlers<?, ?, ?>> handlers = new ArrayList<>();
 
         routes.forEach(each -> handlers.add(each.handlers()));
@@ -43,13 +43,14 @@ public class GraphRoutes {
                     new Graph(
                             new String(file.readAllBytes(), StandardCharsets.UTF_8),
                             GraphServed.FIELDS,
-                            handlers);
+                            handlers,
+                            intake);
         }
     }
 
     @PostMapping
     ResponseEntity<byte[]> answer(HttpServletRequest request) {
-        return graph.answer(request).response(null);
+        return graph.answer(request);
     }
 
     /** Named one by one: an OPTIONS that no route names is answered by Spring, with the methods. */

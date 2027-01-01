@@ -1035,6 +1035,291 @@ input MemberSort {
   descending: Boolean = false
 }
 
+type Thread {
+  id: ID!
+  subject: String!
+  members: [String!]!
+  owner: String!
+}
+
+"A page of threads."
+type ThreadPage {
+  items: [Thread!]!
+  "How many there are in all, so a caller can page."
+  total: Int!
+  "A cursor for the page after this one, to be sent back as `after`. There exactly when at least one more follows this page in the order the list is in. Never under a `sort` by `subject` or `owner`, which has no cursor: there a page says nothing of what follows it, and `total` says how far the list goes."
+  next: String
+}
+
+input ThreadSubjectFilter {
+  "Exactly this value."
+  is: String
+  "Text that holds this, anywhere in it. The letters A to Z match in either case."
+  contains: String
+}
+
+"What a list of threads is narrowed to: the ones that hold all of what is given. A field given with nothing in it is refused, since it would narrow nothing."
+input ThreadFilter {
+  subject: ThreadSubjectFilter
+}
+
+enum ThreadSortField {
+  id
+  subject
+  owner
+}
+
+"What a list of threads is put in order of. Those that are equal in it come in the order of their keys, and one that holds nothing in it comes last either way."
+input ThreadSort {
+  by: ThreadSortField!
+  "The largest first. Left out, the smallest first."
+  descending: Boolean = false
+}
+
+type Message {
+  id: ID!
+  threadId: ID!
+  "The thread that \"threadId\" points at. Null where it points at none, and where the one it points at is not the caller's to read."
+  thread: Thread
+  body: String!
+  author: String!
+  createdAt: DateTime!
+}
+
+"A page of messages."
+type MessagePage {
+  items: [Message!]!
+  "How many there are in all, so a caller can page."
+  total: Int!
+  "A cursor for the page after this one, to be sent back as `after`. There exactly when at least one more follows this page in the order the list is in. Never under a `sort` by `body` or `author`, which has no cursor: there a page says nothing of what follows it, and `total` says how far the list goes."
+  next: String
+}
+
+input MessageThreadIdFilter {
+  "Exactly this value."
+  is: ID
+}
+
+input MessageBodyFilter {
+  "Exactly this value."
+  is: String
+  "Text that holds this, anywhere in it. The letters A to Z match in either case."
+  contains: String
+}
+
+input MessageCreatedAtFilter {
+  "This, or anything after it."
+  from: DateTime
+  "This, or anything before it."
+  to: DateTime
+}
+
+"What a list of messages is narrowed to: the ones that hold all of what is given. A field given with nothing in it is refused, since it would narrow nothing."
+input MessageFilter {
+  threadId: MessageThreadIdFilter
+  body: MessageBodyFilter
+  createdAt: MessageCreatedAtFilter
+}
+
+enum MessageSortField {
+  id
+  threadId
+  body
+  author
+  createdAt
+}
+
+"What a list of messages is put in order of. Those that are equal in it come in the order of their keys, and one that holds nothing in it comes last either way."
+input MessageSort {
+  by: MessageSortField!
+  "The largest first. Left out, the smallest first."
+  descending: Boolean = false
+}
+
+type Reaction {
+  id: ID!
+  messageId: ID!
+  "The message that \"messageId\" points at. Null where it points at none, and where the one it points at is not the caller's to read."
+  message: Message
+  mark: ReactionMark!
+  author: String!
+}
+
+enum ReactionMark {
+  yes
+  no
+}
+
+"A page of reactions."
+type ReactionPage {
+  items: [Reaction!]!
+  "How many there are in all, so a caller can page."
+  total: Int!
+  "A cursor for the page after this one, to be sent back as `after`. There exactly when at least one more follows this page in the order the list is in. Never under a `sort` by `author`, which has no cursor: there a page says nothing of what follows it, and `total` says how far the list goes."
+  next: String
+}
+
+input ReactionMessageIdFilter {
+  "Exactly this value."
+  is: ID
+}
+
+input ReactionMarkFilter {
+  "Exactly this value."
+  is: ReactionMark
+}
+
+"What a list of reactions is narrowed to: the ones that hold all of what is given. A field given with nothing in it is refused, since it would narrow nothing."
+input ReactionFilter {
+  messageId: ReactionMessageIdFilter
+  mark: ReactionMarkFilter
+}
+
+enum ReactionSortField {
+  id
+  messageId
+  mark
+  author
+}
+
+"What a list of reactions is put in order of. Those that are equal in it come in the order of their keys, and one that holds nothing in it comes last either way."
+input ReactionSort {
+  by: ReactionSortField!
+  "The largest first. Left out, the smallest first."
+  descending: Boolean = false
+}
+
+type Note {
+  id: ID!
+  text: String!
+  editors: [String!]!
+  author: String!
+}
+
+"A page of notes."
+type NotePage {
+  items: [Note!]!
+  "How many there are in all, so a caller can page."
+  total: Int!
+  "A cursor for the page after this one, to be sent back as `after`. There exactly when at least one more follows this page in the order the list is in. Never under a `sort` by `text` or `author`, which has no cursor: there a page says nothing of what follows it, and `total` says how far the list goes."
+  next: String
+}
+
+input NoteTextFilter {
+  "Exactly this value."
+  is: String
+  "Text that holds this, anywhere in it. The letters A to Z match in either case."
+  contains: String
+}
+
+"What a list of notes is narrowed to: the ones that hold all of what is given. A field given with nothing in it is refused, since it would narrow nothing."
+input NoteFilter {
+  text: NoteTextFilter
+}
+
+enum NoteSortField {
+  id
+  text
+  author
+}
+
+"What a list of notes is put in order of. Those that are equal in it come in the order of their keys, and one that holds nothing in it comes last either way."
+input NoteSort {
+  by: NoteSortField!
+  "The largest first. Left out, the smallest first."
+  descending: Boolean = false
+}
+
+type Shelf {
+  code: ID!
+  keepers: [String!]!
+  owner: String!
+}
+
+"A page of shelves."
+type ShelfPage {
+  items: [Shelf!]!
+  "How many there are in all, so a caller can page."
+  total: Int!
+  "A cursor for the page after this one, to be sent back as `after`. There exactly when at least one more follows this page in the order the list is in. Never under a `sort` by `owner`, which has no cursor: there a page says nothing of what follows it, and `total` says how far the list goes."
+  next: String
+}
+
+input ShelfCodeFilter {
+  "Exactly this value."
+  is: ID
+  "Text that holds this, anywhere in it. The letters A to Z match in either case."
+  contains: String
+}
+
+"What a list of shelves is narrowed to: the ones that hold all of what is given. A field given with nothing in it is refused, since it would narrow nothing."
+input ShelfFilter {
+  code: ShelfCodeFilter
+}
+
+enum ShelfSortField {
+  code
+  owner
+}
+
+"What a list of shelves is put in order of. Those that are equal in it come in the order of their keys, and one that holds nothing in it comes last either way."
+input ShelfSort {
+  by: ShelfSortField!
+  "The largest first. Left out, the smallest first."
+  descending: Boolean = false
+}
+
+type Notice {
+  id: ID!
+  title: String!
+  "A whole number."
+  weight: Float!
+}
+
+"A page of notices."
+type NoticePage {
+  items: [Notice!]!
+  "How many there are in all, so a caller can page."
+  total: Int!
+  "A cursor for the page after this one, to be sent back as `after`. There exactly when at least one more follows this page in the order the list is in. Never under a `sort` by `title`, which has no cursor: there a page says nothing of what follows it, and `total` says how far the list goes."
+  next: String
+}
+
+input NoticeTitleFilter {
+  "Exactly this value."
+  is: String
+  "Text that holds this, anywhere in it. The letters A to Z match in either case."
+  contains: String
+}
+
+input NoticeWeightFilter {
+  "Exactly this value."
+  is: Float
+  "This, or anything after it."
+  from: Float
+  "This, or anything before it."
+  to: Float
+}
+
+"What a list of notices is narrowed to: the ones that hold all of what is given. A field given with nothing in it is refused, since it would narrow nothing."
+input NoticeFilter {
+  title: NoticeTitleFilter
+  weight: NoticeWeightFilter
+}
+
+enum NoticeSortField {
+  id
+  title
+  weight
+}
+
+"What a list of notices is put in order of. Those that are equal in it come in the order of their keys, and one that holds nothing in it comes last either way."
+input NoticeSort {
+  by: NoticeSortField!
+  "The largest first. Left out, the smallest first."
+  descending: Boolean = false
+}
+
 type Query {
   "One order, by its id. Null where there is none of that key, and where there is one that is not the caller's to read."
   order(id: ID!): Order
@@ -1225,4 +1510,94 @@ type Query {
     "Where to read on from: the `next` a page of this list answered, handed back as it came. Refused under a `sort` by `name` or `badgeCode`: no page in that order gives a cursor, and it is read on by `offset`."
     after: String
   ): MemberPage
+  "One thread, by its id. Null where there is none of that key, and where there is one that is not the caller's to read."
+  thread(id: ID!): Thread
+  "A page of the threads the caller may list."
+  threads(
+    "Which threads. Left out, all the caller may list."
+    filter: ThreadFilter
+    "What to put them in order of. Left out, the list is in its own order. By `subject` or `owner` the list has no cursor, since a cursor holds the value and text with no maximum length, or one over 256 characters, would make it too long to send back: such a list is read on by `offset`."
+    sort: ThreadSort
+    "How many to return: 50 where left out, and 200 at most."
+    limit: Int
+    "How many to skip. Not with `after`, which is another way to say where a page starts."
+    offset: Int
+    "Where to read on from: the `next` a page of this list answered, handed back as it came. Refused under a `sort` by `subject` or `owner`: no page in that order gives a cursor, and it is read on by `offset`."
+    after: String
+  ): ThreadPage
+  "One message, by its id. Null where there is none of that key, and where there is one that is not the caller's to read."
+  message(id: ID!): Message
+  "A page of the messages the caller may list."
+  messages(
+    "Which messages. Left out, all the caller may list."
+    filter: MessageFilter
+    "What to put them in order of. Left out, the list is in its own order. By `body` or `author` the list has no cursor, since a cursor holds the value and text with no maximum length, or one over 256 characters, would make it too long to send back: such a list is read on by `offset`."
+    sort: MessageSort
+    "How many to return: 50 where left out, and 200 at most."
+    limit: Int
+    "How many to skip. Not with `after`, which is another way to say where a page starts."
+    offset: Int
+    "Where to read on from: the `next` a page of this list answered, handed back as it came. Refused under a `sort` by `body` or `author`: no page in that order gives a cursor, and it is read on by `offset`."
+    after: String
+  ): MessagePage
+  "One reaction, by its id. Null where there is none of that key, and where there is one that is not the caller's to read."
+  reaction(id: ID!): Reaction
+  "A page of the reactions the caller may list."
+  reactions(
+    "Which reactions. Left out, all the caller may list."
+    filter: ReactionFilter
+    "What to put them in order of. Left out, the list is in its own order. By `author` the list has no cursor, since a cursor holds the value and text with no maximum length, or one over 256 characters, would make it too long to send back: such a list is read on by `offset`."
+    sort: ReactionSort
+    "How many to return: 50 where left out, and 200 at most."
+    limit: Int
+    "How many to skip. Not with `after`, which is another way to say where a page starts."
+    offset: Int
+    "Where to read on from: the `next` a page of this list answered, handed back as it came. Refused under a `sort` by `author`: no page in that order gives a cursor, and it is read on by `offset`."
+    after: String
+  ): ReactionPage
+  "One note, by its id. Null where there is none of that key, and where there is one that is not the caller's to read."
+  note(id: ID!): Note
+  "A page of the notes the caller may list."
+  notes(
+    "Which notes. Left out, all the caller may list."
+    filter: NoteFilter
+    "What to put them in order of. Left out, the list is in its own order. By `text` or `author` the list has no cursor, since a cursor holds the value and text with no maximum length, or one over 256 characters, would make it too long to send back: such a list is read on by `offset`."
+    sort: NoteSort
+    "How many to return: 50 where left out, and 200 at most."
+    limit: Int
+    "How many to skip. Not with `after`, which is another way to say where a page starts."
+    offset: Int
+    "Where to read on from: the `next` a page of this list answered, handed back as it came. Refused under a `sort` by `text` or `author`: no page in that order gives a cursor, and it is read on by `offset`."
+    after: String
+  ): NotePage
+  "One shelf, by its code. Null where there is none of that key, and where there is one that is not the caller's to read."
+  shelf(id: ID!): Shelf
+  "A page of the shelves the caller may list."
+  shelves(
+    "Which shelves. Left out, all the caller may list."
+    filter: ShelfFilter
+    "What to put them in order of. Left out, the list is in its own order. By `owner` the list has no cursor, since a cursor holds the value and text with no maximum length, or one over 256 characters, would make it too long to send back: such a list is read on by `offset`."
+    sort: ShelfSort
+    "How many to return: 50 where left out, and 200 at most."
+    limit: Int
+    "How many to skip. Not with `after`, which is another way to say where a page starts."
+    offset: Int
+    "Where to read on from: the `next` a page of this list answered, handed back as it came. Refused under a `sort` by `owner`: no page in that order gives a cursor, and it is read on by `offset`."
+    after: String
+  ): ShelfPage
+  "One notice, by its id. Null where there is none of that key, and where there is one that is not the caller's to read."
+  notice(id: ID!): Notice
+  "A page of the notices the caller may list."
+  notices(
+    "Which notices. Left out, all the caller may list."
+    filter: NoticeFilter
+    "What to put them in order of. Left out, the list is in its own order. By `title` the list has no cursor, since a cursor holds the value and text with no maximum length, or one over 256 characters, would make it too long to send back: such a list is read on by `offset`."
+    sort: NoticeSort
+    "How many to return: 50 where left out, and 200 at most."
+    limit: Int
+    "How many to skip. Not with `after`, which is another way to say where a page starts."
+    offset: Int
+    "Where to read on from: the `next` a page of this list answered, handed back as it came. Refused under a `sort` by `title`: no page in that order gives a cursor, and it is read on by `offset`."
+    after: String
+  ): NoticePage
 }

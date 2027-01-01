@@ -13,9 +13,11 @@ import java.util.stream.Stream;
 
 import jakarta.servlet.http.HttpServletRequest;
 
+import org.springframework.http.ResponseEntity;
+
 import graphql.language.Document;
 import graphql.language.OperationDefinition;
-import graphql.language.OperationDefinition.Operation;
+import graphql.schema.GraphQLFieldDefinition;
 import graphql.schema.GraphQLSchema;
 
 /**
@@ -24,10 +26,14 @@ import graphql.schema.GraphQLSchema;
  * once, for both.
  *
  * <p>In order: the body, as the routes read one; the request's shape; the document's length, and
- * then its syntax; which operation; what it would cost; whether it fits the schema; whether its
- * variables fit what they are declared as, and where they are used; and then the fields. Nothing is
- * read from storage before the last, and nothing a request can say is left for the last to find
- * wrong.
+ * then its syntax; which operation; what it would cost; who is calling, where anything it reaches
+ * asks; whether it is over what one may cost; whether it fits the schema; whether its variables fit
+ * what they are declared as, and where they are used; and then the fields. Nothing is read from
+ * storage before the last, and nothing a request can say is left for the last to find wrong.
+ *
+ * <p>Who is calling is asked before the request is refused for what it asks, because the refusal is
+ * put on record as theirs. It is once for a request, whatever is in it: as often as any route asks.
+ * A body that never came to ask for anything is refused with nobody asked and nothing on record.
  *
  * <p>It answers a query and nothing else. It does not describe itself either, and what it says of a
  * query that does not fit the schema is where, and never which names would have.
@@ -67,15 +73,28 @@ final class Graph {
 
     private final GraphCheck check;
     private final GraphFields fields;
+    private final Intake intake;
     private final Map<String, Handlers<?, ?, ?>> handlers = new HashMap<>();
+
+    /** The fields of Query, in the schema's order. */
+    private final List<String> roots;
+
+    /** Whether anything a query reads is put on record, and so whether a request has an id. */
+    private final boolean records;
 
     /**
      * Over the handlers of the resources the schema is of. One that is missing stops the service
      * from starting, and is not a failure of the first query that comes to it.
      */
-    Graph(String schema, GraphFields fields, List<Handlers<?, ?, ?>> all) {
+    Graph(
+            String schema, GraphFields fields, List<Handlers<?, ?, ?>> all, Intake intake) {
         this.check = new GraphCheck(schema);
         this.fields = fields;
+        this.intake = intake;
+        this.roots =
+                check.schema().getQueryType().getFieldDefinitions().stream()
+                        .map(GraphQLFieldDefinition::getName)
+                        .toList();
         all.forEach(each -> handlers.put(each.name(), each));
         Stream.concat(fields.records().values().stream(), fields.lists().values().stream())
                 .filter(type -> !handlers.containsKey(type))
@@ -85,6 +104,9 @@ final class Graph {
                             throw new IllegalStateException(
                                     "The GraphQL schema has " + type + ", and no routes serve it.");
                         });
+        this.records =
+                Stream.concat(fields.records().values().stream(), fields.lists().values().stream())
+                        .anyMatch(type -> handlers.get(type).records(Operation.READ));
     }
 
     GraphQLSchema schema() {
@@ -102,15 +124,20 @@ final class Graph {
     /** One query, the values of its variables, and which operation of the document to run. */
     private record Sent(String query, Map<String, Object> variables, String operation) {}
 
-    Answer answer(HttpServletRequest request) {
+    /** The answer to send, which names the request where what is asked here is put on record. */
+    ResponseEntity<byte[]> answer(HttpServletRequest request) {
+        Arrival arrival = records ? Intake.arrived(request) : null;
+        Answer answer;
+
         try {
-            return answered(request);
+            answer = answered(request, arrival);
         } catch (Refused refused) {
-            return refused.answer();
+            answer = refused.answer();
         }
+        return answer.response(arrival == null ? null : arrival.request());
     }
 
-    private Answer answered(HttpServletRequest request) {
+    private Answer answered(HttpServletRequest request, Arrival arrival) {
         Sent sent = sent(body(request));
         GraphText text = new GraphText(sent.query());
         GraphCheck.Parsed parsed = GraphCheck.parsed(text);
@@ -125,12 +152,81 @@ final class Graph {
 
         Document document = parsed.document();
         OperationDefinition run = operation(document, sent.operation());
-        String over = GraphWalk.over(fields, document, run, sent.variables());
+        GraphWalk.Found found =
+                GraphWalk.of(fields, this::asks, document, run, sent.variables());
+        List<GraphAsked> asked =
+                GraphAsked.of(
+                        fields, roots, run, GraphWalk.fragments(document), sent.variables(), text);
+        // Of what it names as well: the count stops at a limit, and a request that is refused there
+        // is on record as theirs all the same.
+        Caller caller =
+                found.asks() || asked.stream().anyMatch(each -> asks(each.type()))
+                        ? caller(request, arrival, asked)
+                        : Caller.NOBODY;
+        Intake.By by = new Intake.By(caller, arrival);
+        GraphRun ready;
 
-        if (over != null) {
-            throw invalid(List.of(new Issue("query", over)), null);
+        try {
+            if (found.over() != null) {
+                throw invalid(List.of(new Issue("query", found.over())), null);
+            }
+            fits(document, text);
+            ready = ready(document, text, run, sent.variables(), by);
+        } catch (Refused refused) {
+            // On record first, and then answered.
+            record(asked, by, refused.answer().status());
+            throw refused;
         }
 
+        Map<String, Object> body = ready.answer(run);
+
+        return new Answer(200, body, headers(ready.challenge()));
+    }
+
+    private boolean asks(String type) {
+        return handlers.get(type).asks();
+    }
+
+    /**
+     * Who sent the request. Where that could not be found out the request fails, as a route's does,
+     * and is on record first: as the 500 it is answered with, by nobody named.
+     */
+    private Caller caller(
+            HttpServletRequest request, Arrival arrival, List<GraphAsked> asked) {
+        try {
+            return intake.whoSent(request);
+        } catch (RuntimeException failed) {
+            try {
+                record(asked, new Intake.By(null, arrival), 500);
+            } catch (RuntimeException unkept) {
+                failed.addSuppressed(unkept);
+            }
+            throw failed;
+        }
+    }
+
+    /** What a request asked for and no handler was asked, as the handler would have put it. */
+    private void record(List<GraphAsked> asked, Intake.By by, int status) {
+        asked.forEach(
+                each ->
+                        handlers.get(each.type())
+                                .unasked(each.operation(), each.key(), by, status));
+    }
+
+    /** With what to come back with, where a handler could not tell who was asking. */
+    private static Map<String, String> headers(String challenge) {
+        if (challenge == null) {
+            return HEADERS;
+        }
+
+        Map<String, String> headers = new LinkedHashMap<>(HEADERS);
+
+        headers.put(Access.CHALLENGE, challenge);
+        return headers;
+    }
+
+    /** Refuses a document that does not fit the schema, with every place it does not. */
+    private void fits(Document document, GraphText text) {
         List<Integer> unfit = check.unfit(document, text);
 
         if (unfit != null || text.isDeep()) {
@@ -138,10 +234,6 @@ final class Graph {
                     List.of(new Issue("query", "Does not fit the schema")),
                     unfit == null ? null : unfit.stream().map(text::place).toList());
         }
-
-        GraphRun ready = ready(document, text, run, sent.variables(), request);
-
-        return new Answer(200, ready.answer(run), HEADERS);
     }
 
     /** A run with everything it will be handed read, so that none of it is left to find wrong. */
@@ -150,7 +242,7 @@ final class Graph {
             GraphText text,
             OperationDefinition run,
             Map<String, Object> sent,
-            HttpServletRequest request) {
+            Intake.By by) {
         Map<String, Object> variables;
 
         try {
@@ -161,7 +253,7 @@ final class Graph {
             throw unfit("Do not fit what the query declares them as", unfit, text);
         }
 
-        GraphRun ready = new GraphRun(this, document, text, variables, request);
+        GraphRun ready = new GraphRun(this, document, text, variables, by);
 
         try {
             ready.read(run);
@@ -302,7 +394,7 @@ final class Graph {
         if (named.size() != 1) {
             throw invalid(List.of(new Issue("operationName", unnamed(all, name))), null);
         }
-        if (named.get(0).getOperation() != Operation.QUERY) {
+        if (named.get(0).getOperation() != OperationDefinition.Operation.QUERY) {
             throw invalid(
                     List.of(
                             new Issue(

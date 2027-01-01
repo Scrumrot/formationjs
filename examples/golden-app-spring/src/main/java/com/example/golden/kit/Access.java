@@ -24,6 +24,9 @@ public record Access(String challenge, Map<Operation, Grant> grants) {
                             Operation.UPDATE,
                             Operation.REMOVE);
 
+    /** The header a 401 says how to say who one is in. */
+    static final String CHALLENGE = "WWW-Authenticate";
+
     private static final Answer FORBIDDEN = Answer.refusal(403, "forbidden");
 
     /** One that is closed to everybody, for {@link #open} to open. */
@@ -60,7 +63,7 @@ public record Access(String challenge, Map<Operation, Grant> grants) {
             return new Answer(
                     401,
                     Map.of("error", "unauthenticated"),
-                    Map.of("WWW-Authenticate", challenge));
+                    Map.of(CHALLENGE, challenge));
         }
         return grant.admits(caller) ? null : FORBIDDEN;
     }

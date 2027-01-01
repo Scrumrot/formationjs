@@ -18,8 +18,10 @@ import org.springframework.context.ConfigurableApplicationContext;
  * <p>The spec wants an empty service for each case. A JVM for each would take seconds, so one JVM
  * is told in lines: {@code start} answers {@code listening 52011}, a new app on a port the system
  * picked, and {@code stop 52011} takes that one down. With a database's address after it,
- * {@code start} migrates that database and has the app keep its records there. It ends when nobody
- * is left to tell it anything, so a spec that dies leaves nothing behind.
+ * {@code start} migrates that database and has the app keep its records there. {@code ruled} in
+ * place of {@code start} is the same with rules on resources that are otherwise anyone's: see
+ * {@code Ruled} in {@code callers}. It ends when nobody is left to tell it anything, so a spec that
+ * dies leaves nothing behind.
  *
  * <p>The jar starts {@link Application}. This is the other class in it that can be started, and is
  * asked for by its name: see {@code spec/service.ts}.
@@ -41,28 +43,25 @@ final class Services {
     void serve() {
         try (Scanner lines = new Scanner(told, StandardCharsets.UTF_8)) {
             while (lines.hasNextLine()) {
-                String line = lines.nextLine().strip();
+                String[] line = lines.nextLine().strip().split(" ", 2);
+                String after = line.length == 1 ? "" : line[1];
 
-                if (line.equals("start")) {
-                    said.println("listening " + start("memory", ""));
-                } else if (line.startsWith("start ")) {
-                    String url = line.substring("start ".length());
-
-                    app("migrate").run(named(url)).close();
-                    said.println("listening " + start("default", url));
-                } else if (line.startsWith("stop ")) {
-                    running.remove(Integer.parseInt(line.substring("stop ".length()))).close();
+                switch (line[0]) {
+                    case "start" -> said.println("listening " + start(after));
+                    case "ruled" -> said.println("listening " + start(after, "ruled"));
+                    case "stop" -> running.remove(Integer.parseInt(after)).close();
+                    default -> { }
                 }
             }
         }
         running.values().forEach(ConfigurableApplicationContext::close);
     }
 
-    private static SpringApplicationBuilder app(String profile) {
+    private static SpringApplicationBuilder app(String... profiles) {
         return new SpringApplicationBuilder(Application.class)
                 .bannerMode(Banner.Mode.OFF)
                 .registerShutdownHook(false)
-                .profiles(profile)
+                .profiles(profiles)
                 .properties("server.port=0", "logging.level.root=warn");
     }
 
@@ -75,8 +74,13 @@ final class Services {
         return url.isEmpty() ? new String[0] : new String[] {"--DATABASE_URL=" + url};
     }
 
-    private int start(String profile, String url) {
-        ConfigurableApplicationContext app = app(profile).run(named(url));
+    private int start(String url, String... profiles) {
+        if (!url.isEmpty()) {
+            app("migrate").run(named(url)).close();
+        }
+
+        ConfigurableApplicationContext app =
+                app(url.isEmpty() ? "memory" : "default").profiles(profiles).run(named(url));
         int port = ((WebServerApplicationContext) app).getWebServer().getPort();
 
         running.put(port, app);

@@ -2,12 +2,13 @@ import { readFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { fileURLToPath } from "node:url";
 
+import type { Hono as App } from "hono";
 import { Hono } from "hono";
 import { Client, Pool } from "pg";
 import { afterAll, expect, onTestFinished, vi } from "vitest";
 
 import { createGraphRoutes } from "../typescript/graphql/guarded/routes";
-import type { AuditEntry, Identify, Repositories } from "../typescript/guarded/src/app";
+import type { Audit, AuditEntry, Identify, Repositories } from "../typescript/guarded/src/app";
 import { createApp, memoryRepositories, postgresRepositories } from "../typescript/guarded/src/app";
 import type { Keys, Said } from "./graphql-asking";
 import { askedBy, inTurn, JSON_TYPE, named, staffed } from "./graphql-asking";
@@ -18,7 +19,8 @@ import { DATABASE_URL, rustServiceHeard } from "./serving";
 // TypeScript one made from the same schemas and rules, over each kind of
 // storage: how each is asked as somebody, and how what it put on record is read
 // back. For graphql-callers.test.ts, which reads, and graphql-writes.test.ts,
-// which writes.
+// which writes. The Java service is asked the same by examples/golden-java, which
+// has the TypeScript one and the callers from here.
 
 export type Headers = Readonly<Record<string, string>>;
 
@@ -63,6 +65,33 @@ type AskInLines = (
   body: string,
 ) => Promise<Readonly<{ status: number; body: string }>>;
 
+/** The same of whatever listens on a port of this machine. */
+export const inLinesTo =
+  (port: number | string): AskInLines =>
+  (lines, body) =>
+    new Promise((resolve, reject) => {
+      const sent = httpRequest(
+        {
+          port,
+          host: "127.0.0.1",
+          path: "/graphql",
+          method: "POST",
+          headers: [...lines, "host", "127.0.0.1", "content-length", String(body.length)],
+        },
+        (answer) => {
+          answer.setEncoding("utf8");
+          void answer
+            .toArray()
+            .then((parts) =>
+              resolve({ status: answer.statusCode ?? 0, body: parts.map(String).join("") }),
+            );
+        },
+      );
+
+      sent.once("error", reject);
+      sent.end(body);
+    });
+
 /** One of the two services, and what it has put on record so far, an entry each. */
 export type Service = Readonly<{
   ask: Ask;
@@ -70,13 +99,19 @@ export type Service = Readonly<{
   entries: () => Promise<readonly Readonly<Record<string, unknown>>[]>;
 }>;
 
-export const servedBy = (repositories: Repositories): Service => {
+/** What makes the routes of a graph over these resources: each example has one of its own. */
+export type MakeGraph = (repositories: Repositories, identify: Identify, audit: Audit) => App;
+
+export const servedBy = (
+  repositories: Repositories,
+  graph: MakeGraph = createGraphRoutes,
+): Service => {
   const entries: AuditEntry[] = [];
   const audit = (entry: AuditEntry): void => {
     entries.push(entry);
   };
   const app = new Hono()
-    .route("/graphql", createGraphRoutes(repositories, identify, audit))
+    .route("/graphql", graph(repositories, identify, audit))
     .route("/", createApp(repositories, undefined, identify, audit));
 
   return {
@@ -99,7 +134,7 @@ const MIGRATION = fileURLToPath(
 );
 
 /** The TypeScript service over PostgreSQL, in a schema of its own that goes when the case does. */
-const inTheirPostgres = async (url: string): Promise<Service> => {
+export const inTheirPostgres = async (url: string, graph?: MakeGraph): Promise<Service> => {
   const schema = `golden_rust_callers_${process.pid}_${Date.now()}`;
   const client = new Client({ connectionString: url });
   const pool = new Pool({ connectionString: url, max: 4, options: `-c search_path=${schema}` });
@@ -113,7 +148,7 @@ const inTheirPostgres = async (url: string): Promise<Service> => {
   });
   await pool.query(readFileSync(MIGRATION, "utf8"));
 
-  return servedBy(postgresRepositories(pool));
+  return servedBy(postgresRepositories(pool), graph);
 };
 
 const inRust = async (environment: Readonly<Record<string, string>> = {}): Promise<Service> => {
@@ -128,32 +163,8 @@ const inRust = async (environment: Readonly<Record<string, string>> = {}): Promi
 
   return {
     ask,
-    inLines: async (lines, body) => {
-      const { port } = new URL((await ask("/badges")).url);
-
-      return new Promise((resolve, reject) => {
-        const sent = httpRequest(
-          {
-            port,
-            host: "127.0.0.1",
-            path: "/graphql",
-            method: "POST",
-            headers: [...lines, "host", "127.0.0.1", "content-length", String(body.length)],
-          },
-          (answer) => {
-            answer.setEncoding("utf8");
-            void answer
-              .toArray()
-              .then((parts) =>
-                resolve({ status: answer.statusCode ?? 0, body: parts.map(String).join("") }),
-              );
-          },
-        );
-
-        sent.once("error", reject);
-        sent.end(body);
-      });
-    },
+    inLines: async (lines, body) =>
+      inLinesTo(new URL((await ask("/badges")).url).port)(lines, body),
     // The service writes its entries as lines of its output, in order. So all
     // that went before are here once one that is asked for now is.
     entries: async () => {
@@ -179,7 +190,7 @@ const schemas: string[] = [];
 /** Both services over one kind of storage, each with nothing in it. */
 export type Both = readonly [
   name: string,
-  () => Promise<readonly [typescript: Service, rust: Service]>,
+  () => Promise<readonly [typescript: Service, other: Service]>,
 ];
 
 const overPostgres = (url: string): Both => [

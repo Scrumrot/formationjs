@@ -478,15 +478,16 @@ describe("what a change reaches", () => {
       .filter((path) => path.startsWith("examples/golden-rust/typescript/"))
       .map((path) => `${path}/routes.ts`);
 
-    expect(new Set(direct).size).toBe(6);
+    expect(new Set(direct).size).toBe(8);
     expect(further.length).toBeGreaterThan(2);
     [...direct, ...further].forEach((path) =>
       expect(jobsFor([path]), path).toEqual([...RUST, ...JAVA]),
     );
   });
 
-  // And each schema of the Rust project's that it is generated from.
-  it("is the Java golden project too, for a schema of the Rust one it is made from", () => {
+  // And each schema of the Rust project's that it is generated from, the rules it is asked
+  // under, and the tables the TypeScript service it is held to keeps its records in.
+  it("is the Java golden project too, for a schema, a rule and a table of the Rust one's", () => {
     const read = [
       ...readFileSync(
         new URL("../examples/golden-java/generate.mjs", import.meta.url),
@@ -494,8 +495,12 @@ describe("what a change reaches", () => {
       ).matchAll(/"\.\.\/(golden-rust\/[^"]+\.json)"/g),
     ].map(([, path]) => `examples/${path}`);
 
-    expect(read.length).toBe(2);
-    read.forEach((path) => expect(jobsFor([path]), path).toEqual([...RUST, ...JAVA]));
+    expect(read.length).toBe(3);
+    [...read, "examples/golden-rust/guarded/migrations/0001_create_tables.sql"].forEach((path) =>
+      expect(jobsFor([path]), path).toEqual([...RUST, ...JAVA]),
+    );
+    // What the emitter wrote from those rules is Rust's own.
+    expect(jobsFor(["examples/golden-rust/guarded/src/main.rs"])).toEqual(RUST);
   });
 
   it("is every journey and no example, for what the journeys share", () => {

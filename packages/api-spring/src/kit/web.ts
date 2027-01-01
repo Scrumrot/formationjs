@@ -969,12 +969,27 @@ public final class Handlers<K, R, I> {
                 resource, Operation.LIST, null, request, listed(request.getQueryString()));
     }
 
+    /** Whether anything here depends on who is calling, and so whether that has to be found out. */
+    boolean asks() {
+        return resource.guard().access().asks();
+    }
+
+    /** Whether what this operation is asked is put on record. */
+    boolean records(Operation operation) {
+        return resource.guard().records(operation);
+    }
+
+    /** Puts on record what was asked for here and not answered: see {@link Intake#unasked}. */
+    void unasked(Operation operation, String key, Intake.By by, int status) {
+        intake.unasked(resource, operation, key, by, status);
+    }
+
     /**
      * The same page, as data, for whatever asks for one in a request that is not for its address:
      * with the query that address would have had. Under the same rule, and on record the same.
      */
-    Answer list(HttpServletRequest request, String query) {
-        return intake.asked(resource, Operation.LIST, null, request, listed(query));
+    Answer list(Intake.By by, String query) {
+        return intake.asked(resource, Operation.LIST, null, by, listed(query));
     }
 
     private Function<Caller, Answer> listed(String asked) {
@@ -993,8 +1008,8 @@ public final class Handlers<K, R, I> {
     }
 
     /** The same record, as data, by a key that no address names. */
-    Answer read(HttpServletRequest request, String key) {
-        return intake.asked(resource, Operation.READ, key, request, onKey(key, this::held));
+    Answer read(Intake.By by, String key) {
+        return intake.asked(resource, Operation.READ, key, by, onKey(key, this::held));
     }
 
     private Answer held(Caller caller, K key) {
