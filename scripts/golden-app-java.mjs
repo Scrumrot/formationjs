@@ -15,6 +15,13 @@
 // - On a Postgres server it refuses to start over tables that are not there,
 //   makes them when told to, keeps what it is told across a restart, takes the
 //   password from a file, and refuses to start over a migration it has not had.
+// - It answers its health check: up and ready in memory and on Postgres, and
+//   up and not ready while the database is away, with nothing said of why to
+//   whoever asks and no address or password in what it says of it. Told to stop, it
+//   answers the request it is in the middle of, and then ends. That last is
+//   walked where a process can be told to stop, which Windows has no way to
+//   do: there it is the project's own test (LeavingTest) that holds it, and
+//   the image's journey (scripts/clean-room-java.mjs).
 // - It is still sound after a resource is added and a schema changed, with a
 //   resource that has rules about who may use it, and with no resource left.
 // - Its own tests fail where the service is wrong: a handful of faults, each
@@ -61,6 +68,7 @@ import {
 } from "node:fs";
 import { createServer, request } from "node:http";
 import { createRequire } from "node:module";
+import { connect, createServer as createListener } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -86,7 +94,7 @@ const MIGRATIONS = "src/main/resources/db/changelog/migrations";
 const env = Object.fromEntries(
   Object.entries(process.env).filter(
     ([name]) =>
-      !/^(DATABASE_URL|DATABASE_PASSWORD_FILE|TEST_DATABASE_URL|SPRING_.*|SERVER_.*|OIDC_.*|CLIENT_CERT_.*)$/i.test(
+      !/^(DATABASE_URL|DATABASE_PASSWORD_FILE|TEST_DATABASE_URL|SPRING_.*|SERVER_.*|OIDC_.*|CLIENT_CERT_.*|DRAIN_SECONDS)$/i.test(
         name,
       ),
   ),
@@ -278,6 +286,101 @@ const FAULTS = [
     from: "if (!refuses(request)) {",
     to: "if (request != null) {",
     noticed: "CrossSiteTest",
+  },
+  // ---- What a cluster or a load balancer goes by, and how the service stops.
+  {
+    what: "the service says it is ready and never asks the database",
+    path: `${MAIN}/kit/DatabaseReady.java`,
+    from: "String why = why();",
+    to: "String why = null;",
+    noticed: "DatabaseReadyTest",
+  },
+  {
+    what: "a service with every connection at work says it has no database",
+    path: `${MAIN}/kit/DatabaseConfiguration.java`,
+    from: [
+      "DatabaseReady databaseReady(ConfigurableEnvironment environment) {",
+      "        HikariDataSource pool = pool(environment);",
+      "",
+      '        Binder.get(environment).bind("spring.datasource.hikari", Bindable.ofInstance(pool));',
+      "        return DatabaseReady.over(pool);",
+    ].join("\n"),
+    to: [
+      "DatabaseReady databaseReady(HikariDataSource shared) {",
+      "        return new DatabaseReady(shared, System::nanoTime);",
+    ].join("\n"),
+    noticed: "DatabaseConfigurationTest",
+    inPostgres: true,
+  },
+  {
+    what: "whoever asks whether it is ready is told why it is not",
+    path: `${MAIN}/kit/Health.java`,
+    from: 'Map.of("ok", ok), ',
+    to: 'ok ? Map.of("ok", true) : Map.of("ok", false, "why", "no database at db:5432"), ',
+    noticed: "HealthTest",
+  },
+  {
+    what: "a health check is put on record",
+    path: `${MAIN}/kit/Health.java`,
+    from: "    ResponseEntity<byte[]> live() {\n",
+    to: [
+      "    ResponseEntity<byte[]> live() {",
+      "        if (audits == null || audits.getIfAvailable() == null) {",
+      "            return alive();",
+      "        }",
+      "        try {",
+      "            audits.getObject()",
+      "                    .put(",
+      "                            new AuditEntry(",
+      '                                    "health",',
+      "                                    Operation.READ,",
+      "                                    null,",
+      "                                    null,",
+      "                                    200,",
+      "                                    null,",
+      "                                    Arrival.of(asked)));",
+      "        } catch (Exception unkept) {",
+      "            throw new IllegalStateException(unkept);",
+      "        }",
+      "        return alive();",
+      "    }",
+      "",
+      "    @org.springframework.beans.factory.annotation.Autowired",
+      "    private ObjectProvider<Audit> audits;",
+      "",
+      "    @org.springframework.beans.factory.annotation.Autowired",
+      "    private jakarta.servlet.http.HttpServletRequest asked;",
+      "",
+      "    private ResponseEntity<byte[]> alive() {",
+      "",
+    ].join("\n"),
+    noticed: "ServerTest",
+  },
+  {
+    what: "a service that was told to stop says it is ready",
+    path: `${MAIN}/kit/Leaving.java`,
+    from: "return !begun;",
+    to: "return true;",
+    noticed: "LeavingTest",
+  },
+  {
+    what: "a service that stops drops the request it is in the middle of",
+    path: "src/main/resources/application.properties",
+    from: "server.shutdown=graceful",
+    to: "server.shutdown=immediate",
+    noticed: "LeavingTest",
+  },
+  {
+    app: TOKENED_NAME,
+    what: "the health check is asked who it is",
+    path: `${MAIN}/CrossSite.java`,
+    from: "if (!refuses(request)) {",
+    to: [
+      "if (!refuses(request)",
+      '                && (!request.getRequestURI().startsWith("/health")',
+      '                        || request.getHeader("Authorization") != null)) {',
+    ].join("\n"),
+    noticed: "ApplicationTest",
   },
   // ---- Whom a service that asks believes. Each of these is somebody let in.
   {
@@ -475,9 +578,10 @@ const started = (environment = {}, args = [], jar = jarOf(project)) =>
           printed,
           port,
           ask: (path, init) => fetch(`http://127.0.0.1:${port}${path}`, init),
+          // With what it ended with, which is null where a signal ended it.
           stop: () =>
             new Promise((stopped) => {
-              child.once("exit", () => stopped());
+              child.once("exit", (code) => stopped(code));
               child.kill();
             }),
         });
@@ -518,9 +622,23 @@ const ending = async (environment, args, jar) => {
 const json = { "content-type": "application/json" };
 const task = { method: "POST", headers: json, body: JSON.stringify({ title: "Write the docs" }) };
 
+/** What both halves of the health check answer, as "200 {...}" each. */
+const healthOf = async (service) => {
+  const said = async (path) => {
+    const answer = await service.ask(path);
+
+    return `${answer.status} ${await answer.text()}`;
+  };
+
+  return { live: await said("/health"), ready: await said("/health/ready") };
+};
+const YES = '200 {"ok":true}';
+const NO = '503 {"ok":false}';
+
 say("the jar serves in memory, and says so");
 {
   const service = await listening();
+  const health = await healthOf(service);
   const created = await service.ask("/tasks", task);
   const listed = await (await service.ask("/tasks")).json();
   const described = await (await service.ask("/openapi.json")).json();
@@ -537,6 +655,9 @@ say("the jar serves in memory, and says so");
   }
   if (described.info?.title !== NAME) fail(`it describes ${JSON.stringify(described.info)}`);
   if (lost.status !== 404) fail(`a path nobody serves was answered ${lost.status}`);
+  if (health.live !== YES || health.ready !== YES) {
+    fail(`its health check says ${JSON.stringify(health)}`);
+  }
 }
 
 say("a database that is set and empty, and a password for none, are refused");
@@ -564,11 +685,15 @@ const inPostgres = async (body) => {
   const found = await body(
     `${databaseUrl}${databaseUrl.includes("?") ? "&" : "?"}options=${encodeURIComponent(`-c search_path=${schema}`)}`,
     (sql) => client.query(sql.replaceAll("SCHEMA", schema)),
+    schema,
   ).then(
     () => undefined,
     (problem) => problem,
   );
 
+  // A body that failed inside a transaction left it open, and the drop would be
+  // undone with it. Where there is none this only warns.
+  await client.query("rollback");
   await client.query(`drop schema "${schema}" cascade`);
   await client.end();
   if (found !== undefined) fail(found.message);
@@ -578,10 +703,63 @@ const held = (right, message) => {
   if (!right) throw new Error(message);
 };
 
+/** Until a check holds, for twenty seconds at the most. */
+const until = async (check, what, left = 80) => {
+  if (await check()) return;
+  held(left > 0, `it was waited for, and did not come about: ${what}`);
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  await until(check, what, left - 1);
+};
+
+/**
+ * A way to the database that can be shut and opened again: the service is told
+ * of this address, and the server itself is somebody else's to stop.
+ */
+const gate = async (url) => {
+  const address = new URL(url);
+  // Read now: the address is changed below to be this listener's own.
+  const server = { port: Number(address.port || 5432), host: address.hostname };
+  const through = new Set();
+  const listener = createListener((socket) => {
+    const onward = connect(server);
+
+    [socket, onward].forEach((end) => {
+      through.add(end);
+      end.on("error", () => undefined);
+      end.once("close", () => {
+        through.delete(end);
+        socket.destroy();
+        onward.destroy();
+      });
+    });
+    socket.pipe(onward).pipe(socket);
+  });
+  const open = (port) =>
+    new Promise((opened) => listener.listen(port, "127.0.0.1", () => opened()));
+
+  await open(0);
+
+  const { port } = listener.address();
+
+  address.hostname = "127.0.0.1";
+  address.port = String(port);
+
+  return {
+    url: address.href,
+    port,
+    open: () => open(port),
+    shut: () =>
+      new Promise((shut) => {
+        listener.close(() => shut());
+        through.forEach((end) => end.destroy());
+      }),
+  };
+};
+
 const MIGRATE = ["--spring.profiles.active=migrate"];
 
 if (databaseUrl !== undefined) {
-  await inPostgres(async (url, query) => {
+  await inPostgres(async (url, query, schema) => {
     say("on Postgres it does not start before its tables are made, and names what is pending");
     const early = await started({ DATABASE_URL: url });
 
@@ -630,6 +808,94 @@ if (databaseUrl !== undefined) {
     await second.stop();
     held(found.status === 200, `the record was answered ${found.status} after a restart`);
     held((await query(`select 1 from "SCHEMA"."tasks"`)).rowCount === 1, "the row is not there");
+
+    say("with its database away it is up and not ready, says no more than that, and comes back");
+    const way = await gate(url);
+    const third = await started({ DATABASE_URL: way.url });
+
+    held(third.kind === "listening", third.printed.join("\n"));
+
+    const there = await healthOf(third);
+
+    await way.shut();
+    await until(async () => (await healthOf(third)).ready !== YES, "it is not ready");
+
+    const away = await healthOf(third);
+
+    await way.open();
+    await until(async () => (await healthOf(third)).ready === YES, "it is ready again");
+    await third.stop();
+    // Left open, it is a listener nothing closes, and this run never ends.
+    await way.shut();
+    held(
+      there.live === YES && there.ready === YES,
+      `with its database there it says ${JSON.stringify(there)}`,
+    );
+    held(
+      away.live === YES && away.ready === NO,
+      `with its database away it says ${JSON.stringify(away)}`,
+    );
+
+    // Each change once, however often it was asked, and nothing of where.
+    // What was said, after the time, the thread and the class: the project's
+    // own name is in those, and a password may be a word of it.
+    const saidOfIt = third.printed
+      .filter((line) => line.includes("DatabaseReady"))
+      .map((line) => line.split(" : ").slice(1).join(" : "));
+
+    held(saidOfIt.length === 2, `the log says of it:\n${saidOfIt.join("\n")}`);
+    [String(way.port), decodeURIComponent(address.password || "golden"), schema].forEach((told) =>
+      held(
+        !saidOfIt.some((line) => line.includes(told)),
+        `the log says where the database is, or as whom:\n${saidOfIt.join("\n")}`,
+      ),
+    );
+
+    if (windows) {
+      say(
+        "SKIPPED: a stop in the middle of a request. Windows ends a process and cannot ask it to.",
+      );
+    } else {
+      say("told to stop in the middle of a request, it answers it and then ends");
+      const fourth = await started({ DATABASE_URL: url });
+
+      held(fourth.kind === "listening", fourth.printed.join("\n"));
+      await query("begin");
+      await query(`lock table "SCHEMA"."tasks" in access exclusive mode`);
+
+      const slow = fourth.ask("/tasks", task).then(
+        (answer) => `${answer.status}`,
+        (lost) => `lost: ${lost.cause ?? lost}`,
+      );
+
+      await until(
+        async () =>
+          (
+            await query(
+              `select 1 from pg_locks where not granted and relation = '"SCHEMA"."tasks"'::regclass`,
+            )
+          ).rowCount === 1,
+        "the request is waiting for the table",
+      );
+
+      const ended = fourth.stop();
+
+      await until(
+        async () => fourth.printed.some((line) => line.includes("Commencing graceful shutdown")),
+        "it says it is stopping",
+      );
+      await query("commit");
+
+      const answered = await slow;
+
+      held(answered === "201", `the request in flight was answered ${answered}`);
+      // 128 and the signal's number, which is how Java says it was asked to end.
+      held((await ended) === 143, `it ended with ${await ended}`);
+      held(
+        (await query(`select 1 from "SCHEMA"."tasks"`)).rowCount === 2,
+        "the record of the request in flight is not there",
+      );
+    }
 
     say("it does not start over a migration it has not had");
     await query(`delete from "SCHEMA"."databasechangelog"`);

@@ -51,6 +51,10 @@ to, which is what a container needs.
 | `gradle.properties`                              | the Java release the classes are compiled for                        | you                                  |
 | `gradle.lockfile`, `buildscript-gradle.lockfile` | the version of every library, Spring Boot's own choices included     | Gradle: commit them                  |
 | `gradlew`, `gradlew.bat`, `gradle/wrapper/`      | the Gradle Wrapper                                                   | Gradle                               |
+| `Dockerfile`, `.dockerignore`                    | the image the service ships as                                       | you                                  |
+| `compose.yaml`                                   | that image beside a Postgres, on one machine                         | you                                  |
+| `deploy/kubernetes/`                             | the service as a cluster runs it                                     | you                                  |
+| `.github/workflows/ci.yml`                       | the checks each push and pull request goes through                   | you                                  |
 
 The classes are in the package `com.example.golden`. `"out"` in `formation.config.json` is its folder.
 
@@ -101,6 +105,12 @@ java -jar build/libs/golden-app-spring-0.0.1.jar
   changeset each. The service does not apply them as it starts, and does not start on a database
   that is behind: it names what is pending. So the service can sign in as a user who may not
   change tables. One that a database has had must stay as it was: Liquibase keeps its checksum.
+- **A migration that is killed** part way (out of memory, or its machine gone) leaves Liquibase's
+  lock taken. That lock is a row in the table `databasechangeloglock`, and not one the database
+  lets go of with the connection. The next run waits five minutes for it and ends with
+  `Could not acquire change log lock`. Once no migration is running, let it go by hand:
+  `update databasechangeloglock set locked = false, lockgranted = null, lockedby = null where id = 1;`
+  Two migrations started together are safe: the second waits for the first.
 - **The password** can be in a file. `DATABASE_PASSWORD_FILE` names one that holds the password
   and nothing else, beside a `DATABASE_URL` that names a user and no password. It is read again
   for each connection the service opens, so a password that is changed there is used without a
@@ -279,8 +289,137 @@ such header. A program that is no browser sends neither and is not affected. The
 such a write too: a body is read only where its `Content-Type` is `application/json`, which no
 page can send to another site unasked. So do not add a CORS filter that lets every origin in.
 
+## Whether it is up, and how it stops
+
+The **health check** is two addresses, open to anyone whatever `"auth"` says. Nobody is asked who
+they are, and nothing is put on record.
+
+| Address             | What it says                                              | Answers                                  |
+| ------------------- | --------------------------------------------------------- | ---------------------------------------- |
+| `GET /health`       | the process is up (liveness). It asks nothing of anything | 200 `{"ok":true}`                        |
+| `GET /health/ready` | send it requests (readiness)                              | 200 `{"ok":true}`, or 503 `{"ok":false}` |
+
+It is not ready while the database does not answer, and from the moment it is told to stop. In
+memory there is no database to ask. The answer never says why. The log does, once as the
+database goes away and once as it comes back, and that line says it by the code the database gave
+and not in the database's words. Two other lines do use those words, and they can name the
+database's host, its port and the user: the connection pool's own warning, about once a minute
+while the database is away, and the error of a request that failed for want of it. The password
+is in none of them.
+
+The database is asked over a connection of its own, so a service whose ten connections are all at
+work is still ready. That connection is told what the pool is told (`spring.datasource.hikari.*`),
+so it signs in as a request does. It is asked once a second at the most, however many ask. One
+that does not answer is given up on after about two seconds, and only the one question waits for
+that: whoever asks meanwhile is told the last answer at once.
+Something else the service cannot do without is added as a bean of `com.example.golden.kit.Ready`.
+
+**Told to stop** (SIGTERM), the service does four things in this order (graceful shutdown):
+
+1. It goes on answering for `DRAIN_SECONDS`, and asks each client to close its connection. What
+   sends it requests may take a moment to hear that it is leaving. Unset, this is 0. It is a whole
+   number from 0 to 3600, and the service does not start with anything else.
+2. It takes no new request, and answers the ones in flight for 30 seconds at the most
+   (`spring.lifecycle.timeout-per-shutdown-phase` in `application.properties`).
+3. It stops Tomcat and closes its connections to the database. A request that is still not
+   answered is lost.
+4. It ends with 143, which is how Java says it was asked to.
+
+Whatever runs the service has to wait for all of that before it kills it. `compose.yaml` and
+`deploy/kubernetes/base/api.yaml` give it 60 seconds: 5 to go on answering on Kubernetes, 30 for
+what is in flight, 20 allowed for the third step, and a margin. Raise it with `DRAIN_SECONDS`.
+
+A request has no time limit of its own. How long a statement may take is the database's to say:
+`application.properties` has the line for it.
+
+## In a container
+
+```bash
+docker compose up --build     # http://localhost:8080
+```
+
+builds the image and runs it beside a Postgres, with the migrations as a step of their own before
+the service starts. The image is built with Amazon Corretto 17, by this project's own Gradle
+Wrapper and from its lock files, and holds the jar and a Java without a compiler. To migrate with
+it, give it one argument: `--spring.profiles.active=migrate`.
+
+- **Who it runs as.** User 10001, which is not root and has no name. It writes to `/tmp` and
+  nowhere else, so the rest can be read-only (`docker run --read-only --tmpfs /tmp`). The service
+  needs no shell. Amazon's image has one all the same, and there is no official Corretto 17 image
+  without.
+- **Memory.** Java's heap may take half of the memory the container is given
+  (`-XX:MaxRAMPercentage=50` in the `Dockerfile`). The other half is for what is not the heap. So
+  give the container a limit, and change that one number. A service that runs out of heap ends and
+  is started again.
+- **Encryption.** The Postgres in `compose.yaml` offers a post-quantum key exchange and a
+  classical one. Java 17 has only classical ones, so the service uses that. With the first alone it
+  could not connect. The service encrypts where the database can, and logs a warning as it starts
+  where it cannot. For a database on a network you do not own, put `?sslmode=verify-full` in `DATABASE_URL`.
+- **The workflow** (`.github/workflows/ci.yml`) runs `./gradlew check` against a Postgres, and
+  builds the image. It names each action by its commit, with the release in a comment: a tag can
+  be pointed at other code tomorrow. To move one, change the commit and the comment together.
+- **Another release of Java.** Change `javaRelease` in `gradle.properties`, both images in the
+  `Dockerfile`, and `java-version` in `.github/workflows/ci.yml`.
+
+**Who is calling** is told to a container as it is to the jar: each setting in its environment.
+`compose.yaml` hands on the ones in your shell or in a `.env` file beside it. For `OIDC_CA_FILE`
+the container also needs the file. Put it at `deploy/identity-ca.pem`, take the `#` off the lines
+under `volumes` in `compose.yaml`, and set `OIDC_CA_FILE=/etc/identity-ca/ca.pem`. The headers a
+client certificate is read from are the proxy's to write, and nothing in `compose.yaml` is that
+proxy. Publish the service to the proxy alone: whoever else reaches it can write them too.
+
+## On Kubernetes
+
+`deploy/kubernetes/base` is what is the same on every cluster: two servers behind a Service, the
+migrations as a Job, a namespace that refuses a pod with more privileges than these have, and
+network policies that let the pods reach nothing but what is named. `deploy/kubernetes/local` is an
+overlay for a cluster on your own machine, with a Postgres.
+
+```bash
+docker build --tag golden-app-spring:local .
+kubectl delete job golden-app-spring-migrate --namespace golden-app-spring --ignore-not-found
+kubectl apply --kustomize deploy/kubernetes/local
+kubectl wait --for=condition=complete job/golden-app-spring-migrate --namespace golden-app-spring
+kubectl rollout status deployment/golden-app-spring --namespace golden-app-spring
+kubectl port-forward service/golden-app-spring 8080:80 --namespace golden-app-spring
+```
+
+Between the first two lines, put the image where the cluster can see it: `kind load docker-image
+golden-app-spring:local`, `k3d image import golden-app-spring:local`, or nothing on Docker Desktop.
+
+- **The database** is in a Secret named `golden-app-spring-database`: under `url` where it is, with no
+  password in it, and under `password` the password, which the pods are given as a file. A
+  deployment makes its own, in an overlay of its own. The top of `base/kustomization.yaml` shows
+  the shape.
+- **The probes.** A server is sent requests while `/health/ready` answers 200, and is started
+  again when `/health` stops answering. So while the database is away no server is sent any.
+  `base/api.yaml` says what to change for the servers to go on answering.
+- **Memory.** A server asks for 384Mi and may not pass 768Mi. The service as it was created used
+  about 155Mi with nothing to do and 320Mi with two hundred callers at once. Watch yours
+  (`kubectl top pod`), and change the limit in your overlay: the heap follows it.
+- **Who is calling.** The settings are the keys of a ConfigMap named `golden-app-spring-identity`.
+  `base/identity.yaml` has one written out, and `local/identity.yaml` is where it goes on a cluster
+  of your own. The file `OIDC_CA_FILE` names is a second ConfigMap, `golden-app-spring-identity-ca`, which
+  the pods find at `/etc/identity-ca/ca.pem`. With `oidc` the cluster refuses one policy until you
+  have written where your provider is, at the end of `base/identity.yaml`. With
+  `client-certificate`, the policy that lets the proxy in and nobody else is there to fill in.
+- **Whether your cluster enforces the policies.** One that does not takes them and says nothing.
+  This asks for the database from outside the project, and `no response` is the right answer:
+
+  ```bash
+  kubectl run stranger --namespace default --rm --attach --restart=Never --image=postgres:18 \
+    --command -- pg_isready --host=golden-app-spring-postgres.golden-app-spring --timeout=5
+  ```
+
+Nothing here has been applied to a cluster yet. That the files are well formed is checked, and
+that the image runs as they have it run is too: as that user, on a read-only file system, in that
+much memory. An Ingress or a gateway, its certificate and the policy that lets it in are yours to
+add. The files for AWS that formation's TypeScript and Rust services have (Terraform, and an
+overlay that goes with it) are not built for Java yet.
+
 ## What is not here yet
 
-A health check, a container image, deployment files, a CI workflow, lists as CSV, lists that
-can be followed, states with moves, GraphQL, tools for an agent, and a web app. A config or a
-schema that asks for one is refused by name, and nothing is written.
+Deployment files for AWS, a check of the libraries against known vulnerabilities, a time limit on a
+request, lists as CSV, lists that can be followed, states with moves, GraphQL, tools for an agent,
+and a web app. A config or a schema that asks for one of formation's own features is refused by
+name, and nothing is written.

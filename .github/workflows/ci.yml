@@ -1227,6 +1227,90 @@ jobs:
           rustup default stable
           pnpm clean-room:rust --auth oidc
 
+  # The Java service, from what would be published: created by the packed CLI,
+  # built as its own image, and brought up in compose with Postgres. No JDK is
+  # set up, on purpose: the image has to build the service with what it starts
+  # from. No cluster either, which the other languages' journeys have: its
+  # Kubernetes files are made and read, and nothing applies them.
+  #
+  # Most of it is the image, which fetches Gradle and the libraries each time.
+  # The limit is for a run that hangs.
+  clean-room-java:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'clean-room-java')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: A created Java project, from what would be published
+        run: pnpm clean-room:java
+
+  # That service created to go by a certificate: told nothing it has to stop,
+  # and told which headers to believe it is asked who a caller is, as the
+  # image and in compose (scripts/sign-ins.mjs, as for the other languages).
+  clean-room-java-certificate:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'clean-room-java-certificate')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: A created Java project that goes by a certificate, from what would be published
+        run: pnpm clean-room:java --auth client-certificate
+
+  # And created to check tokens, against the stand-in for a provider in a
+  # container beside it, and once more behind an authority of the provider's
+  # own. This is also the one place the image is built from the lock file of
+  # the library that checks a token.
+  clean-room-java-oidc:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'clean-room-java-oidc')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: A created Java project that checks tokens, from what would be published
+        run: pnpm clean-room:java --auth oidc
+
   # Whether the images a created project is built on are still the images
   # their tags name: see scripts/check-base-images.mjs.
   #

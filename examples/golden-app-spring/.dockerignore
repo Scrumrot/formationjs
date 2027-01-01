@@ -1,0 +1,23 @@
+# What an image is built from is the source. This is made again inside it.
+build/
+.gradle/
+
+.git/
+.github/
+.formation/lock
+
+# How it is deployed, which no image is built from. What somebody keeps there
+# (an authority's certificate, for one) is not sent to a build either.
+deploy/
+
+# What starts the image, which no image is built from. Sent to a build it is
+# copied in with the source (`COPY . .`), and a change to it, a port or a
+# setting, is then a change to what the service is compiled from: the next
+# `docker compose up --build` compiles the whole of it again, to make the image
+# it already had.
+compose.yaml
+
+# What a shell or an editor keeps settings in, a password among them: an image
+# is no place for one, and nor is the stage it is built in.
+.env
+.idea/

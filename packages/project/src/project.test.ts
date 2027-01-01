@@ -99,11 +99,12 @@ const readTemplate = async (
 };
 
 /**
- * The templates that come with a workflow and the files a deployment is made of. The Java
- * service has neither yet, and its README says so: once it does, it belongs in here, and
- * everything these hold is asked of it as well.
+ * The templates that come with the files a deployment on AWS is made of. The Java service has
+ * none yet, and its README says so: once it does, it belongs in here, and everything these hold
+ * is asked of it as well. What it has (an image, compose, a workflow, and Kubernetes files for
+ * any cluster) is asked of every template, and in "the Java service as it is deployed".
  */
-const deployed = templateIds.filter((id) => id !== "spring-service");
+const onAws = templateIds.filter((id) => id !== "spring-service");
 
 const parse = (value: unknown) =>
   parseConfig(typeof value === "string" ? value : JSON.stringify(value), "formation.config.json");
@@ -669,17 +670,15 @@ describe("templates", () => {
     ]);
   });
 
-  it("has no workflow and no deployment in the one template that says it has neither", async () => {
+  it("has no file for AWS in the one template that says it has none", async () => {
     const paths = (await readTemplate("spring-service", { name: "x", cli: "*", api: "x" })).map(
       ({ path }) => path,
     );
 
-    expect(paths.length).toBeGreaterThan(10);
-    expect(
-      paths.filter((path) => /^(?:\.github|deploy)\/|^Dockerfile|^compose/.test(path)),
-    ).toEqual([]);
-    expect(await heldReadme("spring-service")).toContain(
-      "a container image, deployment files, a CI workflow",
+    expect(paths.filter((path) => path.startsWith("deploy/")).length).toBeGreaterThan(5);
+    expect(paths.filter((path) => /terraform|\/aws/.test(path))).toEqual([]);
+    expect(await heldReadme("spring-service")).toMatch(
+      /The files for AWS [^.]*are not built for Java yet\./,
     );
   });
 
@@ -840,7 +839,7 @@ describe("templates", () => {
   // the release beside it for whoever moves it next.
   it("runs no action in a workflow by a name that can be moved: each is a whole commit", async () => {
     const created = await Promise.all(
-      deployed.map(async (id) =>
+      templateIds.map(async (id) =>
         (await readTemplate(id, { name: "x", cli: "*", api: "Hono" }))
           .filter((file) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(file.path))
           .map((file) => [`${id}: ${file.path}`, file.content] as const),
@@ -999,7 +998,7 @@ describe("templates", () => {
     });
 
     it("lets the Postgres beside it be fetched from somewhere else, and is Postgres 18 if not", async () => {
-      const each = await Promise.all(deployed.map(async (id) => await reading(id)));
+      const each = await Promise.all(templateIds.map(async (id) => await reading(id)));
 
       each.forEach((of) => {
         expect(of("compose.yaml")).toContain("    image: ${POSTGRES_IMAGE:-postgres:18}\n");
@@ -2974,7 +2973,7 @@ describe("the whole-app template", () => {
       },
     );
 
-    it.each(deployed)("says, in a %s's README, what its own files do", async (id) => {
+    it.each(onAws)("says, in a %s's README, what its own files do", async (id) => {
       const text = await readme(id);
       const of = await reading(id);
       // The action the example moves is the one the workflow runs, at the
@@ -3982,7 +3981,7 @@ describe("the lists in a template's README", () => {
     const all = (await readmes()).map(({ at, lines }) => ({ at, lists: counted(lines) }));
 
     // Found, in every one of them: a check that reads nothing passes. The
-    // Java service's counts no list, and has no deployment to count things of.
+    // Java service's is shorter, and counts no list.
     all
       .filter(({ at }) => !at.startsWith("spring-service/"))
       .forEach(({ at, lists }) => {
@@ -3993,6 +3992,130 @@ describe("the lists in a template's README", () => {
         lists
           .filter(({ said, items }) => said !== items)
           .map(({ line, said, items }) => `${at}:${line} says ${said} and lists ${items}`),
+      ),
+    ).toEqual([]);
+  });
+});
+
+// What a created Java service is deployed with. Its numbers are each said in more than one file,
+// and the one that is wrong is found on the day a server is killed in the middle of a request.
+describe("the Java service as it is deployed", () => {
+  const WAYS = ["none", "oidc", "client-certificate"] as const;
+  const reading = async (
+    id: "spring-service" | "rust-service",
+    auth: (typeof WAYS)[number] = "none",
+  ): Promise<ReadonlyMap<string, string>> =>
+    new Map(
+      (await readTemplate(id, { name: "depot", cli: "*", api: "x" }, { auth })).map(
+        ({ path, content }) => [path, content],
+      ),
+    );
+  /** The one number a pattern finds in a file, or a failed test. */
+  const number = (text: string | undefined, pattern: RegExp): number => {
+    const found = [...(text ?? "").matchAll(pattern)].map(([, digits]) => Number(digits));
+
+    expect(found, String(pattern)).toHaveLength(1);
+    return found[0] ?? Number.NaN;
+  };
+
+  it("builds with one Corretto image and runs on another with no compiler, each named once and by its digest", async () => {
+    const dockerfile = (await reading("spring-service")).get("Dockerfile") ?? "";
+
+    expect(dockerfile).toMatch(
+      /^ARG BUILD_IMAGE=amazoncorretto:17-al2023-jdk@sha256:[0-9a-f]{64}$/m,
+    );
+    expect(dockerfile).toMatch(
+      /^ARG RUNTIME_IMAGE=amazoncorretto:17-al2023-headless@sha256:[0-9a-f]{64}$/m,
+    );
+    expect(dockerfile).not.toMatch(/^ARG \w*VERSION\b/m);
+    expect(dockerfile.split("\n").filter((line) => line.startsWith("FROM "))).toEqual([
+      "FROM ${BUILD_IMAGE} AS build",
+      "FROM ${RUNTIME_IMAGE}",
+    ]);
+    // By number, which is what a cluster can tell is not root.
+    expect(dockerfile).toMatch(/^USER 10001:10001$/m);
+    // Asked of the container itself, whatever proxy Docker hands it.
+    expect(dockerfile).toMatch(/^ {2}CMD \["curl", .*"--noproxy", "\*", .*\/health"\]$/m);
+    // Java is the first process, so that the signal to stop reaches it.
+    expect(dockerfile).toMatch(/^ENTRYPOINT \["java", "-XX:MaxRAMPercentage=50", /m);
+    // And what starts the image is not sent to its build: it copies all it is sent.
+    expect(dockerfile).toContain("\nCOPY . .\n");
+    expect((await reading("spring-service")).get(".dockerignore")).toMatch(/^compose\.yaml$/m);
+  });
+
+  it("is given longer to stop than it takes, by the one number, wherever one is said", async () => {
+    const files = await reading("spring-service");
+    const api = files.get("deploy/kubernetes/base/api.yaml");
+    const given = number(api, /^ +terminationGracePeriodSeconds: (\d+)$/gm);
+    const drain = number(api, /- name: DRAIN_SECONDS\n +value: "(\d+)"/g);
+    const settings = files.get("src/main/resources/application.properties");
+    const inFlight = number(settings, /^spring\.lifecycle\.timeout-per-shutdown-phase=(\d+)s$/gm);
+
+    expect(settings).toMatch(/^server\.shutdown=graceful$/m);
+    // 20 is what its files say they allow for letting go of Tomcat and the database.
+    expect(given).toBeGreaterThanOrEqual(drain + inFlight + 20);
+    expect(number(files.get("compose.yaml"), /^ +stop_grace_period: (\d+)s$/gm)).toBe(given);
+    expect(files.get("README.md")).toContain(`give it ${given} seconds: ${drain} to go on`);
+  });
+
+  // An address that is not the service's is a pod that is never ready, and one that asks the
+  // database in the place of the other is every pod killed when the database is away.
+  it("is asked whether it is ready where that is answered, and whether it is up where that is", async () => {
+    const api = (await reading("spring-service")).get("deploy/kubernetes/base/api.yaml") ?? "";
+    const asked = Object.fromEntries(
+      [...api.matchAll(/^ +(\w+Probe):\n +httpGet:\n +path: (\S+)$/gm)].map(([, probe, path]) => [
+        probe,
+        path,
+      ]),
+    );
+
+    expect(asked).toEqual({
+      startupProbe: "/health",
+      readinessProbe: "/health/ready",
+      livenessProbe: "/health",
+    });
+  });
+
+  it("has Tomcat's folder to write to, in each pod that may write to nothing else", async () => {
+    const files = await reading("spring-service");
+
+    ["api", "migrate"].forEach((name) => {
+      const text = files.get(`deploy/kubernetes/base/${name}.yaml`) ?? "";
+
+      expect(text, name).toContain("readOnlyRootFilesystem: true\n");
+      expect(text, name).toMatch(/- name: tmp\n +mountPath: \/tmp\n/);
+      expect(text, name).toMatch(/- name: tmp\n +emptyDir:/);
+    });
+  });
+
+  // Java 17 has no post-quantum key exchange. Offered that alone, the migrations cannot connect,
+  // and nothing starts.
+  it("is offered a key exchange Java 17 has, wherever it is given a Postgres", async () => {
+    const files = await reading("spring-service");
+
+    ["compose.yaml", "deploy/kubernetes/local/postgres.yaml"].forEach((path) =>
+      expect(files.get(path), path).toMatch(/- ssl_groups=X25519MLKEM768:X25519\n/),
+    );
+  });
+
+  // The policies are the Rust service's, word for word but for the port and for what is said of
+  // AWS: a mend to one of them that leaves the other as it was is half of a mend.
+  it.each(WAYS)("is shut in by the policies the Rust service is, with auth %s", async (auth) => {
+    const java = await reading("spring-service", auth);
+    const rust = await reading("rust-service", auth);
+    const said = (text: string | undefined): readonly string[] =>
+      (text ?? "").split("\n").filter((line) => line.trim() !== "" && !line.trim().startsWith("#"));
+    const paths = ["network", "identity", "namespace", "kustomization"].map(
+      (name) => `deploy/kubernetes/base/${name}.yaml`,
+    );
+
+    expect(said(java.get(paths[0] ?? "")).length).toBeGreaterThan(20);
+    paths.forEach((path) => expect(said(java.get(path)), path).toEqual(said(rust.get(path))));
+    // And nothing in any file of its deployment sends the reader to one it does not have.
+    expect(
+      [...java].filter(
+        ([path, text]) =>
+          path.startsWith("deploy/") && /\.\.\/aws|terraform|auth\.rs|3000/.test(text),
       ),
     ).toEqual([]);
   });

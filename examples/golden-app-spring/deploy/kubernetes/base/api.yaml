@@ -1,0 +1,266 @@
+# The server: two of it, so that one can be replaced while the other answers.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: "golden-app-spring"
+  labels:
+    app.kubernetes.io/name: "golden-app-spring"
+    app.kubernetes.io/component: api
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: "golden-app-spring"
+      app.kubernetes.io/component: api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: "golden-app-spring"
+        app.kubernetes.io/component: api
+    spec:
+      # A server never asks the cluster anything, so it is given no way to:
+      # mounted, the token is a credential for the cluster's own API, sitting
+      # in a file that anything that got into the container could read.
+      automountServiceAccountToken: false
+      # How long the pod is given to stop before it is killed, which is 30
+      # seconds unless it is set, and has to cover everything a server does
+      # once it is told to stop: go on answering for DRAIN_SECONDS (5, below),
+      # answer what it was asked (30 at most, which is
+      # `spring.lifecycle.timeout-per-shutdown-phase` in
+      # src/main/resources/application.properties), and then close Tomcat and
+      # its connections to the database (20 allowed for, where it was 6 with a
+      # request still waiting for the database). That is 55 seconds allowed
+      # for, and this is that and a margin. The 20 are what was left room for
+      # and not a limit the service keeps. Raise it by as much as either of
+      # the first two is raised: a pod that is killed says nothing of what it
+      # was in the middle of.
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        # Refused by the cluster if the image would run as root. The
+        # Dockerfile names its user by number for this: a cluster cannot
+        # tell that a user called by a name is not root.
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+        # Gone with the pod. What is written here counts towards no memory:
+        # it is the machine's disk.
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        # The authorities believed about an identity provider's certificate,
+        # for a project that checks tokens (`--auth oidc`) against a
+        # provider its organisation's own authority vouches for. Such a
+        # project's ./identity.yaml describes the ConfigMap, and an overlay
+        # makes it. Its keys are files under /etc/identity-ca, which is
+        # where OIDC_CA_FILE then points (/etc/identity-ca/ca.pem). What it
+        # holds is certificates, which are public. Optional, because most
+        # projects have no such ConfigMap: without one this is a folder
+        # with nothing in it, and nothing reads it.
+        - name: identity-ca
+          configMap:
+            name: "golden-app-spring-identity-ca"
+            optional: true
+        # The database's password. The whole folder and not the one file
+        # (`subPath`): a folder is brought up to date when the Secret
+        # changes, and a file mounted by itself never is.
+        - name: database-password
+          secret:
+            secretName: "golden-app-spring-database"
+            items:
+              - key: password
+                path: password
+      containers:
+        - name: api
+          # A name and no more: an overlay says which image this is.
+          image: "golden-app-spring"
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            # Spring's own name for it.
+            - name: SERVER_PORT
+              value: "8080"
+            # How long a server goes on answering after it is told to stop.
+            # A pod that is being replaced is told to stop at the moment the
+            # cluster starts telling everything that sends it requests, and
+            # requests keep arriving until that has got round. A server that
+            # stopped at once would refuse them. Five seconds is enough for
+            # a cluster's own Service. Something in front of the cluster (a
+            # cloud's load balancer) can take longer to stop sending: raise
+            # this in the overlay that adds one, and
+            # `terminationGracePeriodSeconds` above by as much, which has to
+            # cover this and everything the server does after it.
+            - name: DRAIN_SECONDS
+              value: "5"
+            # Where the database is and who to sign in as, with no password
+            # in it: `postgres://user@host/database`.
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: "golden-app-spring-database"
+                  key: url
+            # The password, as a file and not as a variable: the server
+            # reads it again for the connections it opens later, so a
+            # password that is changed where it is kept is followed without
+            # a restart, and it is in no process's environment. The file is
+            # the Secret's `password`, mounted below. An overlay whose
+            # password is kept somewhere else mounts that there instead, and
+            # this line stays as it is.
+            - name: DATABASE_PASSWORD_FILE
+              value: /etc/database-password/password
+          # Who is calling, for a project whose formation.config.json says
+          # callers are identified: OIDC_ISSUER, OIDC_AUDIENCE, OIDC_JWKS_URL
+          # and, where they are wanted, OIDC_ROLES_CLAIM (left out, the roles
+          # are the ones a caller has at this service alone, and not the
+          # realm's), OIDC_TOKEN_TYPE, OIDC_AUTHORIZED_PARTIES and
+          # OIDC_CA_FILE (the file under `volumeMounts`, below), as the keys
+          # of a ConfigMap an overlay makes. Or,
+          # where a proxy in front checks a certificate,
+          # CLIENT_CERT_SUBJECT_HEADER and the rest (./identity.yaml).
+          # None of them is a secret: they say whose word is believed.
+          # Optional, because a project that asks nobody has no such
+          # ConfigMap. One that does ask and is not told does not start, and
+          # says which setting it lacks.
+          envFrom:
+            - configMapRef:
+                name: "golden-app-spring-identity"
+                optional: true
+          volumeMounts:
+            # The database's password, where DATABASE_PASSWORD_FILE above
+            # says it is.
+            - name: database-password
+              mountPath: /etc/database-password
+              readOnly: true
+            # See `volumes` above. Read when the server starts and not
+            # again: after a change to the ConfigMap, start the servers
+            # again (`kubectl rollout restart`).
+            - name: identity-ca
+              mountPath: /etc/identity-ca
+              readOnly: true
+            # See `readOnlyRootFilesystem`, below.
+            - name: tmp
+              mountPath: /tmp
+          # How long it may take to start: this often, this many times. A
+          # Java server wants seconds of a whole processor for it, and is
+          # promised a twentieth of one below, so on a busy machine it is
+          # slow, and the liveness probe would kill it for that and start it
+          # again, for ever. Neither probe below is asked until this one has
+          # had its answer. A server that finds a migration pending ends by
+          # itself, so a pod of a new image waits, restarting, until the
+          # migrate Job has run, and the pods of the old image keep answering
+          # meanwhile.
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 2
+            failureThreshold: 90
+          # Sent requests only while this is answered 200, which asks the
+          # database too. The server gives up on a database that does not
+          # answer after two seconds or a little more, and has to be waited
+          # for longer than that. While the database is away every server is
+          # taken out at once, and a caller is then answered by whatever is in
+          # front and not by this service. To have the servers go on answering
+          # instead (a 500 where a record is asked for), ask /health here.
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+          # Killed and started again when this is not answered, which asks
+          # nothing but the server itself: starting it again mends no
+          # database.
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            # What the server keeps, it keeps in the database. Tomcat makes
+            # a working folder in /tmp as it starts, so that one folder is an
+            # empty one of the pod's own (`volumes`, above), and nothing else
+            # can be written to.
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          # What it is promised, and what it may not pass. Both are a place
+          # to start from and not a measurement: watch what a server uses
+          # under the load it is given (`kubectl top pod`), and change them
+          # in an overlay.
+          #
+          # The requests are what the cluster sets aside, and what a busy
+          # machine shares its processor out by. The memory limit is a
+          # ceiling: a server that passes it is killed and started again
+          # (`OOMKilled`), which is a server with a leak, or a ceiling that
+          # is too low for what it is asked to do. Without one, the pod that
+          # is killed when a machine runs out is whichever the machine
+          # picks, and may be somebody else's.
+          #
+          # There is no limit on the processor, on purpose. A server over
+          # such a limit is not killed, it is stopped, for the rest of each
+          # tenth of a second, in the middle of whatever request it was
+          # answering, and that happens while the machine has processor to
+          # spare. The request already promises it its share when the
+          # machine has none. A cluster with a quota that counts limits will
+          # ask for one all the same, and says so when this is applied.
+          #
+          # Java is told how much of the limit its heap may take: half of it
+          # (`MaxRAMPercentage`, in the Dockerfile). The other half is for
+          # what is not the heap, which is the classes, the compiled code and
+          # a stack for each thread, and grows little with the load. So the
+          # limit is the one number to change, and the heap follows it. The
+          # service as it was created used about 155Mi with nothing to do and
+          # 320Mi with two hundred callers at once.
+          resources:
+            requests:
+              cpu: 50m
+              memory: 384Mi
+            limits:
+              memory: 768Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: "golden-app-spring"
+  labels:
+    app.kubernetes.io/name: "golden-app-spring"
+    app.kubernetes.io/component: api
+spec:
+  selector:
+    app.kubernetes.io/name: "golden-app-spring"
+    app.kubernetes.io/component: api
+  ports:
+    # Plain HTTP, inside the cluster. What is in front of this (an Ingress,
+    # a gateway, a load balancer) is where TLS to the outside ends.
+    - name: http
+      port: 80
+      targetPort: http
+---
+# How many of the servers may be taken away on purpose at one time: one. A
+# machine that is being emptied (to be replaced, upgraded, or because the
+# cluster found a cheaper one) asks before it removes each pod, and with
+# nothing here it is told yes for both servers in the same moment. With
+# this, the second is refused until the first one's replacement is ready.
+# It never holds a machine back for good: one server may always go.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: "golden-app-spring"
+  labels:
+    app.kubernetes.io/name: "golden-app-spring"
+    app.kubernetes.io/component: api
+spec:
+  maxUnavailable: 1
+  # A server that is not ready is answering nobody, so it may be removed
+  # whatever the count: one stuck restarting must not be what keeps a
+  # machine from being replaced. (Kubernetes 1.31 and later; on an older
+  # cluster, take this line out.)
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: "golden-app-spring"
+      app.kubernetes.io/component: api

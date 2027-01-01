@@ -78,11 +78,7 @@ export const MADE_OF = {
 const TS_EXAMPLES = ["golden-apps"];
 const RUST_EXAMPLES = ["rust", "rust-apps"];
 
-/**
- * The job of the Java golden project and of the project made from the Java
- * template. The template has no container and no deployment yet, so no
- * clean-room journey goes with it.
- */
+/** The job of the Java golden project and of the projects made from the Java template. */
 const JAVA_EXAMPLES = ["java"];
 
 /**
@@ -104,7 +100,12 @@ export const JOBS_OF = {
     "clean-room-rust-certificate",
     "clean-room-rust-oidc",
   ],
-  "spring-service": JAVA_EXAMPLES,
+  "spring-service": [
+    ...JAVA_EXAMPLES,
+    "clean-room-java",
+    "clean-room-java-certificate",
+    "clean-room-java-oidc",
+  ],
   "rust-fullstack": [
     ...RUST_EXAMPLES,
     "clean-room-rust-fullstack",
@@ -127,7 +128,9 @@ const JAVA_TEMPLATES = ["spring-service"];
 const unique = (jobs) => [...new Set(jobs)];
 const jobsOf = (templates) => unique(templates.flatMap((id) => JOBS_OF[id]));
 const journeysOf = (templates) =>
-  jobsOf(templates).filter((job) => ![...TS_EXAMPLES, ...RUST_EXAMPLES].includes(job));
+  jobsOf(templates).filter(
+    (job) => ![...TS_EXAMPLES, ...RUST_EXAMPLES, ...JAVA_EXAMPLES].includes(job),
+  );
 
 /** Every job a pull request may do without. */
 export const JOBS = jobsOf([...TS_TEMPLATES, ...RUST_TEMPLATES, ...JAVA_TEMPLATES]);
@@ -252,10 +255,17 @@ const RULES = [
     jobs: journeysOf(RUST_TEMPLATES),
   },
   {
+    why: "the Java journeys' own script",
+    under: /^scripts\/clean-room-java\.mjs$/,
+    jobs: journeysOf(JAVA_TEMPLATES),
+  },
+  {
+    // The Java one goes on no cluster, and asks nothing of a deployment. But
+    // `sign-ins.mjs`, which it does use, imports each of these.
     why: "what every journey shares",
     under:
       /^scripts\/(rollout|aws-stand-in|balancer-stand-in|overlay-rules|sign-ins|provider-stand-in)\.mjs$/,
-    jobs: journeysOf([...TS_TEMPLATES, ...RUST_TEMPLATES]),
+    jobs: journeysOf([...TS_TEMPLATES, ...RUST_TEMPLATES, ...JAVA_TEMPLATES]),
   },
   {
     why: "what goes through the TypeScript examples",

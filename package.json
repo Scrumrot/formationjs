@@ -28,6 +28,7 @@
     "check:images": "node scripts/check-base-images.mjs",
     "verify": "node scripts/verify.mjs",
     "clean-room": "node scripts/clean-room.mjs",
+    "clean-room:java": "node scripts/clean-room-java.mjs",
     "clean-room:rust": "node scripts/clean-room-rust.mjs",
     "prove:aws": "node scripts/prove-aws.mjs",
     "local-packages": "node scripts/local-packages.mjs",

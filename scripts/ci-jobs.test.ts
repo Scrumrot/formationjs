@@ -40,9 +40,9 @@ const blocks: Readonly<Record<string, string>> = Object.fromEntries(
 
 /** The jobs that go through the Rust examples: the golden project, and the projects from the templates. */
 const RUST = ["rust", "rust-apps"];
-/** The Java golden project's job. No project is created in Java yet. */
+/** The job of the Java golden project, and of the projects created in Java. */
 const JAVA = ["java"];
-const EXAMPLES = ["golden-apps", ...RUST];
+const EXAMPLES = ["golden-apps", ...RUST, ...JAVA];
 const journeys = (id: string): readonly string[] =>
   (JOBS_OF as Readonly<Record<string, readonly string[]>>)[id]?.filter(
     (job) => !EXAMPLES.includes(job),
@@ -68,8 +68,9 @@ const RUST_SINGLE = [
   "clean-room-rust-single-oidc",
 ];
 const RUST_JOURNEYS = [...RUST_SERVICE, ...RUST_WHOLE, ...RUST_SINGLE];
-/** The journeys of a service alone, in either language: no app is made in any of them. */
-const ALONE = [...TS_SERVICE, ...RUST_SERVICE];
+const JAVA_JOURNEYS = ["clean-room-java", "clean-room-java-certificate", "clean-room-java-oidc"];
+/** The journeys of a service alone, in any language: no app is made in any of them. */
+const ALONE = [...TS_SERVICE, ...RUST_SERVICE, ...JAVA_JOURNEYS];
 
 /** In any order: what is asked of an answer here is which jobs, and the order has its own test. */
 const sorted = (jobs: readonly string[]): readonly string[] => [...jobs].sort();
@@ -110,39 +111,37 @@ describe("what a template is made of", () => {
     ]);
   });
 
-  it("spring-service has the Java examples' job and no journey", () => {
-    expect(JOBS_OF["spring-service"]).toEqual(["java"]);
+  // The Rust service's journey and the Java one's name no template: each is
+  // what its script walks when told nothing.
+  it.each(templateIds)("%s: each of its journeys is one that walks it", (id) => {
+    expect(journeys(id).length).toBeGreaterThan(0);
+
+    journeys(id).forEach((job) => {
+      const asked = /pnpm clean-room[^\n]*/.exec(blocks[job] ?? "")?.[0] ?? "";
+
+      expect(asked).toContain(
+        id.startsWith("rust-")
+          ? "pnpm clean-room:rust"
+          : id === "spring-service"
+            ? "pnpm clean-room:java"
+            : "pnpm clean-room ",
+      );
+      expect(
+        /--template ([a-z-]+)/.exec(asked)?.[1] ??
+          (asked.includes(":java") ? "spring-service" : "rust-service"),
+      ).toBe(id);
+      // And with the way of signing in its name ends with: a template's
+      // journeys differ by that alone, so a job that walked another's would
+      // leave one way unwalked with every name still in place.
+      expect(/--auth ([a-z-]+)/.exec(asked)?.[1] ?? "none", job).toBe(
+        job.endsWith("-certificate")
+          ? "client-certificate"
+          : job.endsWith("-oidc")
+            ? "oidc"
+            : "none",
+      );
+    });
   });
-
-  // The Rust service's journey is the one that names no template: it is
-  // what `clean-room-rust.mjs` walks when told nothing.
-  // The Java service has none yet: nothing builds an image of it or deploys
-  // it. Its job builds it and runs its jar.
-  it.each(templateIds.filter((id) => id !== "spring-service"))(
-    "%s: each of its journeys is one that walks it",
-    (id) => {
-      expect(journeys(id).length).toBeGreaterThan(0);
-
-      journeys(id).forEach((job) => {
-        const asked = /pnpm clean-room[^\n]*/.exec(blocks[job] ?? "")?.[0] ?? "";
-
-        expect(asked).toContain(
-          id.startsWith("rust-") ? "pnpm clean-room:rust" : "pnpm clean-room ",
-        );
-        expect(/--template ([a-z-]+)/.exec(asked)?.[1] ?? "rust-service").toBe(id);
-        // And with the way of signing in its name ends with: a template's
-        // journeys differ by that alone, so a job that walked another's would
-        // leave one way unwalked with every name still in place.
-        expect(/--auth ([a-z-]+)/.exec(asked)?.[1] ?? "none", job).toBe(
-          job.endsWith("-certificate")
-            ? "client-certificate"
-            : job.endsWith("-oidc")
-              ? "oidc"
-              : "none",
-        );
-      });
-    },
-  );
 
   it("the examples of each language are gone through by the job named for them", () => {
     expect(blocks["golden-apps"]).toContain(
@@ -448,13 +447,16 @@ describe("what a change reaches", () => {
     ].forEach((path) => expect(jobsFor([path]), path).toEqual([...RUST, ...JAVA]));
   });
 
-  it("is the Java examples alone, for the Java output, its template and the projects themselves", () => {
-    expect(jobsFor(["packages/project/templates/spring-service/base/build.gradle"])).toEqual(JAVA);
+  it("is the Java examples and journeys, for the Java output and its template, and the examples alone for the projects themselves", () => {
+    expect(jobsFor(["packages/project/templates/spring-service/base/build.gradle"])).toEqual([
+      ...JAVA,
+      ...JAVA_JOURNEYS,
+    ]);
+    expect(jobsFor(["packages/api-spring/src/kit/web.ts"])).toEqual([...JAVA, ...JAVA_JOURNEYS]);
     ["", "-client-certificate", "-oidc"].forEach((which) =>
       expect(jobsFor([`examples/golden-app-spring${which}/README.md`]), which).toEqual(JAVA),
     );
     expect(jobsFor(["scripts/golden-app-java.mjs"])).toEqual(JAVA);
-    expect(jobsFor(["packages/api-spring/src/kit/web.ts"])).toEqual(JAVA);
     expect(jobsFor(["examples/golden-java/gradle.lockfile"])).toEqual(JAVA);
   });
 
@@ -506,11 +508,12 @@ describe("what a change reaches", () => {
       "provider-stand-in",
     ].forEach((script) =>
       expect(sorted(jobsFor([`scripts/${script}.mjs`])), script).toEqual(
-        sorted([...TS_JOURNEYS, ...RUST_JOURNEYS]),
+        sorted([...TS_JOURNEYS, ...RUST_JOURNEYS, ...JAVA_JOURNEYS]),
       ),
     );
     expect(sorted(jobsFor(["scripts/clean-room.mjs"]))).toEqual(sorted(TS_JOURNEYS));
     expect(sorted(jobsFor(["scripts/clean-room-rust.mjs"]))).toEqual(sorted(RUST_JOURNEYS));
+    expect(jobsFor(["scripts/clean-room-java.mjs"])).toEqual(JAVA_JOURNEYS);
   });
 
   it("is what any one of its paths reaches, in the order the jobs are listed", () => {
@@ -560,7 +563,7 @@ describe("what the workflow is told", () => {
 
     const left = summary.split("\n").find((line) => line.startsWith("Not run:")) ?? "";
 
-    expect(summary).toContain("5 of 19 jobs");
+    expect(summary).toContain("5 of 22 jobs");
     expect(left).toContain("`clean-room-fullstack-oidc`");
     expect(left).toContain("`golden-apps`");
     expect(left).not.toContain("`rust`");

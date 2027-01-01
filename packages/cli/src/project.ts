@@ -174,6 +174,7 @@ import type { JavaResource } from "./java.js";
 import {
   ERROR_PATH,
   OWN_CHALLENGE,
+  READY_PATH,
   javaFiles,
   javaFolders,
   javaProblems,
@@ -1004,13 +1005,20 @@ const servedAsWritten = (path: string): boolean =>
 const servedAt = (resource: GeneratedResource): string =>
   `/${resource.module?.slug ?? resource.folder}`;
 
+/** The paths a Java service answers at itself, and what it answers there. */
+const takenInSpring: readonly Readonly<{ path: string; by: string }>[] = [
+  { path: ERROR_PATH, by: "Spring answers a request no route took" },
+  { path: HEALTH_PATH, by: "the service answers its health check" },
+  { path: READY_PATH, by: "the service answers whether it is ready" },
+];
+
 const answeredTwice = (
   openapi: string | undefined,
   entries: readonly Entry[],
   /** Whether the project identifies its callers, and so answers who is calling at a path of its own. */
   asks: boolean,
-  /** Whether its app answers a health check. A Java service has none yet. */
-  checked = true,
+  /** Whether its app is a Java service, which has more paths of its own and starts with no two answers at one. */
+  spring = false,
 ): readonly Diagnostic[] => {
   const elsewhere = 'Serve the description at a path of its own, such as "/openapi.json".';
 
@@ -1038,33 +1046,33 @@ const answeredTwice = (
             : []),
         ]
       : []),
-    ...(checked
-      ? []
-      : entries
-          .filter(({ resource }) => servedAt(resource) === ERROR_PATH)
-          .map(({ index, resource }) =>
-            invalidConfig(
-              `"${resource.name}" would be served under ${ERROR_PATH}, where Spring answers a request no route took, and a service with two answers at one path does not start. Give the resource a different "plural".`,
-              ["resources", String(index), "plural"],
-            ),
-          )),
-    ...(!checked && openapi === ERROR_PATH
-      ? [
+    ...(spring ? takenInSpring : []).flatMap(({ path, by }) => [
+      ...entries
+        .filter(({ resource }) => servedAt(resource) === path)
+        .map(({ index, resource }) =>
           invalidConfig(
-            `"openapi" is "${openapi}", where Spring answers a request no route took, and a service with two answers at one path does not start. ${elsewhere}`,
-            ["server", "openapi"],
+            `"${resource.name}" would be served under ${path}, where ${by}, and a service with two answers at one path does not start. Give the resource a different "plural".`,
+            ["resources", String(index), "plural"],
           ),
-        ]
-      : []),
+        ),
+      ...(openapi === path
+        ? [
+            invalidConfig(
+              `"openapi" is "${openapi}", where ${by}, and a service with two answers at one path does not start. ${elsewhere}`,
+              ["server", "openapi"],
+            ),
+          ]
+        : []),
+    ]),
     ...entries
-      .filter(({ resource }) => checked && servedAt(resource) === HEALTH_PATH)
+      .filter(({ resource }) => !spring && servedAt(resource) === HEALTH_PATH)
       .map(({ index, resource }) =>
         invalidConfig(
           `"${resource.name}" would be served under ${HEALTH_PATH}, which the app answers itself: it is its health check, and it answers before any resource is asked, so a list of these would never be reached. Give the resource a different "plural".`,
           ["resources", String(index), "plural"],
         ),
       ),
-    ...(checked && openapi === HEALTH_PATH
+    ...(!spring && openapi === HEALTH_PATH
       ? [
           invalidConfig(
             `"openapi" is "${openapi}", which is the app's own health check. That answers first, so the description would never be served. ${elsewhere}`,
@@ -2501,7 +2509,7 @@ export const generateProject = async (
               entry.resource.java !== undefined,
           ),
           auth !== undefined,
-          language !== "java",
+          language === "java",
         );
   const first = [
     ...diagnostics,

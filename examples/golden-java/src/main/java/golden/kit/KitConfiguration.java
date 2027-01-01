@@ -21,23 +21,30 @@ import org.springframework.boot.web.server.WebServerFactoryCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.env.Environment;
 
 /**
  * What the kit needs of the server it runs in. An app that scans the kit's package has it, and
  * any other imports it.
  */
 @Configuration(proxyBeanMethods = false)
-@Import(ErrorAnswers.class)
+@Import({ErrorAnswers.class, Health.class})
 public class KitConfiguration {
     /** Characters a browser leaves as they are in an address, and Tomcat refuses unless told. */
     private static final String AS_SENT = "\"<>[\\]^`{|}";
 
     @Bean
-    WebServerFactoryCustomizer<TomcatServletWebServerFactory> addressesAsSent() {
+    WebServerFactoryCustomizer<TomcatServletWebServerFactory> addressesAsSent(Leaving leaving) {
         return factory -> {
             factory.addConnectorCustomizers(KitConfiguration::takeAsSent);
-            factory.addEngineValves(new Unreadable());
+            factory.addEngineValves(new Unreadable(leaving));
         };
+    }
+
+    /** Asked for by the server as it is made, so a setting it cannot go by stops the start. */
+    @Bean
+    Leaving leaving(Environment environment) {
+        return Leaving.after(environment.getProperty(Leaving.SETTING));
     }
 
     /**
@@ -103,14 +110,18 @@ public class KitConfiguration {
      *
      * <p>It also leaves the address at the other end of the connection where {@link Arrival} finds
      * it. A setting ({@code server.forward-headers-strategy}) puts what a header claims in place
-     * of the one the request gives.
+     * of the one the request gives. And while the service is {@link Leaving}, it has every answer
+     * ask for the connection to be closed, whatever makes that answer.
      */
     private static final class Unreadable extends ValveBase {
         private static final byte[] NOT_FOUND =
                 Json.text(Answer.NOT_FOUND.body()).getBytes(StandardCharsets.UTF_8);
 
-        Unreadable() {
+        private final Leaving leaving;
+
+        Unreadable(Leaving leaving) {
             super(true);
+            this.leaving = leaving;
         }
 
         @Override
@@ -119,6 +130,9 @@ public class KitConfiguration {
             // No app was found for an address that cannot be read. The rest goes by the address
             // as the client wrote it, with nothing decoded and nothing left out.
             request.setAttribute(Arrival.PEER, request.getPeerAddr());
+            if (leaving.hasBegun()) {
+                response.setHeader("Connection", "close");
+            }
             if (request.getContext() != null
                     && isPlain(request.getRequestURI(), request.getContext().getPath())) {
                 getNext().invoke(request, response);

@@ -37,7 +37,7 @@
 // by it.
 //
 // What it finds is mended in the templates, in every place it names, and the
-// examples are then made again (`pnpm golden:app`, `pnpm golden:app:rust`):
+// examples are then made again (`pnpm golden:app`, `pnpm golden:app:rust`, `pnpm golden:app:java`):
 // they hold copies of the same lines.
 import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -447,7 +447,7 @@ const main = async () => {
   if (faults.length > 0) {
     console.error(`\nImages that are not what their tags name today:\n\n${faults.join("\n")}\n`);
     console.error(
-      "Put each digest where it is named, with its tag, then make the examples again (pnpm golden:app, pnpm golden:app:rust) and commit both. An image that is meant to be named by tag alone goes in BY_TAG in scripts/check-base-images.mjs, with why.",
+      "Put each digest where it is named, with its tag, then make the examples again (pnpm golden:app, pnpm golden:app:rust, pnpm golden:app:java) and commit both. An image that is meant to be named by tag alone goes in BY_TAG in scripts/check-base-images.mjs, with why.",
     );
 
     return 1;
