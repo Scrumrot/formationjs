@@ -2924,17 +2924,37 @@ header), since the service decides access for itself and trusts no gateway to ha
 
 What to know before joining one:
 
-- A field below `Query` and `Mutation` takes no alias here, as in any graph formation
-  writes. A query to the gateway that renames such a field, where the gateway passes the
-  name on, is refused by the service.
+- **Aliases.** A gateway passes on the names its own caller gave, so a field of a record
+  may have an alias here, which it may not in a project that says `"graph"`:
+  `{ team(id: "...") { title: name } }`. One field of one record has one name in a request.
+  The same field under two (`a: name b: name`) refuses the whole request with a 422,
+  wherever in the document the two are, since it is one value answered twice and a document
+  has room for hundreds. The key and `__typename` may have two names, because a gateway
+  asks for both whatever its caller called them. An alias has at most 64 characters, and a
+  gateway that writes a prefix of its own before one (`a0_`) leaves its caller fewer.
+  `_service`, its `sdl` and the fields of a page (`items`, `total`, `next`) take none, so a
+  caller of the gateway who renames one of those is refused.
+- **Two names in two places.** A gateway may ask for the records of several fields of its
+  answer in one selection. Where two of those fields are of one type, and each gives a field
+  of it a name of its own (`{ shift { lead: team { a: name } other: team { b: name } } }`), the
+  service is asked for one field under two names and refuses the fetch. Give it one name in
+  both.
+- **A refused fetch may look like nothing.** Where the service refuses a fetch of records, as
+  it does one of more than 201, what the gateway's caller is told is the gateway's to decide.
+  The one that was run says nothing where the field may be null: the answer is null, with no
+  error. It did the same with a record the caller may not read where one fetch was of several
+  types. The service's own answer says why, and a project that keeps its reads has it on
+  record.
 - Two services that each have a type of one name, with a field of one name besides its key,
   do not compose: a field belongs to one service unless it says it is shared
   (`@shareable`), which formation does not write. Nor does it write `@external`,
   `@requires`, `@provides`, `@override`, a key of several fields, or a field that points at
   an entity of another service.
-- No gateway is written and none was run. The schema is composed in formation's own tests
-  with `@theguild/federation-composition`, alone and with a second service's, and
-  `_entities` is asked with the query a router sends.
+- No gateway is written. One is run in formation's own tests: `@graphql-tools/federation`
+  6.0, over two generated services and one written by hand, composed with
+  `@theguild/federation-composition`. It asks for records by their keys, as each kind of
+  caller, and what it sends the service is held beside what it answers. Apollo's gateway and
+  router were not run.
 
 It is refused beside Axum and Spring, where it is not built yet.
 

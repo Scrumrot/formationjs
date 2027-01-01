@@ -50,7 +50,7 @@ type Stated = Readonly<{
 const READS: ResourceOptions = { operations: ["list", "read"] };
 
 /** A project of these resources, as whatever writes the modules is told of it. */
-const project = (stated: readonly Stated[], audited?: Audited): GraphInput => {
+const project = (stated: readonly Stated[], audited?: Audited, subgraph = false): GraphInput => {
   const forms = stated.map(({ name, fields, options }) => ({
     form: { name, fields, diagnostics: [] },
     options: { ...READS, ...options },
@@ -63,7 +63,7 @@ const project = (stated: readonly Stated[], audited?: Audited): GraphInput => {
 
     return outcome.value;
   });
-  const schema = graphSchemaOf(resources);
+  const schema = graphSchemaOf(resources, { subgraph });
 
   if (schema.kind === "failed") throw new Error(JSON.stringify(schema.diagnostics));
 
@@ -97,6 +97,31 @@ const lines = (module: string, words: string): readonly string[] =>
 const starting = (module: string, words: string): readonly string[] =>
   lines(module, words).filter((line) => line.startsWith(words));
 
+describe("the names a request may give the fields of a record", () => {
+  it("are a subgraph's alone: any other graph takes none, and is written nothing about them", () => {
+    const graph = emitGraph(project([thread, message]));
+    const subgraph = emitGraph(project([thread, message], undefined, true));
+
+    expect(lines(subgraph, "MAX_NAME =")).toEqual([
+      `export const MAX_NAME = ${GRAPH_LIMITS.name};`,
+    ]);
+    expect(subgraph).toContain("const misnamed = ");
+    expect(graph).not.toMatch(/MAX_NAME|misnamed|Names|kind: "part"/);
+    expect(graph).toContain("Asks for a field below Query under another name");
+  });
+
+  it("are looked for where a project has no entity too, whose records are only listed", () => {
+    const listed = emitGraph(
+      project([{ ...thread, options: { operations: ["list"] } }], undefined, true),
+    );
+
+    expect(listed).toContain("const misnamed = ");
+    // Only the type may have a second name there, since no record has a key to find it by.
+    expect(listed).toContain('if (name !== "__typename") return true;');
+    expect(listed).not.toContain("ENTITIES");
+  });
+});
+
 describe("what one request may ask for", () => {
   it("is counted from what a page of a list is on the routes", () => {
     // The largest page and one record each of its records points at, and the
@@ -111,6 +136,7 @@ describe("what one request may ask for", () => {
       document: 8_000,
       key: 16_384,
       match: 1_024,
+      name: 64,
     });
     expect([MAX_LIMIT, CSV_LIMIT]).toEqual([200, 10_000]);
   });
