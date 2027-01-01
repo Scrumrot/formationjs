@@ -210,7 +210,7 @@ final class Notes {
     }
 
     /** Notes in memory, all of them made at one moment. */
-    static final class Memory extends MemoryRepository<String, Note, Input> {
+    static class Memory extends MemoryRepository<String, Note, Input> {
         Memory() {
             this(NOTE);
         }

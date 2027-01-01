@@ -110,6 +110,13 @@ final class Texts {
         return new String(out, 0, length, StandardCharsets.UTF_8);
     }
 
+    /** Text with U+FFFD for each half of a surrogate pair that stands alone: what has bytes. */
+    static String wellFormed(String text) {
+        int[] points = text.codePoints().map(point -> isHalf(point) ? 0xfffd : point).toArray();
+
+        return new String(points, 0, points.length);
+    }
+
     /** Text as one segment of an address, encoded as {@code encodeURIComponent} does. */
     static String encoded(String text) {
         StringBuilder out = new StringBuilder();

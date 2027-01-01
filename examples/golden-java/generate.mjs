@@ -36,9 +36,11 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "nod
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { emitGraphRoutes } from "@formationjs/api-hono";
 import {
   emitSpringApp,
   emitSpringBuild,
+  emitSpringGraph,
   emitSpringKit,
   emitSpringMigrations,
   emitSpringOpenApi,
@@ -53,6 +55,7 @@ import {
   resourceFromForm,
   targetFromForm,
 } from "@formationjs/resource";
+import { emitGraph, emitGraphSchema, graphSchemaOf } from "@formationjs/server-kit";
 import { format } from "prettier";
 
 // Built before this runs, as for every golden that runs the CLI.
@@ -200,6 +203,85 @@ const table = (name, rows) => ({
   content: JSON.stringify(rows),
 });
 
+// ---- GraphQL ----------------------------------------------------------------------
+//
+// One graph over the thirteen resources that are open, and a TypeScript one
+// over the same thirteen, made from the same schema by the emitters a project
+// on Hono has its own from: the spec holds the first to the second. It reads
+// and writes nothing. The six with rules are not in it, since the Java graph
+// does not ask who is calling yet and refuses a resource that has to know.
+
+const TWIN = "typescript/graphql";
+
+/** Where the TypeScript handlers of each open resource are, which are other goldens'. */
+const TWINS = {
+  orders: "golden-api/src/generated",
+  products: "golden-api/src/generated",
+  books: "golden-api/src/generated",
+  devices: "golden-api/src/generated",
+  seats: "golden-api/src/generated",
+  tags: "golden-api/src/generated",
+  oddities: "golden-rust/typescript",
+  visits: "golden-rust/typescript",
+  tokens: "golden-rust/typescript",
+  teams: "golden-api/linked/src",
+  badges: "golden-api/linked/src",
+  desks: "golden-api/linked/src",
+  members: "golden-api/linked/src",
+};
+
+const moduleOf = (name, file) => {
+  if (!Object.hasOwn(TWINS, name)) throw new Error(`there is no TypeScript service for ${name}`);
+  return `../../../${TWINS[name]}/${name}/${file}`;
+};
+
+/** The TypeScript graph, as files of this example's. */
+const twinOf = async (schema, resources) => {
+  const named = resources.map((resource) => ({ resource, name: resource.plural.toLowerCase() }));
+  const app = "./repositories";
+  const files = [
+    { path: "schema.ts", content: emitGraphSchema(schema) },
+    {
+      path: "graph.ts",
+      content: emitGraph({
+        schema,
+        served: named.map(({ resource, name }) => ({
+          resource,
+          name,
+          handlers: moduleOf(name, "handlers"),
+          guarded: false,
+        })),
+        app,
+      }),
+    },
+    { path: "routes.ts", content: emitGraphRoutes({ app, identifies: false, records: false }) },
+    {
+      path: "repositories.ts",
+      content: [
+        ...named.map(
+          ({ resource, name }) =>
+            `import type { ${resource.name}Repository } from "${moduleOf(name, "repository")}";`,
+        ),
+        "",
+        "/** The storage of each resource, as an app module says it where there is one. */",
+        "export type Repositories = Readonly<{",
+        ...named.map(({ resource, name }) => `${name}: ${resource.name}Repository;`),
+        "}>;",
+        "",
+      ].join("\n"),
+    },
+  ];
+
+  return Promise.all(
+    files.map(async ({ path, content }) => ({
+      path: `${TWIN}/${path}`,
+      // Named, since prettier writes an arrow's type parameter another way where
+      // it cannot tell the file from a `.tsx` one.
+      content: HEADER + (await format(content, { filepath: path, printWidth: 100 })),
+    })),
+  );
+};
+
 const generate = async () => {
   execFileSync(
     process.execPath,
@@ -215,10 +297,20 @@ const generate = async () => {
     })),
   ]);
   const rules = rulesOf(resources);
+  // The open ones again, as a graph that reads and writes nothing is given them.
+  const readable = await resourcesOf(
+    SCHEMAS.map((entry) => ({ ...entry, operations: ["list", "read"] })),
+  );
+  const graph = valueOf("graphql", graphSchemaOf(readable));
   const files = [
     ...filesOf(
       "build",
-      emitSpringBuild({ name: "golden-java", basePackage: BASE, database: DATABASE }),
+      emitSpringBuild({
+        name: "golden-java",
+        basePackage: BASE,
+        database: DATABASE,
+        graphql: true,
+      }),
     ),
     ...filesOf("kit", emitSpringKit({ basePackage: BASE, database: DATABASE })),
     ...filesOf(
@@ -263,6 +355,13 @@ const generate = async () => {
         securityScheme: SECURITY_SCHEME,
       }),
     ),
+    ...filesOf(
+      "graphql",
+      emitSpringGraph({
+        basePackage: BASE,
+        served: readable.map((resource) => ({ resource })),
+      }),
+    ),
     callersClass(BASE),
     // From nothing each time, so this example has one migration however often
     // the schema changes. A project's are written once and added to.
@@ -272,6 +371,7 @@ const generate = async () => {
     ),
     table("patterns", patternTable()),
     table("numbers", numberTable()),
+    ...(await twinOf(graph, readable)),
   ];
 
   // Taken away first, so that a file no longer written is no longer there. Every
@@ -286,6 +386,8 @@ const generate = async () => {
   ["main", "test"].forEach((source) =>
     rmSync(join(here, "src", source, "resources"), { recursive: true, force: true }),
   );
+
+  rmSync(join(here, TWIN), { recursive: true, force: true });
 
   await Promise.all(
     files.map(async (file) => {
