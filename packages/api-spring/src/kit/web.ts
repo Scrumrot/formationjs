@@ -132,7 +132,7 @@ import jakarta.servlet.http.HttpServletRequest;
 /** Reads a request's body as JSON, or refuses it. */
 final class Bodies {
     /** How long a body may be. It is read no further than this, whatever length it said it was. */
-    private static final int MAX_BYTES = 102_400;
+    static final int MAX_BYTES = 102_400;
 
     private static final Answer NOT_SAID_JSON =
             Answer.refusal(
@@ -925,6 +925,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiFunction;
+import java.util.function.Function;
 import java.util.function.UnaryOperator;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -958,29 +959,46 @@ public final class Handlers<K, R, I> {
         this.lists = new Lists<>(resource);
     }
 
+    /** What kind of record it is that these answer for. */
+    String name() {
+        return resource.name();
+    }
+
     ResponseEntity<byte[]> list(HttpServletRequest request) {
         return intake.answered(
-                resource,
-                Operation.LIST,
-                null,
-                request,
-                caller -> {
-                    ListQuery<R> query = lists.read(request.getQueryString());
-                    boolean cursors = query.order().cursors();
-                    Page<R> page =
-                            repository.list(caller, cursors ? Lists.andOneMore(query) : query);
-                    int shown = (int) Math.min(page.items().size(), query.limit());
+                resource, Operation.LIST, null, request, listed(request.getQueryString()));
+    }
 
-                    return new Answer(200, lists.answer(query, page), Map.of(), null, shown);
-                });
+    /**
+     * The same page, as data, for whatever asks for one in a request that is not for its address:
+     * with the query that address would have had. Under the same rule, and on record the same.
+     */
+    Answer list(HttpServletRequest request, String query) {
+        return intake.asked(resource, Operation.LIST, null, request, listed(query));
+    }
+
+    private Function<Caller, Answer> listed(String asked) {
+        return caller -> {
+            ListQuery<R> query = lists.read(asked);
+            boolean cursors = query.order().cursors();
+            Page<R> page = repository.list(caller, cursors ? Lists.andOneMore(query) : query);
+            int shown = (int) Math.min(page.items().size(), query.limit());
+
+            return new Answer(200, lists.answer(query, page), Map.of(), null, shown);
+        };
     }
 
     ResponseEntity<byte[]> read(HttpServletRequest request) {
-        return onOne(
-                Operation.READ,
-                request,
-                (caller, key) ->
-                        repository.read(caller, key).map(this::found).orElse(Answer.NOT_FOUND));
+        return onOne(Operation.READ, request, this::held);
+    }
+
+    /** The same record, as data, by a key that no address names. */
+    Answer read(HttpServletRequest request, String key) {
+        return intake.asked(resource, Operation.READ, key, request, onKey(key, this::held));
+    }
+
+    private Answer held(Caller caller, K key) {
+        return repository.read(caller, key).map(this::found).orElse(Answer.NOT_FOUND);
     }
 
     ResponseEntity<byte[]> create(HttpServletRequest request) {
@@ -1077,16 +1095,15 @@ public final class Handlers<K, R, I> {
         String address = request.getRequestURI();
         String segment = Texts.decoded(address.substring(address.lastIndexOf('/') + 1));
 
-        return intake.answered(
-                resource,
-                operation,
-                segment,
-                request,
-                caller -> {
-                    K key = resource.keyType().reader().apply(segment);
+        return intake.answered(resource, operation, segment, request, onKey(segment, made));
+    }
 
-                    return key == null ? Answer.NOT_FOUND : made.apply(caller, key);
-                });
+    private Function<Caller, Answer> onKey(String text, BiFunction<Caller, K, Answer> made) {
+        return caller -> {
+            K key = resource.keyType().reader().apply(text);
+
+            return key == null ? Answer.NOT_FOUND : made.apply(caller, key);
+        };
     }
 
     /** Writes over a record what is made of it as it is held. Both are its JSON. */

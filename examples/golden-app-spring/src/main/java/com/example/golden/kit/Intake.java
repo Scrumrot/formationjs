@@ -35,16 +35,44 @@ public final class Intake {
             String key,
             HttpServletRequest request,
             Function<Caller, Answer> made) {
-        Guard guard = resource.guard();
-        Arrival arrival = guard.records(operation) ? Arrival.of(request) : null;
+        Arrival arrival = arrival(resource, operation, request);
+
+        return asked(resource, operation, key, request, arrival, made)
+                .response(arrival == null ? null : arrival.request());
+    }
+
+    /** The same answer, as data, for a request that is not for this alone. */
+    Answer asked(
+            Resource<?, ?, ?> resource,
+            Operation operation,
+            String key,
+            HttpServletRequest request,
+            Function<Caller, Answer> made) {
+        return asked(
+                resource, operation, key, request, arrival(resource, operation, request), made);
+    }
+
+    /** How a request arrived, or null where nothing of it is put on record. */
+    private static Arrival arrival(
+            Resource<?, ?, ?> resource, Operation operation, HttpServletRequest request) {
+        Arrival arrival = resource.guard().records(operation) ? Arrival.of(request) : null;
 
         if (arrival != null) {
             // For the page a fault is answered with, which names its request too.
             request.setAttribute(Arrival.REQUEST_ID, arrival.request());
         }
+        return arrival;
+    }
 
+    private Answer asked(
+            Resource<?, ?, ?> resource,
+            Operation operation,
+            String key,
+            HttpServletRequest request,
+            Arrival arrival,
+            Function<Caller, Answer> made) {
         Asked asked = new Asked(resource.slug(), operation, key, arrival);
-        Caller caller = guard.access().asks() ? caller(request, asked) : null;
+        Caller caller = resource.guard().access().asks() ? caller(request, asked) : null;
         Answer answer;
 
         try {
@@ -54,7 +82,7 @@ public final class Intake {
             throw failed;
         }
         put(asked, caller, answer);
-        return answer.response(arrival == null ? null : arrival.request());
+        return answer;
     }
 
     /** What is known of a request before it is answered. */

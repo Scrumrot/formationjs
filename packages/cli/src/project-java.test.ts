@@ -861,7 +861,6 @@ describe("the template's own files", () => {
   // The versions a created project builds with are the ones that are built and
   // looked up in an advisory database here, and not a second list of them.
   it.each([
-    "gradle.lockfile",
     "buildscript-gradle.lockfile",
     "gradle/wrapper/gradle-wrapper.properties",
     WRAPPER_JAR,
@@ -871,5 +870,24 @@ describe("the template's own files", () => {
     expect((await readFile(join(base, path))).equals(await readFile(new URL(path, golden)))).toBe(
       true,
     );
+  });
+
+  // The example answers GraphQL, which no created project can ask for yet. So
+  // its lock file holds that library and what it brings, and nothing else more.
+  it("gradle.lockfile is that one too, less the libraries of its GraphQL", async () => {
+    const linesIn = async (path: string | URL): Promise<readonly string[]> =>
+      (await readFile(path, "utf8")).split("\n");
+    const [created, example] = await Promise.all([
+      linesIn(join(base, "gradle.lockfile")),
+      linesIn(new URL("gradle.lockfile", golden)),
+    ]);
+    const more = example.filter((line) => !created.includes(line));
+
+    expect(more.map((line) => line.split(":").slice(0, 2).join(":"))).toEqual([
+      "com.graphql-java:graphql-java",
+      "com.graphql-java:java-dataloader",
+      "org.reactivestreams:reactive-streams",
+    ]);
+    expect(created).toEqual(example.filter((line) => !more.includes(line)));
   });
 });

@@ -2305,8 +2305,9 @@ UI kit (C#, Python, USWDS) is started until the list is done.
    - **No regular expression library.** Java has no JavaScript engine for a schema's
      `pattern`. The emitter translates the patterns that mean the same in
      `java.util.regex`, proves each against JavaScript, and refuses the rest by name.
-   - **It answers GraphQL too**, as an option beside the routes, through Spring for
-     GraphQL, which takes a schema document as text.
+   - **It answers GraphQL too**, as an option beside the routes, through graphql-java and
+     not Spring for GraphQL: the limits on a request and the words of a refusal are
+     formation's own, and the endpoint has to ask for them in its own order.
 
    Built (2026-12-30): `packages/api-spring` and
    `examples/golden-java`, which the emitter is called for directly. Every resource the
@@ -2446,8 +2447,33 @@ spring-service` writes a Gradle project, and `formation sync` and `formation add
    (`CrossSite`), held to the list of cases the other two languages have. The routes' rule about
    a body's type already refused such a write, and it is the second of the two here too.
 
+   GraphQL queries are built for the emitter and not for a project (2027-01-01):
+   `emitSpringGraph`, which `examples/golden-java` is made with. `POST /graphql` answers one
+   record by its key, a list as the routes give it, and the record a field points at, each
+   through the resource's own handler and one after another. graphql-java (26.2, the version
+   Spring Boot manages) parses a document and holds it to the schema. What is formation's is
+   the syntax check that says where a document is wrong, the limits, which a document is held
+   to before the library validates it, the reading of values, and the run. Nothing the library
+   says of a document is passed on. The service is sent the requests the Rust service is held
+   by (`examples/golden-rust/spec/graphql-requests.ts`) and answers as the TypeScript service
+   does, body and places, but for six of them, each pinned with both answers in
+   `examples/golden-java/spec/graphql.test.ts`. Three are refused for an operation that is not
+   the one run, which is counted as it is in Rust. Left: mutations, a resource with access
+   rules, a project that puts its reads on record, and a way to ask for it in a config. Each
+   of the first three is refused by name.
+
+   Reviewed on 2027-01-01 before it was pushed. One fault was found and is fixed: what is
+   asked below a field was found again for every element of a list inside a record, which no
+   limit counts, so a few thousand characters over records with long lists took seconds. A
+   key with half a surrogate pair in it read the record with a question mark there on
+   Postgres, which is fixed too. Left, and true of all three languages: an answer is not held
+   to a size. A list inside a record is counted as one field however long it is, so ten lists
+   of long records are ten times what `GET` gives. And a filter's text may be as long as the
+   body, where a route is held by the length of an address. A number with an exponent of over
+   ten digits is answered 400 on Java, where TypeScript runs the query and refuses the field.
+
    Not built, and each refused by name with no file written: CSV, a followed list, state
-   moves, a field only the app can fill, GraphQL, tools, a typed client, a web app in front
+   moves, a field only the app can fill, GraphQL in a project, tools, a typed client, a web app in front
    of a Java service, any database but PostgreSQL, and `formation adopt` and `formation
 resource` in Java. CSV has no key in a config: the emitter alone can be asked for it.
 

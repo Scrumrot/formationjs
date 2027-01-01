@@ -29,6 +29,8 @@ export {
   emitSpringBuild,
   isJavaRelease,
 } from "./build.js";
+export type { SpringGraphInput, SpringGraphOutput, SpringGraphServed } from "./graph.js";
+export { emitSpringGraph } from "./graph.js";
 export { READY_PATH } from "./kit/health.js";
 export { KIT_CLASSES, KIT_FOLDER } from "./kit/index.js";
 export type { SpringMigrationsInput, SpringMigrationsOutput } from "./migrations.js";
@@ -62,6 +64,8 @@ export { translatePattern } from "./pattern.js";
  *       OrderRoutes                       the controller
  *     src/main/resources/db/changelog/    `emitSpringMigrations`, for all of them at once
  *     src/main/resources/openapi.json     `emitSpringOpenApi`, the same, with the route that serves it
+ *     src/main/resources/schema.graphqls  `emitSpringGraph`, the schema of the GraphQL beside the
+ *                                         routes, with what answers it (in the kit)
  *     src/test/...                        a test of each, beside them
  *
  * It answers as the TypeScript adapters' routes do, over the same contract:

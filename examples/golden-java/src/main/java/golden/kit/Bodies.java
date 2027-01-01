@@ -14,7 +14,7 @@ import jakarta.servlet.http.HttpServletRequest;
 /** Reads a request's body as JSON, or refuses it. */
 final class Bodies {
     /** How long a body may be. It is read no further than this, whatever length it said it was. */
-    private static final int MAX_BYTES = 102_400;
+    static final int MAX_BYTES = 102_400;
 
     private static final Answer NOT_SAID_JSON =
             Answer.refusal(

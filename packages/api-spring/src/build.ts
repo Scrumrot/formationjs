@@ -74,6 +74,8 @@ export type SpringBuildInput = Readonly<{
    * send one. What reads the token is the template's and is not made here.
    */
   bearerTokens?: boolean;
+  /** Adds what reads a GraphQL document, for a project with the files of `emitSpringGraph`. */
+  graphql?: boolean;
 }>;
 
 export type SpringBuildOutput = Readonly<{
@@ -112,6 +114,17 @@ const TOKEN_DEPENDENCIES = `
     // Checks a bearer token's signature and its claims: Spring Security's token decoder, and none of
     // its filters. Who may do what is decided by the generated handlers, and by nothing else.
     implementation 'org.springframework.security:spring-security-oauth2-jose'
+`;
+
+/**
+ * What reads a GraphQL document and holds it to a schema. The library alone, at
+ * the version Boot manages. Boot's starter for it (Spring for GraphQL) would
+ * serve an endpoint of its own beside the kit's, under none of the kit's limits.
+ */
+const GRAPHQL_DEPENDENCIES = `
+    // Reads a GraphQL document and holds it to the schema. What a request may ask for, and how it is
+    // answered, is the kit's (Graph), which uses nothing else of this.
+    implementation 'com.graphql-java:graphql-java'
 `;
 
 /**
@@ -158,6 +171,7 @@ const buildSource = (
   basePackage: string,
   database: "postgres" | undefined,
   bearerTokens: boolean,
+  graphql: boolean,
 ): string =>
   `// What the plugins below bring to the build is locked too. This block comes first: Gradle takes
 // only a few kinds of block before the plugins, and has resolved them by the end of theirs.
@@ -199,7 +213,7 @@ dependencies {
     // The versions Spring Boot was tested with, for everything below that names none.
     implementation platform(org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES)
     implementation 'org.springframework.boot:spring-boot-starter-webmvc'
-${bearerTokens ? TOKEN_DEPENDENCIES : ""}${database === undefined ? "" : DATABASE_DEPENDENCIES}
+${bearerTokens ? TOKEN_DEPENDENCIES : ""}${graphql ? GRAPHQL_DEPENDENCIES : ""}${database === undefined ? "" : DATABASE_DEPENDENCIES}
     testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
 }
 
@@ -366,11 +380,15 @@ export const emitSpringBuild = ({
   javaRelease = DEFAULT_JAVA_RELEASE,
   database,
   bearerTokens = false,
+  graphql = false,
 }: SpringBuildInput): SpringBuildOutput =>
   isJavaRelease(javaRelease)
     ? {
         files: [
-          { path: "build.gradle", content: buildSource(basePackage, database, bearerTokens) },
+          {
+            path: "build.gradle",
+            content: buildSource(basePackage, database, bearerTokens, graphql),
+          },
           { path: "settings.gradle", content: settingsSource(name) },
           { path: "gradle.properties", content: propertiesSource(javaRelease) },
           ...(database === undefined

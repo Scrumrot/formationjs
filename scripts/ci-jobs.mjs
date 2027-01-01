@@ -213,7 +213,7 @@ const RULES = [
     // that are kept there. The rest of the project is Rust's alone.
     why: "what the Rust service is made from and asked, which the Java one is too",
     under:
-      /^examples\/golden-rust\/(spec\/(agreement|descriptions|journeys|serving)\.ts$|typescript\/|(linked\/)?schemas\/)/,
+      /^examples\/golden-rust\/(spec\/(agreement|descriptions|graphql-asking|graphql-requests|journeys|serving)\.ts$|typescript\/|(linked\/)?schemas\/)/,
     jobs: [...RUST_EXAMPLES, ...JAVA_EXAMPLES],
   },
   {

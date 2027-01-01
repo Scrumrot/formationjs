@@ -304,10 +304,10 @@ const mavenDefaults = [
  *
  * The Java template carries the same two files to every project created from
  * it, and the wrapper with them. They are not read here: a test holds each to
- * the example's byte for byte (packages/cli/src/project-java.test.ts), so what
- * is asked of one is asked of both. A project that checks bearer tokens has
- * libraries more, and a lock file of its own that no example of the emitter's
- * has: that one is read where the template keeps it.
+ * the example's (packages/cli/src/project-java.test.ts), less the libraries of
+ * the example's GraphQL, so what is asked of one is asked of both. A project
+ * that checks bearer tokens has libraries more, and a lock file of its own that
+ * no example of the emitter's has: that one is read where the template keeps it.
  *
  * Both by name and not looked for: one that is not there is a build whose
  * versions nobody is checking, and has to fail.
