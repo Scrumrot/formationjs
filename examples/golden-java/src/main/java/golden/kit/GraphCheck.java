@@ -31,6 +31,7 @@ import graphql.schema.CoercingParseLiteralException;
 import graphql.schema.GraphQLInputType;
 import graphql.schema.GraphQLList;
 import graphql.schema.GraphQLNonNull;
+import graphql.schema.GraphQLObjectType;
 import graphql.schema.GraphQLScalarType;
 import graphql.schema.GraphQLSchema;
 import graphql.schema.idl.RuntimeWiring;
@@ -75,7 +76,10 @@ final class GraphCheck {
     /** The two directives a query is answered with. The library knows others by itself. */
     private static final Set<String> DIRECTIVES = Set.of("skip", "include");
 
-    /** What the library says that is no fault of a document, or not where one is. */
+    /**
+     * What the library says that is no fault of a document, or not where one is. An operation the
+     * schema has no type for is not the one that is run, and there is nothing to hold it to.
+     */
     private static final Set<ValidationErrorType> SILENT =
             Set.of(
                     ValidationErrorType.UnknownOperation,
@@ -117,6 +121,15 @@ final class GraphCheck {
         return schema;
     }
 
+    /** The type whose fields an operation asks for, or null where the schema has none for it. */
+    GraphQLObjectType rootOf(OperationDefinition operation) {
+        return switch (operation.getOperation()) {
+            case QUERY -> schema.getQueryType();
+            case MUTATION -> schema.getMutationType();
+            case SUBSCRIPTION -> null;
+        };
+    }
+
     /** A document, or where it stops being one. */
     record Parsed(Document document, int brokenAt) {}
 
@@ -154,7 +167,6 @@ final class GraphCheck {
                                 rule -> true,
                                 Locale.ROOT,
                                 QueryComplexityLimits.NONE);
-        // A mutation that is not the one to run is nothing this schema has to say anything of.
         // Where there are as many errors as are looked for, there may be more, and it says so.
         List<ValidationError> telling =
                 errors.stream()

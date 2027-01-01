@@ -36,34 +36,69 @@ import type {
   ValueNode,
 } from "graphql";
 
-import type { Repositories } from "./repositories";
-import { createOrderHandlers } from "../../../golden-api/src/generated/orders/handlers";
-import { createProductHandlers } from "../../../golden-api/src/generated/products/handlers";
-import { createBookHandlers } from "../../../golden-api/src/generated/books/handlers";
-import { createDeviceHandlers } from "../../../golden-api/src/generated/devices/handlers";
-import { createSeatHandlers } from "../../../golden-api/src/generated/seats/handlers";
-import { createTagHandlers } from "../../../golden-api/src/generated/tags/handlers";
-import { createOddityHandlers } from "../../../golden-rust/typescript/oddities/handlers";
+import type { Arrived, Audit, AuditEntry, Repositories } from "./repositories";
+import {
+  TOO_LARGE as TOO_LARGE_1,
+  createOrderHandlers,
+} from "../../../golden-api/src/generated/orders/handlers";
+import {
+  TOO_LARGE as TOO_LARGE_2,
+  createProductHandlers,
+} from "../../../golden-api/src/generated/products/handlers";
+import {
+  TOO_LARGE as TOO_LARGE_3,
+  createBookHandlers,
+} from "../../../golden-api/src/generated/books/handlers";
+import {
+  TOO_LARGE as TOO_LARGE_4,
+  createDeviceHandlers,
+} from "../../../golden-api/src/generated/devices/handlers";
+import {
+  TOO_LARGE as TOO_LARGE_5,
+  createSeatHandlers,
+} from "../../../golden-api/src/generated/seats/handlers";
+import {
+  TOO_LARGE as TOO_LARGE_6,
+  createTagHandlers,
+} from "../../../golden-api/src/generated/tags/handlers";
+import {
+  TOO_LARGE as TOO_LARGE_7,
+  createOddityHandlers,
+} from "../../../golden-rust/typescript/oddities/handlers";
 import { createVisitHandlers } from "../../../golden-rust/typescript/visits/handlers";
 import { createTokenHandlers } from "../../../golden-rust/typescript/tokens/handlers";
-import { createTeamHandlers } from "../../../golden-api/linked/src/teams/handlers";
-import { createBadgeHandlers } from "../../../golden-api/linked/src/badges/handlers";
-import { createDeskHandlers } from "../../../golden-api/linked/src/desks/handlers";
-import { createMemberHandlers } from "../../../golden-api/linked/src/members/handlers";
+import {
+  TOO_LARGE as TOO_LARGE_10,
+  createTeamHandlers,
+} from "../../../golden-api/linked/src/teams/handlers";
+import {
+  TOO_LARGE as TOO_LARGE_11,
+  createBadgeHandlers,
+} from "../../../golden-api/linked/src/badges/handlers";
+import {
+  TOO_LARGE as TOO_LARGE_12,
+  createDeskHandlers,
+} from "../../../golden-api/linked/src/desks/handlers";
+import {
+  TOO_LARGE as TOO_LARGE_13,
+  createMemberHandlers,
+} from "../../../golden-api/linked/src/members/handlers";
 import { schemaText } from "./schema";
 
 /**
  * What `POST /graphql` answers, with no web framework in it. A binding hands
- * over a request's body,
+ * over a request's body and how it arrived,
  * and sends back what this says: the status, the body, and nothing it decided.
  *
  * The schema is the document in `./schema`, built from its text. Every field
- * that reads storage asks a resource's handlers, the ones its routes ask, and
- * never a repository: who may read what, which records are a caller's and
- * what goes on record are decided there, once, for both.
+ * that reads or writes storage asks a resource's handlers, the ones its routes
+ * ask, and never a repository: who may read and write what, which records are a
+ * caller's, what a write may hold and what goes on record are decided there,
+ * once, for both.
  *
- * It answers a query and nothing else. Nothing is changed here and nothing is
- * followed: the schema has no mutation and no subscription. It does not
+ * It answers a query and a mutation. The fields of a mutation are asked one
+ * after another, and each is a write of its own: a request with several is not
+ * atomic. Nothing is followed: the schema has no subscription. It does not
  * describe itself either (introspection is off), and what it says of a query
  * that does not fit the schema is where, and never which names would have.
  */
@@ -92,7 +127,13 @@ export const MAX_BODY_BYTES = 102400;
  * `MAX_CALLS`: how many times the handlers are asked. A record a field points
  * at is one call for each record that has the field, so under a list it is one
  * for each record of the page. 201 is the largest page (200) and one record
- * each of its records points at.
+ * each of its records points at. A record's version (`etag`) counts as
+ * one too, for each record it is asked of: it is the record written out and
+ * hashed, as a read of it on the routes is.
+ *
+ * `MAX_WRITES`: how many fields of `Mutation` it asks for. Each is a transaction
+ * of its own, made after the one before it. A file of records goes to the
+ * route that takes one, which stores all of it or none.
  *
  * `MAX_LISTS`: how many of those calls are for a list. A record is read by its
  * key, which a database answers from an index. A list is a page and a count
@@ -115,13 +156,19 @@ export const MAX_BODY_BYTES = 102400;
  * request's first lines and refuses more, so no route was ever sent a key as
  * long. Here a key comes in a body, which may be six times that. One over
  * this names nothing (`keyed`).
+ *
+ * `MAX_MATCH`: the characters of the version a write is held to (`ifMatch`). A
+ * version is 18. What reads one takes time that grows as the square of a run
+ * of blanks in it, so one over this is not read, and names no version.
  */
 export const MAX_DOCUMENT = 8_000;
 export const MAX_DEPTH = 12;
 export const MAX_CALLS = 201;
 export const MAX_LISTS = 10;
+export const MAX_WRITES = 10;
 export const MAX_COST = 10_000;
 export const MAX_KEY = 16_384;
+export const MAX_MATCH = 1_024;
 
 // A page as the routes read `limit`: this many where none is asked for, and
 // this many at most. Here to count what a list costs before it is read.
@@ -174,7 +221,7 @@ export type GraphError = Readonly<{
 }>;
 
 /**
- * An answer, as data. 200 is a query that was run: `data`, and `errors` beside
+ * An answer, as data. 200 is a request that was run: `data`, and `errors` beside
  * it for each field a handler refused, which is then null. Any other status
  * is a request nothing was run for, with the status a route answers the same
  * refusal with. `challenge` is what to come back with where a handler said the
@@ -189,9 +236,12 @@ export type GraphAnswer = Readonly<{
 /**
  * A request, as a binding hands it over. `body` is the body as JSON, or one of
  * the four markers above.
+ * `arrived` is how the request arrived, which goes on record with every
+ * handler it asks.
  */
 export type GraphRequest = Readonly<{
   body: unknown;
+  arrived: Arrived;
 }>;
 
 // Built once, from the text a client is given. A schema that does not parse
@@ -268,6 +318,21 @@ type Listable =
   | "badges"
   | "desks"
   | "members";
+/** And those that can be written. */
+type Writable =
+  | "orders"
+  | "products"
+  | "books"
+  | "devices"
+  | "seats"
+  | "tags"
+  | "oddities"
+  | "visits"
+  | "tokens"
+  | "teams"
+  | "badges"
+  | "desks"
+  | "members";
 
 /** A field of `Query`: which handler it asks, of which resource, and the type of the record. */
 type Root =
@@ -308,6 +373,114 @@ const ROOTS: ReadonlyMap<string, Root> = new Map<string, Root>([
   ["members", { operation: "list", of: "members", type: "Member" }],
 ]);
 
+/** A field of `Mutation`: which handler it asks, of which resource, and the type of the record. */
+type Write = Readonly<{
+  operation: "create" | "update" | "revise" | "remove";
+  of: Writable;
+  type: string;
+}>;
+
+/**
+ * What the handlers of each resource take in place of a body that is over
+ * `MAX_BODY_BYTES`: the mark a route hands them, which is each resource's own.
+ * Nothing for a resource whose only write takes no input.
+ */
+const OVER: Readonly<Record<Writable, symbol | undefined>> = {
+  orders: TOO_LARGE_1,
+  products: TOO_LARGE_2,
+  books: TOO_LARGE_3,
+  devices: TOO_LARGE_4,
+  seats: TOO_LARGE_5,
+  tags: TOO_LARGE_6,
+  oddities: TOO_LARGE_7,
+  visits: undefined,
+  tokens: undefined,
+  teams: TOO_LARGE_10,
+  badges: TOO_LARGE_11,
+  desks: TOO_LARGE_12,
+  members: TOO_LARGE_13,
+};
+
+const WRITES: ReadonlyMap<string, Write> = new Map<string, Write>([
+  ["createOrder", { operation: "create", of: "orders", type: "Order" }],
+  ["replaceOrder", { operation: "update", of: "orders", type: "Order" }],
+  ["reviseOrder", { operation: "revise", of: "orders", type: "Order" }],
+  ["deleteOrder", { operation: "remove", of: "orders", type: "Order" }],
+  ["createProduct", { operation: "create", of: "products", type: "Product" }],
+  ["replaceProduct", { operation: "update", of: "products", type: "Product" }],
+  ["reviseProduct", { operation: "revise", of: "products", type: "Product" }],
+  ["deleteProduct", { operation: "remove", of: "products", type: "Product" }],
+  ["createBook", { operation: "create", of: "books", type: "Book" }],
+  ["replaceBook", { operation: "update", of: "books", type: "Book" }],
+  ["reviseBook", { operation: "revise", of: "books", type: "Book" }],
+  ["deleteBook", { operation: "remove", of: "books", type: "Book" }],
+  ["reviseDevice", { operation: "revise", of: "devices", type: "Device" }],
+  ["deleteDevice", { operation: "remove", of: "devices", type: "Device" }],
+  ["createSeat", { operation: "create", of: "seats", type: "Seat" }],
+  ["replaceSeat", { operation: "update", of: "seats", type: "Seat" }],
+  ["reviseSeat", { operation: "revise", of: "seats", type: "Seat" }],
+  ["deleteSeat", { operation: "remove", of: "seats", type: "Seat" }],
+  ["createTag", { operation: "create", of: "tags", type: "Tag" }],
+  ["replaceTag", { operation: "update", of: "tags", type: "Tag" }],
+  ["reviseTag", { operation: "revise", of: "tags", type: "Tag" }],
+  ["deleteTag", { operation: "remove", of: "tags", type: "Tag" }],
+  ["createOddity", { operation: "create", of: "oddities", type: "Oddity" }],
+  ["replaceOddity", { operation: "update", of: "oddities", type: "Oddity" }],
+  ["reviseOddity", { operation: "revise", of: "oddities", type: "Oddity" }],
+  ["deleteOddity", { operation: "remove", of: "oddities", type: "Oddity" }],
+  ["deleteVisit", { operation: "remove", of: "visits", type: "Visit" }],
+  ["deleteToken", { operation: "remove", of: "tokens", type: "Token" }],
+  ["createTeam", { operation: "create", of: "teams", type: "Team" }],
+  ["replaceTeam", { operation: "update", of: "teams", type: "Team" }],
+  ["reviseTeam", { operation: "revise", of: "teams", type: "Team" }],
+  ["deleteTeam", { operation: "remove", of: "teams", type: "Team" }],
+  ["createBadge", { operation: "create", of: "badges", type: "Badge" }],
+  ["replaceBadge", { operation: "update", of: "badges", type: "Badge" }],
+  ["reviseBadge", { operation: "revise", of: "badges", type: "Badge" }],
+  ["deleteBadge", { operation: "remove", of: "badges", type: "Badge" }],
+  ["createDesk", { operation: "create", of: "desks", type: "Desk" }],
+  ["replaceDesk", { operation: "update", of: "desks", type: "Desk" }],
+  ["reviseDesk", { operation: "revise", of: "desks", type: "Desk" }],
+  ["deleteDesk", { operation: "remove", of: "desks", type: "Desk" }],
+  ["createMember", { operation: "create", of: "members", type: "Member" }],
+  ["replaceMember", { operation: "update", of: "members", type: "Member" }],
+  ["reviseMember", { operation: "revise", of: "members", type: "Member" }],
+  ["deleteMember", { operation: "remove", of: "members", type: "Member" }],
+]);
+
+/** What a record's version is asked for by, and the types that have it. */
+const VERSION = "etag";
+const VERSIONED: ReadonlySet<string> = new Set([
+  "Order",
+  "Product",
+  "Book",
+  "Device",
+  "Seat",
+  "Tag",
+  "Oddity",
+  "Visit",
+  "Token",
+  "Team",
+  "Badge",
+  "Desk",
+  "Member",
+]);
+
+/**
+ * A record's version: the tag its handler makes of the same record and sends
+ * as its `ETag`, made here by the same lines, since the handler of a list says
+ * none. Handed back as `ifMatch`, it names this record as it was read.
+ */
+const versionOf = (record: unknown): string =>
+  `"${new TextEncoder()
+    .encode(JSON.stringify(record))
+    .reduce(
+      (hash, byte) => BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n),
+      0xcbf29ce484222325n,
+    )
+    .toString(16)
+    .padStart(16, "0")}"`;
+
 // By the type the field is in, and then by its name.
 const FOLLOWS: ReadonlyMap<string, ReadonlyMap<string, Follow>> = new Map<
   string,
@@ -328,22 +501,23 @@ const FOLLOWS: ReadonlyMap<string, ReadonlyMap<string, Follow>> = new Map<
  * What each resource is called on record (the path its routes are under), and
  * whether its handlers ask who is calling.
  */
-const SERVED: Readonly<Record<Readable | Listable, Readonly<{ slug: string; guarded: boolean }>>> =
-  {
-    orders: { slug: "orders", guarded: false },
-    products: { slug: "products", guarded: false },
-    books: { slug: "books", guarded: false },
-    devices: { slug: "devices", guarded: false },
-    seats: { slug: "seats", guarded: false },
-    tags: { slug: "tags", guarded: false },
-    oddities: { slug: "oddities", guarded: false },
-    visits: { slug: "visits", guarded: false },
-    tokens: { slug: "tokens", guarded: false },
-    teams: { slug: "teams", guarded: false },
-    badges: { slug: "badges", guarded: false },
-    desks: { slug: "desks", guarded: false },
-    members: { slug: "members", guarded: false },
-  };
+const SERVED: Readonly<
+  Record<Readable | Listable | Writable, Readonly<{ slug: string; guarded: boolean }>>
+> = {
+  orders: { slug: "orders", guarded: false },
+  products: { slug: "products", guarded: false },
+  books: { slug: "books", guarded: false },
+  devices: { slug: "devices", guarded: false },
+  seats: { slug: "seats", guarded: false },
+  tags: { slug: "tags", guarded: false },
+  oddities: { slug: "oddities", guarded: false },
+  visits: { slug: "visits", guarded: false },
+  tokens: { slug: "tokens", guarded: false },
+  teams: { slug: "teams", guarded: false },
+  badges: { slug: "badges", guarded: false },
+  desks: { slug: "desks", guarded: false },
+  members: { slug: "members", guarded: false },
+};
 
 /** What a handler answered, as much of it as is read here. */
 type Answered = Readonly<{ status: number; body?: unknown; challenge?: string }>;
@@ -360,11 +534,14 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
  * whether a field below `Query` is asked for under another name, whether it
  * asks the schema about itself, and whether it reaches a resource that asks
  * who is calling.
+ *
+ * `writes` is as `MAX_WRITES` counts them.
  */
 type Sum = Readonly<{
   cost: number;
   calls: number;
   lists: number;
+  writes: number;
   deep: boolean;
   nested: boolean;
   renamed: boolean;
@@ -376,6 +553,7 @@ const NOTHING: Sum = {
   cost: 0,
   calls: 0,
   lists: 0,
+  writes: 0,
   deep: false,
   nested: false,
   renamed: false,
@@ -384,12 +562,13 @@ const NOTHING: Sum = {
 };
 
 /**
- * Where in the schema a selection is: the fields of `Query`, a
+ * Where in the schema a selection is: the fields of `Query` or of `Mutation`, a
  * page of so many records of a type, a record of a type, or a value inside a
  * record, which has no field that asks a handler.
  */
 type Within =
   | Readonly<{ kind: "query" }>
+  | Readonly<{ kind: "mutation" }>
   | Readonly<{ kind: "page"; of: string; many: number }>
   | Readonly<{ kind: "record"; of: string }>
   | Readonly<{ kind: "value" }>;
@@ -497,6 +676,9 @@ const selected = (set: SelectionSetNode | undefined, at: Place, reading: Reading
  * times, though it is read once. That is bounded and not refused: a page of
  * as many records answers as much on the routes, and so does a page whose
  * records all point at one, with no name changed.
+ *
+ * Nor is one of `Mutation` refused, for the reason a field of `Query` is not:
+ * two creates in one request are one field twice.
  */
 const fieldOf = (field: FieldNode, at: Place, reading: Reading, so: Sum): Sum => {
   const name = field.name.value;
@@ -505,7 +687,9 @@ const fieldOf = (field: FieldNode, at: Place, reading: Reading, so: Sum): Sum =>
   const own: Sum = {
     ...so,
     cost: so.cost + each,
-    renamed: so.renamed || (within.kind !== "query" && field.alias !== undefined),
+    renamed:
+      so.renamed ||
+      (within.kind !== "query" && within.kind !== "mutation" && field.alias !== undefined),
   };
   // What is under it: in which part of the schema, and of how many records.
   const below = (inside: Within, found: Sum, of: number = each): Sum =>
@@ -548,11 +732,31 @@ const fieldOf = (field: FieldNode, at: Place, reading: Reading, so: Sum): Sum =>
         },
       );
     }
+    case "mutation": {
+      const write = WRITES.get(name);
+
+      return write === undefined
+        ? below({ kind: "value" }, own)
+        : below(
+            { kind: "record", of: write.type },
+            {
+              ...own,
+              calls: own.calls + each,
+              writes: own.writes + each,
+              asks: own.asks || SERVED[write.of].guarded,
+            },
+          );
+    }
     case "page":
       return name === "items"
         ? below({ kind: "record", of: within.of }, own, each * within.many)
         : below({ kind: "value" }, own);
     case "record": {
+      // Its version is made of the whole record, and counts as a read of it does.
+      if (name === VERSION && VERSIONED.has(within.of)) {
+        return below({ kind: "value" }, { ...own, calls: own.calls + each });
+      }
+
       const follow = FOLLOWS.get(within.of)?.get(name);
 
       return follow === undefined
@@ -622,24 +826,29 @@ const overOf = (sum: Sum): GraphIssue | undefined =>
           ? {
               path: "query",
               message:
-                "Asks for a field below Query under another name, which only a field of Query may be",
+                "Asks for a field below Query or Mutation under another name, which only a field of theirs may be",
             }
           : sum.cost > MAX_COST
             ? {
                 path: "query",
                 message: `Asks for more than ${MAX_COST} fields in all, counting each for every record it is asked of`,
               }
-            : sum.lists > MAX_LISTS
+            : sum.writes > MAX_WRITES
               ? {
                   path: "query",
-                  message: `Asks for more than ${MAX_LISTS} lists, which are read one after another`,
+                  message: `Asks for more than ${MAX_WRITES} writes, which are made one after another`,
                 }
-              : sum.calls > MAX_CALLS
+              : sum.lists > MAX_LISTS
                 ? {
                     path: "query",
-                    message: `Asks for more than ${MAX_CALLS} reads, counting one for every record that points at another`,
+                    message: `Asks for more than ${MAX_LISTS} lists, which are read one after another`,
                   }
-                : undefined;
+                : sum.calls > MAX_CALLS
+                  ? {
+                      path: "query",
+                      message: `Asks for more than ${MAX_CALLS} reads, counting one for every record that points at another and one for every etag`,
+                    }
+                  : undefined;
 
 /**
  * A key as a handler is asked by it. One longer than `MAX_KEY` is cut there
@@ -650,6 +859,218 @@ const overOf = (sum: Sum): GraphIssue | undefined =>
  */
 const keyed = (key: string): string =>
   key.length > MAX_KEY ? `${key.slice(0, MAX_KEY)}\u0000` : key;
+
+/**
+ * The version a write is held to, as a handler is handed the `If-Match` of a
+ * request, or nothing where none was sent. One longer than `MAX_MATCH` is cut
+ * and ended with U+0000, which no version holds: the handler reads it as one
+ * that names no version, and writes nothing.
+ */
+const matched = (sent: unknown): string | undefined =>
+  typeof sent !== "string"
+    ? undefined
+    : sent.length > MAX_MATCH
+      ? `${sent.slice(0, MAX_MATCH)}\u0000`
+      : sent;
+
+/**
+ * How much of `left` is left once a value is written out, in characters and
+ * near enough, and under nothing once it is more than that. An input is
+ * measured before it is handed on, since a request is held to its length
+ * as it was sent and a document may name one variable thousands of times:
+ * a list of one text of fifty thousand characters, named four thousand
+ * times, is two hundred million characters that were never sent. A text
+ * is counted by its length without being read, so what is named again
+ * costs nothing to count, and nothing below a value is looked at once the
+ * count is over.
+ */
+const leftOf = (value: unknown, left: number): number =>
+  left < 0
+    ? left
+    : typeof value === "string"
+      ? left - value.length - 2
+      : Array.isArray(value)
+        ? value.reduce<number>((rest, item) => leftOf(item, rest - 1), left - 2)
+        : typeof value === "object" && value !== null
+          ? Object.entries(value).reduce(
+              (rest, [name, held]) => leftOf(held, rest - name.length - 4),
+              left - 2,
+            )
+          : left - 8;
+
+/**
+ * An input as the values a body of JSON would have held, which is what a
+ * handler judges: the library makes an input of objects of its own kind.
+ * Made value by value and not by writing it out as JSON and reading that:
+ * JSON has no way to write a number that is not finite and writes null for
+ * one, so `amount: 1e999`, which the library reads as a number, blanked a
+ * field that the route refuses the same number for.
+ */
+const plain = (value: unknown): unknown =>
+  Array.isArray(value)
+    ? value.map(plain)
+    : typeof value === "object" && value !== null
+      ? Object.fromEntries(Object.entries(value).map(([name, held]) => [name, plain(held)]))
+      : value;
+
+// ---- What was asked for, for the record -----------------------------------------
+
+/** A field of `Mutation` a request asked for: of which resource, which handler, and of which record where it named one alone. */
+type Asked = Readonly<{
+  slug: string;
+  operation: "create" | "update" | "revise" | "remove";
+  key?: string;
+  guarded: boolean;
+}>;
+
+/** What a selection has itself: its fields, and the fragments it spreads. */
+type Direct = Readonly<{ fields: FieldNode[]; spreads: string[] }>;
+
+/**
+ * The fields a selection has itself, and the fragments it spreads, through
+ * inline fragments and no further. Each selection is looked at once and put
+ * with what was found before it, in two lists made for this walk and added
+ * to as it goes: copied at each step, or at each inline fragment, they would
+ * be copied as many times as a document has selections, and the work would
+ * be the square of its length.
+ *
+ * Inline fragments are gone into `MAX_DEPTH` deep and no deeper, which is as
+ * deep as a query that is run may have them (`selected`). A document has
+ * room for about 1,600 inside one another, this goes a call deeper for each,
+ * and what does that for as deep as a sender likes runs out of stack where
+ * the sender chooses. What is asked of `Mutation` inside more of them than that
+ * is not looked for: such a request is refused whole, and is on record as
+ * what it asked above there.
+ */
+const directly = (
+  set: SelectionSetNode,
+  so: Direct = { fields: [], spreads: [] },
+  inline = 0,
+): Direct =>
+  set.selections.reduce<Direct>((found, selection) => {
+    // No `default` arm: a new kind of selection has to say what it holds.
+    switch (selection.kind) {
+      case Kind.FIELD:
+        found.fields.push(selection);
+
+        return found;
+      case Kind.INLINE_FRAGMENT:
+        return inline >= MAX_DEPTH ? found : directly(selection.selectionSet, found, inline + 1);
+      case Kind.FRAGMENT_SPREAD:
+        found.spreads.push(selection.name.value);
+
+        return found;
+    }
+  }, so);
+
+/**
+ * Every field an operation asks of `Mutation`, its own and those of the
+ * fragments it spreads there, each fragment read once however often it is
+ * spread. An inline fragment is read where it stands, however many are
+ * inside one another.
+ */
+const atTheTop = (
+  sets: readonly SelectionSetNode[],
+  fragments: ReadonlyMap<string, FragmentDefinitionNode>,
+  seen: readonly string[],
+): readonly FieldNode[] => {
+  const read = sets.map((set) => directly(set));
+  const next = [...new Set(read.flatMap((one) => one.spreads))].filter(
+    (name) => !seen.includes(name),
+  );
+  const fields = read.flatMap((one) => one.fields);
+
+  return next.length === 0
+    ? fields
+    : [
+        ...fields,
+        ...atTheTop(
+          next.flatMap((name) => {
+            const fragment = fragments.get(name);
+
+            return fragment === undefined ? [] : [fragment.selectionSet];
+          }),
+          fragments,
+          [...seen, ...next],
+        ),
+      ];
+};
+
+/**
+ * The key a field of `Mutation` names: its `id`, where that is a value or a
+ * variable that was sent as one. As its handler would be asked by it, so
+ * that no more of a key is on record here than there (`keyed`).
+ */
+const keyOf = (
+  field: FieldNode,
+  variables: Readonly<Record<string, unknown>>,
+): string | undefined => {
+  const value = field.arguments?.find((argument) => argument.name.value === "id")?.value;
+  const sent =
+    value?.kind === Kind.VARIABLE && Object.hasOwn(variables, value.name.value)
+      ? variables[value.name.value]
+      : undefined;
+
+  return value?.kind === Kind.STRING || value?.kind === Kind.INT
+    ? keyed(value.value)
+    : typeof sent === "string" || typeof sent === "number"
+      ? keyed(String(sent))
+      : undefined;
+};
+
+/**
+ * What a request asked of `Mutation`, for the record: one for each handler of
+ * each resource, however many times it was asked, in the schema's order. So
+ * a request that is refused whole is on record as so many entries as the
+ * schema has fields, and never as many as its sender wrote. One that is about
+ * one record names it, where the request named one record of that resource to
+ * it and no other.
+ *
+ * Nothing for a query: this project puts what changes a record on record, and
+ * not what only reads one.
+ */
+const askedOf = (
+  operation: OperationDefinitionNode,
+  fragments: ReadonlyMap<string, FragmentDefinitionNode>,
+  variables: Readonly<Record<string, unknown>>,
+): readonly Asked[] => {
+  if (operation.operation !== OperationTypeNode.MUTATION) return [];
+
+  const fields = atTheTop([operation.selectionSet], fragments, []);
+
+  return [...WRITES].flatMap(([name, root]) => {
+    const asked = fields.filter((field) => field.name.value === name);
+    const keys = [...new Set(asked.map((field) => keyOf(field, variables)))];
+    const [only] = keys;
+
+    return asked.length === 0
+      ? []
+      : [
+          {
+            slug: SERVED[root.of].slug,
+            operation: root.operation,
+            ...(root.operation !== "create" && keys.length === 1 && only !== undefined
+              ? { key: only }
+              : {}),
+            guarded: SERVED[root.of].guarded,
+          },
+        ];
+  });
+};
+
+/**
+ * An entry for a request no handler was asked, with its parts in the order a
+ * handler's own entries have them: what was asked for, of which record, by
+ * whom where the resource asks, what it was answered with, and how the
+ * request arrived.
+ */
+const entryOf = (asked: Asked, status: number, arrived: Arrived): AuditEntry => ({
+  resource: asked.slug,
+  operation: asked.operation,
+  ...(asked.key === undefined ? {} : { key: asked.key }),
+  status,
+  ...arrived,
+});
 
 // ---- A request, read -------------------------------------------------------------
 
@@ -841,13 +1262,13 @@ const operationOf = (
     };
   }
 
-  return operation.operation === OperationTypeNode.QUERY
+  return operation.operation !== OperationTypeNode.SUBSCRIPTION
     ? { kind: "read", operation }
     : {
         kind: "refused",
         issue: {
           path: "query",
-          message: "Only a query is answered here: nothing is changed or followed over GraphQL",
+          message: "Only a query or a mutation is answered here: nothing is followed over GraphQL",
         },
       };
 };
@@ -979,8 +1400,8 @@ const SENTENCES: ReadonlyMap<number, string> = new Map([
  * own body under `extensions`, word for word. It is returned to the executor
  * and not thrown, which is how a field says it has an error and no value.
  */
-const problemOf = (answer: Answered): GraphQLError =>
-  new GraphQLError(SENTENCES.get(answer.status) ?? "Not answered.", {
+const problemOf = (answer: Answered, said = SENTENCES.get(answer.status)): GraphQLError =>
+  new GraphQLError(said ?? "Not answered.", {
     extensions: {
       ...(isRecord(answer.body) ? answer.body : {}),
       [REFUSED]: answer.challenge ?? "",
@@ -994,6 +1415,36 @@ const problemOf = (answer: Answered): GraphQLError =>
  */
 const recordOf = (answer: Answered): unknown =>
   answer.status === 200 ? answer.body : answer.status === 404 ? null : problemOf(answer);
+
+/** What a refused write says, by the status a route answers it with. */
+const UNWRITTEN: ReadonlyMap<number, string> = new Map([
+  [401, "Not written: the service could not identify who is asking."],
+  [403, "Not written: this is not open to whoever is asking."],
+  [409, "Not written: it does not go with what is held now."],
+  [412, "Not written: the record has changed since the version that was named."],
+  [413, "Not written: what was sent is more than this takes."],
+  [422, "Not written: what was sent is not what this takes."],
+]);
+
+/**
+ * What a handler that writes answered, as its field answers it: the record it
+ * stored, true for one it removed, null where there is no such record or it is
+ * not the caller's to read, and the error of a refusal. Any other status is one
+ * no write here is answered with, and so a failure of this service.
+ */
+const writtenOf = (answer: Answered): unknown => {
+  if (answer.status === 200 || answer.status === 201) return answer.body;
+  if (answer.status === 204) return true;
+  if (answer.status === 404) return null;
+
+  const said = UNWRITTEN.get(answer.status);
+
+  if (said === undefined) {
+    throw new Error(`A handler answered a mutation ${answer.status}, which none is answered.`);
+  }
+
+  return problemOf(answer, said);
+};
 
 /**
  * What the library read off something, or that it could not. It says it
@@ -1059,10 +1510,12 @@ type Asking = Readonly<{
   read: (of: Readable, key: string) => Promise<Answered>;
   /** One page. The lists of a request are asked one after another. */
   list: (of: Listable, query: string) => Promise<Answered>;
+  /** One write, by the name of its field. The library asks for one once the one before it is answered. */
+  write: (name: string, args: Readonly<Record<string, unknown>>) => Promise<unknown>;
 }>;
 
 /**
- * What every field answers. A field of `Query` asks a handler,
+ * What every field answers. A field of `Query` or `Mutation` asks a handler,
  * and so does a field that answers the record another points at. Any other is
  * read off the record it is a field of, by its own name and nothing inherited: a field
  * called `constructor` is the record's, or nothing.
@@ -1094,6 +1547,11 @@ const resolve: GraphQLFieldResolver<unknown, Asking> = (source, given, asking, i
               ? problemOf(answer)
               : problemOf({ status: 422, body: { error: "invalid", issues: narrowed.issues } }),
           );
+  }
+
+  if (info.parentType.name === "Mutation") return asking.write(info.fieldName, args);
+  if (info.fieldName === VERSION && VERSIONED.has(info.parentType.name)) {
+    return versionOf(source);
   }
 
   const follow = FOLLOWS.get(info.parentType.name)?.get(info.fieldName);
@@ -1210,14 +1668,24 @@ const errorOf = (error: GraphQLError): GraphError => ({
   extensions: Object.fromEntries(Object.entries(error.extensions)),
 });
 
+/** What a write hands its handler, as its route would: the key it names, what reads its body, and its `If-Match`. */
+type Handed = Readonly<{
+  key: string;
+  sent: () => Promise<unknown>;
+  ifMatch: string | undefined;
+}>;
+
 /**
  * What answers a request, over the app's storage:
  *
- *     const graph = createGraph(repositories);
+ *     const graph = createGraph(repositories, audit);
  *
  * The handlers are each resource's own, made here from the same repositories
- * the routes' are. Nothing a query reads goes on record: this project keeps
- * its writes, and a query writes nothing.
+ * the routes' are. With `audit`, every handler that writes puts its own entry
+ * on record, as it does for a route, all under the one request. A request
+ * that is refused before any is asked is put on record here, as what it asked
+ * of `Mutation` and the status it was answered with.
+ * What is only read goes on record nowhere in this project.
  *
  * In order: the body, as the routes read one; the request's shape; the
  * document's length, and then its syntax; which operation; what it would cost;
@@ -1226,21 +1694,21 @@ const errorOf = (error: GraphQLError): GraphError => ({
  * used; and then the fields. Nothing is read from storage before the last,
  * and nothing a request can say is left for the last to find wrong.
  */
-export const createGraph = (repositories: Repositories) => {
+export const createGraph = (repositories: Repositories, audit?: Audit) => {
   const handlers = {
-    orders: createOrderHandlers(repositories.orders),
-    products: createProductHandlers(repositories.products),
-    books: createBookHandlers(repositories.books),
-    devices: createDeviceHandlers(repositories.devices),
-    seats: createSeatHandlers(repositories.seats),
-    tags: createTagHandlers(repositories.tags),
-    oddities: createOddityHandlers(repositories.oddities),
-    visits: createVisitHandlers(repositories.visits),
-    tokens: createTokenHandlers(repositories.tokens),
-    teams: createTeamHandlers(repositories.teams),
-    badges: createBadgeHandlers(repositories.badges),
-    desks: createDeskHandlers(repositories.desks),
-    members: createMemberHandlers(repositories.members),
+    orders: createOrderHandlers(repositories.orders, audit),
+    products: createProductHandlers(repositories.products, audit),
+    books: createBookHandlers(repositories.books, audit),
+    devices: createDeviceHandlers(repositories.devices, audit),
+    seats: createSeatHandlers(repositories.seats, audit),
+    tags: createTagHandlers(repositories.tags, audit),
+    oddities: createOddityHandlers(repositories.oddities, audit),
+    visits: createVisitHandlers(repositories.visits, audit),
+    tokens: createTokenHandlers(repositories.tokens, audit),
+    teams: createTeamHandlers(repositories.teams, audit),
+    badges: createBadgeHandlers(repositories.badges, audit),
+    desks: createDeskHandlers(repositories.desks, audit),
+    members: createMemberHandlers(repositories.members, audit),
   };
   // One record of each resource that has a `read`, asked of the handler its
   // route asks, with what the route hands it.
@@ -1276,6 +1744,131 @@ export const createGraph = (repositories: Repositories) => {
     desks: (query) => handlers.desks.list(`/?${query}`, undefined),
     members: (query) => handlers.members.list(`/?${query}`, undefined),
   };
+  // Each write, by its field of `Mutation`, asked of the handler its route
+  // asks with what the route hands it: the input as what a body holds, for
+  // the handler to judge, and `ifMatch` as the header it is.
+  const writes: ReadonlyMap<string, (handed: Handed, arrived: Arrived) => Promise<Answered>> =
+    new Map<string, (handed: Handed, arrived: Arrived) => Promise<Answered>>([
+      ["createOrder", ({ sent }, arrived) => handlers.orders.create(sent, arrived)],
+      [
+        "replaceOrder",
+        ({ key, sent, ifMatch }, arrived) => handlers.orders.update(key, sent, ifMatch, arrived),
+      ],
+      [
+        "reviseOrder",
+        ({ key, sent, ifMatch }, arrived) => handlers.orders.revise(key, sent, ifMatch, arrived),
+      ],
+      ["deleteOrder", ({ key, ifMatch }, arrived) => handlers.orders.remove(key, ifMatch, arrived)],
+      ["createProduct", ({ sent }, arrived) => handlers.products.create(sent, arrived)],
+      [
+        "replaceProduct",
+        ({ key, sent, ifMatch }, arrived) => handlers.products.update(key, sent, ifMatch, arrived),
+      ],
+      [
+        "reviseProduct",
+        ({ key, sent, ifMatch }, arrived) => handlers.products.revise(key, sent, ifMatch, arrived),
+      ],
+      [
+        "deleteProduct",
+        ({ key, ifMatch }, arrived) => handlers.products.remove(key, ifMatch, arrived),
+      ],
+      ["createBook", ({ sent }, arrived) => handlers.books.create(sent, arrived)],
+      [
+        "replaceBook",
+        ({ key, sent, ifMatch }, arrived) => handlers.books.update(key, sent, ifMatch, arrived),
+      ],
+      [
+        "reviseBook",
+        ({ key, sent, ifMatch }, arrived) => handlers.books.revise(key, sent, ifMatch, arrived),
+      ],
+      ["deleteBook", ({ key, ifMatch }, arrived) => handlers.books.remove(key, ifMatch, arrived)],
+      [
+        "reviseDevice",
+        ({ key, sent, ifMatch }, arrived) => handlers.devices.revise(key, sent, ifMatch, arrived),
+      ],
+      [
+        "deleteDevice",
+        ({ key, ifMatch }, arrived) => handlers.devices.remove(key, ifMatch, arrived),
+      ],
+      ["createSeat", ({ sent }, arrived) => handlers.seats.create(sent, arrived)],
+      [
+        "replaceSeat",
+        ({ key, sent, ifMatch }, arrived) => handlers.seats.update(key, sent, ifMatch, arrived),
+      ],
+      [
+        "reviseSeat",
+        ({ key, sent, ifMatch }, arrived) => handlers.seats.revise(key, sent, ifMatch, arrived),
+      ],
+      ["deleteSeat", ({ key, ifMatch }, arrived) => handlers.seats.remove(key, ifMatch, arrived)],
+      ["createTag", ({ sent }, arrived) => handlers.tags.create(sent, arrived)],
+      [
+        "replaceTag",
+        ({ key, sent, ifMatch }, arrived) => handlers.tags.update(key, sent, ifMatch, arrived),
+      ],
+      [
+        "reviseTag",
+        ({ key, sent, ifMatch }, arrived) => handlers.tags.revise(key, sent, ifMatch, arrived),
+      ],
+      ["deleteTag", ({ key, ifMatch }, arrived) => handlers.tags.remove(key, ifMatch, arrived)],
+      ["createOddity", ({ sent }, arrived) => handlers.oddities.create(sent, arrived)],
+      [
+        "replaceOddity",
+        ({ key, sent, ifMatch }, arrived) => handlers.oddities.update(key, sent, ifMatch, arrived),
+      ],
+      [
+        "reviseOddity",
+        ({ key, sent, ifMatch }, arrived) => handlers.oddities.revise(key, sent, ifMatch, arrived),
+      ],
+      [
+        "deleteOddity",
+        ({ key, ifMatch }, arrived) => handlers.oddities.remove(key, ifMatch, arrived),
+      ],
+      ["deleteVisit", ({ key, ifMatch }, arrived) => handlers.visits.remove(key, ifMatch, arrived)],
+      ["deleteToken", ({ key, ifMatch }, arrived) => handlers.tokens.remove(key, ifMatch, arrived)],
+      ["createTeam", ({ sent }, arrived) => handlers.teams.create(sent, arrived)],
+      [
+        "replaceTeam",
+        ({ key, sent, ifMatch }, arrived) => handlers.teams.update(key, sent, ifMatch, arrived),
+      ],
+      [
+        "reviseTeam",
+        ({ key, sent, ifMatch }, arrived) => handlers.teams.revise(key, sent, ifMatch, arrived),
+      ],
+      ["deleteTeam", ({ key, ifMatch }, arrived) => handlers.teams.remove(key, ifMatch, arrived)],
+      ["createBadge", ({ sent }, arrived) => handlers.badges.create(sent, arrived)],
+      [
+        "replaceBadge",
+        ({ key, sent, ifMatch }, arrived) => handlers.badges.update(key, sent, ifMatch, arrived),
+      ],
+      [
+        "reviseBadge",
+        ({ key, sent, ifMatch }, arrived) => handlers.badges.revise(key, sent, ifMatch, arrived),
+      ],
+      ["deleteBadge", ({ key, ifMatch }, arrived) => handlers.badges.remove(key, ifMatch, arrived)],
+      ["createDesk", ({ sent }, arrived) => handlers.desks.create(sent, arrived)],
+      [
+        "replaceDesk",
+        ({ key, sent, ifMatch }, arrived) => handlers.desks.update(key, sent, ifMatch, arrived),
+      ],
+      [
+        "reviseDesk",
+        ({ key, sent, ifMatch }, arrived) => handlers.desks.revise(key, sent, ifMatch, arrived),
+      ],
+      ["deleteDesk", ({ key, ifMatch }, arrived) => handlers.desks.remove(key, ifMatch, arrived)],
+      ["createMember", ({ sent }, arrived) => handlers.members.create(sent, arrived)],
+      [
+        "replaceMember",
+        ({ key, sent, ifMatch }, arrived) => handlers.members.update(key, sent, ifMatch, arrived),
+      ],
+      [
+        "reviseMember",
+        ({ key, sent, ifMatch }, arrived) => handlers.members.revise(key, sent, ifMatch, arrived),
+      ],
+      [
+        "deleteMember",
+        ({ key, ifMatch }, arrived) => handlers.members.remove(key, ifMatch, arrived),
+      ],
+    ]);
 
   return async (request: GraphRequest): Promise<GraphAnswer> => {
     const { body } = request;
@@ -1317,15 +1910,32 @@ export const createGraph = (repositories: Repositories) => {
     );
     const sum = selected(
       operation.selectionSet,
-      { within: { kind: "query" }, level: 1, each: 1, inline: 0, open: [] },
+      {
+        within: { kind: operation.operation === OperationTypeNode.MUTATION ? "mutation" : "query" },
+        level: 1,
+        each: 1,
+        inline: 0,
+        open: [],
+      },
       { fragments, many: (field) => manyOf(field, sent.variables, defaults) },
       NOTHING,
     );
-    // A request that is refused whole.
+    const asked = askedOf(operation, fragments, sent.variables);
+    // What a request that is not run is on record as: each thing it asked of
+    // `Mutation`, with the status it is answered with. One after another, so the
+    // entries are in one order however `audit` keeps them.
+    const record = (status: number): Promise<void> =>
+      asked.reduce<Promise<void>>(async (before, one) => {
+        await before;
+        await audit?.(entryOf(one, status, request.arrived));
+      }, Promise.resolve());
+    // A request that is refused whole: on record first, and then answered.
     const refuse = async (
       issues: readonly GraphIssue[],
       locations?: GraphError["locations"],
     ): Promise<GraphAnswer> => {
+      await record(422);
+
       return invalid(issues, locations);
     };
     const over = overOf(sum);
@@ -1370,7 +1980,7 @@ export const createGraph = (repositories: Repositories) => {
 
     const handed = handedOn(
       operation.selectionSet,
-      schema.getQueryType() ?? undefined,
+      schema.getRootType(operation.operation) ?? undefined,
       { fragments, variables: coerced },
       { kind: "fits", through: [] },
     );
@@ -1385,12 +1995,17 @@ export const createGraph = (repositories: Repositories) => {
     // One call for a record however many fields of the query point at it, and so
     // one entry on record. Kept for this request and no longer: the next one is
     // somebody else's, and is asked again.
+    // Nor is any of it kept past a write: what was read before one may be what the
+    // write changed, or be out of the caller's reach since.
     const held = new Map<string, Promise<Answered>>();
     // The lists of this request, one after another: each waits for the one asked
     // before it, so a query asks storage for one page and its count at a time, as
     // a request to a route does. Asked together, the lists of one query took
     // every connection a pool had. Which was asked last changes as they are.
     const turn = { last: Promise.resolve() };
+    // What failed first, once something has. The answer is then a 500, and a
+    // request told that it failed makes no write after the one it failed at.
+    const failed: { with?: Readonly<{ failure: unknown }> } = {};
     const asking: Asking = {
       read: (of, asked) => {
         const key = keyed(asked);
@@ -1398,6 +2013,9 @@ export const createGraph = (repositories: Repositories) => {
         const answer = held.get(name) ?? reads[of](key);
 
         held.set(name, answer);
+        answer.catch((failure: unknown) => {
+          failed.with ??= { failure };
+        });
 
         return answer;
       },
@@ -1411,6 +2029,56 @@ export const createGraph = (repositories: Repositories) => {
         );
 
         return answer;
+      },
+      write: async (name, args) => {
+        const write = WRITES.get(name);
+        const ask = writes.get(name);
+
+        if (write === undefined || ask === undefined) return undefined;
+
+        const key = keyed(String(args.id));
+
+        // A write after a failure is not made. It was asked for all the same, and is
+        // on record as answered with the 500 the request is.
+        if (failed.with !== undefined) {
+          await audit?.(
+            entryOf(
+              {
+                slug: SERVED[write.of].slug,
+                operation: write.operation,
+                ...(write.operation === "create" ? {} : { key }),
+                guarded: SERVED[write.of].guarded,
+              },
+              500,
+              request.arrived,
+            ),
+          );
+
+          throw failed.with.failure;
+        }
+
+        try {
+          return writtenOf(
+            await ask(
+              {
+                key,
+                // Held to what a body may be before any of it is handed on, and refused by
+                // the handler in a route's words where it is more.
+                sent: async () =>
+                  leftOf(args.input, MAX_BODY_BYTES) < 0 ? OVER[write.of] : plain(args.input),
+                ifMatch: matched(args.ifMatch),
+              },
+              request.arrived,
+            ),
+          );
+        } catch (failure) {
+          failed.with ??= { failure };
+
+          throw failure;
+        } finally {
+          // Written, or not known to be: whatever is asked for from here on is read.
+          held.clear();
+        }
       },
     };
     const result = await execute({

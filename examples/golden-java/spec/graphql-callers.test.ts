@@ -17,7 +17,7 @@ import {
 import { DATABASE_URL } from "../../golden-rust/spec/serving";
 import { memoryRepositories } from "../../golden-rust/typescript/guarded/src/app";
 import { createGraphRoutes } from "../typescript/graphql-ruled/routes";
-import { dueOf, PARTS } from "./graphql-parts";
+import { PARTS } from "./graphql-parts";
 import type { Heard } from "./service";
 import { dropSchemas, isBuilt, javaRuled, queried, schemaIn } from "./service";
 
@@ -57,7 +57,7 @@ casesOfCallers({
   name: "Java",
   isBuilt: isBuilt(),
   storages,
-  dueOf,
+  dueOf: ({ due }) => due,
   toldOf: (said) => said,
   cacheOfAFailure: null,
 });

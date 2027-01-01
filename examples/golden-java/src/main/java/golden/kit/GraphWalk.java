@@ -46,9 +46,16 @@ final class GraphWalk {
 
     /**
      * How many times the handlers are asked. A record a field points at is one call for each record
-     * that has the field, so under a list it is one for each record of the page.
+     * that has the field, so under a list it is one for each record of the page. A record's version
+     * counts as one too: it is made of the whole record, as a read is.
      */
     static final int MAX_CALLS = 201;
+
+    /**
+     * How many of those calls write. Each is a transaction of its own, made once the one before it
+     * is, so what bounds them is how long the last of them may be waited for.
+     */
+    static final int MAX_WRITES = 10;
 
     /**
      * How many of those calls are for a list. A record is read by its key, which a database answers
@@ -78,6 +85,7 @@ final class GraphWalk {
 
     private enum Within {
         QUERY,
+        MUTATION,
         PAGE,
         RECORD,
         VALUE
@@ -89,10 +97,16 @@ final class GraphWalk {
      * fragments written where they stand since the last field.
      */
     private record Spot(Within within, String of, int many, int level, long each, int inline) {
-        static final Spot TOP = new Spot(Within.QUERY, null, 0, 1, 1, 0);
+        static Spot top(Within within) {
+            return new Spot(within, null, 0, 1, 1, 0);
+        }
 
         Spot below(Within inside, String type, int page, long asked) {
             return new Spot(inside, type, page, level + 1, asked, 0);
+        }
+
+        boolean isTop() {
+            return within == Within.QUERY || within == Within.MUTATION;
         }
     }
 
@@ -115,6 +129,7 @@ final class GraphWalk {
     private long cost;
     private long given;
     private long calls;
+    private long writes;
     private long lists;
     private boolean deep;
     private boolean nested;
@@ -155,14 +170,12 @@ final class GraphWalk {
     private String overBeside(Document document, OperationDefinition run) {
         // The library holds every operation of a document to the schema, whichever is run. So the
         // others are walked too, and held to the limits that bound that work. Not to how many
-        // reads or lists: nothing of them is read.
-        calls = 0;
-        lists = 0;
+        // reads, lists or writes: none of them is made.
+        forgetTheCalls();
         for (OperationDefinition beside : operations(document)) {
             if (beside != run) {
                 operation(beside);
-                calls = 0;
-                lists = 0;
+                forgetTheCalls();
                 inward = false;
             }
         }
@@ -174,8 +187,18 @@ final class GraphWalk {
                 : over + ", counting the operations of the document that are not the one to run";
     }
 
+    private void forgetTheCalls() {
+        calls = 0;
+        writes = 0;
+        lists = 0;
+    }
+
     static List<OperationDefinition> operations(Document document) {
         return document.getDefinitionsOfType(OperationDefinition.class);
+    }
+
+    static boolean isWrite(OperationDefinition operation) {
+        return operation.getOperation() == OperationDefinition.Operation.MUTATION;
     }
 
     static Map<String, FragmentDefinition> fragments(Document document) {
@@ -193,7 +216,13 @@ final class GraphWalk {
                 defaults.put(variable.getName(), variable.getDefaultValue());
             }
         }
-        selected(operation.getSelectionSet(), Spot.TOP);
+        // A mutation where nothing can be written is one that is not run, beside one that is.
+        selected(
+                operation.getSelectionSet(),
+                Spot.top(
+                        isWrite(operation) && !fields.writes().isEmpty()
+                                ? Within.MUTATION
+                                : Within.QUERY));
     }
 
     private String over() {
@@ -207,8 +236,11 @@ final class GraphWalk {
             return "Has more than " + MAX_DEPTH + " fragments written inside one another";
         }
         if (renamed) {
-            return "Asks for a field below Query under another name, which only a field of Query"
-                    + " may be";
+            return fields.writes().isEmpty()
+                    ? "Asks for a field below Query under another name, which only a field of Query"
+                            + " may be"
+                    : "Asks for a field below Query or Mutation under another name, which only a"
+                            + " field of theirs may be";
         }
         if (cost > MAX_COST) {
             return "Asks for more than "
@@ -220,6 +252,11 @@ final class GraphWalk {
                     + MAX_GIVEN
                     + " values and directives in all, counting each wherever a fragment is spread";
         }
+        if (writes > MAX_WRITES) {
+            return "Asks for more than "
+                    + MAX_WRITES
+                    + " writes, which are made one after another";
+        }
         if (lists > MAX_LISTS) {
             return "Asks for more than "
                     + MAX_LISTS
@@ -229,6 +266,10 @@ final class GraphWalk {
                 ? "Asks for more than "
                         + MAX_CALLS
                         + " reads, counting one for every record that points at another"
+                        + fields.versions().values().stream()
+                                .findFirst()
+                                .map(name -> " and one for every " + name)
+                                .orElse("")
                 : null;
     }
 
@@ -285,15 +326,15 @@ final class GraphWalk {
     /**
      * What one field adds besides itself, and where what is under it is.
      *
-     * <p>Below Query no field takes an argument, so the same field under another name can only be
-     * the same value again: one large value under a thousand names would be an answer a thousand
-     * times its size from one record.
+     * <p>Below Query and Mutation no field takes an argument, so the same field under another name
+     * can only be the same value again: one large value under a thousand names would be an answer a
+     * thousand times its size from one record.
      */
     private Spot field(Field field, Spot at) {
         String name = field.getName();
         String of = null;
 
-        renamed |= at.within() != Within.QUERY && field.getAlias() != null;
+        renamed |= !at.isTop() && field.getAlias() != null;
         if (at.within() == Within.QUERY && fields.lists().containsKey(name)) {
             int many = many(field);
 
@@ -309,6 +350,11 @@ final class GraphWalk {
         if (at.within() == Within.QUERY) {
             of = fields.records().get(name);
             inward |= isInward(name);
+        } else if (at.within() == Within.MUTATION && fields.writes().containsKey(name)) {
+            of = fields.writes().get(name).type();
+            writes += at.each();
+        } else if (at.within() == Within.RECORD && fields.isVersion(at.of(), name)) {
+            calls += at.each();
         } else if (at.within() == Within.RECORD) {
             GraphFields.Follow follow = fields.follow(at.of(), name);
 

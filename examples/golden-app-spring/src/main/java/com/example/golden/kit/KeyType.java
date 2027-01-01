@@ -31,9 +31,12 @@ public record KeyType<K>(Kind kind, Function<String, K> reader) {
                         return read == null ? null : read.longValue();
                     });
 
-    /** Text, compared as it is spelled. */
+    /**
+     * Text, compared as it is spelled. None with a character that no column keeps: half of a
+     * surrogate pair is sent to a database as another character, and would name another record.
+     */
     public static final KeyType<String> TEXT =
-            new KeyType<>(Kind.TEXT, raw -> raw.indexOf('\0') < 0 ? raw : null);
+            new KeyType<>(Kind.TEXT, raw -> Texts.isUnstorable(raw) ? null : raw);
 
     static boolean isUuid(String text) {
         return IS_UUID.matcher(text).matches();

@@ -75,6 +75,8 @@ class GraphCallersTest {
             new GraphFields(
                     Map.of("note", "Note", "card", "Card"),
                     Map.of("notes", "Note", "cards", "Card"),
+                    Map.of(),
+                    Map.of(),
                     Map.of(
                             "Note", Map.of("parentRecord", new Follow("parent", "Note")),
                             "Card", Map.of("parentRecord", new Follow("parent", "Note"))));
@@ -551,7 +553,6 @@ class GraphCallersTest {
         assertEquals(1, failed.getSuppressed().length);
     }
 
-    /** What storage failed with is thrown on, with all the request had come to on record. */
     /** A record the records of a list point at is asked for as any other, under the same rule. */
     @Test
     void tellsNobodyOfARecordThatIsNotTheirsWhereAListPointsAtIt() {
@@ -614,6 +615,7 @@ class GraphCallersTest {
         assertEquals(1, asks[0]);
     }
 
+    /** What storage failed with is thrown on, with all the request had come to on record. */
     @Test
     void asksNothingMoreOnceAHandlerHasFailedAndKeepsWhatItWasAskedFor() {
         String document =

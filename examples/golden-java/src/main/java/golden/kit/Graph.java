@@ -9,7 +9,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
-import java.util.stream.Stream;
 
 import jakarta.servlet.http.HttpServletRequest;
 
@@ -18,25 +17,28 @@ import org.springframework.http.ResponseEntity;
 import graphql.language.Document;
 import graphql.language.OperationDefinition;
 import graphql.schema.GraphQLFieldDefinition;
+import graphql.schema.GraphQLObjectType;
 import graphql.schema.GraphQLSchema;
 
 /**
- * What {@code POST /graphql} answers. Every field that reads storage asks a resource's handlers,
- * the ones its routes ask: who may read what and which records are a caller's are decided there,
- * once, for both.
+ * What {@code POST /graphql} answers. Every field that reads or writes storage asks a resource's
+ * handlers, the ones its routes ask: who may do what, which records are a caller's, what a record
+ * may hold and which version a write goes over are decided there, once, for both.
  *
  * <p>In order: the body, as the routes read one; the request's shape; the document's length, and
  * then its syntax; which operation; what it would cost; who is calling, where anything it reaches
  * asks; whether it is over what one may cost; whether it fits the schema; whether its variables fit
- * what they are declared as, and where they are used; and then the fields. Nothing is read from
- * storage before the last, and nothing a request can say is left for the last to find wrong.
+ * what they are declared as, and where they are used; and then the fields. Storage is asked for
+ * nothing before the last, and nothing a request can say is left for the last to find wrong: a
+ * mutation that is refused whole wrote nothing.
  *
  * <p>Who is calling is asked before the request is refused for what it asks, because the refusal is
  * put on record as theirs. It is once for a request, whatever is in it: as often as any route asks.
  * A body that never came to ask for anything is refused with nobody asked and nothing on record.
  *
- * <p>It answers a query and nothing else. It does not describe itself either, and what it says of a
- * query that does not fit the schema is where, and never which names would have.
+ * <p>It answers a query, and a mutation where the schema has one: where a resource it is of can be
+ * written. Nothing is followed. It does not describe itself either, and what it says of a query
+ * that does not fit the schema is where, and never which names would have.
  */
 final class Graph {
     /** How long a document may be, in the units JavaScript counts text in. */
@@ -47,6 +49,14 @@ final class Graph {
      * it comes in a body. One over this names nothing.
      */
     static final int MAX_KEY = 16_384;
+
+    /**
+     * How long the version a write is held to may be. A route is handed one in a header, which a
+     * server takes only so much of, and here it comes in a body: one of a hundred thousand spaces
+     * would be read by a pattern that looks for a version in it. One over this names none, and
+     * nothing is written.
+     */
+    static final int MAX_MATCH = 1_024;
 
     /**
      * How many names a request does not have are said back to it, and after that only how many more
@@ -76,10 +86,7 @@ final class Graph {
     private final Intake intake;
     private final Map<String, Handlers<?, ?, ?>> handlers = new HashMap<>();
 
-    /** The fields of Query, in the schema's order. */
-    private final List<String> roots;
-
-    /** Whether anything a query reads is put on record, and so whether a request has an id. */
+    /** Whether anything asked here is put on record, and so whether a request has an id. */
     private final boolean records;
 
     /**
@@ -91,12 +98,8 @@ final class Graph {
         this.check = new GraphCheck(schema);
         this.fields = fields;
         this.intake = intake;
-        this.roots =
-                check.schema().getQueryType().getFieldDefinitions().stream()
-                        .map(GraphQLFieldDefinition::getName)
-                        .toList();
         all.forEach(each -> handlers.put(each.name(), each));
-        Stream.concat(fields.records().values().stream(), fields.lists().values().stream())
+        fields.types()
                 .filter(type -> !handlers.containsKey(type))
                 .findFirst()
                 .ifPresent(
@@ -104,13 +107,20 @@ final class Graph {
                             throw new IllegalStateException(
                                     "The GraphQL schema has " + type + ", and no routes serve it.");
                         });
+        // A write is always put on record, and a read where the resource says so.
         this.records =
-                Stream.concat(fields.records().values().stream(), fields.lists().values().stream())
-                        .anyMatch(type -> handlers.get(type).records(Operation.READ));
+                !fields.writes().isEmpty()
+                        || fields.types()
+                                .anyMatch(type -> handlers.get(type).records(Operation.READ));
     }
 
     GraphQLSchema schema() {
         return check.schema();
+    }
+
+    /** The type whose fields an operation asks for. */
+    GraphQLObjectType rootOf(OperationDefinition operation) {
+        return check.rootOf(operation);
     }
 
     GraphFields fields() {
@@ -156,7 +166,14 @@ final class Graph {
                 GraphWalk.of(fields, this::asks, document, run, sent.variables());
         List<GraphAsked> asked =
                 GraphAsked.of(
-                        fields, roots, run, GraphWalk.fragments(document), sent.variables(), text);
+                        fields,
+                        check.rootOf(run).getFieldDefinitions().stream()
+                                .map(GraphQLFieldDefinition::getName)
+                                .toList(),
+                        run,
+                        GraphWalk.fragments(document),
+                        sent.variables(),
+                        text);
         // Of what it names as well: the count stops at a limit, and a request that is refused there
         // is on record as theirs all the same.
         Caller caller =
@@ -247,7 +264,7 @@ final class Graph {
 
         try {
             variables =
-                    new GraphValues(text)
+                    new GraphValues(text, GraphWalk.isWrite(run))
                             .variables(schema(), run.getVariableDefinitions(), sent);
         } catch (GraphValues.Unfit unfit) {
             throw unfit("Do not fit what the query declares them as", unfit, text);
@@ -386,7 +403,7 @@ final class Graph {
     }
 
     /** The one operation a request runs: the one it names, or the only one the document has. */
-    private static OperationDefinition operation(Document document, String name) {
+    private OperationDefinition operation(Document document, String name) {
         List<OperationDefinition> all = GraphWalk.operations(document);
         List<OperationDefinition> named =
                 all.stream().filter(each -> name == null || name.equals(each.getName())).toList();
@@ -394,13 +411,17 @@ final class Graph {
         if (named.size() != 1) {
             throw invalid(List.of(new Issue("operationName", unnamed(all, name))), null);
         }
-        if (named.get(0).getOperation() != OperationDefinition.Operation.QUERY) {
+        // The schema has no type for an operation that nothing here answers.
+        if (check.rootOf(named.get(0)) == null) {
             throw invalid(
                     List.of(
                             new Issue(
                                     "query",
-                                    "Only a query is answered here: nothing is changed or followed"
-                                            + " over GraphQL")),
+                                    fields.writes().isEmpty()
+                                            ? "Only a query is answered here: nothing is changed"
+                                                    + " or followed over GraphQL"
+                                            : "Only a query or a mutation is answered here:"
+                                                    + " nothing is followed over GraphQL")),
                     null);
         }
         return named.get(0);

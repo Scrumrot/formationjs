@@ -14,6 +14,8 @@ import type { BadgeRepository } from "../../../golden-api/linked/src/badges/repo
 import type { DeskRepository } from "../../../golden-api/linked/src/desks/repository";
 import type { MemberRepository } from "../../../golden-api/linked/src/members/repository";
 
+export type { Arrived, Audit, AuditEntry } from "../../../golden-api/linked/src/app";
+
 /** The storage of each resource, as an app module says it where there is one. */
 export type Repositories = Readonly<{
   orders: OrderRepository;

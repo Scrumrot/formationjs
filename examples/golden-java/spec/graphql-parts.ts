@@ -1,8 +1,4 @@
-import type { Request } from "../../golden-rust/spec/graphql-requests";
-import { NO_RUN } from "../../golden-rust/spec/graphql-requests";
-
-// Where GraphQL on Java parts from GraphQL on TypeScript, and what a graph that
-// only reads is due where the shared requests say what one that can write is.
+// Where GraphQL on Java parts from GraphQL on TypeScript.
 
 /** What each service answers a request the two part on, and why they do. */
 type Parted = Readonly<{
@@ -32,7 +28,7 @@ export const PARTS: Readonly<Record<string, Parted>> = {
   "another name below Query in an operation that is not the one run": {
     typescript: 200,
     java: 422,
-    says: "another name, which only a field of Query may be, counting the operations",
+    says: "another name, which only a field of theirs may be, counting the operations",
     recorded: { typescript: [], java: [] },
   },
   "two operations that ask for more fields together than one may": {
@@ -65,11 +61,3 @@ export const PARTS: Readonly<Record<string, Parted>> = {
     recorded: { typescript: [], java: [] },
   },
 };
-
-// The list says what a graph that can write answers. This one cannot, and the
-// TypeScript one made beside it cannot either.
-const ONLY_READS = ["mutation { __typename }", "query A { __typename } mutation B { __typename }"];
-
-/** The status a request is due, of a graph that only reads. */
-export const dueOf = (request: Request): number =>
-  NO_RUN.includes(request) && ONLY_READS.includes(request.said) ? 422 : request.due;

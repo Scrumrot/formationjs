@@ -469,8 +469,8 @@ final class GraphPlaces {
     private void held(Node<?> node, GraphQLObjectType within) {
         GraphQLObjectType inside = within;
 
-        if (node instanceof OperationDefinition) {
-            inside = check.schema().getQueryType();
+        if (node instanceof OperationDefinition operation) {
+            inside = check.rootOf(operation);
         } else if (node instanceof FragmentDefinition fragment) {
             inside = named(fragment.getTypeCondition());
         } else if (node instanceof InlineFragment fragment && fragment.getTypeCondition() != null) {

@@ -478,7 +478,7 @@ describe("what a change reaches", () => {
       .filter((path) => path.startsWith("examples/golden-rust/typescript/"))
       .map((path) => `${path}/routes.ts`);
 
-    expect(new Set(direct).size).toBe(8);
+    expect(new Set(direct).size).toBe(9);
     expect(further.length).toBeGreaterThan(2);
     [...direct, ...further].forEach((path) =>
       expect(jobsFor([path]), path).toEqual([...RUST, ...JAVA]),

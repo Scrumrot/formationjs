@@ -113,6 +113,8 @@ final class GraphNotes {
             new GraphFields(
                     Map.of("note", "Note"),
                     Map.of("notes", "Note"),
+                    Map.of(),
+                    Map.of(),
                     Map.of("Note", Map.of("parentRecord", new Follow("parent", "Note"))));
 
     /** What was asked of storage, in the order it was. */

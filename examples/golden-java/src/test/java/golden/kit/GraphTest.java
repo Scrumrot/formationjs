@@ -355,13 +355,13 @@ class GraphTest {
         assertTrue(notes.asked.stream().skip(1).allMatch(each -> each.equals(key + "\0")));
     }
 
-    /** As a list is: the driver of a database would look for a question mark in its place. */
+    /** No key holds one: the driver of a database would look for some other character instead. */
     @Test
-    void asksForNoOtherRecordByAKeyWithHalfACharacter() {
+    void asksForNoRecordByAKeyWithHalfACharacter() {
         assertEquals(
                 "200 {\"data\":{\"note\":null}}",
                 notes.query("query ($v: ID!) { note(id: $v) { slug } }", "\"what\\ud83d\""));
-        assertEquals(List.of("what\ufffd"), notes.asked);
+        assertEquals(List.of(), notes.asked);
     }
 
     /**

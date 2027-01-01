@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.List;
-import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -27,9 +26,8 @@ class GraphRoutesTest {
 
     /** Routes of everything the schema is of, which answer with the kit's notes. */
     private static List<Routes> routes() {
-        return Stream.concat(
-                        GraphServed.FIELDS.records().values().stream(),
-                        GraphServed.FIELDS.lists().values().stream())
+        return GraphServed.FIELDS
+                .types()
                 .distinct()
                 .<Routes>map(
                         type -> {

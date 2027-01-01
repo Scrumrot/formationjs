@@ -2,9 +2,11 @@
 // edited: code of your own goes in a file beside it.
 package golden.kit;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 import graphql.Scalars;
@@ -27,6 +29,7 @@ import graphql.schema.GraphQLEnumType;
 import graphql.schema.GraphQLInputObjectField;
 import graphql.schema.GraphQLInputObjectType;
 import graphql.schema.GraphQLInputType;
+import graphql.schema.GraphQLList;
 import graphql.schema.GraphQLNonNull;
 import graphql.schema.GraphQLSchema;
 import graphql.schema.GraphQLType;
@@ -35,8 +38,9 @@ import graphql.schema.InputValueWithState;
 /**
  * What a document and its variables hand a field, held to the schema and read.
  *
- * <p>Read here and not by the library, which makes of a number what Java has for one: what a filter
- * narrows by is handed to a handler as text, and is the text JavaScript writes of it.
+ * <p>Read here and not by the library, which makes of a number what Java has for one. What a filter
+ * narrows by is handed to a handler as text, and is the text JavaScript writes of it. What a write
+ * is handed is the tree a body of JSON would have been read into.
  */
 final class GraphValues {
     /** Something handed on that cannot be read as what it is handed to, and where it is. */
@@ -58,14 +62,28 @@ final class GraphValues {
     /** What stands for a value that does not fit its type. None of its own is this. */
     private static final Object NONE = new Object();
 
+    /** What stands for a field of an object that nothing was said of: not null, which was said. */
+    private static final Object UNSAID = new Object();
+
     private static final double MAX_INT = Integer.MAX_VALUE;
     private static final double MIN_INT = Integer.MIN_VALUE;
 
     private final GraphText text;
+    private final boolean isExact;
 
     /** For the values of one document, whose text says how each was written. */
     GraphValues(GraphText text) {
+        this(text, false);
+    }
+
+    /**
+     * @param isExact whether a whole number sent for a key has to be one that is read as itself.
+     *     Past 2^53 it is read as the nearest there is, whose digits are another key's: in a write
+     *     that is a record nobody named, to be changed or removed
+     */
+    GraphValues(GraphText text, boolean isExact) {
         this.text = text;
+        this.isExact = isExact;
     }
 
     /** How many values one value is, the ones inside a list or an object counted. */
@@ -82,6 +100,43 @@ final class GraphValues {
                 : Stream.empty();
     }
 
+    /** Whether a whole number may be another than the one that was sent. */
+    static boolean isRounded(double number) {
+        return Math.abs(number) > Numbers.MAX_SAFE;
+    }
+
+    /**
+     * How much of a room is left once a value is written into it, in characters and near enough, or
+     * less than nothing. Text is counted by its length without being read, so what one variable
+     * holds costs nothing to count however often it is named, and nothing more is looked at once
+     * the room is gone.
+     */
+    static long left(Object value, long room) {
+        if (room < 0) {
+            return room;
+        }
+        if (value instanceof String said) {
+            return room - said.length() - 2;
+        }
+        if (value instanceof List<?> items) {
+            long rest = room - 2;
+
+            for (Object item : items) {
+                rest = rest < 0 ? rest : left(item, rest - 1);
+            }
+            return rest;
+        }
+        if (value instanceof Map<?, ?> fields) {
+            long rest = room - 2;
+
+            for (Map.Entry<?, ?> field : fields.entrySet()) {
+                rest = left(field.getValue(), rest - field.getKey().toString().length() - 4);
+            }
+            return rest;
+        }
+        return room - 8;
+    }
+
     /** Refuses a value as it is written that its type does not take, and says which part of it. */
     void check(GraphQLInputType type, Value<?> value) {
         GraphQLType held = bare(type);
@@ -92,6 +147,13 @@ final class GraphValues {
         if (value instanceof NullValue) {
             if (type instanceof GraphQLNonNull) {
                 throw new Unfit(value);
+            }
+        } else if (held instanceof GraphQLList list) {
+            // One value where a list is taken is a list of it.
+            if (value instanceof ArrayValue items) {
+                items.getValues().forEach(item -> check(itemOf(list), item));
+            } else {
+                check(itemOf(list), value);
             }
         } else if (held instanceof GraphQLInputObjectType object) {
             checkFields(object, value);
@@ -214,6 +276,12 @@ final class GraphValues {
             read = variables.get(variable.getName());
         } else if (value instanceof NullValue) {
             read = null;
+        } else if (held instanceof GraphQLList list) {
+            List<?> items =
+                    value instanceof ArrayValue array ? array.getValues() : List.of(value);
+
+            // A variable that was not sent leaves a field out, and in a list it leaves null.
+            return eachOf(items, item -> written(itemOf(list), (Value<?>) item, variables));
         } else if (held instanceof GraphQLInputObjectType object) {
             return writtenFields(object, (ObjectValue) value, variables);
         } else {
@@ -237,12 +305,43 @@ final class GraphValues {
             if (held == NONE) {
                 return NONE;
             }
-            read.put(field.getName(), held);
+            put(read, field, held);
         }
         return read;
     }
 
-    /** What a field of an object holds that says nothing of it: its default, or nothing. */
+    /**
+     * A field nothing was said of is not there. Put there as null, a change that says nothing of a
+     * field would blank it.
+     */
+    private static void put(
+            Map<String, Object> read, GraphQLInputObjectField field, Object held) {
+        if (held != UNSAID) {
+            read.put(field.getName(), held);
+        }
+    }
+
+    /** Each item of a list, read, or {@link #NONE} where one of them is. */
+    private static Object eachOf(List<?> items, Function<Object, Object> one) {
+        List<Object> read = new ArrayList<>();
+
+        for (Object item : items) {
+            Object held = one.apply(item);
+
+            if (held == NONE) {
+                return NONE;
+            }
+            read.add(held);
+        }
+        return read;
+    }
+
+    /** What a list holds. Of an input, that is always something that can be sent. */
+    private static GraphQLInputType itemOf(GraphQLList list) {
+        return (GraphQLInputType) list.getWrappedType();
+    }
+
+    /** What a field of an object holds that says nothing of it: its default, where it has one. */
     private Object unsaid(GraphQLInputObjectField field) {
         InputValueWithState value = field.getInputFieldDefaultValue();
 
@@ -251,7 +350,7 @@ final class GraphValues {
         }
         return value.isSet()
                 ? written(field.getType(), (Value<?>) value.getValue(), Map.of())
-                : null;
+                : UNSAID;
     }
 
     /** A value as it was sent, in JSON, or {@link #NONE} where its type does not take it. */
@@ -260,6 +359,11 @@ final class GraphValues {
 
         if (value == null) {
             return type instanceof GraphQLNonNull ? NONE : null;
+        }
+        if (held instanceof GraphQLList list) {
+            List<?> items = value instanceof List<?> all ? all : List.of(value);
+
+            return eachOf(items, item -> sent(itemOf(list), item));
         }
         if (held instanceof GraphQLInputObjectType object) {
             return value instanceof Map<?, ?> map ? sentFields(object, map) : NONE;
@@ -271,7 +375,11 @@ final class GraphValues {
             return value instanceof Boolean ? value : NONE;
         }
         if (value instanceof Double number) {
-            return number.isInfinite() ? NONE : number(held, number, Numbers.text(number));
+            boolean isAnother = isExact && held == Scalars.GraphQLID && isRounded(number);
+
+            return number.isInfinite() || isAnother
+                    ? NONE
+                    : number(held, number, Numbers.text(number));
         }
         return value instanceof String && !isNumber(held) ? value : NONE;
     }
@@ -291,7 +399,7 @@ final class GraphValues {
             if (held == NONE) {
                 return NONE;
             }
-            read.put(field.getName(), held);
+            put(read, field, held);
         }
         return read;
     }
