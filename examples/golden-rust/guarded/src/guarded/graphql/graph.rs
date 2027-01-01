@@ -126,6 +126,21 @@ pub struct GraphAnswer {
 /// A failure, of storage or of this service. Nothing of it is for a caller.
 pub type GraphFailure = Box<dyn std::error::Error + Send + Sync>;
 
+/// Who is calling, found out only when the time the request was given was up.
+/// What `who` fails with then (`Graph::answer`), so that nothing is done for
+/// a caller who was told that their request ran out of time. Whatever serves
+/// this knows when that is, and the graph does not.
+#[derive(Debug)]
+pub struct Late(pub Caller);
+
+impl std::fmt::Display for Late {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("who is calling was found out after the request ran out of time")
+    }
+}
+
+impl std::error::Error for Late {}
+
 /// Whether a request's `Content-Type` says its body is JSON: whether its type is
 /// `application/json`, in any case and whatever parameters follow it. A body is
 /// read as JSON under that and under nothing else: not under no type at all, not
@@ -3118,6 +3133,17 @@ fn refused(status: u16, message: &str, extensions: Value, at: Option<Value>) -> 
     }
 }
 
+/// What a request is answered whose caller was found out after its time was up:
+/// what one whose body came too late is, in words of its own.
+fn found_late() -> GraphAnswer {
+    refused(
+        408,
+        "Who is calling had not been found out when the request ran out of time.",
+        json!({ "error": "timed_out" }),
+        None,
+    )
+}
+
 /// A request that could not be read as one this answers: 422 and its issues.
 fn invalid(issues: &[Issue], at: Option<Value>) -> GraphAnswer {
     let message = issues
@@ -4204,6 +4230,9 @@ impl Graph {
     /// query reaches a resource that asks, and before anything is done for them. A
     /// query that reaches none is answered without, as a route of such a resource
     /// is. Where it could not be found out the request fails, as a route's does.
+    /// Where it fails with `Late`, they were found out after the time the request
+    /// was given: nothing is done for them, and the answer is the 408 a body that
+    /// came too late is answered, as a route answers a caller it waited that long for.
     ///
     /// `arrived` is how the request arrived, and goes on record with all it asks:
     /// each handler's own entry, or, for a request that is refused before one is
@@ -4225,13 +4254,22 @@ impl Graph {
         let caller = if weighed.asks {
             match who.await {
                 Ok(caller) => caller,
-                // By nobody named: this caller may have had every right.
-                Err(failure) => {
-                    return Err(match self.record(asked, None, 500, &arrived).await {
-                        Ok(()) => failure,
-                        Err(unrecorded) => both(&failure, &unrecorded),
-                    });
-                }
+                Err(failure) => match failure.downcast::<Late>() {
+                    // Found out, and too late to do anything for. On record as theirs,
+                    // with the 408 they were answered.
+                    Ok(late) => {
+                        self.record(asked, Some(&late.0), 408, &arrived).await?;
+
+                        return Ok(found_late());
+                    }
+                    // By nobody named: this caller may have had every right.
+                    Err(failure) => {
+                        return Err(match self.record(asked, None, 500, &arrived).await {
+                            Ok(()) => failure,
+                            Err(unrecorded) => both(&failure, &unrecorded),
+                        });
+                    }
+                },
             }
         } else {
             Caller::Anonymous

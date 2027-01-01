@@ -11,5 +11,4 @@ is asked of.
 
 Every in-memory repository a Rust service is given can now be copied, and a copy
 is the same records, as it was for resources that point at each other. A project
-gains this at its next `sync`. It cannot ask for GraphQL on Rust yet: `"graphql"`
-beside `--api axum` is still refused.
+gains this at its next `sync`.

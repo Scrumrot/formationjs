@@ -105,30 +105,37 @@ const rangesIn = (path, tables) => {
 };
 
 /**
- * What a project is told to install by a run, and by no template: the package
- * a project that answers GraphQL depends on, which `sync` names with its
- * range in the line that says it is missing. It is in no `package.json` of a
- * template, so it is read where the generator says it, and a generator that
+ * What a project is told to install by a run, and by no template: what a
+ * project that answers GraphQL depends on, a package for a service in
+ * TypeScript and two crates for one in Rust, which `sync` names with their
+ * ranges in the line that says they are missing. They are in no manifest of a
+ * template, so each is read where the generator says it, and a generator that
  * no longer says it there stops this check: a floor that is not found is one
  * nobody is checking.
  */
 const SAID_BY_A_RUN = [
   {
+    ecosystem: "npm",
     path: join(root, "packages", "server-kit", "src", "emit-graph.ts"),
     said: /GRAPH_DEPENDENCY = \{ name: "([^"]+)", range: "([^"]+)" \}/,
   },
+  ...["apollo-compiler", "apollo-parser"].map((crate) => ({
+    ecosystem: "crates.io",
+    path: join(root, "packages", "api-axum", "src", "emit-graph.ts"),
+    said: new RegExp(`\\{ name: "(${crate})", range: "([^"]+)" \\}`),
+  })),
 ];
 
-const toldFloors = SAID_BY_A_RUN.map(({ path, said }) => {
+const toldFloors = SAID_BY_A_RUN.map(({ ecosystem, path, said }) => {
   const found = said.exec(readFileSync(path, "utf8"));
 
   if (found === null) {
     throw new Error(
-      `${shown(path)} no longer says which package a run tells a project to install (${said.source}). Change this check to read it where it is now.`,
+      `${shown(path)} no longer says which dependency a run tells a project to install (${said.source}). Change this check to read it where it is now.`,
     );
   }
 
-  return { ecosystem: "npm", name: found[1], range: found[2], where: shown(path) };
+  return { ecosystem, name: found[1], range: found[2], where: shown(path) };
 });
 
 /**
@@ -138,7 +145,6 @@ const toldFloors = SAID_BY_A_RUN.map(({ path, said }) => {
  * which is asked about whole.
  */
 const npmFloors = [
-  ...toldFloors,
   ...templates
     .filter((path) => path.endsWith("package.json"))
     .flatMap((path) => rangesIn(path, ["dependencies", "devDependencies"])),
@@ -178,7 +184,7 @@ const cargoFloors = templates
       );
   });
 
-const floors = [...npmFloors, ...cargoFloors].map((entry) => ({
+const floors = [...toldFloors, ...npmFloors, ...cargoFloors].map((entry) => ({
   ...entry,
   version: floorOf(entry.range),
 }));

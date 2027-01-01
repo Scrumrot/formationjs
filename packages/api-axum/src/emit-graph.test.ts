@@ -485,7 +485,11 @@ describe("what is refused, by name and with nothing written", () => {
   });
 
   it("no resource at all", () => {
-    expect(refusals(emit([]))).toContain("There is no resource for GraphQL to answer for");
+    // In the words a TypeScript project hears, and under the same code.
+    const { files, diagnostics, mount } = emit([]);
+
+    expect([files, mount]).toEqual([[], undefined]);
+    expect(diagnostics.map(({ code }) => code)).toEqual(["graphql/nothing-to-ask"]);
   });
 
   it("what the schema itself cannot be made of, in the schema's words", () => {

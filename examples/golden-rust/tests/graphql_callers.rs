@@ -10,10 +10,12 @@
 // Each test is seen to fail with what it is there for taken out. Which fault
 // that is, is said over the test.
 
+use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 
-use axum::body::{Body, to_bytes};
+use axum::body::{Body, Bytes, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use axum::response::Response;
 use golden_rust::guarded::app::{
@@ -276,9 +278,19 @@ impl Service {
     }
 
     async fn sent_with(&self, query: &str, variables: Value) -> Response {
+        self.sent_as(query, variables, Body::from).await
+    }
+
+    /// `body` makes the request's body of its text.
+    async fn sent_as(
+        &self,
+        query: &str,
+        variables: Value,
+        body: impl FnOnce(String) -> Body,
+    ) -> Response {
         let request = Request::post("/")
             .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(
+            .body(body(
                 json!({ "query": query.replace("<team>", &self.team), "variables": variables })
                     .to_string(),
             ))
@@ -660,6 +672,105 @@ async fn a_failure_is_on_record_with_all_the_request_was_waiting_for_and_nothing
 }
 
 // ---- What a mutation promises ----------------------------------------------------
+
+/// A body that arrives whole, with the time its request was given up just after:
+/// it is read to its end, and any read after that fails as one past that time
+/// does where a clock is put on a body (an `std::io::Error` of kind `TimedOut`).
+struct UpOnceRead {
+    text: Option<String>,
+    ended: bool,
+}
+
+impl http_body::Body for UpOnceRead {
+    type Data = Bytes;
+    type Error = std::io::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+    ) -> Poll<Option<Result<http_body::Frame<Bytes>, Self::Error>>> {
+        Poll::Ready(match (self.text.take(), self.ended) {
+            (Some(text), _) => Some(Ok(http_body::Frame::data(Bytes::from(text)))),
+            (None, false) => {
+                self.ended = true;
+                None
+            }
+            (None, true) => Some(Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "the time this request was given is up",
+            ))),
+        })
+    }
+}
+
+fn up_once_read(text: String) -> Body {
+    Body::new(UpOnceRead {
+        text: Some(text),
+        ended: false,
+    })
+}
+
+/// Fails with a caller who was found out after their request's time was up written
+/// for all the same: the body was read in time, so nothing else stops it, and they
+/// were told that it timed out. A route reads its body after it asks, and makes
+/// nothing then. And fails with such a request on record as a failure of this
+/// service, or as nobody's.
+#[tokio::test]
+async fn a_caller_found_out_after_the_time_was_up_has_nothing_made_and_is_answered_that() {
+    let service = service(&["auditor", "clerk"], ALL, ALL).await;
+    let answer = service
+        .sent_as(
+            r#"mutation { createTeam(input: { name: "Late" }) { id } b: createBadge(input: { code: "L-0" }) { code } }"#,
+            json!({}),
+            up_once_read,
+        )
+        .await;
+
+    assert_eq!(answer.status(), StatusCode::REQUEST_TIMEOUT);
+    assert_eq!(
+        body_of(answer).await["errors"][0]["extensions"],
+        json!({ "error": "timed_out" })
+    );
+    assert_eq!(service.asked.load(Ordering::SeqCst), 1);
+    assert_eq!(seen(&service.seen), ["Create 408", "Create 408"]);
+    assert_eq!(service.names().await, ["Core"]);
+    assert!(!service.badge("L-0").await);
+    assert_eq!(
+        service.recorded(),
+        [
+            ("teams Create -".to_string(), 408),
+            ("badges Create -".to_string(), 408),
+        ]
+    );
+    // As the caller's, who was found out, where the resource asks who is calling:
+    // a badge's entries name nobody, whoever it was.
+    let named: Vec<Option<String>> = service
+        .entries
+        .lock()
+        .expect("a lock")
+        .iter()
+        .map(|entry| match &entry.caller {
+            Some(Caller::Identified { subject, .. }) => Some(subject.clone()),
+            _ => None,
+        })
+        .collect();
+
+    assert_eq!(named, [Some("ada".to_string()), None]);
+
+    // Nobody is waited for where nothing asks who is calling, so the time has
+    // nothing to be up after: a body read in time is carried out, as a route's is.
+    let open = service
+        .sent_as(
+            r#"mutation { createBadge(input: { code: "L-1" }) { code } }"#,
+            json!({}),
+            up_once_read,
+        )
+        .await;
+
+    assert_eq!(open.status(), StatusCode::OK);
+    assert_eq!(service.asked.load(Ordering::SeqCst), 1);
+    assert!(service.badge("L-1").await);
+}
 
 /// Fails with nobody asked who is calling for a mutation, and with the caller
 /// asked for by each of its fields.

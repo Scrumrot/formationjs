@@ -307,14 +307,17 @@ Three things a project can have from its first run are asked for by name (from 0
 
 Each writes its key into `formation.config.json` (`"data"` under `"web"`, `"graphql"`
 and `"mcp"` under `"server"`), lists the package the generated files import in the
-project's `package.json`, at the range `formation sync` names to a project that set the
+project's `package.json` (for `--graphql` on a service in Rust, two crates in its
+`Cargo.toml`), at the range `formation sync` names to a project that set the
 key by hand, and writes those files in the same run. `--mcp` has no package to list. So
 nothing is left to add by hand: the
-project's next `formation sync` writes nothing and asks for no package. Four projects
+project's next `formation sync` writes nothing and asks for no package. Seven projects
 made this way are kept in this repository, and formation's own checks compile each and
-run its tests. Three are `service` with `--graphql graph`, one to a framework:
+run its tests. Three of them answer GraphQL from Rust: `examples/golden-app-axum-oidc`,
+`examples/golden-app-axum-fullstack` and `examples/golden-app-axum-single`. Three are
+`service` with `--graphql graph`, one to a framework:
 `examples/golden-app-oidc` on Hono with `--auth oidc`, `examples/golden-app-express`
-and `examples/golden-app-fastify`. The first of them has `--mcp tools` as well.
+and `examples/golden-app-fastify`. The one on Hono has `--mcp tools` as well.
 `examples/golden-app-fullstack-oidc` is `fullstack`
 on Hono with `--auth oidc` and `--data tanstack-query`. `none` is taken for each and is
 what leaving the option out means.
@@ -2539,8 +2542,10 @@ something only an apply there shows.
 
 ### GraphQL beside the routes
 
-A project whose API is Hono, Express or Fastify can answer GraphQL as well (from 0.8.0), at
-one more route. It is turned on in the config, in a project that lists the package:
+A project whose API is Hono, Express or Fastify (from 0.8.0) or Axum (from 0.9.0) can answer
+GraphQL as well, at one more route. It is turned on in the config, in a project that lists
+the package. What a service in Rust lists, and where it differs, is at the end of this
+section ([GraphQL from a service in Rust](#graphql-from-a-service-in-rust)).
 
 ```bash
 npm install graphql@^16.15.0
@@ -2553,10 +2558,9 @@ npm install graphql@^16.15.0
 `formation sync` then writes three modules in a `graphql` folder beside the app module
 (`schema.ts`, `graph.ts`, `routes.ts`), and the app mounts `POST /graphql` after its
 resources. `sync` never writes a `package.json`, so it says that the package is missing
-(`graphql/package-missing`) until it is listed. `"api"` may be `"hono"`, `"express"` or
-`"fastify"`. No template sets the key yet, and it is refused beside Axum, where it is not
-built. Left out, or `"none"`, nothing is written for it and every generated file is what it
-was.
+(`graphql/package-missing`) until it is listed. `"api"` may be `"hono"`, `"express"`,
+`"fastify"` or `"axum"`. No template sets the key yet, and it is refused beside Spring,
+where it is not built. Left out, or `"none"`, no GraphQL module is written.
 
 A new project is created with all of that: `formation create my-api --graphql graph`
 (from 0.8.0) writes the key into its config, lists `graphql` among the dependencies in
@@ -2870,9 +2874,48 @@ a time as one of them does, and the record beside it is answered in 4 ms. Record
 held to a turn: a page of 200 and the record each points at are 202 statements, 200 of
 them asked together, done in 66 ms, and a record by its key beside them waited 29 ms.
 
-Not built: a list that is followed (subscriptions), Rust (Axum), and
+Not built: a list that is followed (subscriptions), Java (Spring Boot), and
 what a gateway needs to join several services (`"subgraph"`, which is refused).
 `/graphql` is not in the OpenAPI document.
+
+#### GraphQL from a service in Rust
+
+From 0.9.0 a project on Axum answers the same schema, at `POST /graphql`, from modules in
+Rust. A template whose service serves its own app has its API under `/api`, so there it is
+`POST /api/graphql`, and so it is through the app's own server in `rust-fullstack`.
+
+```bash
+formation create my-api --template rust-service --graphql graph
+```
+
+In a project that is there already, add `"graphql": "graph"` under `"server"`, run
+`formation sync`, and list the two crates the modules use, which `sync` names until they
+are listed (`graphql/package-missing`):
+
+```bash
+cargo add apollo-compiler@1.34.0 apollo-parser@0.8.8
+```
+
+- **The modules** (`graph.rs`, `routes.rs`, `schema.rs` and `mod.rs`) are in
+  `src/app/graphql/`, and `src/app.rs` declares them. `src/lib.rs` is the project's own
+  file and has nothing to add.
+- **What they are handed** is what the routes are handed: the same repositories, the same
+  audit sink and the same way of identifying a caller. The path is mounted inside the app's
+  router, so the request timeout and the filter that refuses a write from another site
+  cover it. A mutation that a browser sends for a page of another site is answered `403`,
+  and nothing is stored or put on record.
+- **The project's own tests** (`tests/app.rs`) hold that, through the listener the service
+  runs: what a mutation stores is what the routes read, each write is one audit entry, and a
+  caller who is not identified is refused as the routes refuse them. In a project created
+  before 0.9.0 they arrive with `formation upgrade`.
+- **What it does not build** is what its routes do not: rules about one record
+  (`"records"`), a state with moves (`x-formation-moves`), a field for who is calling
+  (`x-formation-caller`) and a field only the app can fill. Each is refused by name, and
+  nothing is written.
+- **Who is calling is asked after the body is read**, since whether a request has to be
+  asked is in the query it holds. A route asks first. So the graph asks whether the request's
+  time is up once more, when it knows the caller. One identified only after it is answered
+  `408`, nothing is made, and the `408` is on record as theirs, as for a route.
 
 ### Tools for an agent beside the routes
 

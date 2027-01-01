@@ -14,6 +14,10 @@ use sqlx::PgPool;
 use time::OffsetDateTime;
 use time::macros::format_description;
 
+/// What answers GraphQL, over the same repositories, the same audit sink and the
+/// same way of finding out who is calling as the routes.
+pub mod graphql;
+
 /// The resources this app serves, each under a path of its own name.
 pub const RESOURCES: [&str; 1] = ["tasks"];
 
@@ -189,6 +193,31 @@ pub const ROLES: &[&str] = &[];
 /// The path the app serves its own description at, an OpenAPI 3.1 document,
 /// or `None` in a project whose formation.config.json asks for none.
 pub const OPENAPI_PATH: Option<&str> = Some("/openapi.json");
+
+/// The path the app answers GraphQL at, with a `POST`, or `None` in a project
+/// whose formation.config.json asks for none.
+pub const GRAPHQL_PATH: Option<&str> = Some("/graphql");
+
+/// How a resource's example is made and counted over GraphQL: two documents to
+/// send. A project's tests send them, and read back over the routes what they did.
+pub struct GraphqlExample {
+    /// The path the resource is served under, as in its `ResourceExample`.
+    pub resource: &'static str,
+    /// Makes a record of `$input`, which is the example's `create`, and answers it
+    /// as `made`, with its key and nothing else.
+    pub create: &'static str,
+    /// Answers how many records there are, as `found { total }`.
+    pub list: &'static str,
+}
+
+/// Every resource whose example can be sent as it stands. One that cannot be
+/// made or listed over GraphQL is not here, and neither is one with a field
+/// GraphQL has no word for, or one whose example needs another record first.
+pub const GRAPHQL_EXAMPLES: &[GraphqlExample] = &[GraphqlExample {
+    resource: "tasks",
+    create: "mutation ($input: TaskInput!) { made: createTask(input: $input) { id } }",
+    list: "{ found: tasks { total } }",
+}];
 
 /// How a request arrived: which request it was, and where it came from. The
 /// routes make one for each request that is put on record, and it goes on
@@ -744,6 +773,12 @@ pub fn memory_app() -> Router {
 /// it something that collects the first, or `Unrecorded` to keep none, and a
 /// caller of its own making for the second.
 pub fn memory_app_with<A: Audit, I: Identify>(audit: A, identify: I) -> Router {
+    // One set of repositories, for the routes and for GraphQL: a copy of one is
+    // the same records, so what either writes the other reads.
+    let repositories = graphql::graph::Repositories {
+        tasks: crate::resources::tasks::repository::MemoryTaskRepository::new(),
+    };
+
     Router::new()
         .route("/health", get(health))
         .route("/whoami", get(whoami::<I>).with_state(identify.clone()))
@@ -751,8 +786,15 @@ pub fn memory_app_with<A: Audit, I: Identify>(audit: A, identify: I) -> Router {
         .nest(
             "/tasks",
             crate::resources::tasks::routes::task_routes(
-                crate::resources::tasks::repository::MemoryTaskRepository::new(),
-                audit,
+                repositories.tasks.clone(),
+                audit.clone(),
+                identify.clone(),
+            ),
+        )
+        .nest(
+            "/graphql",
+            graphql::routes::graph_routes(
+                graphql::graph::create_graph(repositories, audit),
                 identify,
             ),
         )
@@ -771,6 +813,12 @@ pub fn postgres_app(pool: PgPool) -> Router {
 /// The app over the tables of a Postgres database, handed where every request
 /// about a record is put on record and how to find out who is calling.
 pub fn postgres_app_with<A: Audit, I: Identify>(pool: PgPool, audit: A, identify: I) -> Router {
+    // One set of repositories, for the routes and for GraphQL: a copy of one is
+    // the same records, so what either writes the other reads.
+    let repositories = graphql::graph::Repositories {
+        tasks: crate::resources::tasks::postgres::PostgresTaskRepository::new(pool),
+    };
+
     Router::new()
         .route("/health", get(health))
         .route("/whoami", get(whoami::<I>).with_state(identify.clone()))
@@ -778,8 +826,15 @@ pub fn postgres_app_with<A: Audit, I: Identify>(pool: PgPool, audit: A, identify
         .nest(
             "/tasks",
             crate::resources::tasks::routes::task_routes(
-                crate::resources::tasks::postgres::PostgresTaskRepository::new(pool),
-                audit,
+                repositories.tasks.clone(),
+                audit.clone(),
+                identify.clone(),
+            ),
+        )
+        .nest(
+            "/graphql",
+            graphql::routes::graph_routes(
+                graphql::graph::create_graph(repositories, audit),
                 identify,
             ),
         )

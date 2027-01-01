@@ -4,9 +4,18 @@ import type { Diagnostic, GeneratedFile, Outcome } from "@formationjs/core";
 import { failed, ok } from "@formationjs/core";
 import type { ProjectConfig, Template, TemplateOption } from "@formationjs/project";
 import { NO_AUTH, templateIds, templates } from "@formationjs/project";
-import { authIds, resolveData, resolveServer, resolveTests } from "@formationjs/registry";
+import { GRAPH_CRATES } from "@formationjs/api-axum";
+import type { ServerLanguage } from "@formationjs/registry";
+import {
+  apiFrameworks,
+  authIds,
+  resolveData,
+  resolveServer,
+  resolveTests,
+} from "@formationjs/registry";
 import { GRAPH_DEPENDENCY } from "@formationjs/server-kit";
 
+import { CARGO_MANIFEST, withCrates } from "./cargo.js";
 import { DATA_NEEDS, dataProblems } from "./data.js";
 import { LIST_PAGE } from "./resource.js";
 
@@ -27,7 +36,8 @@ import { LIST_PAGE } from "./resource.js";
  *
  * The package is listed by the create, at the range the generated modules
  * are written against. That range is said in one place for each
- * (`DATA_NEEDS`, `GRAPH_DEPENDENCY`), which is also where the warning of a
+ * (`DATA_NEEDS`, `GRAPH_DEPENDENCY`, and `GRAPH_CRATES` for a service in
+ * Rust, which lists them in `Cargo.toml`), which is also where the warning of a
  * project that sets the key later reads it (`project/data-uninstalled`,
  * `graphql/package-missing`). `--mcp` has none: what answers an agent speaks
  * its protocol by hand, and imports nothing a project does not already have.
@@ -436,6 +446,8 @@ type Need = Readonly<{
   /** The key that needs it, as a config says it, for a message. */
   key: string;
   code: "project/data-uninstalled" | "graphql/package-missing";
+  /** What it is listed in: npm's manifest, or Cargo's. */
+  among: string;
   /** The manifest's path from the project's root, or nothing where the template has none there. */
   manifest: string | undefined;
   /**
@@ -464,6 +476,34 @@ const nearestManifest = (
 };
 
 /**
+ * What answers GraphQL, as what a service in each language is built with. A
+ * record over the languages, so that a new one has to say. Java has none: the
+ * registry refuses the key beside it.
+ */
+const GRAPH_NEEDS: Readonly<
+  Record<
+    ServerLanguage,
+    Readonly<{ packages: readonly Readonly<{ name: string; range: string }>[]; manifest: string }>
+  >
+> = {
+  typescript: { packages: [GRAPH_DEPENDENCY], manifest: MANIFEST },
+  rust: { packages: GRAPH_CRATES, manifest: CARGO_MANIFEST },
+  java: { packages: [], manifest: MANIFEST },
+};
+
+/**
+ * What a `Cargo.toml` says above the crates a create listed in it, as a
+ * template says what each of its own is for.
+ */
+const CRATES_SAID: readonly string[] = [
+  "What answers `POST /graphql`, and here because",
+  'formation.config.json has `"graphql": "graph"`: take that key out and these',
+  "two go with it. apollo-compiler holds a request to the schema and runs it.",
+  "apollo-parser reads the request's own words before they are made a query.",
+  "Both are kept by Apollo GraphQL. MIT or Apache-2.0",
+];
+
+/**
  * What a config's keys need installed, each with where it goes. By the
  * config and not by the flags, so that a template whose own config sets a
  * key is treated as a command that asked for it.
@@ -487,23 +527,29 @@ const needsOf = (skeleton: readonly GeneratedFile[], config: ProjectConfig): rea
   });
   const library = config.web?.data === undefined ? undefined : resolveData(config.web.data);
   const pages = config.web?.app;
+  const graph =
+    server.kind === "valid" &&
+    server.server.graphql !== undefined &&
+    server.server.api !== undefined
+      ? GRAPH_NEEDS[apiFrameworks[server.server.api].language]
+      : undefined;
 
   return [
-    ...(server.kind === "valid" && server.server.graphql !== undefined
-      ? [
-          {
-            ...GRAPH_DEPENDENCY,
-            key: '"graphql" under "server"',
-            code: "graphql/package-missing" as const,
-            manifest: skeleton.some((file) => file.path === MANIFEST) ? MANIFEST : undefined,
-          },
-        ]
-      : []),
+    ...(graph?.packages ?? []).map((need) => ({
+      ...need,
+      key: '"graphql" under "server"',
+      code: "graphql/package-missing" as const,
+      among: graph?.manifest ?? MANIFEST,
+      manifest: skeleton.some((file) => file.path === graph?.manifest)
+        ? graph?.manifest
+        : undefined,
+    })),
     ...(library?.kind === "valid" && pages !== undefined
       ? DATA_NEEDS[library.library].map((need) => ({
           ...need,
           key: '"data" under "web"',
           code: "project/data-uninstalled" as const,
+          among: MANIFEST,
           manifest: nearestManifest(skeleton, pages),
           beside: "react",
         }))
@@ -540,6 +586,11 @@ const listing = (text: string, needs: readonly Need[]): string | undefined => {
   return added === manifest ? text : `${JSON.stringify(added, null, 2)}\n`;
 };
 
+const cannotList = ({ among, key, manifest, name, range }: Need): string =>
+  among === CARGO_MANIFEST
+    ? `${key} is set, and what is generated for it uses the crate ${name}. The template has no ${CARGO_MANIFEST}${manifest === undefined ? "" : " with a [dependencies] table"} to list it in, so it is not listed: the project will not build until the crate is there. Add it with cargo add ${name}@${range}.`
+    : `${key} is set, and what is generated for it imports the package ${name}. The template has no ${MANIFEST} to list it in${manifest === undefined ? "" : ` (${manifest} is not a JSON object)`}, so it is not listed: the project will not build until the package is there. Add ${name}@${range} wherever the project keeps its packages.`;
+
 /**
  * A template's files with every package the config's keys need listed in the
  * manifest that is to hold it, and what is said of a package no manifest
@@ -556,7 +607,12 @@ export const withPackages = (
   const needs = needsOf(skeleton, config);
   const files = skeleton.map((file) => {
     const own = needs.filter((need) => need.manifest === file.path);
-    const content = own.length === 0 ? undefined : listing(file.content, own);
+    const content =
+      own.length === 0
+        ? undefined
+        : posix.basename(file.path) === CARGO_MANIFEST
+          ? withCrates(file.content, own, CRATES_SAID)
+          : listing(file.content, own);
 
     return content === undefined ? { file, unlisted: own } : { file: { ...file, content } };
   });
@@ -570,7 +626,7 @@ export const withPackages = (
     diagnostics: unlisted.map((need) => ({
       severity: "warning",
       code: need.code,
-      message: `${need.key} is set, and what is generated for it imports the package ${need.name}. The template has no ${MANIFEST} to list it in${need.manifest === undefined ? "" : ` (${need.manifest} is not a JSON object)`}, so it is not listed: the project will not build until the package is there. Add ${need.name}@${need.range} wherever the project keeps its packages.`,
+      message: cannotList(need),
     })),
   };
 };

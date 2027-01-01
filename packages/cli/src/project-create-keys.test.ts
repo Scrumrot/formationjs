@@ -2,9 +2,17 @@ import { execFileSync } from "node:child_process";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
+import { GRAPH_CRATES } from "@formationjs/api-axum";
 import type { ProjectConfig } from "@formationjs/project";
 import { serializeTemplate, templateIds, templates } from "@formationjs/project";
-import { apiFrameworkIds, dataLibraryIds, graphIds, graphs } from "@formationjs/registry";
+import type { ApiFrameworkId } from "@formationjs/registry";
+import {
+  apiFrameworkIds,
+  apiFrameworks,
+  dataLibraryIds,
+  graphIds,
+  graphs,
+} from "@formationjs/registry";
 import { GRAPH_DEPENDENCY } from "@formationjs/server-kit";
 import { describe, expect, it } from "vitest";
 
@@ -251,21 +259,38 @@ describe("create --graphql", () => {
 
         const root = join(directory, "app");
         const config = await json<ProjectConfig>(join(root, "formation.config.json"));
-        const manifest = await json<Listed>(join(root, "package.json"));
 
         expect(config.server.graphql).toBe("graph");
         expect(Object.keys(config.server).at(-1)).toBe("graphql");
-        expect(manifest.dependencies?.[GRAPH_DEPENDENCY.name]).toBe(GRAPH_DEPENDENCY.range);
-        expect(Object.keys(manifest.dependencies ?? {})).toEqual(
-          Object.keys(manifest.dependencies ?? {}).sort(),
-        );
-        expect(paths(created)).toEqual(
-          expect.arrayContaining([
-            "src/graphql/schema.ts",
-            "src/graphql/graph.ts",
-            "src/graphql/routes.ts",
-          ]),
-        );
+
+        if (apiFrameworks[api as ApiFrameworkId].language === "rust") {
+          const manifest = await readFile(join(root, "Cargo.toml"), "utf8");
+
+          GRAPH_CRATES.forEach(({ name, range }) => {
+            expect(manifest).toContain(`\n${name} = "${range}"\n`);
+          });
+          expect(paths(created)).toEqual(
+            expect.arrayContaining(
+              ["graph.rs", "mod.rs", "routes.rs", "schema.rs"].map(
+                (name) => `src/app/graphql/${name}`,
+              ),
+            ),
+          );
+        } else {
+          const manifest = await json<Listed>(join(root, "package.json"));
+
+          expect(manifest.dependencies?.[GRAPH_DEPENDENCY.name]).toBe(GRAPH_DEPENDENCY.range);
+          expect(Object.keys(manifest.dependencies ?? {})).toEqual(
+            Object.keys(manifest.dependencies ?? {}).sort(),
+          );
+          expect(paths(created)).toEqual(
+            expect.arrayContaining([
+              "src/graphql/schema.ts",
+              "src/graphql/graph.ts",
+              "src/graphql/routes.ts",
+            ]),
+          );
+        }
 
         const synced = await executeSync(run, root);
 

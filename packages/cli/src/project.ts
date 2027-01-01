@@ -1,11 +1,13 @@
 import { readFile, readdir } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, posix, relative, resolve } from "node:path";
 
-import type { AxumLogs, AxumMounted } from "@formationjs/api-axum";
+import type { AxumGraphMount, AxumLogs, AxumMounted } from "@formationjs/api-axum";
 import {
   AXUM_LOGS,
+  GRAPH_CRATES,
   composeAxumApp,
   composeResourcesModule,
+  emitAxumGraph,
   isAxumLogs,
   isRustWord,
 } from "@formationjs/api-axum";
@@ -140,6 +142,7 @@ import {
 import { DEFAULT_UI_ALIAS } from "@formationjs/ui-shadcn";
 
 import { everyEntry } from "./add-all.js";
+import { CARGO_MANIFEST, listsCrate } from "./cargo.js";
 import { attempt, codeOf, messageOf } from "./cause.js";
 import { staysInside } from "./contain.js";
 import {
@@ -471,6 +474,8 @@ const rustModules = (
   // What is put on record, where the config says: what every resource's
   // routes were written with, from the same key.
   audited: Audited | undefined,
+  // How the app mounts GraphQL, where the config asks for it.
+  graph: AxumGraphMount | undefined,
 ): readonly Placed[] => {
   const mounted: readonly AxumMounted[] = resources.flatMap((resource) =>
     resource.module === undefined ? [] : [resource.module],
@@ -498,6 +503,7 @@ const rustModules = (
                 database: config.server.db !== undefined,
                 ...(logs === undefined ? {} : { logs }),
                 ...(audited === undefined ? {} : { audited }),
+                ...(graph === undefined ? {} : { graph }),
                 ...(auth === undefined
                   ? {}
                   : { identifies: { authentication: auth, callerPath: CALLER_PATH } }),
@@ -2520,7 +2526,10 @@ export const generateProject = async (
       ? []
       : graphAnsweredTwice(
           config.server.openapi,
-          entries.filter((entry) => entry.resource.mount !== undefined),
+          entries.filter(
+            ({ resource }) => resource.mount !== undefined || resource.module !== undefined,
+          ),
+          language,
         )),
     ...(server.mcp === undefined || config.server.app === undefined
       ? []
@@ -2539,20 +2548,25 @@ export const generateProject = async (
   //
   // Both surfaces are told of each resource as it was read, so the resources
   // are read once for the two, and not at all for a project with neither.
+  //
+  // A Rust module says what it was written from, and is not read again.
+  const overRust = server.graphql !== undefined && language === "rust";
+  const overKit = server.graphql !== undefined && !overRust;
   const read =
-    server.graphql === undefined && server.mcp === undefined
-      ? []
-      : await settled.value.readAs(config.resources);
-  const graph =
-    server.graphql === undefined
-      ? undefined
-      : graphOf(config, server.api, read, resources, audited);
+    !overKit && server.mcp === undefined ? [] : await settled.value.readAs(config.resources);
+  const graph = overKit ? graphOf(config, server.api, read, resources, audited) : undefined;
+  const axumGraph = overRust ? axumGraphOf(config, resources) : undefined;
   // And the tools for an agent, where the config asks for them: one more
   // surface over what was just generated, made the same way and for the same
   // reason after it.
   const tools =
     server.mcp === undefined ? undefined : toolsFor(config, server.api, read, resources, audited);
-  const all = [...first, ...(graph?.diagnostics ?? []), ...(tools?.diagnostics ?? [])];
+  const all = [
+    ...first,
+    ...(graph?.diagnostics ?? []),
+    ...(axumGraph?.diagnostics ?? []),
+    ...(tools?.diagnostics ?? []),
+  ];
 
   if (hasErrors(all)) return failed(all);
 
@@ -2720,15 +2734,15 @@ export const generateProject = async (
             named: true,
           },
         ]),
-    ...(graph?.kind === "ok"
-      ? graph.value.files.map((file) => ({
-          file: withHeader(file),
-          what: "a module that answers GraphQL",
-          // Beside the app module, which is the key that says where that is.
-          key: ["server", "app"],
-          named: false,
-        }))
-      : []),
+    ...[graph, axumGraph]
+      .flatMap((surface) => (surface?.kind === "ok" ? surface.value.files : []))
+      .map((file) => ({
+        file: withHeader(file),
+        what: "a module that answers GraphQL",
+        // Beside the app module, which is the key that says where that is.
+        key: ["server", "app"],
+        named: false,
+      })),
     ...(tools?.kind === "ok"
       ? tools.value.files.map((file) => ({
           file: withHeader(file),
@@ -2787,7 +2801,16 @@ export const generateProject = async (
             named: false,
           },
         ]),
-    ...(language === "rust" ? rustModules(config, resources, auth, logs, audited) : []),
+    ...(language === "rust"
+      ? rustModules(
+          config,
+          resources,
+          auth,
+          logs,
+          audited,
+          axumGraph?.kind === "ok" ? axumGraph.value.mount : undefined,
+        )
+      : []),
     ...(java?.value ?? []),
     ...(planned?.migration === undefined || java !== undefined
       ? []
@@ -2823,7 +2846,12 @@ export const generateProject = async (
     web?.data === undefined || web.app === undefined
       ? []
       : await dataUnlisted(root, web.app, web.data.library);
-  const unlisted = graph?.kind === "ok" ? await graphUnlisted(root) : [];
+  const unlisted =
+    graph?.kind === "ok"
+      ? await graphUnlisted(root)
+      : axumGraph?.kind === "ok"
+        ? await cratesUnlisted(root)
+        : [];
   // One list for the project: every resource's form shares a button with
   // every other's, and a component named twice would be added twice.
   const copied = resources
@@ -2910,12 +2938,17 @@ export const publishedOf = async (root: string): Promise<Published> => {
 const graphAnsweredTwice = (
   openapi: string | undefined,
   entries: readonly Entry[],
+  language: ServerLanguage,
 ): readonly Diagnostic[] => [
   ...entries
     .filter(({ resource }) => servedAt(resource) === GRAPH_PATH)
     .map(({ index, resource }) =>
       invalidConfig(
-        `"${resource.name}" would be served under ${GRAPH_PATH}, which is where a project that sets "graphql" answers its queries. A resource is mounted first, so a query sent there would be taken for a record to create. Give the resource a different "plural", or set "graphql" to "none".`,
+        `"${resource.name}" would be served under ${GRAPH_PATH}, which is where a project that sets "graphql" answers its queries. ${
+          language === "rust"
+            ? "Two things at one path are a service that stops as it starts."
+            : "A resource is mounted first, so a query sent there would be taken for a record to create."
+        } Give the resource a different "plural", or set "graphql" to "none".`,
         ["resources", String(index), "plural"],
       ),
     ),
@@ -3038,6 +3071,12 @@ const toolsFor = (
   });
 };
 
+/** What a project with no app module is told where it asks for GraphQL. */
+const GRAPH_UNMOUNTED = invalidConfig(
+  `"graphql" is set, and the route that answers it is mounted by the project's app module, which this project has none of. Set "app" under "server" to the module to write, or set "graphql" to "none".`,
+  ["server", "graphql"],
+);
+
 /** The modules that answer GraphQL, from the project's root, and how the app module mounts them. */
 type Graphed = Readonly<{
   files: readonly GeneratedFile[];
@@ -3067,12 +3106,7 @@ const graphOf = (
   // mounts its resources itself, and would be written three modules that
   // nothing reaches: a surface asked for and not served.
   if (appModule === undefined || binding === undefined) {
-    return failed([
-      invalidConfig(
-        `"graphql" is set, and the route that answers it is mounted by the project's app module, which this project has none of. Set "app" under "server" to the module to write, or set "graphql" to "none".`,
-        ["server", "graphql"],
-      ),
-    ]);
+    return failed([GRAPH_UNMOUNTED]);
   }
 
   const out = posixPath(config.server.out);
@@ -3126,6 +3160,86 @@ const graphOf = (
     },
     schema.diagnostics,
   );
+};
+
+/**
+ * A Rust project's GraphQL surface: the modules `emitAxumGraph` writes, as
+ * modules of the app's own, and what the app mounts them by.
+ *
+ * Every resource is handed over with what its own module was written with
+ * (`written`), and so are the audit and the logs, off the first of them: one
+ * project writes all of its resources with the same. The emitter refuses by
+ * name what no Rust graph does, and what it says is the run's to report, with
+ * nothing written.
+ *
+ * A module of a crate has to be declared by another. `src/lib.rs` is the
+ * project's own file, which no sync writes, so the app module declares it, and
+ * a child of `src/app.rs` is in `src/app/`.
+ */
+const axumGraphOf = (
+  config: ProjectConfig,
+  resources: readonly GeneratedResource[],
+): Outcome<Readonly<{ files: readonly GeneratedFile[]; mount: AxumGraphMount }>> => {
+  const { app } = config.server;
+
+  if (app === undefined) return failed([GRAPH_UNMOUNTED]);
+
+  const out = cratePath(config.server.out);
+  const written = resources.flatMap(({ folder, written: using }) =>
+    using === undefined ? [] : [{ ...using, module: `${out}::${folder}` }],
+  );
+  const { audit, audited, logs } = written[0] ?? {};
+  const { files, folder, mount, diagnostics } = emitAxumGraph({
+    served: written.map(({ resource, module, access, records }) => ({
+      resource,
+      module,
+      ...(access === undefined ? {} : { access }),
+      ...(records === undefined ? {} : { records }),
+    })),
+    ...(audit === undefined ? {} : { audit }),
+    ...(audited === undefined ? {} : { audited }),
+    ...(logs === undefined ? {} : { logs }),
+  });
+
+  return mount === undefined
+    ? failed(diagnostics)
+    : ok(
+        {
+          files: files.map((file) => ({
+            ...file,
+            path: posix.join(posixPath(app).replace(/\.rs$/, ""), folder, file.path),
+          })),
+          mount,
+        },
+        diagnostics,
+      );
+};
+
+/**
+ * What a Rust project that serves GraphQL is told where its `Cargo.toml` does
+ * not list the crates its generated modules use: what `graphUnlisted` says of
+ * a `package.json`, for the same reason and as often.
+ *
+ * A crate under `[dev-dependencies]` alone is one the service does not build
+ * with, so it is not listed as far as this goes.
+ */
+const cratesUnlisted = async (root: string): Promise<readonly Diagnostic[]> => {
+  const read = await readText(join(root, CARGO_MANIFEST));
+
+  if (read.kind !== "text") return [];
+
+  const missing = GRAPH_CRATES.filter(({ name }) => !listsCrate(read.text, name));
+
+  return missing.length === 0
+    ? []
+    : [
+        {
+          severity: "warning",
+          code: "graphql/package-missing",
+          message: `"graphql" is set, and what answers it uses the ${missing.length === 1 ? "crate" : "crates"} ${missing.map(({ name }) => name).join(" and ")}, which ${CARGO_MANIFEST} does not list: the project will not build until it does. Add ${missing.length === 1 ? "it" : "them"}: cargo add ${missing.map(({ name, range }) => `${name}@${range}`).join(" ")}`,
+          source: CARGO_MANIFEST,
+        },
+      ];
 };
 
 /**

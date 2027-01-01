@@ -20,5 +20,4 @@ and the audit log now hold over `POST /graphql` on Rust as they do over the rout
   `audit`, the module that declares an entry.
 
 A graph over resources with neither is written with neither. Rules about one record are
-still refused, since the Rust routes have none. A project cannot ask for GraphQL on Rust
-yet: `"graphql"` beside `--api axum` is still refused.
+still refused, since the Rust routes have none.
