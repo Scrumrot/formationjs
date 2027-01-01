@@ -216,16 +216,56 @@ pub fn password_file_from(
     }
 }
 
+/// The most of the file that is a password. The file is read again every few
+/// seconds for as long as the service runs, and a setting that names the wrong
+/// file (a log, a device that never ends) must not be read whole each time.
+const LONGEST_PASSWORD: usize = 65_536;
+
+/// How the file is named in what is said of it: by its path, where the setting
+/// is a path from a root. Anything else is not repeated. A password has been
+/// given for the name of its file before now, and what is said here is written
+/// to a log.
+fn named(path: &Path) -> String {
+    if path.has_root() {
+        path.display().to_string()
+    } else {
+        "a path that does not begin at a root, which is not repeated here".to_string()
+    }
+}
+
+/// As much of a file as a password could be, and one byte more to tell a file
+/// that is longer by.
+fn some_of(path: &Path) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+
+    let mut bytes = Vec::new();
+
+    std::fs::File::open(path)?
+        .take(LONGEST_PASSWORD as u64 + 1)
+        .read_to_end(&mut bytes)?;
+
+    Ok(bytes)
+}
+
 /// What was read from a file, as a password. Every way this can fail is said
-/// with the file's name and the reason, and none of them with a byte of the
-/// file.
+/// with the file's name (`named`) and the reason, and none of them with a
+/// byte of the file.
 fn password_of(path: &Path, read: std::io::Result<Vec<u8>>) -> Result<String, String> {
-    let named = path.display();
+    let named = named(path);
     let bytes = read.map_err(|cause| {
         format!(
             "The database's password could not be read from DATABASE_PASSWORD_FILE ({named}): {cause}"
         )
     })?;
+
+    // One byte more than the most is asked for (`some_of`), so a file that is
+    // longer shows here, and no more of it than that was read.
+    if bytes.len() > LONGEST_PASSWORD {
+        return Err(format!(
+            "DATABASE_PASSWORD_FILE ({named}) holds more than {LONGEST_PASSWORD} bytes. It holds the database's password and nothing else, and no password is that long: most often the setting names another file."
+        ));
+    }
+
     // Bytes that are not text are a secret made from the wrong file. Read
     // loosely they would become some other password, and the database would
     // be the one to say so, as a sign-in that failed. What went wrong with
@@ -255,7 +295,7 @@ fn password_of(path: &Path, read: std::io::Result<Vec<u8>>) -> Result<String, St
 /// the requests this thread would otherwise be answering.
 async fn password_in(path: &Path) -> Result<String, String> {
     let from = path.to_path_buf();
-    let read = tokio::task::spawn_blocking(move || std::fs::read(from))
+    let read = tokio::task::spawn_blocking(move || some_of(&from))
         .await
         .unwrap_or_else(|gone| Err(std::io::Error::other(gone)));
 
@@ -301,7 +341,7 @@ async fn following(
                 if !readable {
                     told(&format!(
                         "DATABASE_PASSWORD_FILE ({}) can be read again.",
-                        path.display()
+                        named(&path)
                     ));
                 }
 
@@ -311,7 +351,7 @@ async fn following(
                     // looking into a refused connection asks first.
                     told(&format!(
                         "The database's password in DATABASE_PASSWORD_FILE ({}) has changed. Connections opened from now on sign in with the new one, and the ones that are open stay as they are.",
-                        path.display()
+                        named(&path)
                     ));
                     password = read;
                 }
@@ -1122,11 +1162,11 @@ pub fn url_from(setting: &dyn Fn(&str) -> Option<String>) -> Result<Option<Strin
 mod tests {
     use super::{
         AUDIT_MADE, AUDIT_NOT_LOADED, AUDIT_REFUSED, AuditExtension, DatabaseError,
-        EMPTY_DATABASE_URL, LOCK_MIGRATIONS, LOCK_NOT_LET_GO, Refused,
+        EMPTY_DATABASE_URL, LOCK_MIGRATIONS, LOCK_NOT_LET_GO, LONGEST_PASSWORD, Refused,
         PASSWORD_FOR_NO_DATABASE, PASSWORD_GIVEN_TWICE, TRY_LOCK_MIGRATIONS, UNLOCK_MIGRATIONS,
         audit_notice, close, connect, connect_reading, ended, is_migration, let_go,
-        migration_failed, misnamed_notice,
-        password_file_from, password_of, unknown_notice, url_from,
+        migration_failed, misnamed_notice, named,
+        password_file_from, password_of, some_of, unknown_notice, url_from,
     };
     use sqlx::{ConnectOptions, Connection, PgConnection};
     use std::path::{Path, PathBuf};
@@ -1262,6 +1302,59 @@ mod tests {
             },
             url,
         )
+    }
+
+    // A password pasted where the file's name goes is a path too, as far as
+    // anything can tell, and a file of that name is not there. What is said
+    // of that goes to a log.
+    #[test]
+    fn what_was_given_for_the_files_name_is_repeated_only_where_it_is_a_path_from_a_root() {
+        for given in ["s3cret-pasted-here", "secrets/s3cret", "./s3cret", "s3cret\\here"] {
+            let path = Path::new(given);
+
+            for refused in [
+                password_of(path, Err(std::io::ErrorKind::NotFound.into())),
+                password_of(path, Ok(Vec::new())),
+                password_of(path, Ok(vec![0xff])),
+                password_of(path, Ok(vec![b'a'; LONGEST_PASSWORD + 1])),
+            ] {
+                let refused = refused.expect_err("refused");
+
+                assert!(!refused.contains("s3cret"), "{refused}");
+                assert!(refused.contains("DATABASE_PASSWORD_FILE ("), "{refused}");
+            }
+        }
+
+        assert_eq!(named(Path::new("/run/secrets/password")), "/run/secrets/password");
+    }
+
+    // A setting that names a log, or a device that never ends, is read every
+    // few seconds for as long as the service runs.
+    #[test]
+    fn a_password_file_is_read_no_further_than_a_password_could_go() {
+        let folder = std::env::temp_dir().join(format!("password-{}", uuid::Uuid::new_v4()));
+        let path = folder.join("password");
+
+        std::fs::create_dir_all(&folder).expect("a folder");
+        std::fs::write(&path, vec![b'a'; LONGEST_PASSWORD * 4]).expect("a file");
+
+        let read = some_of(&path).expect("read");
+
+        assert_eq!(read.len(), LONGEST_PASSWORD + 1);
+
+        let refused = password_of(&path, Ok(read)).expect_err("refused");
+
+        assert!(refused.contains(") holds more than 65536 bytes. "), "{refused}");
+        assert!(!refused.contains("aaaa"), "{refused}");
+
+        // The longest there may be is read whole.
+        std::fs::write(&path, vec![b'a'; LONGEST_PASSWORD]).expect("a file");
+        assert_eq!(
+            password_of(&path, some_of(&path)).map(|password| password.len()),
+            Ok(LONGEST_PASSWORD)
+        );
+
+        std::fs::remove_dir_all(&folder).expect("removed");
     }
 
     #[test]

@@ -1,6 +1,7 @@
 import { isUtf8 } from "node:buffer";
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import type { FileHandle } from "node:fs/promises";
+import { mkdir, open, readFile, readdir, writeFile } from "node:fs/promises";
+import { isAbsolute, join, resolve } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { TLSSocket } from "node:tls";
 
@@ -207,19 +208,75 @@ type PasswordRead =
   Readonly<{ kind: "read"; password: string }> | Readonly<{ kind: "unreadable"; problem: string }>;
 
 /**
+ * The most of the file that is a password. The file is read each time a
+ * connection is opened, and a setting that names the wrong file (a log, a
+ * device that never ends) must not be read whole each time.
+ */
+export const LONGEST_PASSWORD = 65_536;
+
+/**
+ * How the file is named in what is said of it: by its path, where the setting
+ * is a path from a root. Anything else is not repeated. A password has been
+ * given for the name of its file before now, and what is said here is written
+ * to a log.
+ */
+const named = (path: string): string =>
+  isAbsolute(path) ? path : "a path that does not begin at a root, which is not repeated here";
+
+/**
+ * Why a file could not be read. Node's own words repeat the path it was
+ * given, so for one that is not repeated (`named`) only its code is said.
+ */
+const whyNot = (path: string, cause: unknown): string =>
+  !(cause instanceof Error)
+    ? String(cause)
+    : isAbsolute(path)
+      ? cause.message
+      : "code" in cause && typeof cause.code === "string"
+        ? cause.code
+        : "it could not be opened";
+
+/** Reads on into a buffer until it is full or the file ends. How many bytes it holds then. */
+const filled = async (file: FileHandle, into: Buffer, held = 0): Promise<number> => {
+  const { bytesRead } = await file.read(into, held, into.length - held, held);
+
+  return bytesRead === 0 || held + bytesRead === into.length
+    ? held + bytesRead
+    : filled(file, into, held + bytesRead);
+};
+
+/** As much of a file as a password could be, and one byte more to tell a longer file by. */
+const someOf = async (path: string): Promise<Buffer> => {
+  const file = await open(path, "r");
+  const into = Buffer.alloc(LONGEST_PASSWORD + 1);
+
+  return filled(file, into)
+    .then((held) => into.subarray(0, held))
+    .finally(() => file.close());
+};
+
+/**
  * What a file holds, as a password. Every way this can fail is said with the
- * file's name and the reason, and none of them with a byte of the file.
+ * file's name (`named`) and the reason, and none of them with a byte of the
+ * file.
  */
 const passwordIn = (path: string): Promise<PasswordRead> =>
-  readFile(path).then(
+  someOf(path).then(
     (bytes): PasswordRead => {
+      if (bytes.length > LONGEST_PASSWORD) {
+        return {
+          kind: "unreadable",
+          problem: `DATABASE_PASSWORD_FILE (${named(path)}) holds more than ${LONGEST_PASSWORD} bytes. It holds the database's password and nothing else, and no password is that long: most often the setting names another file.`,
+        };
+      }
+
       // Bytes that are not text are a secret made from the wrong file. Read
       // loosely they would become some other password, and the database
       // would be the one to say so, as a sign-in that failed.
       if (!isUtf8(bytes)) {
         return {
           kind: "unreadable",
-          problem: `DATABASE_PASSWORD_FILE (${path}) is not text: what it holds is not valid UTF-8. It holds the database's password and nothing else.`,
+          problem: `DATABASE_PASSWORD_FILE (${named(path)}) is not text: what it holds is not valid UTF-8. It holds the database's password and nothing else.`,
         };
       }
 
@@ -230,13 +287,13 @@ const passwordIn = (path: string): Promise<PasswordRead> =>
       return password === ""
         ? {
             kind: "unreadable",
-            problem: `DATABASE_PASSWORD_FILE (${path}) is empty. It holds the database's password and nothing else. Empty is most often a secret that has not arrived, and signing in with no password is not what anybody meant by it.`,
+            problem: `DATABASE_PASSWORD_FILE (${named(path)}) is empty. It holds the database's password and nothing else. Empty is most often a secret that has not arrived, and signing in with no password is not what anybody meant by it.`,
           }
         : { kind: "read", password };
     },
     (cause: unknown): PasswordRead => ({
       kind: "unreadable",
-      problem: `The database's password could not be read from DATABASE_PASSWORD_FILE (${path}): ${cause instanceof Error ? cause.message : String(cause)}`,
+      problem: `The database's password could not be read from DATABASE_PASSWORD_FILE (${named(path)}): ${whyNot(path, cause)}`,
     }),
   );
 
