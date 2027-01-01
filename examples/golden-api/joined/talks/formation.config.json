@@ -1,0 +1,34 @@
+{
+  "server": {
+    "api": "hono",
+    "auth": "oidc",
+    "out": "src",
+    "app": "src/app.ts",
+    "audit": "reads-and-writes",
+    "graphql": "subgraph"
+  },
+  "resources": [
+    {
+      "schema": "../../followed/schemas/thread.json",
+      "access": {
+        "read": "signed-in",
+        "write": "signed-in"
+      },
+      "records": {
+        "read": "members",
+        "write": "members"
+      }
+    },
+    {
+      "schema": "../../followed/schemas/message.json",
+      "operations": ["list", "create"],
+      "access": {
+        "read": "signed-in",
+        "write": "signed-in"
+      },
+      "records": {
+        "read": "threadId"
+      }
+    }
+  ]
+}

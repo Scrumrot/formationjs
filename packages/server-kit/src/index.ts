@@ -199,6 +199,7 @@ export type {
   FieldLeftOutWhy,
   GraphArgument,
   GraphDefinition,
+  GraphEntity,
   GraphField,
   GraphFollow,
   GraphInputField,
@@ -207,6 +208,8 @@ export type {
   GraphOperation,
   GraphRootField,
   GraphSchema,
+  GraphSchemaOptions,
+  GraphSubgraph,
   GraphType,
   GraphVersion,
   GraphWant,
@@ -214,6 +217,7 @@ export type {
 } from "./emit-graphql-schema.js";
 export {
   graphDiagnostic,
+  graphFederationText,
   graphSchemaOf,
   graphSchemaText,
   graphString,

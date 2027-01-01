@@ -3119,7 +3119,12 @@ const graphOf = (
       ? []
       : [{ generated: resource, mount: resource.mount, resource: one }];
   });
-  const schema = graphSchemaOf(served.map((one) => one.resource));
+  // A subgraph is the same schema with what a gateway asks besides, and the same
+  // modules: which of the two a project asked for is in the schema from here on.
+  const schema = graphSchemaOf(
+    served.map((one) => one.resource),
+    { subgraph: config.server.graphql === "subgraph" },
+  );
 
   if (schema.kind === "failed") return failed(schema.diagnostics);
 

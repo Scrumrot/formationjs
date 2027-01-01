@@ -231,11 +231,11 @@ const SERVER: Readonly<Record<(typeof SERVER_KEYS)[number], ConfigSchema>> = {
     'What a relative import in a generated TypeScript file ends in: "js" for a project TypeScript checks with "module": "NodeNext", "ts" for one Node runs unbuilt. Left out, nothing, as a bundler\'s project writes them.',
     IMPORT_ENDINGS,
   ),
-  // The words the registry lists as available, like every choice above. So
-  // "subgraph" is not offered while it is planned: an editor that completed
-  // it would complete a config `sync` refuses.
+  // The words the registry lists as available, like every choice above. Which
+  // API each is built beside is in the words, since a choice of one key cannot
+  // be held to the value of another here: `sync` refuses the pair by name.
   graphql: oneOf(
-    'A second surface over the same resources, beside the routes: GraphQL. "graph" answers queries and mutations at POST /graphql, through the handlers the routes ask: one record, a list, the record a field points at, and a create, a replace, a revise and a delete of a resource that has them. It needs "api" to be "hono", "express", "fastify" or "axum", an "app" module, and among the project\'s dependencies what answers it uses: the graphql package, or beside "axum" the crates apollo-compiler and apollo-parser. Left out, it is "none", and nothing is written for it.',
+    'A second surface over the same resources, beside the routes: GraphQL. "graph" answers queries and mutations at POST /graphql, through the handlers the routes ask: one record, a list, the record a field points at, and a create, a replace, a revise and a delete of a resource that has them. It needs "api" to be "hono", "express", "fastify" or "axum", an "app" module, and among the project\'s dependencies what answers it uses: the graphql package, or beside "axum" the crates apollo-compiler and apollo-parser. "subgraph" is the same as a subgraph of Apollo Federation 2, which a gateway joins to other services: it says which types a record can be asked of by its key, and answers _service and _entities. It needs "api" to be "hono", "express" or "fastify". Left out, it is "none", and nothing is written for it.',
     available(graphIds, graphs),
     { default: NO_GRAPH },
   ),

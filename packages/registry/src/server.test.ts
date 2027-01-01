@@ -194,14 +194,19 @@ describe("resolving the server half of a stack", () => {
     expect(messages({ database: "postgres", graphql: "graph" })).toEqual([
       'graphql "graph" is served beside a service\'s routes, through the handlers they ask, so it needs --api hono, express, fastify or axum beside it.',
     ]);
-    // What a gateway needs is listed and not built, beside any framework.
+    // As a subgraph it is built beside the three that run TypeScript, and is
+    // refused by name beside Axum, where a graph is built and this is not.
+    (["hono", "express", "fastify"] as const).forEach((api) => {
+      expect(resolveServer({ api, database: "postgres", graphql: "subgraph" })).toEqual({
+        kind: "valid",
+        server: { api, database: "postgres", graphql: "subgraph" },
+      });
+    });
     expect(
-      (["hono", "express", "fastify", "axum"] as const).map((api) =>
-        messages({ api, graphql: "subgraph" }),
-      ),
+      (["axum", "spring"] as const).map((api) => messages({ api, graphql: "subgraph" })),
     ).toEqual(
-      Array.from({ length: 4 }, () => [
-        'graphql "subgraph" is on the roadmap but not implemented yet.',
+      ["axum", "spring"].map((api) => [
+        `graphql "subgraph" is built beside --api hono, express or fastify, where it answers queries and mutations. Beside --api ${api} it is on the roadmap but not implemented yet.`,
       ]),
     );
     expect(messages({ api: "hono", graphql: "/graphql" })).toEqual([
@@ -213,12 +218,12 @@ describe("resolving the server half of a stack", () => {
     ]);
   });
 
-  it("lists every graph with the frameworks it is built for: one, beside every one but Spring", () => {
+  it("lists every graph with the frameworks it is built for", () => {
     expect(graphIds).toEqual(["none", "graph", "subgraph"]);
     expect(graphIds.map((id) => [id, graphs[id].status, graphs[id].frameworks])).toEqual([
       ["none", "available", []],
       ["graph", "available", ["hono", "express", "fastify", "axum"]],
-      ["subgraph", "planned", []],
+      ["subgraph", "available", ["hono", "express", "fastify"]],
     ]);
   });
 

@@ -1,0 +1,44 @@
+{
+  "server": {
+    "api": "fastify",
+    "auth": "oidc",
+    "out": "src",
+    "app": "src/app.ts",
+    "audit": "reads-and-writes",
+    "graphql": "subgraph"
+  },
+  "resources": [
+    {
+      "schema": "../../linked/schemas/team.json",
+      "access": {
+        "list": ["clerk"],
+        "read": ["auditor"],
+        "write": "signed-in"
+      }
+    },
+    {
+      "schema": "../../linked/schemas/badge.json",
+      "key": "code",
+      "access": {
+        "read": "anyone",
+        "write": "anyone"
+      }
+    },
+    {
+      "schema": "../../linked/schemas/desk.json",
+      "key": "number",
+      "access": {
+        "read": "signed-in",
+        "write": "signed-in"
+      }
+    },
+    {
+      "schema": "../../linked/schemas/member.ts",
+      "access": {
+        "list": "anyone",
+        "read": ["clerk", "auditor"],
+        "write": "signed-in"
+      }
+    }
+  ]
+}

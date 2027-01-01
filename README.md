@@ -300,7 +300,8 @@ Three things a project can have from its first run are asked for by name (from 0
   template that has a web app (`fullstack`, `rust-fullstack`, `rust-fullstack-single`,
   or one of your own whose config has `web`).
 - `--graphql graph` has the service answer GraphQL at `POST /graphql` as well
-  ([GraphQL beside the routes](#graphql-beside-the-routes)).
+  ([GraphQL beside the routes](#graphql-beside-the-routes)). `--graphql subgraph` has it
+  answer as a [federated subgraph](#a-federated-subgraph).
 - `--mcp tools` gives the service its own MCP endpoint at `POST /mcp`, with a tool to
   list, read and create for each resource
   ([Tools for an agent beside the routes](#tools-for-an-agent-beside-the-routes)).
@@ -2560,7 +2561,9 @@ npm install graphql@^16.15.0
 resources. `sync` never writes a `package.json`, so it says that the package is missing
 (`graphql/package-missing`) until it is listed. `"api"` may be `"hono"`, `"express"`,
 `"fastify"` or `"axum"`. No template sets the key yet, and it is refused beside Spring,
-where it is not built. Left out, or `"none"`, no GraphQL module is written.
+where it is not built. Left out, or `"none"`, no GraphQL module is written. `"subgraph"` is
+the same for a service that a gateway joins to others
+([A federated subgraph](#a-federated-subgraph)).
 
 A new project is created with all of that: `formation create my-api --graphql graph`
 (from 0.8.0) writes the key into its config, lists `graphql` among the dependencies in
@@ -2874,9 +2877,66 @@ a time as one of them does, and the record beside it is answered in 4 ms. Record
 held to a turn: a page of 200 and the record each points at are 202 statements, 200 of
 them asked together, done in 66 ms, and a record by its key beside them waited 29 ms.
 
-Not built: a list that is followed (subscriptions), Java (Spring Boot), and
-what a gateway needs to join several services (`"subgraph"`, which is refused).
+Not built: a list that is followed (subscriptions), and Java (Spring Boot).
 `/graphql` is not in the OpenAPI document.
+
+#### A federated subgraph
+
+From 0.9.0 a project on Hono, Express or Fastify can be a subgraph of Apollo Federation 2:
+one of several services whose schemas a gateway joins into one. Say `"subgraph"` where the
+project would say `"graph"`, or create it so:
+
+```bash
+formation create my-api --graphql subgraph
+```
+
+It answers everything above, at the same address, under the same limits and through the
+same handlers, and three things besides:
+
+- **Its schema says which types are entities.** A type whose resource has a `read` has
+  `@key(fields: "id")`, by the name of its own key, so a gateway may ask for a record of it
+  by that key. A resource that is only listed is no entity. Where a key is not a name
+  GraphQL can say, the type is no entity either, and `sync` says so
+  (`graphql/entity-unkeyed`).
+- **`_service { sdl }`** answers the schema's text, which is what a gateway's schema is
+  composed from. It is answered to anybody, in a project that identifies its callers too,
+  and it is the text in `src/graphql/schema.ts`. `__schema` and `__type` stay refused.
+- **`_entities(representations: ...)`** answers the record each representation names, in the
+  order they were sent. Each is a read by the resource's own handler: the access rules, the
+  record rules and the entry on record are the ones of its route. A record that is not
+  there and one that is not the caller's are both `null`. One that is named twice is read
+  once, and is on record once.
+
+Each representation counts as one of the 201 reads, whether or not there is such a record,
+and as one of the 10,000 fields. Each field asked of a type counts once for every
+representation of that type. Both are counted from the variables before anything is read.
+So 201 is the most records one request may ask for, and fewer where a version or a record a
+field points at is asked of each, since each of those is a read too. Set the gateway's
+batches to that.
+
+A representation is its `__typename` and its key, and nothing else. Anything else refuses
+the whole request with a 422 before any record is read, and says where and not what: the
+gateway has composed a schema this service does not have.
+
+A subgraph is meant to be reached by its gateway, and not by browsers. Keep it on a network
+only the gateway is on, and have the gateway pass on who is calling (the `Authorization`
+header), since the service decides access for itself and trusts no gateway to have done it.
+
+What to know before joining one:
+
+- A field below `Query` and `Mutation` takes no alias here, as in any graph formation
+  writes. A query to the gateway that renames such a field, where the gateway passes the
+  name on, is refused by the service.
+- Two services that each have a type of one name, with a field of one name besides its key,
+  do not compose: a field belongs to one service unless it says it is shared
+  (`@shareable`), which formation does not write. Nor does it write `@external`,
+  `@requires`, `@provides`, `@override`, a key of several fields, or a field that points at
+  an entity of another service.
+- No gateway is written and none was run. The schema is composed in formation's own tests
+  with `@theguild/federation-composition`, alone and with a second service's, and
+  `_entities` is asked with the query a router sends.
+
+It is refused beside Axum and Spring, where it is not built yet.
 
 #### GraphQL from a service in Rust
 

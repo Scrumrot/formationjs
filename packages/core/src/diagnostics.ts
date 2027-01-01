@@ -151,7 +151,7 @@ export type DiagnosticCode =
   // what it does not say that the routes do: a field, a whole resource, a
   // choice held as plain text or a number, something a list is narrowed or
   // sorted by, the record a field points at, a nested value that can be read
-  // and not sent, a write, and a record's version.
+  // and not sent, a write, a record's version, and to a gateway a record's key.
   | "graphql/name-taken"
   | "graphql/nothing-to-ask"
   | "graphql/field-left-out"
@@ -162,6 +162,7 @@ export type DiagnosticCode =
   | "graphql/input-left-out"
   | "graphql/mutation-left-out"
   | "graphql/version-unnamed"
+  | "graphql/entity-unkeyed"
   // And one said beside a project that serves its schema: the package the
   // generated modules import (of a service in Rust, a crate they use) is not
   // among the project's dependencies.

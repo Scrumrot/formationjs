@@ -4,7 +4,13 @@ import { GRAPH_NAMES, resourceFromForm, targetFromForm } from "@formationjs/reso
 import { describe, expect, it } from "vitest";
 
 import type { GraphSchema } from "./emit-graphql-schema.js";
-import { graphSchemaOf, graphSchemaText, graphString, isGraphName } from "./emit-graphql-schema.js";
+import {
+  graphFederationText,
+  graphSchemaOf,
+  graphSchemaText,
+  graphString,
+  isGraphName,
+} from "./emit-graphql-schema.js";
 
 // What the schema says of resources built by hand, one rule at a time. That
 // the text is GraphQL at all, and that it accounts for every field whatever a
@@ -1685,5 +1691,126 @@ input OrderChanges {
     expect(made.schema.mutation.find((one) => one.name === "replaceOrder")?.description).toContain(
       "The record written is the one `id` names, whatever `code` the input holds.",
     );
+  });
+});
+
+describe("the schema of a federated subgraph", () => {
+  const joined = (resources: readonly Resource[]): Written => {
+    const outcome = graphSchemaOf(resources, { subgraph: true });
+
+    if (outcome.kind === "failed") throw new Error(JSON.stringify(outcome.diagnostics));
+
+    return {
+      schema: outcome.value,
+      text: graphSchemaText(outcome.value),
+      said: outcome.diagnostics,
+    };
+  };
+  const LINK =
+    'extend schema @link(url: "https://specs.apollo.dev/federation/v2.3", import: ["@key"])';
+  const resources = resourcesOf(
+    { name: "Badge", fields: [field("code", text)], options: { key: "code" } },
+    { name: "Thread", fields: [field("subject", text)] },
+    { name: "Message", fields: [field("body", text)], options: { operations: ["list"] } },
+  );
+
+  it("says which version it is written to, and the key of each type with a read, by its own name", () => {
+    const { schema, text: document, said } = joined(resources);
+
+    expect(document.startsWith(`${LINK}\n\n`)).toBe(true);
+    expect(document.match(/^type .*$/gm)).toEqual([
+      'type Badge @key(fields: "code") {',
+      "type BadgePage {",
+      'type Thread @key(fields: "id") {',
+      "type ThreadPage {",
+      // Listed and never read: nothing could answer for it by its key.
+      "type Message {",
+      "type MessagePage {",
+      "type Query {",
+    ]);
+    expect(schema.subgraph).toEqual({
+      entities: [
+        { resource: "Badge", key: "code" },
+        { resource: "Thread", key: "id" },
+      ],
+    });
+    expect(said).toEqual([]);
+  });
+
+  it("holds nothing of what the specification adds, which is a text of its own", () => {
+    const { schema, text: document } = joined(resources);
+    const added = graphFederationText(schema);
+
+    expect(document).not.toMatch(/_Any|_Entity|_Service|directive @/);
+    expect(added).toContain("\nunion _Entity = Badge | Thread\n");
+    expect(added).toContain("_entities(representations: [_Any!]!): [_Entity]!");
+    expect(added).toContain("_service: _Service!");
+    expect(added).toContain("directive @key(");
+    expect(added).toMatch(/[^\n]\n$/);
+  });
+
+  it("defines no union of nothing where nothing can be read by its key", () => {
+    const {
+      schema,
+      text: document,
+      said,
+    } = joined(order([field("title", text)], { operations: ["list"] }));
+    const added = graphFederationText(schema);
+
+    expect(schema.subgraph).toEqual({ entities: [] });
+    expect(document.startsWith(LINK)).toBe(true);
+    expect(added).toContain("_service: _Service!");
+    expect(added).not.toMatch(/_Any|_Entity|_entities|@key/);
+    expect(said).toEqual([]);
+  });
+
+  it("says so where a key is no name GraphQL has, which a gateway could not ask by", () => {
+    const made = joined(
+      order([field("a-b", text), field("title", text)], { key: "a-b", operations: ["read"] }),
+    );
+
+    expect(made.schema.subgraph).toEqual({ entities: [] });
+    expect(made.text).toContain("type Order {");
+    expect(codes(made.said)).toContainEqual(["graphql/entity-unkeyed", "a-b"]);
+    expect(made.said.find((one) => one.code === "graphql/entity-unkeyed")?.message).toContain(
+      'its key is "a-b"',
+    );
+  });
+
+  it("leaves the schema of any other project what it was, with nothing to add to it", () => {
+    const { schema, text: document, said } = written(resources);
+
+    expect("subgraph" in schema).toBe(false);
+    expect(document).not.toContain("@");
+    expect(graphFederationText(schema)).toBe("");
+    expect(codes(said)).toEqual([]);
+    expect(
+      joined(resources)
+        .text.replace(`${LINK}\n\n`, "")
+        .replaceAll(/ @key\(fields: "\w+"\)/g, ""),
+    ).toBe(document);
+  });
+
+  it("is refused where a resource has a name the specification keeps, and no other schema is", () => {
+    const { schema } = joined(resources);
+    const defined = [
+      ...graphFederationText(schema).matchAll(/^(?:scalar|enum|type|union) (\w+)/gm),
+    ].flatMap(([, name]) => (name === undefined ? [] : [name]));
+
+    expect(defined.length).toBeGreaterThan(5);
+    defined.forEach((name) => {
+      const named = resourcesOf({ name, fields: [field("title", text)] });
+      const outcome = graphSchemaOf(named, { subgraph: true });
+
+      expect([name, outcome.kind, codes(outcome.diagnostics)]).toEqual([
+        name,
+        "failed",
+        [["graphql/name-taken", ""]],
+      ]);
+      expect(outcome.diagnostics[0]?.message).toContain(
+        "the specification of a federated subgraph",
+      );
+      expect(graphSchemaOf(named).kind).toBe("ok");
+    });
   });
 });

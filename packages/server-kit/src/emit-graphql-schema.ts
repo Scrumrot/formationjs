@@ -56,6 +56,35 @@ import { nounOf } from "./names.js";
  * one of several shapes, a file) is not in the type, and the run names it. A
  * field added to a schema later breaks no client. A field whose type was a
  * guess would break them the day the guess was put right.
+ *
+ * A project may ask for the schema as a federated subgraph's: what a gateway
+ * joins to the schemas of other services (Apollo Federation 2). It is the same
+ * schema, with three things said besides, and each is decided here for every
+ * language that serves one.
+ *
+ * Which types are entities. An entity is a type a gateway may ask a record of
+ * by its key alone, from another service's answer that holds the key. A
+ * resource's type is one where the resource has a `read`, since its `read` is
+ * what answers, and where the schema can say its key. One that is listed and
+ * never read is no entity: nothing could answer for it.
+ *
+ * What is composed. `graphSchemaText` is the text a gateway is given
+ * (`_service { sdl }`): the schema, which version of the specification it is
+ * written to (`@link`), and each entity's key (`@key`). It holds none of the
+ * specification's own definitions, which composition adds for itself. The
+ * specification lets a Federation 2 subgraph send them too, and asks a
+ * Federation 1 one not to, so without them one text does for both.
+ *
+ * What is executed. A library that builds a schema from text has to be given
+ * those definitions, so they are a second text (`graphFederationText`), read
+ * after the first. Two texts and not one with parts cut out of it: nothing has
+ * to find, in a document, which lines are for whom.
+ *
+ * Left for later, with room kept for it: a field that points at an entity
+ * another service owns. That is a type of this schema that holds its key and
+ * nothing else (`@key(fields: "id", resolvable: false)`). It would be a
+ * definition like the others and never one of `entities`, which are the types
+ * this service answers for.
  */
 
 // ---- The schema as data ---------------------------------------------------------
@@ -240,6 +269,12 @@ export type GraphOmission =
       resource: string;
       /** The name the field for a record's version would have had, which the record's own fields have. */
       field: string;
+    }>
+  | Readonly<{
+      kind: "entity";
+      resource: string;
+      /** The field that holds its key, which the schema cannot say. */
+      field: string;
     }>;
 
 /**
@@ -267,6 +302,21 @@ export type GraphFollow = Readonly<{
  */
 export type GraphVersion = Readonly<{ type: string; name: string }>;
 
+/**
+ * A type a gateway may ask a record of by its key. Said as data, like a
+ * `GraphFollow`: whatever serves the schema is told which types those are, and
+ * which field of each a representation holds the key in.
+ */
+export type GraphEntity = Readonly<{
+  /** The resource whose `read` answers, by name. Its type has that name too. */
+  resource: string;
+  /** The field the key is in, by its name in the type: `id`. One field: a resource has no other kind of key. */
+  key: string;
+}>;
+
+/** What a schema says besides where it is a subgraph's. No entity at all is a subgraph still: a gateway joins its `Query`. */
+export type GraphSubgraph = Readonly<{ entities: readonly GraphEntity[] }>;
+
 export type GraphSchema = Readonly<{
   /** Every definition but `Query` and `Mutation`, in the order the document has them. */
   definitions: readonly GraphDefinition[];
@@ -278,7 +328,15 @@ export type GraphSchema = Readonly<{
   versions: readonly GraphVersion[];
   /** Every field that answers the record another points at, in the order the document has them. */
   follows: readonly GraphFollow[];
+  /** Where the schema is a subgraph's. Left out of any other, whose text is then what it was before there were subgraphs. */
+  subgraph?: GraphSubgraph;
   omissions: readonly GraphOmission[];
+}>;
+
+/** What a schema is asked for as, besides what its resources say. */
+export type GraphSchemaOptions = Readonly<{
+  /** Whether a gateway is to join it to others. */
+  subgraph?: boolean;
 }>;
 
 // ---- Names ----------------------------------------------------------------------
@@ -1792,6 +1850,21 @@ const sentence = (by: readonly string[]): string =>
   by.length <= 2 ? by.join(" and ") : `${by.slice(0, -1).join(", ")} and ${by[by.length - 1]}`;
 
 /**
+ * The names a federated subgraph's schema has from the specification. No name
+ * read from a schema comes to one, since a resource's is made in PascalCase.
+ * One handed to `graphSchemaOf` may, and the service would then stop as it
+ * starts, over a type that is defined twice.
+ */
+const FEDERATION_NAMES: readonly string[] = [
+  "_Any",
+  "_Entity",
+  "_Service",
+  "federation__FieldSet",
+  "link__Import",
+  "link__Purpose",
+];
+
+/**
  * Two things of one name. An error and not something left out: what meets
  * here is a resource's own type, its page, or a field of `Query`, and a
  * schema without one of those is a resource a client cannot ask for.
@@ -1804,9 +1877,13 @@ const sentence = (by: readonly string[]): string =>
  * later and its name then meets another's, that run is refused, as loudly
  * as this one would have been.
  */
-const namesTaken = (resources: readonly Resource[]): readonly Diagnostic[] => {
+const namesTaken = (resources: readonly Resource[], subgraph: boolean): readonly Diagnostic[] => {
   const types = [
     ...GRAPH_NAMES.map((name) => ({ name, by: "GraphQL itself" })),
+    ...(subgraph ? FEDERATION_NAMES : []).map((name) => ({
+      name,
+      by: "the specification of a federated subgraph",
+    })),
     ...resources.flatMap((resource) => {
       const names = resourceNames(resource);
 
@@ -2015,6 +2092,13 @@ export const graphDiagnostic = (omission: GraphOmission): Diagnostic => {
         code: "graphql/version-unnamed",
         message: `The GraphQL schema has no field for the version of ${omission.resource}: "${omission.field}" is taken by the record's own fields. A mutation still takes \`ifMatch\`, and the version to send is the \`ETag\` the routes answer the record with.`,
       };
+    case "entity":
+      return {
+        severity: "warning",
+        code: "graphql/entity-unkeyed",
+        message: `${omission.resource} is no entity of the subgraph: its key is "${legible(omission.field)}", which is not a name GraphQL can say, and a gateway asks for a record by its key. Its own fields of \`Query\` are served as before.`,
+        path: [omission.field],
+      };
   }
 };
 
@@ -2048,10 +2132,19 @@ const namesUsed = (definition: GraphDefinition): readonly string[] => {
  * record to read or a list, or every one that has is left out whole. A
  * schema has to have a `Query`, and a `Query` a field. Everything else is a
  * schema, with what it does not say beside it as warnings.
+ *
+ * As a subgraph's it is the same schema with its entities beside it, so what a
+ * project serves does not change with the word, and only what a gateway is
+ * told does. No name of the specification's can meet one of a resource's:
+ * every one begins with an underscore or has two in it, and a resource's name
+ * and a nested value's type are words put together without any.
  */
-export const graphSchemaOf = (resources: readonly Resource[]): Outcome<GraphSchema> => {
+export const graphSchemaOf = (
+  resources: readonly Resource[],
+  { subgraph = false }: GraphSchemaOptions = {},
+): Outcome<GraphSchema> => {
   const sayable = resources.filter((resource) => isGraphName(resource.name));
-  const taken = namesTaken(sayable);
+  const taken = namesTaken(sayable, subgraph);
 
   if (taken.length > 0) return failed(taken);
 
@@ -2065,6 +2158,7 @@ export const graphSchemaOf = (resources: readonly Resource[]): Outcome<GraphSche
   // and the other field would lose a type that clients were already reading.
   const kept = new Set([
     ...GRAPH_NAMES,
+    ...(subgraph ? FEDERATION_NAMES : []),
     ...sayable.flatMap((resource) => Object.values(resourceNames(resource))),
   ]);
   const wanted = sayable.flatMap((resource): readonly Wanted[] => [
@@ -2118,8 +2212,14 @@ export const graphSchemaOf = (resources: readonly Resource[]): Outcome<GraphSche
       field.arguments.some((argument) => argument.name === "ifMatch"),
     );
     const versioned = conditional && versionable;
+    // What a gateway could ask for a record of this resource by, where there is
+    // anything to answer it, and whether the type has the field to say it in.
+    const key = resource.key.name;
+    const joined = subgraph && supports(resource, "read");
+    const keyed = fieldsOf(own).some((field) => field.name === key);
 
     return {
+      entities: joined && keyed ? [{ resource: resource.name, key }] : [],
       definitions: [
         {
           kind: "type" as const,
@@ -2159,6 +2259,9 @@ export const graphSchemaOf = (resources: readonly Resource[]): Outcome<GraphSche
         ...writes.omissions,
         ...(conditional && !versionable
           ? [{ kind: "version" as const, resource: resource.name, field: VERSION_FIELD }]
+          : []),
+        ...(joined && !keyed
+          ? [{ kind: "entity" as const, resource: resource.name, field: key }]
           : []),
       ],
     };
@@ -2202,6 +2305,7 @@ export const graphSchemaOf = (resources: readonly Resource[]): Outcome<GraphSche
       mutation,
       versions: built.flatMap((one) => one.versions),
       follows: built.flatMap((one) => one.follows),
+      ...(subgraph ? { subgraph: { entities: built.flatMap((one) => one.entities) } } : {}),
       omissions,
     },
     omissions.map(graphDiagnostic),
@@ -2266,8 +2370,12 @@ const fieldLines = (field: GraphField): readonly string[] => [
       ]),
 ];
 
+/**
+ * A definition as its lines. `key` is the field a gateway may ask for a record
+ * of a type by, where the type is an entity.
+ */
 // No `default` arm: a new kind of definition has to say here how it is written.
-const definitionLines = (definition: GraphDefinition): readonly string[] => {
+const definitionLines = (definition: GraphDefinition, key?: string): readonly string[] => {
   const described = descriptionLines(definition.description, "");
 
   switch (definition.kind) {
@@ -2283,7 +2391,7 @@ const definitionLines = (definition: GraphDefinition): readonly string[] => {
     case "type":
       return [
         ...described,
-        `type ${definition.name} {`,
+        `type ${definition.name}${key === undefined ? "" : ` @key(fields: ${graphString(key)})`} {`,
         ...definition.fields.flatMap(fieldLines),
         "}",
       ];
@@ -2317,12 +2425,31 @@ const MUTATION_NOTE =
   "Each field is a write of its own, in a transaction of its own, and they are made one after another in the order they are asked for. A request with several is not atomic: one that is refused leaves the ones before it made, and the ones after it are made too. A request that fails (a status of 500) makes none after the one that failed, and those before it stand.";
 
 /**
+ * Which specification a subgraph's schema is written to, and what it takes of
+ * it. Version 2.3: `@key` is all that is used, and 2.3 is the first version
+ * whose `@key` may stand on an interface too, which a typed union would want.
+ * The lowest version that says everything is the one to name, since a gateway
+ * that composes any later one composes it, and one that is behind may not
+ * compose a later one.
+ */
+const LINK =
+  'extend schema @link(url: "https://specs.apollo.dev/federation/v2.3", import: ["@key"])';
+
+/**
  * A schema as the text of a schema document: each definition in the order
  * the schema has them, then `Query`, and `Mutation` last where anything can
  * be written.
+ *
+ * A subgraph's begins with the version of the specification it is written to,
+ * and has each entity's key on its type. This is the text a gateway is
+ * answered, and holds nothing that is only there for a library to build a
+ * schema from: see `graphFederationText`.
  */
-export const graphSchemaText = (schema: GraphSchema): string =>
-  `${[
+export const graphSchemaText = (schema: GraphSchema): string => {
+  const keys = new Map(
+    (schema.subgraph?.entities ?? []).map(({ resource, key }) => [resource, key] as const),
+  );
+  const definitions: readonly GraphDefinition[] = [
     ...schema.definitions,
     { kind: "type" as const, name: "Query", fields: rootFields(schema.query) },
     ...(schema.mutation.length === 0
@@ -2335,6 +2462,42 @@ export const graphSchemaText = (schema: GraphSchema): string =>
             fields: rootFields(schema.mutation),
           },
         ]),
-  ]
-    .map((definition) => definitionLines(definition).join("\n"))
-    .join("\n\n")}\n`;
+  ];
+
+  return `${[
+    ...(schema.subgraph === undefined ? [] : [LINK]),
+    ...definitions.map((definition) =>
+      definitionLines(definition, keys.get(definition.name)).join("\n"),
+    ),
+  ].join("\n\n")}\n`;
+};
+
+/**
+ * What has to be read after a subgraph's schema for it to be one that runs:
+ * the specification's own definitions, as it gives them, and the two fields of
+ * `Query` a gateway asks. Nothing for a schema that is no subgraph's.
+ *
+ * Only what this schema uses. There is no `@shareable`, `@external` or
+ * `@requires` here, since nothing written from a resource says one. And where
+ * there is no entity there is no `_Entity`, which would be a union of nothing
+ * and is not GraphQL, and so no `_entities`: the specification says the same.
+ */
+export const graphFederationText = ({ subgraph }: Pick<GraphSchema, "subgraph">): string =>
+  subgraph === undefined
+    ? ""
+    : `${[
+        "directive @link(url: String!, as: String, for: link__Purpose, import: [link__Import]) repeatable on SCHEMA",
+        "scalar link__Import",
+        "enum link__Purpose {\n  SECURITY\n  EXECUTION\n}",
+        "type _Service {\n  sdl: String!\n}",
+        "extend type Query {\n  _service: _Service!\n}",
+        ...(subgraph.entities.length === 0
+          ? []
+          : [
+              "directive @key(fields: federation__FieldSet!, resolvable: Boolean = true) repeatable on OBJECT | INTERFACE",
+              "scalar federation__FieldSet",
+              "scalar _Any",
+              `union _Entity = ${subgraph.entities.map(({ resource }) => resource).join(" | ")}`,
+              "extend type Query {\n  _entities(representations: [_Any!]!): [_Entity]!\n}",
+            ]),
+      ].join("\n\n")}\n`;

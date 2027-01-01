@@ -310,20 +310,57 @@ describe("create --graphql", () => {
     ).toBeGreaterThan(1);
   });
 
-  it("lists the ids for one nobody knows, and says one that is planned is not written yet", () =>
+  // A subgraph is the other word of the same key: written the same way, with the
+  // one package, and refused by name beside an API it is not built for.
+  it.each(OFFERED)(
+    "takes subgraph beside every API the registry builds one for, and refuses it in its words beside the rest: $template, $api",
+    ({ template, api, opened }) =>
+      inDirectory(async (directory) => {
+        const { frameworks } = graphs.subgraph;
+        const created = await executeCreate(
+          "app",
+          { ...create, template, name: "app", ...(opened ? { api } : {}), graphql: "subgraph" },
+          directory,
+        );
+
+        if (!frameworks.some((framework) => framework === api)) {
+          expect(errors(created).map((entry) => [entry.code, entry.message])).toEqual([
+            [
+              "stack/incompatible",
+              `graphql "subgraph" is built beside --api ${oneOf(frameworks)}, where it answers queries and mutations. Beside --api ${api} it is on the roadmap but not implemented yet.`,
+            ],
+          ]);
+          expect(await readdir(directory)).toEqual([]);
+
+          return;
+        }
+
+        const root = join(directory, "app");
+
+        expect(created.ok).toBe(true);
+        expect(
+          (await json<ProjectConfig>(join(root, "formation.config.json"))).server.graphql,
+        ).toBe("subgraph");
+        expect((await json<Listed>(join(root, "package.json"))).dependencies).toMatchObject({
+          [GRAPH_DEPENDENCY.name]: GRAPH_DEPENDENCY.range,
+        });
+        expect(await readFile(join(root, "src/graphql/schema.ts"), "utf8")).toMatch(
+          /specs\.apollo\.dev\/federation\/v2\.3.*@key\(fields: /s,
+        );
+
+        const synced = await executeSync(run, root);
+
+        expect(synced.ok).toBe(true);
+        expect(synced.files.filter((file) => file.status !== "unchanged")).toEqual([]);
+      }),
+  );
+
+  it("lists the ids for one nobody knows", () =>
     inDirectory(async (directory) => {
       const unknown = await executeCreate("app", { ...create, graphql: "federation" }, directory);
-      const planned = await executeCreate(
-        "app",
-        { ...create, graphql: "subgraph", dryRun: true },
-        directory,
-      );
 
       expect(errors(unknown).map((entry) => [entry.code, entry.message])).toEqual([
         ["stack/unknown-option", `Unknown graphql "federation". Known: ${graphIds.join(", ")}.`],
-      ]);
-      expect(errors(planned).map((entry) => [entry.code, entry.message])).toEqual([
-        ["stack/incompatible", 'graphql "subgraph" is on the roadmap but not implemented yet.'],
       ]);
       expect(await readdir(directory)).toEqual([]);
     }));

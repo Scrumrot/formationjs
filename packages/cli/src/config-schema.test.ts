@@ -257,13 +257,12 @@ describe("the config's schema: its choices are the ones formation takes", () => 
   });
 
   it("graphql", () => {
-    // No graph, and the one that is built. What a gateway needs is planned,
-    // and is not offered until the registry says it is there: a word made
-    // available there is offered here the same day, and this still holds.
+    // No graph, one for a service on its own, and one a gateway joins to others.
+    // Beside Hono, which both are built for: the words say which others are.
     expect(serverChoices("graphql")).toEqual(
       graphIds.filter((id) => takes(resolveServer({ api: "hono", graphql: id }))),
     );
-    expect(serverChoices("graphql")).toEqual(["none", "graph"]);
+    expect(serverChoices("graphql")).toEqual(["none", "graph", "subgraph"]);
   });
 
   it("mcp", () => {

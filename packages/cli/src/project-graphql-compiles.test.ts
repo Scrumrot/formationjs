@@ -110,6 +110,8 @@ type Stated = Readonly<{
   guarded?: boolean;
   /** Whether what is read goes on record, which asks for a sign-in too. */
   reads?: boolean;
+  /** Whether it is asked for as a federated subgraph. */
+  subgraph?: boolean;
 }>;
 
 const LISTED = ["list", "create"] as const;
@@ -167,6 +169,28 @@ const PROJECTS: Readonly<Record<string, Stated>> = {
     ],
     guarded: true,
   },
+  // Nothing of it can be read by its key, so there is no entity and nothing of
+  // `_entities` in the module; then one entity, and some that are and are not.
+  "joined-listed-only": { resources: [["log", LISTED]], subgraph: true },
+  "joined-listed-on-record": { resources: [["log", LISTED]], reads: true, subgraph: true },
+  "joined-read-only": { resources: [["log", GOT]], subgraph: true },
+  "joined-read-guarded": { resources: [["log", READ]], guarded: true, subgraph: true },
+  "joined-read-on-record": { resources: [["log", GOT]], reads: true, subgraph: true },
+  "joined-one-of-each": {
+    resources: [
+      ["log", READ],
+      ["note", LISTED],
+    ],
+    reads: true,
+    subgraph: true,
+  },
+  "joined-everything": {
+    resources: [
+      ["log", undefined],
+      ["note", undefined],
+    ],
+    subgraph: true,
+  },
   "its-own-etag": { resources: [["tagged", undefined]] },
   everything: {
     resources: [
@@ -197,7 +221,7 @@ const generated = async (
         api: "hono",
         out: "src/resources",
         app: "src/app.ts",
-        graphql: "graph",
+        graphql: stated.subgraph === true ? "subgraph" : "graph",
         ...(asks ? { auth: "oidc" } : {}),
         ...(stated.reads === true ? { audit: "reads-and-writes" } : {}),
       },
