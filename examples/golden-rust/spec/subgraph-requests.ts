@@ -237,6 +237,8 @@ export const UNREPRESENTED: readonly SubgraphRequest[] = [
   unfit("one whose key is null", badge(null)),
   unfit("one whose key is yes or no", badge(true)),
   unfit("one whose key is a part of a number", desk(7.5)),
+  // Read as the nearest number there is, whose digits are another record's key.
+  unfit("one whose key is a number past the ones that are read as themselves", desk(2 ** 53)),
   unfit("one whose key is a list", badge(["B-1"])),
   unfit("one whose key is an object", badge({ code: "B-1" })),
   unfit("one nested deep", badge(nested(2_000))),

@@ -57,7 +57,7 @@ record GraphAsked(String type, Operation operation, String key) {
 
         for (Field field : atTheTop(run.getSelectionSet(), fragments)) {
             keys.computeIfAbsent(field.getName(), name -> new HashSet<>())
-                    .add(key(field, variables, text, GraphWalk.isWrite(run), held));
+                    .add(key(field, variables, text, held));
         }
         return roots.stream()
                 .filter(keys::containsKey)
@@ -127,11 +127,7 @@ record GraphAsked(String type, Operation operation, String key) {
      * its handler would be asked by it, so that no more of a key is on record here than there.
      */
     private static String key(
-            Field field,
-            Map<String, Object> variables,
-            GraphText text,
-            boolean isWrite,
-            Map<String, String> held) {
+            Field field, Map<String, Object> variables, GraphText text, Map<String, String> held) {
         Value<?> id =
                 field.getArguments().stream()
                         .filter(argument -> argument.getName().equals("id"))
@@ -150,14 +146,13 @@ record GraphAsked(String type, Operation operation, String key) {
             return null;
         }
         // One that holds no key is looked at again, which is the look and nothing more.
-        return held.computeIfAbsent(
-                name.getName(), variable -> keyOf(variables.get(variable), isWrite));
+        return held.computeIfAbsent(name.getName(), variable -> keyOf(variables.get(variable)));
     }
 
     /** What a variable was sent as, as the key a handler would be asked by, or null. */
-    private static String keyOf(Object sent, boolean isWrite) {
-        // Refused, and read as another key: nobody asked for that one's record to be written.
-        if (isWrite && sent instanceof Double number && GraphValues.isRounded(number)) {
+    private static String keyOf(Object sent) {
+        // Refused, and read as another key: nobody asked for that one's record.
+        if (sent instanceof Double number && GraphValues.isRounded(number)) {
             return null;
         }
         return sent instanceof String || sent instanceof Double

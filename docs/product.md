@@ -1419,8 +1419,7 @@ question the registry already asks, and is listed there as `planned` before it i
   loads, and a fault there stops the service from starting. A
   filter's field with nothing in it is refused by the list's handler, which is asked in
   a way it refuses (the field named twice), so the caller is asked for first, as on the
-  route, and the handler writes the one entry. A key over 16,384 characters, which is
-  what Node reads of a request's first lines and so more than a route was ever sent, is
+  route, and the handler writes the one entry. A key over 1,024 characters is
   cut there and ended with U+0000: its handler says it names nothing, asks storage
   nothing, and no more of it is on record.
 
@@ -2543,7 +2542,8 @@ spring-service` writes a Gradle project, and `formation sync` and `formation add
    has failed no other is asked, and what the request still came to is on record as the 500 it
    was answered with, as in Rust: TypeScript asks the rest, and has them as they went. And over
    Postgres a key with half a surrogate pair in it names no record, since storage is not asked
-   for it: the TypeScript service's driver sends U+FFFD in its place, which is another key.
+   for it: the TypeScript service's driver sent U+FFFD in its place, which is another key. That
+   second one is closed: such a key names no record in TypeScript either.
 
    Mutations hold to the same (2027-01-01). The fields of `Mutation` and the `etag` of a record
    are those of the shared schema, and each write asks the handler its route asks, which
@@ -2556,19 +2556,20 @@ spring-service` writes a Gradle project, and `formation sync` and `formation add
    generated with the class of its resource's routes, so that a graph with an operation the
    routes lack does not compile. The cases are the Rust service's
    (`examples/golden-rust/spec/graphql-writes.ts`), and after each the answer, every stored
-   record and the audit entries are compared with the TypeScript service's. Java writes less
-   than TypeScript in three places, each pinned with both outcomes in
-   `examples/golden-java/spec/graphql-writes.test.ts`: two inputs that are over one body
-   together, a key with half a surrogate pair, and a whole number over 2^53 sent as a variable
-   for a key, which TypeScript rounds to another record's key and Java refuses as Rust does.
+   record and the audit entries are compared with the TypeScript service's. Java wrote less
+   than TypeScript in three places: two inputs that are over one body together, a key with
+   half a surrogate pair, and a whole number over 2^53 sent as a variable for a key, which
+   TypeScript rounded to another record's key. TypeScript does as Java in all three since,
+   and `examples/golden-java/spec/graphql-writes.test.ts` holds the two to one outcome.
    Left: a way to ask for GraphQL in a config.
 
    Reviewed on 2027-01-01 before it was pushed, for a record read by somebody who may not, and
    for a record of what was asked that is not true. Nothing of either was found. Made faster:
    what a refused request asked for is found for every request, and the key a variable holds
-   was made ready again for each field that named it. Left: one request from nobody may put up
+   was made ready again for each field that named it. One request from nobody could put up
    to 201 entries on record, each with a key of up to 16,384 characters, where a route puts
-   one. That is the limit of all three languages. A failure of the library while it holds a
+   one. That was the limit of all three languages, and a key is 1,024 characters at most in
+   all three since. A failure of the library while it holds a
    document to the schema, which no document is known to cause, is answered 500 with no entry,
    where TypeScript has a 422 on record. A graph handed an operation that a resource's routes
    lack would have answered it, which was closed with the mutations.
@@ -2587,6 +2588,15 @@ spring-service` writes a Gradle project, and `formation sync` and `formation add
    them one together; and over Postgres TypeScript removes the record a key with half a
    surrogate pair was rounded to and puts the key as sent on record. Also left: after a failure
    the answer does not say which writes were made, which the record does.
+
+   Those three are closed. A key a graph takes is 1,024 characters at most in all three
+   languages (`GRAPH_LIMITS.key`): one refused request of six fields with a key of 16,000
+   control characters put 577,000 characters on record, and puts under 40,000. The writes of
+   one TypeScript request share one body's worth of input. A text key with half a surrogate
+   pair names no record in TypeScript, and a whole number past 2^53 sent in a variable for a
+   key is a 422 in all three, for a query as for a mutation: Java held only a mutation to it,
+   and TypeScript neither. It is not put on record as a key either, since its digits are not
+   what was sent.
 
    Reviewed on 2027-01-01 before it was pushed. One fault was found and is fixed: what is
    asked below a field was found again for every element of a list inside a record, which no

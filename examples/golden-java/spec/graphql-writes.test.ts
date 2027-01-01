@@ -86,9 +86,11 @@ const made = async (service: Service, codes: readonly string[]): Promise<void> =
   });
 };
 
-// Where the two do not write alike. Each is where the Java service writes less.
-describe.skipIf(!isBuilt()).each(storages)("a mutation where Java parts, %s", (storage, both) => {
-  it("writes no record whose key a number was rounded to, and the TypeScript service does", async () => {
+// Where the two once did not write alike, and the TypeScript service wrote more:
+// by a key a number was rounded to, by one a driver made of half a character,
+// and with a body's worth of input for each write. Both are held to the same now.
+describe.skipIf(!isBuilt()).each(storages)("a mutation held to what was sent, %s", (_, both) => {
+  it("writes no record whose key a number was rounded to", async () => {
     const codes = ["9007199254740992", "9007199254740993"];
     const document = "mutation ($i: ID!) { deleteBadge(id: $i) }";
     const [ts, java] = await inTurn(await both(), async (service) => {
@@ -107,29 +109,19 @@ describe.skipIf(!isBuilt()).each(storages)("a mutation where Java parts, %s", (s
       };
     });
 
-    expect(ts?.sent).toMatchObject({
-      status: 200,
-      body: `{"data":{"deleteBadge":true}}`,
-      codes: ["9007199254740993"],
-      entries: [`{"resource":"badges","operation":"remove","key":"9007199254740992","status":204}`],
-    });
     expect(java?.sent).toMatchObject({
       status: 422,
       codes,
       entries: [`{"resource":"badges","operation":"remove","status":422}`],
     });
     expect(java?.sent.body).toContain("variables: Do not fit what the query declares them as");
-    expect(ts?.written).toMatchObject({ status: 200, codes: [] });
-    expect(java?.written).toMatchObject({
-      status: 200,
-      codes: ["9007199254740992"],
-      entries: ts?.written.entries,
-    });
+    expect(java?.written).toMatchObject({ status: 200, codes: ["9007199254740992"] });
+    expect(ts).toEqual(java);
   });
 
   it("writes no record whose key inside an input a number was rounded to", async () => {
     const document = "mutation ($b: BadgeInput!) { createBadge(input: $b) { code } }";
-    const [, java] = await inTurn(await both(), (service) =>
+    const [ts, java] = await inTurn(await both(), (service) =>
       badgesAfter(
         service,
         `{"query":${JSON.stringify(document)},"variables":{"b":{"code":9007199254740993}}}`,
@@ -142,12 +134,14 @@ describe.skipIf(!isBuilt()).each(storages)("a mutation where Java parts, %s", (s
       entries: [`{"resource":"badges","operation":"create","status":422}`],
     });
     expect(java?.body).toContain("variables: Do not fit what the query declares them as");
+    expect(ts).toEqual(java);
   });
 
   it("writes no record by a key with half a character in it", async () => {
     const document = "mutation ($i: ID!) { deleteBadge(id: $i) }";
     const [ts, java] = await inTurn(await both(), async (service) => {
-      await made(service, ["half\ufffd", "half?"]);
+      // The second is what a driver sends where the half was, which is another's key.
+      await made(service, ["half?", "half\ufffd"]);
 
       return badgesAfter(
         service,
@@ -161,18 +155,15 @@ describe.skipIf(!isBuilt()).each(storages)("a mutation where Java parts, %s", (s
       codes: ["half?", "half\ufffd"],
       entries: [`{"resource":"badges","operation":"remove","key":"half\\ud83d","status":404}`],
     });
-    // The driver writes a whole character where the half was, which is another's key.
-    expect(ts?.codes).toEqual(storage === "in memory" ? java?.codes : ["half?"]);
-    if (storage === "in memory") expect(java).toEqual(ts);
+    expect(ts).toEqual(java);
   });
 
-  it("takes in all the writes of a request what one body may be, and the TypeScript service in each", async () => {
+  it("takes in all the writes of a request what one body may be", async () => {
     const document = `mutation ($c: String) { a: createBadge(input: { code: "one", colour: $c }) { code } b: createBadge(input: { code: "two", colour: $c }) { code } c: createBadge(input: { code: "three" }) { code } }`;
     const [ts, java] = await inTurn(await both(), (service) =>
       badgesAfter(service, query(document, { c: "x".repeat(60_000) })),
     );
 
-    expect(ts).toMatchObject({ status: 200, codes: ["one", "three", "two"] });
     expect(java).toMatchObject({
       status: 200,
       codes: ["one", "three"],
@@ -183,6 +174,7 @@ describe.skipIf(!isBuilt()).each(storages)("a mutation where Java parts, %s", (s
       ],
     });
     expect(java?.body).toContain("Not written: what was sent is more than this takes.");
+    expect(ts).toEqual(java);
   });
 });
 

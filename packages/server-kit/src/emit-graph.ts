@@ -198,12 +198,19 @@ export const GRAPH_DEPENDENCY = { name: "graphql", range: "^16.15.0" } as const;
  * request to the routes is ever handed (a list as a file), and is fifty
  * fields of each record of the largest page.
  *
- * `key`: how long a key a record is asked for by may be, in characters. A
- * route is asked for a record at an address, and Node reads 16,384 bytes of
- * a request's first lines and refuses more, so no route was ever sent a key
- * as long as that. Here a key comes in a body, which may be six times as
- * long. One over this names nothing, as its handler says once it has asked
- * who is calling, and no more of it than this is handed on or put on record.
+ * `key`: how long a key a record is asked for by may be, in characters. One
+ * over this names nothing, as its handler says once it has asked who is
+ * calling, and no more of it than this is handed on or put on record. It is
+ * what is put on record that the number is for. A key comes in a body here,
+ * and one variable may be the key of every field a request names: a request
+ * that is refused whole is on record once for each of them, with the key, and
+ * so is one that is answered, once for each resource. At the 16,384 a route
+ * can be sent in an address, which this was, fifty fields of one request
+ * from nobody in particular were five megabytes on record, every character
+ * of a key of control characters being six there. At this, what one request
+ * puts on record is about what its sender could have had put there by asking
+ * the routes as many bytes. No key anybody gave a record is as long: a
+ * generated one is 36 characters, and Postgres takes none over 2,704 bytes.
  *
  * `match`: how long the version a write is held to may be, in characters. A
  * handler is handed it as the `If-Match` a route is sent, and looks for blanks
@@ -244,7 +251,7 @@ export const GRAPH_LIMITS = {
   writes: 10,
   cost: CSV_LIMIT,
   document: 8_000,
-  key: 16_384,
+  key: 1_024,
   match: 1_024,
   name: 64,
 } as const;
@@ -489,7 +496,9 @@ const forTheRecord = (reads: boolean, writes: boolean, joins: boolean): readonly
   "/**",
   ` * The key a field of ${rootsSaid(reads, writes)} names: its \`id\`, where that is a value or a`,
   " * variable that was sent as one. As its handler would be asked by it, so",
-  " * that no more of a key is on record here than there (`keyed`).",
+  " * that no more of a key is on record here than there (`keyed`). A whole number",
+  " * past 2^53 is no key that was sent: it was read as the nearest number there",
+  " * is, and its digits are another record's (`roundedIn`).",
   " */",
   "const keyOf = (field: FieldNode, variables: Readonly<Record<string, unknown>>): string | undefined => {",
   `const value = field.arguments?.find((argument) => argument.name.value === "id")?.value;`,
@@ -500,7 +509,8 @@ const forTheRecord = (reads: boolean, writes: boolean, joins: boolean): readonly
   "",
   "return value?.kind === Kind.STRING || value?.kind === Kind.INT",
   "? keyed(value.value)",
-  `: typeof sent === "string" || typeof sent === "number"`,
+  `: typeof sent === "string" ||`,
+  `(typeof sent === "number" && (Number.isSafeInteger(sent) || !Number.isInteger(sent)))`,
   "? keyed(String(sent))",
   ": undefined;",
   "};",
@@ -606,9 +616,10 @@ const representations: readonly string[] = [
   "",
   "/**",
   " * What a representation names, or nothing where it names no type this service",
-  " * answers for. A key is read as an `ID` is: text, or a whole number. It looks at",
-  " * two names of whatever it is handed and no further, so it costs the same",
-  " * however much was sent.",
+  " * answers for. A key is read as an `ID` is: text, or a whole number that is",
+  " * read as itself (`roundedIn`: past 2^53 its digits are another record's). It",
+  " * looks at two names of whatever it is handed and no further, so it costs the",
+  " * same however much was sent.",
   " */",
   "const representationOf = (value: unknown): Representation | undefined => {",
   `const own = (name: string): unknown => isRecord(value) && Object.hasOwn(value, name) ? value[name] : undefined;`,
@@ -625,7 +636,7 @@ const representations: readonly string[] = [
   "return {",
   "type,",
   "of: entity.of,",
-  `key: typeof key === "string" ? key : Number.isInteger(key) ? String(key) : undefined,`,
+  `key: typeof key === "string" ? key : Number.isSafeInteger(key) ? String(key) : undefined,`,
   "};",
   "};",
   "",
@@ -862,12 +873,14 @@ export const emitGraph = (input: GraphInput): string => {
     "getDirectiveValues,",
     "getNamedType,",
     "getVariableValues,",
+    "isInputObjectType,",
     "isLeafType,",
     "isListType,",
     "isNonNullType,",
     "isObjectType,",
     "parse,",
     "specifiedRules,",
+    "typeFromAST,",
     "validate,",
     `} from ${tsString(GRAPH_DEPENDENCY.name)};`,
     "import type {",
@@ -877,6 +890,7 @@ export const emitGraph = (input: GraphInput): string => {
     "GraphQLFieldResolver,",
     "GraphQLNamedType,",
     "GraphQLOutputType,",
+    "GraphQLType,",
     ...(joins ? ["GraphQLTypeResolver,"] : []),
     ...(joins ? ["NamedTypeNode,"] : []),
     "OperationDefinitionNode,",
@@ -1011,11 +1025,10 @@ export const emitGraph = (input: GraphInput): string => {
     ` * most records one request to the routes is handed (a list as a file, ${CSV_LIMIT.toLocaleString("en-US")}),`,
     ` * and ${CSV_LIMIT / MAX_LIMIT} fields of each record of the largest page.`,
     " *",
-    " * `MAX_KEY`: the characters of a key a record is asked for by. A route is",
-    " * asked for a record at an address, and Node reads this many bytes of a",
-    " * request's first lines and refuses more, so no route was ever sent a key as",
-    " * long. Here a key comes in a body, which may be six times that. One over",
-    " * this names nothing (`keyed`).",
+    " * `MAX_KEY`: the characters of a key a record is asked for by. One over this",
+    " * names nothing (`keyed`). A key comes in a body here, and one variable may be",
+    " * the key of every field a request names, each of which is on record with it:",
+    " * this is what keeps one request from putting megabytes there.",
     ...(anyWrite
       ? [
           " *",
@@ -2322,6 +2335,32 @@ export const emitGraph = (input: GraphInput): string => {
     "};",
     "",
     "/**",
+    " * Whether a variable holds, where the schema takes an `ID`, a whole number",
+    " * that is not read as itself. A number past 2^53 is read as the nearest one",
+    " * there is, and its digits would name another record than the one that was",
+    " * asked for: one that may be there, to be read or removed. So it is refused as",
+    " * a variable that does not fit, and its sender writes the key as text, or in",
+    " * the document, where a number is its digits. Follows the type and not the",
+    " * value, so it goes no deeper than the schema does.",
+    " */",
+    "const roundedIn = (type: GraphQLType | undefined, value: unknown): boolean =>",
+    "type === undefined || value === null || value === undefined",
+    "? false",
+    ": isNonNullType(type)",
+    "? roundedIn(type.ofType, value)",
+    ": isListType(type)",
+    "? (Array.isArray(value) ? value : [value]).some((item) => roundedIn(type.ofType, item))",
+    ": isInputObjectType(type)",
+    "? isRecord(value) &&",
+    "Object.entries(type.getFields()).some(",
+    "([name, field]) => Object.hasOwn(value, name) && roundedIn(field.type, value[name]),",
+    ")",
+    `: type.name === "ID" &&`,
+    `typeof value === "number" &&`,
+    "Number.isInteger(value) &&",
+    "!Number.isSafeInteger(value);",
+    "",
+    "/**",
     " * Whether a value that is held can be answered as what the schema says its",
     " * field holds: something where the schema says there always is, a list where",
     " * it says a list, and a value its type can write out, as an enum can only",
@@ -2806,11 +2845,18 @@ export const emitGraph = (input: GraphInput): string => {
     "// The library says what is wrong with a variable as a value, and catches",
     "// what it throws on the way. Through `tried` all the same: nothing a request",
     "// holds is read here on the strength of what the library catches.",
-    "const variables = tried(() =>",
-    "getVariableValues(schema, operation.variableDefinitions ?? [], sent.variables, {",
-    "maxErrors: 1,",
-    "}),",
+    "const variables = tried(() => {",
+    "const rounded = (operation.variableDefinitions ?? []).find((one) =>",
+    "roundedIn(typeFromAST(schema, one.type), sent.variables[one.variable.name.value]),",
     ");",
+    "",
+    "// Thrown as the library throws one, so that it is refused from the one place.",
+    `if (rounded !== undefined) throw new GraphQLError("Rounded", { nodes: rounded });`,
+    "",
+    "return getVariableValues(schema, operation.variableDefinitions ?? [], sent.variables, {",
+    "maxErrors: 1,",
+    "});",
+    "});",
     `const coerced = variables.kind === "read" ? variables.value.coerced : undefined;`,
     "",
     "if (coerced === undefined) {",
@@ -2867,6 +2913,12 @@ export const emitGraph = (input: GraphInput): string => {
           "// What failed first, once something has. The answer is then a 500, and a",
           "// request told that it failed makes no write after the one it failed at.",
           "const failed: { with?: Readonly<{ failure: unknown }> } = {};",
+          "// What the writes of this request may still be handed, all together: what one",
+          "// body may be. A document names one variable in as many writes as it likes, so",
+          "// each given a body's worth would be ten times what a request to a route may",
+          "// ask to have read, checked and stored. One there is no room left for is",
+          "// refused as a body that is too large is, and leaves the room as it was.",
+          "const room = { left: MAX_BODY_BYTES };",
         ]
       : []),
     "const asking: Asking = {",
@@ -2933,9 +2985,17 @@ export const emitGraph = (input: GraphInput): string => {
           "{",
           "key,",
           "// Held to what a body may be before any of it is handed on, and refused by",
-          "// the handler in a route's words where it is more.",
-          "sent: async () =>",
-          "leftOf(args.input, MAX_BODY_BYTES) < 0 ? OVER[write.of] : plain(args.input),",
+          "// the handler in a route's words where it is more. Measured when the handler",
+          "// asks for it, which is once and not before it knows the caller may write: a",
+          "// write that is refused for who asked takes no room from the ones after it.",
+          "sent: async () => {",
+          "const left = leftOf(args.input, room.left);",
+          "",
+          "if (left < 0) return OVER[write.of];",
+          "room.left = left;",
+          "",
+          "return plain(args.input);",
+          "},",
           "ifMatch: matched(args.ifMatch),",
           "},",
           ...(identifies ? ["caller,"] : []),

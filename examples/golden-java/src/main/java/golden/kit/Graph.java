@@ -45,10 +45,11 @@ final class Graph {
     static final int MAX_DOCUMENT = 8_000;
 
     /**
-     * The longest key a record is asked for by. No route is sent one as long, in an address. Here
-     * it comes in a body. One over this names nothing.
+     * The longest key a record is asked for by. One over this names nothing. A key comes in a body
+     * here, and one variable may be the key of every field a request names, each of which is put on
+     * record with it: this is what keeps one request from putting megabytes there.
      */
-    static final int MAX_KEY = 16_384;
+    static final int MAX_KEY = 1_024;
 
     /**
      * How long the version a write is held to may be. A route is handed one in a header, which a
@@ -264,7 +265,7 @@ final class Graph {
 
         try {
             variables =
-                    new GraphValues(text, GraphWalk.isWrite(run))
+                    new GraphValues(text, true)
                             .variables(schema(), run.getVariableDefinitions(), sent);
         } catch (GraphValues.Unfit unfit) {
             throw unfit("Do not fit what the query declares them as", unfit, text);

@@ -14,12 +14,14 @@ import {
   getDirectiveValues,
   getNamedType,
   getVariableValues,
+  isInputObjectType,
   isLeafType,
   isListType,
   isNonNullType,
   isObjectType,
   parse,
   specifiedRules,
+  typeFromAST,
   validate,
 } from "graphql";
 import type {
@@ -29,6 +31,7 @@ import type {
   GraphQLFieldResolver,
   GraphQLNamedType,
   GraphQLOutputType,
+  GraphQLType,
   OperationDefinitionNode,
   SelectionNode,
   SelectionSetNode,
@@ -106,11 +109,10 @@ export const MAX_BODY_BYTES = 102400;
  * most records one request to the routes is handed (a list as a file, 10,000),
  * and 50 fields of each record of the largest page.
  *
- * `MAX_KEY`: the characters of a key a record is asked for by. A route is
- * asked for a record at an address, and Node reads this many bytes of a
- * request's first lines and refuses more, so no route was ever sent a key as
- * long. Here a key comes in a body, which may be six times that. One over
- * this names nothing (`keyed`).
+ * `MAX_KEY`: the characters of a key a record is asked for by. One over this
+ * names nothing (`keyed`). A key comes in a body here, and one variable may be
+ * the key of every field a request names, each of which is on record with it:
+ * this is what keeps one request from putting megabytes there.
  *
  * `MAX_MATCH`: the characters of the version a write is held to (`ifMatch`). A
  * version is 18. What reads one takes time that grows as the square of a run
@@ -122,7 +124,7 @@ export const MAX_CALLS = 201;
 export const MAX_LISTS = 10;
 export const MAX_WRITES = 10;
 export const MAX_COST = 10_000;
-export const MAX_KEY = 16_384;
+export const MAX_KEY = 1_024;
 export const MAX_MATCH = 1_024;
 
 // A page as the routes read `limit`: this many where none is asked for, and
@@ -780,7 +782,9 @@ const atTheTop = (
 /**
  * The key a field of `Mutation` names: its `id`, where that is a value or a
  * variable that was sent as one. As its handler would be asked by it, so
- * that no more of a key is on record here than there (`keyed`).
+ * that no more of a key is on record here than there (`keyed`). A whole number
+ * past 2^53 is no key that was sent: it was read as the nearest number there
+ * is, and its digits are another record's (`roundedIn`).
  */
 const keyOf = (
   field: FieldNode,
@@ -794,7 +798,8 @@ const keyOf = (
 
   return value?.kind === Kind.STRING || value?.kind === Kind.INT
     ? keyed(value.value)
-    : typeof sent === "string" || typeof sent === "number"
+    : typeof sent === "string" ||
+        (typeof sent === "number" && (Number.isSafeInteger(sent) || !Number.isInteger(sent)))
       ? keyed(String(sent))
       : undefined;
 };
@@ -1247,6 +1252,32 @@ const tried = <T>(read: () => T): Tried<T> => {
 };
 
 /**
+ * Whether a variable holds, where the schema takes an `ID`, a whole number
+ * that is not read as itself. A number past 2^53 is read as the nearest one
+ * there is, and its digits would name another record than the one that was
+ * asked for: one that may be there, to be read or removed. So it is refused as
+ * a variable that does not fit, and its sender writes the key as text, or in
+ * the document, where a number is its digits. Follows the type and not the
+ * value, so it goes no deeper than the schema does.
+ */
+const roundedIn = (type: GraphQLType | undefined, value: unknown): boolean =>
+  type === undefined || value === null || value === undefined
+    ? false
+    : isNonNullType(type)
+      ? roundedIn(type.ofType, value)
+      : isListType(type)
+        ? (Array.isArray(value) ? value : [value]).some((item) => roundedIn(type.ofType, item))
+        : isInputObjectType(type)
+          ? isRecord(value) &&
+            Object.entries(type.getFields()).some(
+              ([name, field]) => Object.hasOwn(value, name) && roundedIn(field.type, value[name]),
+            )
+          : type.name === "ID" &&
+            typeof value === "number" &&
+            Number.isInteger(value) &&
+            !Number.isSafeInteger(value);
+
+/**
  * Whether a value that is held can be answered as what the schema says its
  * field holds: something where the schema says there always is, a list where
  * it says a list, and a value its type can write out, as an enum can only
@@ -1616,11 +1647,18 @@ export const createGraph = (repositories: Repositories, audit?: Audit) => {
     // The library says what is wrong with a variable as a value, and catches
     // what it throws on the way. Through `tried` all the same: nothing a request
     // holds is read here on the strength of what the library catches.
-    const variables = tried(() =>
-      getVariableValues(schema, operation.variableDefinitions ?? [], sent.variables, {
+    const variables = tried(() => {
+      const rounded = (operation.variableDefinitions ?? []).find((one) =>
+        roundedIn(typeFromAST(schema, one.type), sent.variables[one.variable.name.value]),
+      );
+
+      // Thrown as the library throws one, so that it is refused from the one place.
+      if (rounded !== undefined) throw new GraphQLError("Rounded", { nodes: rounded });
+
+      return getVariableValues(schema, operation.variableDefinitions ?? [], sent.variables, {
         maxErrors: 1,
-      }),
-    );
+      });
+    });
     const coerced = variables.kind === "read" ? variables.value.coerced : undefined;
 
     if (coerced === undefined) {
@@ -1658,6 +1696,12 @@ export const createGraph = (repositories: Repositories, audit?: Audit) => {
     // What failed first, once something has. The answer is then a 500, and a
     // request told that it failed makes no write after the one it failed at.
     const failed: { with?: Readonly<{ failure: unknown }> } = {};
+    // What the writes of this request may still be handed, all together: what one
+    // body may be. A document names one variable in as many writes as it likes, so
+    // each given a body's worth would be ten times what a request to a route may
+    // ask to have read, checked and stored. One there is no room left for is
+    // refused as a body that is too large is, and leaves the room as it was.
+    const room = { left: MAX_BODY_BYTES };
     const asking: Asking = {
       read: (of, asked) => {
         const key = keyed(asked);
@@ -1715,9 +1759,17 @@ export const createGraph = (repositories: Repositories, audit?: Audit) => {
               {
                 key,
                 // Held to what a body may be before any of it is handed on, and refused by
-                // the handler in a route's words where it is more.
-                sent: async () =>
-                  leftOf(args.input, MAX_BODY_BYTES) < 0 ? OVER[write.of] : plain(args.input),
+                // the handler in a route's words where it is more. Measured when the handler
+                // asks for it, which is once and not before it knows the caller may write: a
+                // write that is refused for who asked takes no room from the ones after it.
+                sent: async () => {
+                  const left = leftOf(args.input, room.left);
+
+                  if (left < 0) return OVER[write.of];
+                  room.left = left;
+
+                  return plain(args.input);
+                },
                 ifMatch: matched(args.ifMatch),
               },
               request.arrived,

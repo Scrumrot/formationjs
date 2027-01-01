@@ -584,7 +584,7 @@ const costing = (inEach: number, beside: number): string =>
 describe("what one request may ask for", () => {
   it("is fixed, at numbers that come from a page of a list on the routes", () => {
     // A page is 200 records at most, and a list as a file 10,000.
-    // Ten lists, and a key as long as the first lines of a request may be.
+    // Ten lists, and a key short enough that a request cannot fill the record with it.
     // Ten writes, which wait on one another as the lists do.
     expect({
       MAX_DEPTH,
@@ -602,7 +602,7 @@ describe("what one request may ask for", () => {
       MAX_WRITES: 10,
       MAX_COST: 10_000,
       MAX_DOCUMENT: 8_000,
-      MAX_KEY: 16_384,
+      MAX_KEY: 1_024,
       MAX_MATCH: 1_024,
     });
   });
@@ -1863,12 +1863,12 @@ describe("a request its sender got wrong", () => {
     ).toEqual({ messages: { total: 2 } });
   });
 
-  it("puts no more of a key on record than a route could have been sent, and reads nothing for one that long", async () => {
+  it("puts no more of a key on record than a key may be long, and reads nothing for one that long", async () => {
     const { ask, entries, calls } = await conversing();
     const long = "k".repeat(90_000);
     const one = `query ($i: ID!) { thread(id: $i) { id } }`;
 
-    expect(MAX_KEY).toBe(16_384);
+    expect(MAX_KEY).toBe(1_024);
     // Refused whole, by nobody: what was asked for is on record, cut.
     expect(
       (

@@ -2791,11 +2791,16 @@ value, is a 422 for the whole request, before anything is read. `Date` and `Date
 text and nothing else, and whether the text is a date is the handler's to say, as it is of
 a parameter. A filter's field given with nothing in it is refused by the list's own
 handler, after it has asked who is calling: a caller who may not list is told that, as on
-the route, and not what was wrong with the filter. A key over 16,384 characters names
-nothing, since no route could be sent one that long (Node reads that many bytes of a
-request's first lines): its handler answers as it does for a record that is not there,
-storage is not asked, and no more of the key than that is put on record. An `ifMatch` over
-1,024 characters names no version, so nothing is written.
+the route, and not what was wrong with the filter. A key over 1,024 characters names
+nothing: its handler answers as it does for a record that is not there, storage is not
+asked, and no more of the key than that is put on record. The limit is there for the
+record. One variable may be the key of every field a request names, and each field is put
+on record with it. A key sent as a whole number past 2^53 is refused with 422 where it is a
+variable, since a number that large is read as the nearest one there is, which is another
+record's key: send it as text, or write it in the document. An `ifMatch` over 1,024
+characters names no version, so nothing is written. The writes of one request may be handed
+one body's worth of input between them (102,400 characters), and one there is no room left
+for is refused as too large.
 
 The schema does not describe itself. `__schema` and `__type` are refused, and a query that
 does not fit the schema is told where and nothing more: no field is suggested, and no type

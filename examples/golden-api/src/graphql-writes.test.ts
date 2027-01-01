@@ -20,6 +20,7 @@ import {
 } from "../moved/express/src/app";
 import { appRoutes, memoryRepositories as memoryForFastify } from "../moved/fastify/src/app";
 import { createApp, memoryRepositories, postgresRepositories } from "../moved/hono/src/app";
+import { MAX_KEY } from "../moved/hono/src/graphql/graph";
 import type { AuditEntry, Caller, Identify, Repositories, SqlClient } from "../moved/hono/src/app";
 import {
   createApp as createOpenApp,
@@ -705,6 +706,33 @@ describe.each(WORLDS)("a mutation $name", (world) => {
     ).toEqual([{ error: "changed" }]);
     expect((await app.route("owen", "GET", at)).body).toEqual(record);
   });
+
+  it("puts on record of one request that is refused no more than a key for each field it named, and a key is short", async () => {
+    const app = await world.began();
+    // One variable as the key of every field that takes one, and each character of
+    // it six on record. Over ten writes, so refused whole, by nobody in particular.
+    const fields = ["deleteClaim", "deletePermit"].flatMap((field) =>
+      Array.from({ length: 4 }, (_, at) => `d${at}${field}: ${field}(id: $i)`),
+    );
+    const changes = ["reviseClaim", "revisePermit", "replaceClaim", "replacePermit"].map(
+      (field) => `${field}(id: $i, input: {}) { id }`,
+    );
+    const { status } = await app.graph(
+      undefined,
+      `mutation ($i: ID!) { ${[...fields, ...changes].join(" ")} }`,
+      { i: "\u0001".repeat(16_000) },
+    );
+    const written = JSON.stringify(app.entries);
+
+    expect(status).toBe(422);
+    // One for each handler it named, however often.
+    expect(app.entries.map((entry) => entry.status)).toEqual([422, 422, 422, 422, 422, 422]);
+    // What went over the wire was 96,000 bytes of key. At the length a key once
+    // had, this was six times that on record.
+    expect(written.length).toBeLessThan(40_000);
+    expect(written.length).toBeLessThan(6 * 6 * (MAX_KEY + 1) + 2_000);
+    app.entries.forEach((entry) => expect(entry.key).toHaveLength(MAX_KEY + 1));
+  });
 });
 
 describe("a record that is not the caller's to read", () => {
@@ -792,6 +820,25 @@ describe("a record that is not the caller's to read", () => {
         (await app.route("ada", "GET", "/threads")).body as Readonly<{ items: Fields[] }>
       ).items.filter((thread) => (thread["members"] as readonly string[]).length > 3),
     ).toEqual([]);
+
+    // And the writes of one request have one body's worth between them. Each of
+    // these alone is under it, and the two together are over: the second is
+    // refused as too large, and the third, which is small, is made.
+    entries.length = 0;
+
+    const thread = (name: string, members: string): string =>
+      `${name}: createThread(input: { subject: "${name}", members: [${members}] }) { subject }`;
+    const shared = await app.graph(
+      "ada",
+      `mutation ($long: String!) { ${thread("a", "$long $long")} ${thread("b", "$long $long")} ${thread("c", "")} }`,
+      { long },
+    );
+
+    expect(shared.data).toEqual({ a: { subject: "a" }, b: null, c: { subject: "c" } });
+    expect(shared.errors?.map((one) => [one.path, one.extensions["error"]])).toEqual([
+      [["b"], "too_large"],
+    ]);
+    expect(said(entries).map((entry) => entry["status"])).toEqual([201, 413, 201]);
   });
 });
 
@@ -806,6 +853,59 @@ describe.each([
     },
   },
 ])("what a mutation answers of the records beside its own, $name", ({ made }) => {
+  it("writes no record by a key that is not the one that was sent: a number that was rounded, half a character", async () => {
+    const entries: AuditEntry[] = [];
+    const app = asking(
+      (
+        await hosted(
+          createLinked(
+            await made(),
+            undefined,
+            undefined,
+            (entry) => void entries.push(entry as AuditEntry),
+          ),
+        )
+      ).ask,
+      entries,
+    );
+    // The first is what 9007199254740993 is read as, being the nearest number
+    // there is. The second is what a driver sends for half a surrogate pair.
+    const codes = ["9007199254740992", "half?", "half\ufffd"];
+    const remove = "mutation ($i: ID!) { deleteBadge(id: $i) }";
+
+    await codes.reduce<Promise<void>>(async (before, code) => {
+      await before;
+      expect((await app.route(undefined, "POST", "/badges", { code })).status).toBe(201);
+    }, Promise.resolve());
+    entries.length = 0;
+
+    const rounded = await app.graph(undefined, remove, { i: 9007199254740993 });
+    const inside = await app.graph(
+      undefined,
+      "mutation ($b: BadgeInput!) { createBadge(input: $b) { code } }",
+      { b: { code: 9007199254740993 } },
+    );
+    const half = await app.graph(undefined, remove, { i: "half\ud83d" });
+    const stored = (await app.route(undefined, "GET", "/badges?limit=200")).body as Readonly<{
+      items: readonly Fields[];
+    }>;
+
+    expect([rounded.status, inside.status, half.status]).toEqual([422, 422, 200]);
+    expect(half.data).toEqual({ deleteBadge: null });
+    expect(half.errors).toBeUndefined();
+    expect(stored.items.map((badge) => badge["code"]).sort()).toEqual(codes);
+    expect(said(entries)).toEqual([
+      { resource: "badges", operation: "remove", status: 422 },
+      { resource: "badges", operation: "create", status: 422 },
+      { resource: "badges", operation: "remove", key: "half\ud83d", status: 404 },
+    ]);
+
+    // Written in the document a number is its digits, and names the record it says.
+    expect(
+      (await app.graph(undefined, "mutation { deleteBadge(id: 9007199254740992) }")).data,
+    ).toEqual({ deleteBadge: true });
+  });
+
   it("is read after the write: nothing read before one is used again", async () => {
     const repositories = await made();
     const reads: string[] = [];

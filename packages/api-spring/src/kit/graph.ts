@@ -58,10 +58,11 @@ final class Graph {
     static final int MAX_DOCUMENT = 8_000;
 
     /**
-     * The longest key a record is asked for by. No route is sent one as long, in an address. Here
-     * it comes in a body. One over this names nothing.
+     * The longest key a record is asked for by. One over this names nothing. A key comes in a body
+     * here, and one variable may be the key of every field a request names, each of which is put on
+     * record with it: this is what keeps one request from putting megabytes there.
      */
-    static final int MAX_KEY = 16_384;
+    static final int MAX_KEY = 1_024;
 
     /**
      * How long the version a write is held to may be. A route is handed one in a header, which a
@@ -277,7 +278,7 @@ final class Graph {
 
         try {
             variables =
-                    new GraphValues(text, GraphWalk.isWrite(run))
+                    new GraphValues(text, true)
                             .variables(schema(), run.getVariableDefinitions(), sent);
         } catch (GraphValues.Unfit unfit) {
             throw unfit("Do not fit what the query declares them as", unfit, text);
@@ -1318,7 +1319,7 @@ record GraphAsked(String type, Operation operation, String key) {
 
         for (Field field : atTheTop(run.getSelectionSet(), fragments)) {
             keys.computeIfAbsent(field.getName(), name -> new HashSet<>())
-                    .add(key(field, variables, text, GraphWalk.isWrite(run), held));
+                    .add(key(field, variables, text, held));
         }
         return roots.stream()
                 .filter(keys::containsKey)
@@ -1388,11 +1389,7 @@ record GraphAsked(String type, Operation operation, String key) {
      * its handler would be asked by it, so that no more of a key is on record here than there.
      */
     private static String key(
-            Field field,
-            Map<String, Object> variables,
-            GraphText text,
-            boolean isWrite,
-            Map<String, String> held) {
+            Field field, Map<String, Object> variables, GraphText text, Map<String, String> held) {
         Value<?> id =
                 field.getArguments().stream()
                         .filter(argument -> argument.getName().equals("id"))
@@ -1411,14 +1408,13 @@ record GraphAsked(String type, Operation operation, String key) {
             return null;
         }
         // One that holds no key is looked at again, which is the look and nothing more.
-        return held.computeIfAbsent(
-                name.getName(), variable -> keyOf(variables.get(variable), isWrite));
+        return held.computeIfAbsent(name.getName(), variable -> keyOf(variables.get(variable)));
     }
 
     /** What a variable was sent as, as the key a handler would be asked by, or null. */
-    private static String keyOf(Object sent, boolean isWrite) {
-        // Refused, and read as another key: nobody asked for that one's record to be written.
-        if (isWrite && sent instanceof Double number && GraphValues.isRounded(number)) {
+    private static String keyOf(Object sent) {
+        // Refused, and read as another key: nobody asked for that one's record.
+        if (sent instanceof Double number && GraphValues.isRounded(number)) {
             return null;
         }
         return sent instanceof String || sent instanceof Double
@@ -2714,9 +2710,9 @@ final class GraphValues {
     }
 
     /**
-     * @param isExact whether a whole number sent for a key has to be one that is read as itself.
-     *     Past 2^53 it is read as the nearest there is, whose digits are another key's: in a write
-     *     that is a record nobody named, to be changed or removed
+     * @param isExact whether a whole number sent for a key has to be one that is read as itself,
+     *     which it has in the variables of a request. Past 2^53 it is read as the nearest there
+     *     is, whose digits are another key's: a record nobody named, to be read, changed or removed
      */
     GraphValues(GraphText text, boolean isExact) {
         this.text = text;

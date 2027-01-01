@@ -83,6 +83,7 @@ import {
   overlayFaults,
   passwordFaults,
 } from "./overlay-rules.mjs";
+import { overARegistry } from "./registry-faults.mjs";
 import { NODE_PORT, serviceAsked } from "./rollout.mjs";
 
 // By digest, and not by tag alone. A tag is whatever its publisher's account
@@ -100,7 +101,7 @@ const POST_QUANTUM = "X25519MLKEM768";
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
 
-const sh = (command, args, options = {}) => {
+const shOnce = (command, args, options = {}) => {
   const ran = spawnSync(command, args, {
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
@@ -118,6 +119,10 @@ const sh = (command, args, options = {}) => {
     said: `${ran.stdout ?? ""}${ran.stderr ?? ""}${ran.error === undefined ? "" : String(ran.error)}`,
   };
 };
+
+// Terraform is an image this pulls. Through `overARegistry`: a docker command a
+// registry failed is run again (`scripts/registry-faults.mjs`).
+const sh = overARegistry(shOnce, ({ said }) => said);
 
 // The reader of YAML the CLI depends on, asked for from where the CLI is:
 // nothing is added to the repository for this. What `kubectl kustomize`

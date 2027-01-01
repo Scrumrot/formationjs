@@ -77,9 +77,9 @@ final class GraphValues {
     }
 
     /**
-     * @param isExact whether a whole number sent for a key has to be one that is read as itself.
-     *     Past 2^53 it is read as the nearest there is, whose digits are another key's: in a write
-     *     that is a record nobody named, to be changed or removed
+     * @param isExact whether a whole number sent for a key has to be one that is read as itself,
+     *     which it has in the variables of a request. Past 2^53 it is read as the nearest there
+     *     is, whose digits are another key's: a record nobody named, to be read, changed or removed
      */
     GraphValues(GraphText text, boolean isExact) {
         this.text = text;

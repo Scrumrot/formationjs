@@ -1008,7 +1008,9 @@ describe("the key decides how a URL is read", () => {
     const source = handlers([field("slug", text)], { key: "slug" });
 
     expect(source).toContain("const keyOf = (raw: string): OrderKey | undefined =>");
-    expect(source).toContain('raw.includes("\\u0000") ? undefined : raw;');
+    // And half of a surrogate pair, which a key in a body can hold: a database's
+    // driver sends a whole character for it, which is the key of another record.
+    expect(source).toContain("/\\u0000|\\p{Cs}/u.test(raw) ? undefined : raw;");
     expect(source).toContain("read: async (raw) => {");
     expect(source).toContain("remove: async (raw, ifMatch) => {");
     expect(source).toContain('import type { Order, OrderKey } from "./model";');

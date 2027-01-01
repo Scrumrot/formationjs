@@ -134,7 +134,7 @@ describe("what one request may ask for", () => {
       writes: 10,
       cost: CSV_LIMIT,
       document: 8_000,
-      key: 16_384,
+      key: 1_024,
       match: 1_024,
       name: 64,
     });
@@ -151,7 +151,7 @@ describe("what one request may ask for", () => {
       "export const MAX_CALLS = 201;",
       "export const MAX_LISTS = 10;",
       "export const MAX_COST = 10_000;",
-      "export const MAX_KEY = 16_384;",
+      "export const MAX_KEY = 1_024;",
     ]);
   });
 
@@ -329,7 +329,14 @@ describe("what a request hands over", () => {
       'return refuse([{ path: "query", message: "Does not fit the schema" }], unfit.locations);',
     ]);
     // The variables, and what each field and directive is handed, the same way.
-    expect(module).toContain("const variables = tried(() =>\ngetVariableValues(schema,");
+    // With them, the look for a key that a number was rounded to, which throws
+    // as the library does.
+    expect(at("const variables = tried(() => {\nconst rounded = ")).toBeGreaterThan(0);
+    expect(at("return getVariableValues(schema,")).toBeGreaterThan(
+      at("const variables = tried(() => {"),
+    );
+    expect(at("return getVariableValues(schema,")).toBeLessThan(at("const coerced = "));
+    expect(lines(module, "roundedIn(typeFromAST(")).toHaveLength(1);
     expect(lines(module, "getVariableValues(")).toHaveLength(1);
     expect(lines(module, "getArgumentValues(")).toEqual([
       "const taken = tried(() => getArgumentValues(field, selection, handing.variables));",

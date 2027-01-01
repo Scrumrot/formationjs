@@ -62,6 +62,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import { failureNoted, stepBegun, stepEnded } from "./job-summary.mjs";
+import { overARegistry } from "./registry-faults.mjs";
 import {
   SIGN_INS,
   answered,
@@ -157,7 +158,7 @@ const cleaned = [];
  * cannot catch (`sh` in clean-room-rust.mjs says why). npm and pnpm are
  * scripts on Windows, which only a shell can start.
  */
-const sh = (command, args, { timeout = 15 * MINUTE, ...options } = {}) => {
+const shOnce = (command, args, { timeout = 15 * MINUTE, ...options } = {}) => {
   const ran = spawnSync(command, args, {
     encoding: "utf8",
     shell: WINDOWS && ["npm", "pnpm"].includes(command),
@@ -173,6 +174,10 @@ const sh = (command, args, { timeout = 15 * MINUTE, ...options } = {}) => {
     said: `${ran.stdout ?? ""}${ran.stderr ?? ""}${ran.error === undefined ? "" : `\n${ran.error.message}`}`,
   };
 };
+
+// Through `overARegistry`: a docker command a registry failed is run again
+// (`scripts/registry-faults.mjs`).
+const sh = overARegistry(shOnce, ({ said }) => said);
 
 const docker = (args, options) => sh("docker", args, options);
 
