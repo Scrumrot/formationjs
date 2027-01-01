@@ -52,6 +52,14 @@ pub const MAX_LISTS: usize = 10;
 /// and each for every record it is asked of. A list counts each record of its page
 /// besides, asked for or not, since the page is read either way.
 pub const MAX_COST: usize = 10_000;
+/// The values and directives the fields and fragments of a document may be handed
+/// in all: what is in an argument, a list's and an object's own values counted,
+/// and each `@`. A fragment's are counted wherever it is spread, and those of an
+/// operation that is not run as those of the one that is. A document of
+/// `MAX_DOCUMENT` characters holds some four thousand, so this refuses none that
+/// says each thing once. The TypeScript service has no such limit and needs none:
+/// it stops holding a document to the schema at the first thing that is wrong.
+pub const MAX_GIVEN: usize = 10_000;
 /// The characters of a key a handler is asked by (`keyed`).
 pub const MAX_KEY: usize = 16_384;
 
@@ -133,7 +141,6 @@ pub fn sends_json(content_type: Option<&str>) -> bool {
 // ---- What the fields ask ---------------------------------------------------------
 
 /// What a handler answered, as much of it as is read here.
-#[derive(Debug)]
 enum Answered {
     /// 200: the record or the page, as the JSON a route sends.
     Found(Value),
@@ -628,14 +635,18 @@ fn unread(of: &str) -> GraphFailure {
 /// that it names nothing, and asks storage nothing. Cut and left at that, it
 /// would be some other key, and might name a record.
 fn keyed(key: &str) -> String {
-    if key.encode_utf16().nth(MAX_KEY).is_none() {
-        return key.to_string();
+    held_to(key, MAX_KEY)
+}
+
+fn held_to(text: &str, most: usize) -> String {
+    if text.encode_utf16().nth(most).is_none() {
+        return text.to_string();
     }
 
-    key.chars()
+    text.chars()
         .scan(0, |units, letter| {
             *units += letter.len_utf16();
-            (*units <= MAX_KEY).then_some(letter)
+            (*units <= most).then_some(letter)
         })
         .chain(['\0'])
         .collect()
@@ -741,15 +752,7 @@ impl Pass<'_> {
         info: &'a ResolveInfo<'a>,
     ) -> Result<ResolvedValue<'a>, FieldError> {
         match self.read.get(&wanted) {
-            Some(Answered::Found(held)) => Ok(ResolvedValue::object(Place {
-                pass: self,
-                name: info.field_definition().ty.inner_named_type().as_str(),
-                held: Some(held),
-            })),
-            Some(Answered::Missing) => Ok(ResolvedValue::null()),
-            Some(Answered::Refused { status, body }) => {
-                Err(self.refused(info, sentence(*status), body.clone()))
-            }
+            Some(answer) => self.answered(answer, sentence, info),
             None => {
                 let mut all = self.wanted.borrow_mut();
 
@@ -758,6 +761,27 @@ impl Pass<'_> {
                 }
                 // Nothing that is answered: this pass is not the last.
                 Ok(ResolvedValue::null())
+            }
+        }
+    }
+
+    /// The answer of a handler as a field's. `said` is what a refusal says, by its
+    /// status.
+    fn answered<'a>(
+        &'a self,
+        answer: &'a Answered,
+        said: fn(u16) -> &'static str,
+        info: &'a ResolveInfo<'a>,
+    ) -> Result<ResolvedValue<'a>, FieldError> {
+        match answer {
+            Answered::Found(held) => Ok(ResolvedValue::object(Place {
+                pass: self,
+                name: info.field_definition().ty.inner_named_type().as_str(),
+                held: Some(held),
+            })),
+            Answered::Missing => Ok(ResolvedValue::null()),
+            Answered::Refused { status, body } => {
+                Err(self.refused(info, said(*status), body.clone()))
             }
         }
     }
@@ -1089,6 +1113,8 @@ fn sent_back(value: JsonValue) -> Value {
 #[derive(Default)]
 struct Sum {
     cost: usize,
+    /// The values and directives its fields and fragments are handed.
+    given: usize,
     calls: usize,
     lists: usize,
     deep: bool,
@@ -1100,7 +1126,7 @@ struct Sum {
 impl Sum {
     /// Whether the walk is over: nothing more is visited.
     fn over(&self) -> bool {
-        self.cost > MAX_COST || self.deep || self.nested
+        self.cost > MAX_COST || self.given > MAX_GIVEN || self.deep || self.nested
     }
 }
 
@@ -1138,6 +1164,39 @@ fn paged(asked: f64) -> usize {
         DEFAULT_LIMIT
     }
 }
+
+/// How many values one value is, the ones inside a list or an object counted.
+fn values_in(value: &ast::Value) -> usize {
+    1 + match value {
+        ast::Value::List(inside) => inside.iter().map(|one| values_in(one)).sum::<usize>(),
+        ast::Value::Object(inside) => inside.iter().map(|(_, one)| values_in(one)).sum::<usize>(),
+        _ => 0,
+    }
+}
+
+/// How many values and directives a selection is handed: what is in a field's
+/// arguments, each directive written after a field or a fragment, and what is in
+/// a directive's arguments.
+fn handed(selection: &ast::Selection) -> usize {
+    let counted = |arguments: &[apollo_compiler::Node<ast::Argument>]| -> usize {
+        arguments
+            .iter()
+            .map(|argument| values_in(&argument.value))
+            .sum()
+    };
+    let (arguments, directives) = match selection {
+        ast::Selection::Field(field) => (counted(&field.arguments), &field.directives),
+        ast::Selection::InlineFragment(fragment) => (0, &fragment.directives),
+        ast::Selection::FragmentSpread(spread) => (0, &spread.directives),
+    };
+
+    arguments
+        + directives
+            .iter()
+            .map(|directive| 1 + counted(&directive.arguments))
+            .sum::<usize>()
+}
+
 /// A walk of a document: its fragments by name, what the request gives its
 /// variables and what each is where nothing is given, the fragments the walk is
 /// inside, and what it has found.
@@ -1167,6 +1226,13 @@ impl<'a> Walk<'a> {
             }
 
             self.sum.cost += at.each;
+            // What a selection is handed is counted too, once for each place it is reached
+            // from and not for each record. The library holds every value and directive to
+            // the schema once for every operation that reaches it, and says one thing for
+            // each field an object lacks or should not have. An argument with two thousand
+            // empty objects in it, in a fragment that three hundred operations spread, was
+            // a million of those from one document.
+            self.sum.given += handed(selection);
 
             match selection {
                 ast::Selection::Field(field) => {
@@ -1303,6 +1369,10 @@ fn over_of(sum: &Sum) -> Option<String> {
         Some(format!(
             "Asks for more than {MAX_COST} fields in all, counting each for every record it is asked of"
         ))
+    } else if sum.given > MAX_GIVEN {
+        Some(format!(
+            "Hands its fields and fragments more than {MAX_GIVEN} values and directives in all, counting each wherever a fragment is spread"
+        ))
     } else if sum.lists > MAX_LISTS {
         Some(format!(
             "Asks for more than {MAX_LISTS} lists, which are read one after another"
@@ -1328,6 +1398,7 @@ fn over_of(sum: &Sum) -> Option<String> {
 fn over_beside(sum: &Sum) -> Option<String> {
     over_of(&Sum {
         cost: sum.cost,
+        given: sum.given,
         deep: sum.deep,
         nested: sum.nested,
         renamed: sum.renamed,
@@ -1877,8 +1948,11 @@ fn as_sent(schema: &Schema, ty: &ast::Type, value: &Value) -> Option<JsonValue> 
     let name = ty.inner_named_type().as_str();
 
     match (name, value) {
+        // A whole number for a key is its digits, and only while a number holds them
+        // all. Past that, what was sent is read as the nearest number there is, and its
+        // digits would name another record: one that may be there, to be removed.
         ("ID", Value::Number(number)) if is_whole(number) => {
-            Some(JsonValue::from(number_text(number)))
+            is_exact(number).then(|| JsonValue::from(number_text(number)))
         }
         ("Int", Value::Number(_)) => {
             Some(whole(value).map_or_else(|| JsonValue::from(value.clone()), JsonValue::from))
@@ -1963,6 +2037,13 @@ fn variables_of(
 
 fn is_whole(number: &Number) -> bool {
     number.as_f64().is_some_and(|value| value.fract() == 0.0)
+}
+
+/// Whether a whole number is one that is read as itself and no other.
+fn is_exact(number: &Number) -> bool {
+    number
+        .as_f64()
+        .is_some_and(|value| value.abs() <= 9_007_199_254_740_991.0)
 }
 
 /// Where an operation hands a field or a directive nothing, and it needs a

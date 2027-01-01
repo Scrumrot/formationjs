@@ -23,7 +23,7 @@
 //
 // Told `GOLDEN_APP=graphql-guarded`, it serves the project in guarded/, with
 // `POST /graphql` beside its routes: the linked project's records, with a rule
-// on each of them and what is read put on record.
+// on each of them and what is read put on record, and three more to write.
 //
 // Told `GOLDEN_APP=followed`, it serves the project in followed/, whose lists
 // can be followed. That one and the guarded one ask who is calling, and here a
@@ -143,24 +143,30 @@ async fn graphql_app() -> Result<Router, Box<dyn std::error::Error>> {
         ) {
             (Ok(url), Ok(schema)) => {
                 let pool = database(&url, &schema, &LINKED).await?;
-                let graph = create_graph(Repositories {
-                    teams: teams::postgres::PostgresTeamRepository::new(pool.clone()),
-                    badges: badges::postgres::PostgresBadgeRepository::new(pool.clone()),
-                    desks: desks::postgres::PostgresDeskRepository::new(pool.clone()),
-                    members: members::postgres::PostgresMemberRepository::new(pool.clone()),
-                });
+                let graph = create_graph(
+                    Repositories {
+                        teams: teams::postgres::PostgresTeamRepository::new(pool.clone()),
+                        badges: badges::postgres::PostgresBadgeRepository::new(pool.clone()),
+                        desks: desks::postgres::PostgresDeskRepository::new(pool.clone()),
+                        members: members::postgres::PostgresMemberRepository::new(pool.clone()),
+                    },
+                    Unrecorded,
+                );
 
                 linked::postgres_app_with(pool, Unrecorded, Unidentified)
                     .nest("/graphql", graph_routes(graph))
             }
             _ => {
                 let held = linked::memory_repositories();
-                let graph = create_graph(Repositories {
-                    teams: held.teams.clone(),
-                    badges: held.badges.clone(),
-                    desks: held.desks.clone(),
-                    members: held.members.clone(),
-                });
+                let graph = create_graph(
+                    Repositories {
+                        teams: held.teams.clone(),
+                        badges: held.badges.clone(),
+                        desks: held.desks.clone(),
+                        members: held.members.clone(),
+                    },
+                    Unrecorded,
+                );
 
                 Router::new()
                     .nest("/teams", teams::routes::team_routes(held.teams, Unrecorded))
@@ -361,6 +367,15 @@ async fn guarded_app() -> Result<Router, Box<dyn std::error::Error>> {
                         pool.clone(),
                     ),
                     members: guarded_resources::members::postgres::PostgresMemberRepository::new(
+                        pool.clone(),
+                    ),
+                    orders: guarded_resources::orders::postgres::PostgresOrderRepository::new(
+                        pool.clone(),
+                    ),
+                    products: guarded_resources::products::postgres::PostgresProductRepository::new(
+                        pool.clone(),
+                    ),
+                    oddities: guarded_resources::oddities::postgres::PostgresOddityRepository::new(
                         pool,
                     ),
                 })
@@ -373,6 +388,9 @@ async fn guarded_app() -> Result<Router, Box<dyn std::error::Error>> {
                     badges: held.badges,
                     desks: held.desks,
                     members: held.members,
+                    orders: held.orders,
+                    products: held.products,
+                    oddities: held.oddities,
                 })
             }
         },
@@ -384,8 +402,11 @@ fn guarded_over<
     R2: guarded_resources::badges::repository::BadgeRepository + Clone,
     R3: guarded_resources::desks::repository::DeskRepository + Clone,
     R4: guarded_resources::members::repository::MemberRepository + Clone,
+    R5: guarded_resources::orders::repository::OrderRepository + Clone,
+    R6: guarded_resources::products::repository::ProductRepository + Clone,
+    R7: guarded_resources::oddities::repository::OddityRepository + Clone,
 >(
-    held: guarded_graphql::graph::Repositories<R1, R2, R3, R4>,
+    held: guarded_graphql::graph::Repositories<R1, R2, R3, R4, R5, R6, R7>,
 ) -> Router {
     let graph = guarded_graphql::graph::create_graph(
         guarded_graphql::graph::Repositories {
@@ -393,6 +414,9 @@ fn guarded_over<
             badges: held.badges.clone(),
             desks: held.desks.clone(),
             members: held.members.clone(),
+            orders: held.orders.clone(),
+            products: held.products.clone(),
+            oddities: held.oddities.clone(),
         },
         guarded::ToOutput,
     );
@@ -417,6 +441,26 @@ fn guarded_over<
                 guarded::ToOutput,
                 ByHeader,
             ),
+        )
+        .nest(
+            "/orders",
+            guarded_resources::orders::routes::order_routes(
+                held.orders,
+                guarded::ToOutput,
+                ByHeader,
+            ),
+        )
+        .nest(
+            "/products",
+            guarded_resources::products::routes::product_routes(
+                held.products,
+                guarded::ToOutput,
+                ByHeader,
+            ),
+        )
+        .nest(
+            "/oddities",
+            guarded_resources::oddities::routes::oddity_routes(held.oddities, guarded::ToOutput),
         )
         .nest(
             "/graphql",

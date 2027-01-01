@@ -10,7 +10,8 @@ import { emitAxumGraph, emitAxumResource } from "./index.js";
 // What is written for GraphQL on axum and what is refused, as text. What the
 // written service answers is held to the TypeScript one's answers where there
 // is a Rust compiler to build it: `examples/golden-rust/spec/graphql.test.ts`,
-// and `graphql-callers.test.ts` beside it for who is calling and the record.
+// `graphql-callers.test.ts` beside it for who is calling and the record, and
+// `graphql-writes.test.ts` for what is stored.
 
 const field = (
   name: string,
@@ -46,6 +47,9 @@ const servedOf = (entries: readonly Entry[]): readonly AxumGraphServed[] =>
     module: `crate::resources::${resource.plural.toLowerCase()}`,
   }));
 
+/** With every operation there is, which is what a resource has where nothing is said. */
+const written = ({ name, fields }: Entry): Entry => ({ name, fields, options: {} });
+
 const TEAM: Entry = { name: "Team", fields: [field("name", text)] };
 const MEMBER: Entry = {
   name: "Member",
@@ -57,6 +61,9 @@ const MEMBER: Entry = {
 
 const emit = (entries: readonly Entry[], more: Partial<AxumGraphInput> = {}): AxumGraphOutput =>
   emitAxumGraph({ served: servedOf(entries), ...more });
+
+/** The module a graph that writes puts what it is asked on record with. */
+const RECORD: Partial<AxumGraphInput> = { audit: { from: "crate::app" } };
 
 const file = (output: AxumGraphOutput, path: string): string =>
   output.files.find((one) => one.path === path)?.content ?? "";
@@ -87,6 +94,22 @@ describe("the files", () => {
     expect(schema).toContain("type Member");
     expect(schema).toContain("type MemberPage");
     expect(schema).not.toMatch(/Mutation|etag/);
+  });
+
+  it("hold the schema of a graph that writes, to the character, with a version on what can be changed", () => {
+    const entries = [written(TEAM), MEMBER];
+    const outcome = graphSchemaOf(resourcesOf(entries));
+
+    if (outcome.kind === "failed") throw new Error("the schema did not derive");
+
+    const schema = graphSchemaText(outcome.value);
+    const output = emit(entries, RECORD);
+
+    expect(output.diagnostics).toEqual([]);
+    expect(file(output, "schema.rs")).toContain(`: &str = r#"${schema}"#;\n`);
+    expect(schema).toMatch(/type Mutation \{[\s\S]*createTeam[\s\S]*deleteTeam/);
+    expect(schema).not.toMatch(/createMember/);
+    expect(file(output, "graph.rs")).toContain('const VERSIONED: &[&str] = &["Team"];');
   });
 
   it("close the schema's literal after it, whatever a description says", () => {
@@ -158,6 +181,15 @@ describe("the files", () => {
       GRAPH_LIMITS.cost,
       GRAPH_LIMITS.key,
     ]);
+    // Nothing is counted that cannot be asked for.
+    expect(graph).not.toMatch(/MAX_WRITES|MAX_MATCH/);
+
+    const writes = file(emit([written(TEAM)], RECORD), "graph.rs");
+
+    expect(writes).toContain(`pub const MAX_WRITES: usize = ${GRAPH_LIMITS.writes};`);
+    expect(writes.replaceAll("_", "")).toContain(
+      `pub const MAXMATCH: usize = ${GRAPH_LIMITS.match};`.replaceAll("_", ""),
+    );
     expect(limit("MAX_BODY_BYTES")).toBe(102_400);
   });
 
@@ -286,6 +318,58 @@ describe("who is calling, and what is put on record", () => {
   });
 });
 
+describe("what a mutation asks", () => {
+  const graphOf = (entry: Entry, more: Partial<AxumGraphServed> = {}): string => {
+    const output = emitAxumGraph({
+      served: servedOf([entry]).map((one) => ({ ...one, ...more })),
+      ...RECORD,
+    });
+
+    expect(output.diagnostics).toEqual([]);
+
+    return file(output, "graph.rs");
+  };
+
+  it("is the handler the resource's own route asks, with the caller and the version", () => {
+    const [open, asks] = [graphOf(written(TEAM)), graphOf(written(TEAM), signedIn("crate::app"))];
+
+    expect(open).toContain("handlers::create(&*repository, body).await;");
+    expect(open).toContain(
+      "handlers::update(&*repository, &handed.key, body, handed.if_match.as_deref()).await;",
+    );
+    expect(open).toContain(
+      "handlers::revise(&*repository, &handed.key, body, handed.if_match.as_deref()).await;",
+    );
+    expect(open).toContain(
+      "handlers::remove(&*repository, &handed.key, handed.if_match.as_deref()).await;",
+    );
+    expect(asks.match(/handlers::(create|update|revise|remove)\(&by\.caller, /g)).toHaveLength(4);
+    // By no other way: a repository is only ever handed on.
+    expect(open).not.toMatch(/repository\.(create|update|revise|remove)/);
+  });
+
+  it("goes on record in every project, and what only reads does not where reads are not kept", () => {
+    const graph = graphOf(written(TEAM), signedIn("crate::app"));
+
+    expect(graph.match(/handlers::recorded\(/g)).toHaveLength(4);
+    ["Create, &by.caller, None", "Update, &by.caller, Some(&handed.key)"].forEach((entry) => {
+      expect(graph).toContain(`handlers::recorded(&audit, AuditOperation::${entry}, &by.arrived`);
+    });
+    // Neither is a word the project's own app module then has.
+    expect(graph).not.toMatch(/AuditOperation::(Read|List)|ROOTS/);
+    expect(graph).toContain(
+      'const WRITES: &[(&str, AuditOperation, &str)] = &[\n("createTeam", AuditOperation::Create, "Team"),\n("replaceTeam", AuditOperation::Update, "Team"),\n("reviseTeam", AuditOperation::Revise, "Team"),\n("deleteTeam", AuditOperation::Remove, "Team"),\n];',
+    );
+  });
+
+  it("is only what the resource can do", () => {
+    const graph = graphOf({ ...TEAM, options: { operations: ["list", "create"] } });
+
+    expect(graph).toContain('("createTeam", {');
+    expect(graph).not.toMatch(/replaceTeam|reviseTeam|deleteTeam|MAX_MATCH|if_match/);
+  });
+});
+
 describe("what is refused, by name and with nothing written", () => {
   const refusals = (output: AxumGraphOutput): string => {
     expect(output.files).toEqual([]);
@@ -299,17 +383,47 @@ describe("what is refused, by name and with nothing written", () => {
   const withOne = (more: Partial<AxumGraphServed>): AxumGraphOutput =>
     emitAxumGraph({ served: servedOf([TEAM]).map((one) => ({ ...one, ...more })) });
 
-  it("each write", () => {
-    const said = refusals(emit([TEAM, { ...MEMBER, options: {} }]));
+  it("what no Rust service holds a write to, and not of a resource that is only read", () => {
+    const words: FieldShape = {
+      kind: "enum",
 
-    expect(said).toContain('"Member" was given with "create", "update", "delete" besides');
-    expect(said).not.toContain('"Team"');
+      options: ["open", "done"].map((value) => ({ value, label: value })),
+    };
+    const entries: readonly (readonly [FieldNode, string])[] = [
+      [
+        {
+          ...field("state", words),
+          defaultValue: "open",
+          moves: [{ from: "open", to: "done" }],
+        },
+        'holds no state to its moves, and "state" of "Team"',
+      ],
+      [
+        { ...field("author", text), readOnly: true, caller: "creator" },
+        'fills no field with who is calling, and "Team" has "author"',
+      ],
+      [
+        { ...field("serial", text), readOnly: true },
+        'creates no record with a field only the app can fill, and "Team" has "serial"',
+      ],
+    ];
+
+    entries.forEach(([one, said]) => {
+      const entry = { name: "Team", fields: [field("name", text), one] };
+
+      expect(refusals(emit([{ ...entry, options: {} }], RECORD))).toContain(said);
+      expect(emit([entry]).files).toHaveLength(4);
+    });
   });
 
-  it("a resource with nothing to ask, and not one that can only be listed or only be read", () => {
-    expect(refusals(emit([{ ...TEAM, options: { operations: ["create"] } }]))).toContain(
-      '"Team" has no "read" and no "list"',
+  it("a graph with nothing to ask, and not one over what can only be listed or only be read", () => {
+    expect(refusals(emit([{ ...TEAM, options: { operations: ["create"] } }], RECORD))).toContain(
+      "nothing to ask for",
     );
+    // One that can only be written stands beside one that can be read.
+    expect(
+      file(emit([{ ...TEAM, options: { operations: ["create"] } }, MEMBER], RECORD), "graph.rs"),
+    ).toContain('("createTeam", {');
 
     const graph = file(
       emit([
@@ -362,7 +476,8 @@ describe("what is refused, by name and with nothing written", () => {
     expect(refusals(withOne({ records: EVERY_RECORD }))).toContain('"Team" states "records"');
   });
 
-  it("reads that are kept with nowhere said to keep them, and not writes that are, since there are none", () => {
+  it("what goes on record with nowhere said to put it, and not writes where there are none", () => {
+    expect(refusals(emit([written(TEAM)]))).toContain("A mutation goes on record");
     expect(refusals(emit([TEAM], { audited: "reads-and-writes" }))).toContain(
       "nothing says where an entry is declared",
     );

@@ -2132,8 +2132,8 @@ UI kit (C#, Python, USWDS) is started until the list is done.
 
    Built for Rust so far: `emitAxumGraph` in `@formationjs/api-axum`, which writes
    `POST /graphql` for one record read by its key, for a page of a list with the filter,
-   the order and the cursor its route takes, and for the records the fields of either
-   point at. Each is asked of the resource's own `read` or `list` handler. The caller
+   the order and the cursor its route takes, for the records the fields of either point
+   at, and for mutations. Each is asked of the resource's own handler. The caller
    is identified once for a request, by the way the routes are handed, and authorization
    is the handler's: each field is held to its own resource's rule, and one that is
    refused is `null` with the route's refusal under it. Where the project keeps its reads,
@@ -2148,9 +2148,66 @@ UI kit (C#, Python, USWDS) is started until the list is done.
    `graphql-callers.test.ts` sends the same requests as each kind of caller, and compares
    the audit entries of the two as well.
 
-   Not built for Rust: mutations, and rules about one record, which the Rust routes do not
-   have either. The emitter refuses each by name. A project cannot ask for GraphQL on Rust
-   yet: the registry still refuses `"graphql"` beside `--api axum`.
+   A mutation on Rust creates, replaces, revises or deletes one record by the handler its
+   route asks, so authorization, validation, the conditional write (`ifMatch`), the row
+   lock and the retry of a write PostgreSQL ended are the route's. The root fields of a
+   mutation run serially, and each is a run of its own: the write is made, what is asked of
+   its answer is read with nothing kept from before it, and only then is the next begun.
+   Nothing is atomic across them. A refused write stops none after it. A failure of the
+   service stops all of them: the answer is a 500, and what was not made is on record as
+   that. The operation that is run may ask for ten writes, counted before one is made. The
+   limits on what the library itself has to do (depth, fragments, names, fields in all)
+   hold for every operation of a document, a mutation too. An operation that is not run writes nothing,
+   so its writes are no reason to refuse the request, as its reads are not. A write is on
+   record in every project, so `create_graph` takes the audit sink wherever there is a
+   mutation. The input is built by the generated module and not by the library, for three
+   reasons, each held by a test: the library hands on a field whose variable was not sent
+   as null, which would blank it; it does not make a list of one value in a variable's
+   default; and it copies a variable's value for each time a document names it, so the
+   input is measured against `MAX_BODY_BYTES` as it is built.
+   `examples/golden-rust/spec/graphql-writes.test.ts` sends some hundred and sixty mutations to
+   both services as each kind of caller, in memory and in PostgreSQL, and after each one
+   compares the answer, every record stored and the audit entries.
+
+   A mutation cannot be sent by a page of another site. The graph's route reads a body
+   under `Content-Type: application/json` alone, on one line, as the resource routes do,
+   which a browser does not send across sites without asking first. A created Rust project
+   refuses every request a browser says another site sent besides (`cross_site.rs` in the
+   `rust-service` template), and `/graphql` stands behind that once a project mounts it.
+
+   Not built for Rust: rules about one record (`records`), held moves
+   (`x-formation-moves`), a field for who is calling and a field only the app can fill,
+   which the Rust routes do not have either. The emitter refuses each by name. A project
+   cannot ask for GraphQL on Rust yet: the registry still refuses `"graphql"` beside
+   `--api axum`.
+
+   A security review read the mutations on 2026-12-31 (the generated module line by line,
+   against the routes, the TypeScript graph and the library's source). It found no way to
+   write without the right to, to write twice, or to write after a limit had refused the
+   request. It found a second denial of service of the kind the first review found, and it
+   is closed. The values inside a field's arguments were not counted, and the library holds
+   every value to its type once for each operation that reaches it: a fragment with two
+   thousand empty objects in one argument, spread by three hundred operations, was two
+   seconds of work from one document of eight thousand characters, for a caller nobody had
+   asked the name of. What fields and fragments are handed is counted now, each value
+   and each directive wherever a fragment puts it, and a document is held to ten thousand
+   of them (`MAX_GIVEN`): one that says each thing once cannot hold half as many. Two
+   smaller things are closed
+   with it. The writes of a request are handed one body's worth of input between them,
+   where each was handed its own. And a whole number sent for a key is taken only while a
+   number holds its digits exactly: past 2^53 it was read as the nearest number, which is
+   another record's key. The TypeScript service still reads it so, since JSON is read into
+   numbers before anything of ours sees it: a line of `APART`. Left, and said here: a variable sent under a
+   name the operation does not declare is passed over without a word, so a misspelt
+   `ifMatch` variable is a write that asks for no version, as a route with no `If-Match`
+   is. And a 500 or a 408 does not say which of a request's writes were made: they are on
+   record, and a create is not safe to send again unasked.
+
+   Before a project may ask for GraphQL on Rust, what mounts it has to put `/graphql`
+   behind the template's own layers (the timeout, and the filter that refuses a write a
+   browser sends for a page of another site), hand it the routes' own repositories, audit
+   and caller, and be held by a test through the real listener: a mutation with
+   `Sec-Fetch-Site: cross-site` is a 403 with nothing stored.
 
    A security review read what is built on 2026-12-31, before that refusal is lifted. It
    found no way to read past a rule and none to learn that a hidden record is there. It
@@ -2168,8 +2225,12 @@ UI kit (C#, Python, USWDS) is started until the list is done.
    are not text come back as about 600 KB.
 
    Where the Rust graph differs from the TypeScript one, apart from the cases
-   `graphql-requests.ts` lists. Two list fields that ask for one page are two reads and two
-   entries in both. After storage fails, Rust asks it nothing more and puts what was
+   `graphql-requests.ts` lists. A number past the largest there is (`1e999`), written in an
+   input, is refused with the whole request in Rust and under its field in TypeScript.
+   The records one record points at are read one after another in Rust and side by side in
+   TypeScript, so their audit entries may come in another order. Two list fields that ask
+   for one page are two reads and two entries in both. After storage fails, Rust asks it
+   nothing more and puts what was
    waiting on record as the 500 the request is answered with, where TypeScript goes on
    asking: held by a Rust test, and not compared. Where several fields are refused,
    TypeScript lists the errors as they settle and Rust in the query's order, and the spec

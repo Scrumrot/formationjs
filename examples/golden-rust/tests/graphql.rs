@@ -13,7 +13,7 @@ use std::task::{Context, Poll};
 
 use axum::body::{Body, Bytes, to_bytes};
 use axum::http::{Request, StatusCode, header};
-use golden_rust::app::{MemoryRepositories, memory_repositories};
+use golden_rust::app::{Arrived, MemoryRepositories, Unrecorded, memory_repositories};
 use golden_rust::graphql::graph::{Graph, GraphBody, MAX_DOCUMENT, Repositories, create_graph};
 use golden_rust::graphql::routes::graph_routes;
 use golden_rust::resources::members::model::MemberInput;
@@ -110,17 +110,20 @@ fn counted(held: &MemoryRepositories, fails: bool) -> (Graph, Arc<AtomicUsize>) 
 fn listed(held: &MemoryRepositories, fails: bool) -> (Graph, Arc<AtomicUsize>, Lists) {
     let reads = Arc::new(AtomicUsize::new(0));
     let lists = Lists::default();
-    let graph = create_graph(Repositories {
-        teams: Counted {
-            held: held.teams.clone(),
-            reads: Arc::clone(&reads),
-            lists: Arc::clone(&lists),
-            fails,
+    let graph = create_graph(
+        Repositories {
+            teams: Counted {
+                held: held.teams.clone(),
+                reads: Arc::clone(&reads),
+                lists: Arc::clone(&lists),
+                fails,
+            },
+            badges: held.badges.clone(),
+            desks: held.desks.clone(),
+            members: held.members.clone(),
         },
-        badges: held.badges.clone(),
-        desks: held.desks.clone(),
-        members: held.members.clone(),
-    });
+        Unrecorded,
+    );
 
     (graph, reads, lists)
 }
@@ -138,6 +141,15 @@ async fn member(held: &MemoryRepositories, name: &str, team: &str, mentor: Optio
     };
 
     record.id
+}
+
+/// What a route knows of a request beside its body.
+fn arrived() -> Arrived {
+    Arrived {
+        request: "one".to_string(),
+        peer: None,
+        claimed: None,
+    }
 }
 
 fn query(text: &str) -> GraphBody {
@@ -159,14 +171,17 @@ async fn a_record_is_read_once_however_many_fields_point_at_it() {
     let bob = member(&held, "Bob", &team, Some(&ada)).await;
     let (graph, reads) = counted(&held, false);
     let answer = graph
-        .answer(query(&format!(
-            r#"{{
+        .answer(
+            query(&format!(
+                r#"{{
                 a: member(id: "{ada}") {{ team {{ name }} }}
                 b: member(id: "{bob}") {{ team {{ name }} mentor {{ team {{ name }} }} }}
                 c: team(id: "{team}") {{ name }}
                 d: team(id: "{team}") {{ name }}
             }}"#
-        )))
+            )),
+            arrived(),
+        )
         .await
         .expect("an answer");
     let core = json!({ "name": "Core" });
@@ -189,12 +204,15 @@ async fn a_record_is_read_once_however_many_fields_point_at_it() {
 async fn nothing_is_asked_after_a_failure() {
     let (graph, reads) = counted(&memory_repositories(), true);
     let failure = graph
-        .answer(query(
-            r#"{
+        .answer(
+            query(
+                r#"{
                 a: team(id: "00000000-0000-4000-8000-000000000001") { name }
                 b: team(id: "00000000-0000-4000-8000-000000000002") { name }
             }"#,
-        ))
+            ),
+            arrived(),
+        )
         .await
         .expect_err("a failure");
 
@@ -217,7 +235,10 @@ async fn nothing_is_asked_for_a_query_that_is_refused() {
     ];
 
     for text in refused {
-        let answer = graph.answer(query(text)).await.expect("an answer");
+        let answer = graph
+            .answer(query(text), arrived())
+            .await
+            .expect("an answer");
 
         assert!([400, 422].contains(&answer.status), "{text}");
     }
@@ -259,9 +280,10 @@ async fn an_operation_that_is_not_run_is_counted_as_the_one_that_is() {
 
     for text in refused {
         let answer = graph
-            .answer(GraphBody::Json(
-                json!({ "query": text, "operationName": "z" }),
-            ))
+            .answer(
+                GraphBody::Json(json!({ "query": text, "operationName": "z" })),
+                arrived(),
+            )
             .await
             .expect("an answer");
 
@@ -274,7 +296,7 @@ async fn an_operation_that_is_not_run_is_counted_as_the_one_that_is() {
         .answer(GraphBody::Json(json!({
             "query": r#"query z { __typename } query b { badges(limit: 100) { items { code colour } } } query c { team(id: "x") { id name } }"#,
             "operationName": "z",
-        })))
+        })), arrived())
         .await
         .expect("an answer");
 
@@ -302,14 +324,17 @@ async fn lists_are_read_one_after_another_and_once_for_each_field() {
 
     let (graph, _, lists) = listed(&held, false);
     let answer = graph
-        .answer(query(
-            r#"{
+        .answer(
+            query(
+                r#"{
                 a: teams { total }
                 b: teams(limit: 1) { total }
                 c: teams { items { name } }
                 d: teams(offset: 1) { items { name } }
             }"#,
-        ))
+            ),
+            arrived(),
+        )
         .await
         .expect("an answer");
 
@@ -344,9 +369,10 @@ async fn a_record_the_whole_of_a_page_points_at_is_read_once() {
 
     let (graph, reads) = counted(&held, false);
     let answer = graph
-        .answer(query(
-            "{ members(sort: { by: name }) { items { name team { name } } total } }",
-        ))
+        .answer(
+            query("{ members(sort: { by: name }) { items { name team { name } } total } }"),
+            arrived(),
+        )
         .await
         .expect("an answer");
     let items = answer.body["data"]["members"]["items"]
@@ -393,13 +419,19 @@ async fn nothing_is_listed_for_a_query_that_asks_too_much_or_narrows_by_nothing(
     ];
 
     for text in refused {
-        let answer = graph.answer(query(&text)).await.expect("an answer");
+        let answer = graph
+            .answer(query(&text), arrived())
+            .await
+            .expect("an answer");
 
         assert_eq!(answer.status, 422, "{text}");
     }
 
     let answer = graph
-        .answer(query("{ teams(filter: { name: {} }) { total } }"))
+        .answer(
+            query("{ teams(filter: { name: {} }) { total } }"),
+            arrived(),
+        )
         .await
         .expect("an answer");
 
@@ -418,13 +450,16 @@ async fn nothing_is_listed_for_a_query_that_asks_too_much_or_narrows_by_nothing(
 async fn nothing_is_asked_after_a_list_that_failed() {
     let (graph, reads, lists) = listed(&memory_repositories(), true);
     let failure = graph
-        .answer(query(
-            r#"{
+        .answer(
+            query(
+                r#"{
                 a: teams { total }
                 b: teams(limit: 1) { total }
                 c: team(id: "00000000-0000-4000-8000-000000000001") { name }
             }"#,
-        ))
+            ),
+            arrived(),
+        )
         .await
         .expect_err("a failure");
 
