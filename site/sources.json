@@ -1,6 +1,6 @@
 {
   "configures-itself.mdx": {
-    "packages/cli/src/config-schema.ts": "1aee1170fefe38d2"
+    "packages/cli/src/config-schema.ts": "bb72084acc4a3eab"
   },
   "getting-started.mdx": {
     "README.md#Use it": "4e775c66c1b6e46b",
@@ -44,7 +44,7 @@
   },
   "guides/schemas.md": {
     "skills/formation/reference/schema.md#Shape the schema, not the output": "d969544fd2046c9d",
-    "skills/formation/reference/diagnostics.md#Diagnostics": "bf0de1c97ac77a3c",
+    "skills/formation/reference/diagnostics.md#Diagnostics": "4f85cae58e2de5e2",
     "README.md#What a schema's text may hold": "f3764938d2e8a0d9"
   },
   "guides/signing-in.md": {
@@ -71,10 +71,10 @@
   "index.mdx": {},
   "reference/commands.md": {},
   "reference/configuration.md": {
-    "skills/formation/reference/config.md#The config file": "cf04f89d00b3c119"
+    "skills/formation/reference/config.md#The config file": "07dc1e8bf38f783b"
   },
   "reference/glossary.md": {
-    "skills/formation/reference/config.md#The config file": "cf04f89d00b3c119"
+    "skills/formation/reference/config.md#The config file": "07dc1e8bf38f783b"
   },
   "reference/stacks.md": {},
   "reference/templates.md": {

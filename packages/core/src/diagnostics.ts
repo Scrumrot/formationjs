@@ -163,7 +163,8 @@ export type DiagnosticCode =
   | "graphql/mutation-left-out"
   | "graphql/version-unnamed"
   // And one said beside a project that serves its schema: the package the
-  // generated modules import is not among the project's dependencies.
+  // generated modules import (of a service in Rust, a crate they use) is not
+  // among the project's dependencies.
   | "graphql/package-missing"
   // Tools for an agent: a project's own MCP endpoint could not be written,
   // because two tools would have one name or a name is one no client takes.

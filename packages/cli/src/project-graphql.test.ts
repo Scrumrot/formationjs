@@ -386,13 +386,13 @@ describe("a project that answers GraphQL", () => {
       expect(errors(without)).toEqual([]);
     }));
 
-  it("refuses the key beside Axum, and says where it is built", () =>
-    inService({ template: "rust-service" }, async ({ saying }) => {
+  it("refuses the key beside Spring, and says where it is built", () =>
+    inService({ template: "spring-service" }, async ({ saying }) => {
       const ran = await saying(graphed);
 
       expect(ran.ok).toBe(false);
       expect(errors(ran).map((diagnostic) => diagnostic.message)).toEqual([
-        'graphql "graph" is built beside "api" hono, express or fastify, where it answers queries and mutations. Beside "api" axum it is on the roadmap but not implemented yet.',
+        'graphql "graph" is built beside "api" hono, express, fastify or axum, where it answers queries and mutations. Beside "api" spring it is on the roadmap but not implemented yet.',
       ]);
     }));
 });

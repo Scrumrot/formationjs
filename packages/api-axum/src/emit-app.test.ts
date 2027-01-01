@@ -233,6 +233,64 @@ describe("the app", () => {
     );
   });
 
+  // GraphQL over the same resources. What it must not be given is anything of
+  // its own: a second in-memory repository is a second set of records.
+  it("mounts a graph last, over one set of repositories the routes are handed copies of", () => {
+    const graph = { identifies: true, records: true, asked: [] };
+    const app = composeAxumApp([guardedTasks, guardedOrders], { ...identifying, graph });
+    const followed = composeAxumApp([{ ...tasks, followed: true }, orders], {
+      ...options,
+      graph: { ...graph, identifies: false },
+    });
+    const bare = composeAxumApp([prices], {
+      ...options,
+      graph: { identifies: false, records: false, asked: [] },
+    });
+    const times = (text: string, part: string): number => text.split(part).length - 1;
+
+    expect(app).toContain("pub mod graphql;");
+    expect(app).toContain('pub const GRAPHQL_PATH: Option<&str> = Some("/graphql");');
+    // One app in memory, one on Postgres.
+    [app, followed].forEach((text) => {
+      expect(times(text, "MemoryTaskRepository::new()")).toBe(1);
+      expect(times(text, "repositories.tasks.clone()")).toBe(2);
+      expect(times(text, "repositories.purchase_orders.clone()")).toBe(2);
+    });
+    // The last of what is handed on is the graph's, so every resource has a copy.
+    expect(
+      times(app, "repositories.purchase_orders.clone(), audit.clone(), identify.clone())"),
+    ).toBe(2);
+    expect(
+      times(app, "graph_routes(graphql::graph::create_graph(repositories, audit), identify)"),
+    ).toBe(2);
+    expect(times(followed, "graph_routes(graphql::graph::create_graph(repositories, audit))")).toBe(
+      2,
+    );
+    expect(times(bare, "graph_routes(graphql::graph::create_graph(repositories))")).toBe(2);
+  });
+
+  it("says how its tests ask a graph for a resource, and only for one that has an example", () => {
+    const asked = [
+      { slug: "tasks", create: "mutation { a }", list: '{ b(c: "d") }' },
+      { slug: "purchase-orders", create: "mutation { e }", list: "{ f }" },
+    ];
+    const app = composeAxumApp([tasks, orders], {
+      ...options,
+      graph: { identifies: false, records: true, asked },
+    });
+
+    expect(app).toContain('resource: "tasks",');
+    expect(app).toContain('list: "{ b(c: \\"d\\") }",');
+    // The orders here have no example to send.
+    expect(app).not.toContain("mutation { e }");
+    // And an app that answers none says both, for the tests to compile against.
+    const without = composeAxumApp([tasks], options);
+
+    expect(without).toContain("pub const GRAPHQL_PATH: Option<&str> = None;");
+    expect(without).toContain("pub const GRAPHQL_EXAMPLES: &[GraphqlExample] = &[];");
+    expect(without).not.toContain("pub mod graphql;");
+  });
+
   it("takes an audit it has no use for, where no resource changes a record", () => {
     // What calls the app does not change with what the resources happen to do.
     expect(composeAxumApp([prices], options)).toContain(

@@ -243,7 +243,7 @@ describe("formation create --template spring-service", () => {
     [{ auth: "saml" }, "saml"],
     [{ ui: "mui" }, "--ui"],
     [{ tests: "browser" }, "--tests"],
-    [{ graphql: "graph" }, "hono, express or fastify"],
+    [{ graphql: "graph" }, "hono, express, fastify or axum"],
     [{ mcp: "tools" }, "beside --api hono"],
     [{ api: "hono" }, "service (hono, express, fastify)"],
     [{ template: "service", api: "spring" }, "create from spring-service"],

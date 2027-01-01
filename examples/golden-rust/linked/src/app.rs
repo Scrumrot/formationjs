@@ -221,6 +221,27 @@ pub const ROLES: &[&str] = &[];
 /// or `None` in a project whose formation.config.json asks for none.
 pub const OPENAPI_PATH: Option<&str> = Some("/openapi.json");
 
+/// The path the app answers GraphQL at, with a `POST`, or `None` in a project
+/// whose formation.config.json asks for none.
+pub const GRAPHQL_PATH: Option<&str> = None;
+
+/// How a resource's example is made and counted over GraphQL: two documents to
+/// send. A project's tests send them, and read back over the routes what they did.
+pub struct GraphqlExample {
+    /// The path the resource is served under, as in its `ResourceExample`.
+    pub resource: &'static str,
+    /// Makes a record of `$input`, which is the example's `create`, and answers it
+    /// as `made`, with its key and nothing else.
+    pub create: &'static str,
+    /// Answers how many records there are, as `found { total }`.
+    pub list: &'static str,
+}
+
+/// Every resource whose example can be sent as it stands. One that cannot be
+/// made or listed over GraphQL is not here, and neither is one with a field
+/// GraphQL has no word for, or one whose example needs another record first.
+pub const GRAPHQL_EXAMPLES: &[GraphqlExample] = &[];
+
 /// How a request arrived: which request it was, and where it came from. The
 /// routes make one for each request that is put on record, and it goes on
 /// record with what the request was answered.

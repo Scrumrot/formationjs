@@ -58,8 +58,21 @@ import { rustString } from "./rust.js";
  * name, and not left out in silence. A resource whose module has writes the
  * graph is not to offer is handed over with fewer operations: `graphSchemaOf`
  * then says nothing of them, and the document a client reads is true of the
- * service. The registry does not offer this to a project yet.
+ * service.
  */
+
+/**
+ * The crates what is written here uses and a resource's own module does not,
+ * each at the lowest version it is built against. A project lists them when
+ * it asks for GraphQL and has no use for them otherwise.
+ *
+ * One line each, in this form: `scripts/check-advisories.mjs` reads them off
+ * this file, since no template's `Cargo.toml` holds them.
+ */
+export const GRAPH_CRATES = [
+  { name: "apollo-compiler", range: "1.34.0" },
+  { name: "apollo-parser", range: "0.8.8" },
+] as const;
 
 /** One resource the graph answers for. */
 export type AxumGraphServed = Readonly<{
@@ -83,12 +96,34 @@ export type AxumGraphInput = Readonly<{
   logs?: AxumLogs;
 }>;
 
+/** How a project's own tests ask for one resource over GraphQL, as documents to send. */
+export type AxumGraphAsked = Readonly<{
+  /** The path its routes are under. */
+  slug: string;
+  /** A mutation that makes its example record, handed as `$input`, and answers it as `made`, with its key and nothing else. */
+  create: string;
+  /** A query that answers how many there are, as `found { total }`. */
+  list: string;
+}>;
+
+/** What an app needs in order to mount the graph over the resources it mounts (`composeAxumApp`). */
+export type AxumGraphMount = Readonly<{
+  /** Whether its route takes the app's way of finding out who is calling. */
+  identifies: boolean;
+  /** Whether it takes the app's audit sink. */
+  records: boolean;
+  /** Every resource a test can make a record of and then count, over GraphQL alone. */
+  asked: readonly AxumGraphAsked[];
+}>;
+
 export type AxumGraphOutput = Readonly<{
   /** The module's folder, and its name. */
   folder: string;
   /** Paths relative to that folder; not yet formatted. None where anything was refused. */
   files: readonly GeneratedFile[];
   diagnostics: readonly Diagnostic[];
+  /** Absent where nothing was written. */
+  mount?: AxumGraphMount;
 }>;
 
 const refusal = (message: string): Diagnostic => ({
@@ -675,15 +710,23 @@ const routesSource = (
 
   return [
     ...(keeps ? ["use std::net::SocketAddr;"] : []),
-    "use std::sync::Arc;",
-    "",
-    "use axum::body::Bytes;",
+    ...(identifies
+      ? [
+          "use std::pin::Pin;",
+          "use std::sync::{Arc, Mutex, PoisonError};",
+          "use std::task::{Context, Poll, Waker};",
+          "",
+          "use axum::body::{Body, Bytes};",
+        ]
+      : ["use std::sync::Arc;", "", "use axum::body::Bytes;"]),
     "use axum::extract::rejection::{BytesRejection, FailedToBufferBody};",
     `use axum::extract::{${keeps ? "ConnectInfo, " : ""}DefaultBodyLimit, FromRequest, Request, State};`,
     `use axum::http::{HeaderMap, ${keeps ? "HeaderName, " : ""}HeaderValue, StatusCode, header};`,
     "use axum::response::{IntoResponse, Response};",
     "use axum::routing::post;",
     `use axum::{${keeps ? "Extension, " : ""}Json, Router};`,
+    // The trait a body is read through, for the one that is lent (`Lent`).
+    ...(identifies ? ["use http_body::{Body as _, Frame, SizeHint};"] : []),
     "",
     ...(from === undefined
       ? []
@@ -691,7 +734,7 @@ const routesSource = (
           `use ${from}::{${[...(keeps ? ["Arrived"] : []), ...(identifies ? ["Identify"] : [])].join(", ")}};`,
           "",
         ]),
-    "use super::graph::{self, Graph, GraphBody, MAX_BODY_BYTES};",
+    `use super::graph::{self, Graph, GraphBody, ${identifies ? "GraphFailure, Late, " : ""}MAX_BODY_BYTES};`,
     "",
     ...jsonBodyOf({
       body: "GraphBody",
@@ -700,6 +743,8 @@ const routesSource = (
         ? [
             "/// It is read before anybody is asked who is calling, where a resource's route",
             "/// asks first: whether a request has to be asked is in the query it holds.",
+            "/// So the body is lent to this (`Lent`), and asked once more when the caller",
+            "/// is known: whether the time was up by then.",
           ]
         : [
             "/// Nothing here asks who is calling, so there is nobody to turn away before",
@@ -709,6 +754,7 @@ const routesSource = (
     // A header is read for the two things a resource's routes read one for.
     ...(reads ? sentOnce : []),
     ...(keeps ? arriving : []),
+    ...(identifies ? lent : []),
     "/// The one route. An answer is one caller's and one moment's, and a cache",
     "/// between here and there is told to keep none.",
     ...(reads
@@ -722,17 +768,27 @@ const routesSource = (
           "request: Request,",
           ") -> Response {",
           ...(keeps ? ["let arrived = arrived_of(&headers, peer);"] : []),
-          "let body = body_of(request).await;",
           ...(identifies
             ? [
+                "let (parts, body) = request.into_parts();",
+                "let kept = Lent::of(body);",
+                "let body = body_of(Request::from_parts(parts, Body::new(kept.clone()))).await;",
                 "// Asked where the graph waits for it, and at no other time.",
                 "let who = async {",
                 "let named = |name: &str| sent_once(&headers, name);",
+                "let caller = identify.identify(&named).await?;",
                 "",
-                "identify.identify(&named).await",
+                "// A route asks who is calling and then reads its body, which fails",
+                "// once the time is up. Here the body is read by now, so it is asked",
+                "// again: a caller found out too late has nothing done for them.",
+                "if kept.late() {",
+                "return Err(Late(caller).into());",
+                "}",
+                "",
+                "Ok::<_, GraphFailure>(caller)",
                 "};",
               ]
-            : []),
+            : ["let body = body_of(request).await;"]),
           `let mut response = match graph.answer(${["body", ...(keeps ? ["arrived.clone()"] : []), ...(identifies ? ["who"] : [])].join(", ")}).await {`,
         ]
       : [
@@ -788,7 +844,8 @@ const routesSource = (
           "/// `identify` is how to find out who sent a request: hand it the one the routes",
           "/// are handed. It is asked once for a request, where the query reaches a resource",
           "/// that asks who is calling, and what it says is handed to every handler the",
-          "/// query asks.",
+          "/// query asks. A caller it took until after the request's time to name is",
+          "/// answered 408, and nothing is done for them (`Lent::late`).",
           "pub fn graph_routes<I: Identify>(graph: Graph, identify: I) -> Router {",
           "Router::new()",
           '.route("/", post(answer::<I>).fallback(no_such_route))',
@@ -804,6 +861,106 @@ const routesSource = (
     "",
   ].join("\n");
 };
+
+/**
+ * A request's body, kept past the reading of it. The graph reads a body before
+ * it asks who is calling, and a resource's route the other way round: there a
+ * caller who took until after the request's time to identify has their body
+ * read too late, which fails, and nothing is made. Here the body is read by
+ * then. So it is asked once more, after the caller is known, and says what it
+ * would have said to a read: that the time is up.
+ *
+ * Not the time itself, which these routes are not told: what puts a clock on
+ * a request says so through its body alone (`out_of_time`), and the two need
+ * no type in common.
+ */
+const lent: readonly string[] = [
+  "/// A request's body, lent to what reads it and still here afterwards, for one",
+  "/// question: whether the time the request was given is up (`late`).",
+  "#[derive(Clone)]",
+  "struct Lent(Arc<Mutex<Body>>);",
+  "",
+  "impl Lent {",
+  "fn of(body: Body) -> Self {",
+  "Self(Arc::new(Mutex::new(body)))",
+  "}",
+  "",
+  "/// The body, whoever held it last: nothing is left half done in one.",
+  "fn body(&self) -> std::sync::MutexGuard<'_, Body> {",
+  "self.0.lock().unwrap_or_else(PoisonError::into_inner)",
+  "}",
+  "",
+  "/// Whether the time this request was given is up, as whatever serves these",
+  "/// routes says it: by failing a read of the body with an error whose cause",
+  "/// is a `std::io::Error` of kind `TimedOut` (`out_of_time`), which it does",
+  "/// for a body that was read to its end in time as for any other.",
+  "///",
+  "/// Asked once and not waited for. A body with nothing to say of the time has",
+  "/// nothing to say now, or no more bytes, and either is a no.",
+  "fn late(&self) -> bool {",
+  "let mut context = Context::from_waker(Waker::noop());",
+  "",
+  "matches!(",
+  "Pin::new(&mut *self.body()).poll_frame(&mut context),",
+  "Poll::Ready(Some(Err(error))) if out_of_time(&error)",
+  ")",
+  "}",
+  "}",
+  "",
+  "impl http_body::Body for Lent {",
+  "type Data = Bytes;",
+  "type Error = axum::Error;",
+  "",
+  "fn poll_frame(",
+  "self: Pin<&mut Self>,",
+  "context: &mut Context<'_>,",
+  ") -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {",
+  "Pin::new(&mut *self.body()).poll_frame(context)",
+  "}",
+  "",
+  "fn is_end_stream(&self) -> bool {",
+  "self.body().is_end_stream()",
+  "}",
+  "",
+  "fn size_hint(&self) -> SizeHint {",
+  "self.body().size_hint()",
+  "}",
+  "}",
+  "",
+];
+
+/**
+ * How each resource that can be is made and counted over GraphQL. One whose
+ * input leaves anything out is not among them: a test sends the record its
+ * example is, as its route takes it, and GraphQL would refuse the field it
+ * has no word for. What it was left out for has been said (`omissions`).
+ */
+const askedOf = (
+  { query, mutation, omissions }: GraphSchema,
+  served: readonly AxumGraphServed[],
+): readonly AxumGraphAsked[] =>
+  served.flatMap(({ resource }) => {
+    const makes = mutation.find(
+      (field) => field.resource === resource.name && field.operation === "create",
+    );
+    const input = makes?.arguments.find(({ name }) => name === "input");
+    const lists = query.find(
+      (field) => field.resource === resource.name && field.operation === "list",
+    );
+    const whole = !omissions.some(
+      (one) => one.resource === resource.name && (one.kind === "field" || one.kind === "input"),
+    );
+
+    return makes === undefined || input?.type.kind !== "named" || lists === undefined || !whole
+      ? []
+      : [
+          {
+            slug: resource.slug,
+            create: `mutation ($input: ${input.type.name}!) { made: ${makes.name}(input: $input) { ${resource.key.name} } }`,
+            list: `{ found: ${lists.name} { total } }`,
+          },
+        ];
+  });
 
 /** What this graph has to do beside answering, from what its schema offers. */
 const handlingOf = (
@@ -831,12 +988,9 @@ export const emitAxumGraph = ({
   audit,
   logs = DEFAULT_AXUM_LOGS,
 }: AxumGraphInput): AxumGraphOutput => {
-  const refusals = [
-    ...(served.length === 0
-      ? [refusal("There is no resource for GraphQL to answer for, and a schema needs one.")]
-      : []),
-    ...served.flatMap(refusalsOf),
-  ];
+  // No resource at all is the schema's to refuse, in the words a TypeScript
+  // project hears (`graphql/nothing-to-ask`).
+  const refusals = served.flatMap(refusalsOf);
 
   if (refusals.length > 0) return { folder: GRAPH_FOLDER, files: [], diagnostics: refusals };
 
@@ -888,5 +1042,10 @@ export const emitAxumGraph = ({
       { path: `${GRAPH_SCHEMA_MODULE}.rs`, content: schemaSource(schema.value) },
     ],
     diagnostics: schema.diagnostics,
+    mount: {
+      identifies: handling.identifies,
+      records: handling.keeps,
+      asked: askedOf(schema.value, served),
+    },
   };
 };

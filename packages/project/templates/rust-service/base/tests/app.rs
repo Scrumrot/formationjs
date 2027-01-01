@@ -5460,3 +5460,570 @@ async fn a_page_of_another_site_that_asks_first_is_given_no_leave_to_send_json()
         assert_eq!(lets(&listed), Vec::<String>::new(), "{path}");
     }
 }
+
+// ---- GraphQL ------------------------------------------------------------------
+//
+// A project that asks for GraphQL (`"graphql": "graph"` under `"server"` in
+// formation.config.json) answers queries and mutations at one more path, over
+// the handlers its routes ask. What these hold is the mounting: that the path
+// is behind what the routes are behind (who is calling, the record of what was
+// tried, a request's time, the refusal of a write from another site) and over
+// the same records. Each is asked through the listener the service has, since
+// a mutation is a POST like any other, and a path beside the app and not
+// inside it would answer one from anywhere.
+//
+// In a project that asks for none they find nothing to ask, except the first,
+// which holds that there is none.
+
+/// Every resource that can be made and counted over GraphQL, with its example.
+fn over_graphql() -> Vec<(&'static app::GraphqlExample, ResourceExample)> {
+    app::GRAPHQL_EXAMPLES
+        .iter()
+        .flat_map(|asked| {
+            app::examples()
+                .into_iter()
+                .filter(|example| example.resource == asked.resource)
+                .map(move |example| (asked, example))
+        })
+        .collect()
+}
+
+/// A document and its variables, as the body of a request.
+fn document(query: &str, variables: Value) -> String {
+    json!({ "query": query, "variables": variables }).to_string()
+}
+
+/// The body that makes a resource's example record.
+fn making(asked: &app::GraphqlExample, example: &ResourceExample) -> String {
+    document(asked.create, json!({ "input": example.create }))
+}
+
+/// One GraphQL request put to the app in process, with these header lines.
+async fn asked_of(app: &Router, body: &str, lines: &[(&str, &str)]) -> Answer {
+    let request = lines
+        .iter()
+        .fold(
+            Request::builder()
+                .method("POST")
+                .uri(app::GRAPHQL_PATH.unwrap_or_default())
+                .header(header::CONTENT_TYPE, "application/json"),
+            |request, (name, value)| request.header(*name, *value),
+        )
+        .body(Body::from(body.to_string()))
+        .expect("a request that can be built");
+
+    answer_to(app, request).await
+}
+
+/// A way of identifying callers that counts how often it is asked, and lets
+/// everybody through.
+#[derive(Clone, Default)]
+struct Counted(Arc<Mutex<usize>>);
+
+impl Counted {
+    fn times(&self) -> usize {
+        *self.0.lock().expect("a count nobody panicked holding")
+    }
+}
+
+impl Identify for Counted {
+    async fn identify(
+        &self,
+        _header: &(dyn Fn(&str) -> Option<String> + Sync),
+    ) -> Result<Caller, IdentifyError> {
+        *self.0.lock().expect("a count nobody panicked holding") += 1;
+
+        Ok(every_role().0)
+    }
+}
+
+// What the config says, and what the app does, in every project.
+#[tokio::test]
+async fn it_answers_graphql_exactly_where_the_project_asks_for_it() {
+    let config: Value = serde_json::from_str(
+        include_str!("../formation.config.json").trim_start_matches('\u{feff}'),
+    )
+    .expect("a formation.config.json that is JSON");
+    let wanted = config["server"]["graphql"] == "graph";
+    let answer = send(
+        &served(),
+        "POST",
+        "/graphql",
+        Some(&json!({ "query": "{ __typename }" })),
+    )
+    .await;
+
+    assert_eq!(app::GRAPHQL_PATH.is_some(), wanted);
+
+    if wanted {
+        assert_eq!(answer.status, StatusCode::OK);
+        assert_eq!(answer.body, json!({ "data": { "__typename": "Query" } }));
+    } else {
+        assert_eq!(answer.status, StatusCode::NOT_FOUND);
+        assert!(app::GRAPHQL_EXAMPLES.is_empty());
+    }
+}
+
+/// A record made over GraphQL and one made over the routes, by one app: each
+/// way finds both, and both are on record alike, down to where they came from.
+async fn one_service_two_ways(
+    app: Router,
+    kept: &Kept,
+    asked: &app::GraphqlExample,
+    example: &ResourceExample,
+) {
+    let path = app::GRAPHQL_PATH.expect("an app that answers GraphQL");
+    let collection = format!("/{}", example.resource);
+    let server = listening(app).await;
+    let json_body = [("Content-Type", "application/json")];
+    let counted = async || {
+        let (_, by_graph) =
+            sent_over(server, "POST", path, &json_body, &document(asked.list, json!({}))).await;
+        let (_, by_route) = sent_over(server, "GET", &collection, &[], "").await;
+
+        (
+            by_graph["data"]["found"]["total"].clone(),
+            by_route["total"].clone(),
+        )
+    };
+
+    let (status, made) =
+        sent_over(server, "POST", path, &json_body, &making(asked, example)).await;
+    let key = key_of(example, &made["data"]["made"]);
+
+    assert_eq!(status, 200, "{collection}: {made}");
+    assert_eq!(made.get("errors"), None, "{collection}");
+    // The record the route has under that key is the one that was sent.
+    let (_, listed) = sent_over(server, "GET", &collection, &[], "").await;
+
+    assert!(
+        listed["items"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|one| key_of(example, one) == key
+                && holds(one, &example.create))),
+        "{collection}: {listed}"
+    );
+    assert_eq!(counted().await, (json!(1), json!(1)), "{collection}");
+
+    let (status, _) = sent_over(
+        server,
+        "POST",
+        &collection,
+        &json_body,
+        &example.create.to_string(),
+    )
+    .await;
+
+    // A key the caller chooses is taken by now. The attempt is on record all
+    // the same, and what there is to count is what there was.
+    let second = status == 201;
+
+    assert!(second || status == 409, "{collection}: {status}");
+
+    let there = json!(if second { 2 } else { 1 });
+
+    assert_eq!(counted().await, (there.clone(), there), "{collection}");
+
+    let creates: Vec<AuditEntry> = whole(kept)
+        .into_iter()
+        .filter(|entry| entry.operation == AuditOperation::Create)
+        .collect();
+    let [by_graph, by_route] = creates.as_slice() else {
+        panic!("{collection}: two creates on record, and not {creates:?}");
+    };
+
+    assert_eq!(by_graph.key.as_deref(), Some(key.as_str()), "{collection}");
+    assert_eq!((by_graph.status, by_route.status), (201, status));
+    assert_eq!(by_graph.caller, by_route.caller, "{collection}");
+    assert_eq!(
+        by_graph.caller,
+        asks(example.resource).then(|| every_role().0),
+        "{collection}"
+    );
+    assert_eq!(by_graph.arrived.peer.as_deref(), Some("127.0.0.1"));
+    assert_eq!(by_route.arrived.peer.as_deref(), Some("127.0.0.1"));
+    // And a read is there exactly where the project keeps them, whichever way
+    // it was asked: the two counts of each way, and the one above them.
+    assert_eq!(
+        on_record(kept)
+            .iter()
+            .filter(|entry| entry["operation"] == "list")
+            .count(),
+        if keeps_reads() { 5 } else { 0 },
+        "{collection}"
+    );
+}
+
+#[tokio::test]
+async fn what_graphql_makes_the_routes_read_and_both_are_on_record_alike_in_memory() {
+    for (asked, example) in over_graphql() {
+        let kept = Kept::default();
+        let app = app::memory_app_with(kept.clone(), every_role());
+
+        one_service_two_ways(app, &kept, asked, &example).await;
+    }
+}
+
+#[tokio::test]
+async fn what_graphql_makes_the_routes_read_and_both_are_on_record_alike_in_postgres() {
+    for (asked, example) in over_graphql() {
+        let Some((outside, pool, schema)) =
+            migrated(&format!("graphql_{}", asked.resource.replace('-', "_"))).await
+        else {
+            return;
+        };
+        let kept = Kept::default();
+        let app = app::postgres_app_with(pool.clone(), kept.clone(), every_role());
+
+        one_service_two_ways(app, &kept, asked, &example).await;
+        dropped(outside, pool, &schema).await;
+    }
+}
+
+// A browser sends a mutation for a page of another site as it sends any other
+// POST, with the caller's certificate where there is one. The listener refuses
+// it before the app has it: nobody is asked who is calling, nothing is stored
+// and nothing is written of it.
+#[tokio::test]
+async fn a_mutation_that_a_page_of_another_site_had_a_browser_send_is_refused_and_changes_nothing()
+{
+    for (asked, example) in over_graphql() {
+        let path = app::GRAPHQL_PATH.expect("an app that answers GraphQL");
+        let kept = Kept::default();
+        let counted = Counted::default();
+        let server = listening(app::memory_app_with(kept.clone(), counted.clone())).await;
+        let body = making(asked, &example);
+        let refused: [&[(&str, &str)]; 4] = [
+            &[("Sec-Fetch-Site", "cross-site")],
+            &[("Sec-Fetch-Site", "same-site")],
+            // A browser too old for `Sec-Fetch-Site` still says where its page is.
+            &[("Origin", "https://elsewhere.example")],
+            &FROM_ELSEWHERE,
+        ];
+
+        for said in refused {
+            let lines: Vec<(&str, &str)> = said
+                .iter()
+                .copied()
+                .chain([("Content-Type", "application/json")])
+                .collect();
+            let (status, answer) = sent_over(server, "POST", path, &lines, &body).await;
+
+            assert_eq!(
+                (status, &answer["error"]),
+                (403, &json!("cross_site")),
+                "{said:?}"
+            );
+        }
+
+        assert_eq!(counted.times(), 0, "nobody was asked who is calling");
+        assert_eq!(whole(&kept), Vec::new(), "nothing was put on record");
+
+        // The same mutation from a page of this origin, which is the first
+        // there is a record of.
+        let own = [
+            ("Sec-Fetch-Site", "same-origin"),
+            ("Origin", "http://app.test"),
+            ("Content-Type", "application/json"),
+        ];
+        let (status, made) = sent_over(server, "POST", path, &own, &body).await;
+        let (_, listed) =
+            sent_over(server, "GET", &format!("/{}", example.resource), &[], "").await;
+
+        assert_eq!(status, 200);
+        assert_eq!(made.get("errors"), None, "{made}");
+        assert_eq!(listed["total"], json!(1));
+        assert_eq!(
+            whole(&kept)
+                .iter()
+                .filter(|entry| entry.operation == AuditOperation::Create)
+                .count(),
+            1
+        );
+    }
+}
+
+// The listener lets a read through from anywhere, and a GET is one. So nothing
+// may be asked of the graph by GET, whatever page it comes from: an address is
+// what a link and an image can send, and is what gets written down.
+#[tokio::test]
+async fn a_query_in_an_address_is_not_answered_whatever_page_it_comes_from() {
+    for (asked, example) in over_graphql() {
+        let path = app::GRAPHQL_PATH.expect("an app that answers GraphQL");
+        let kept = Kept::default();
+        let counted = Counted::default();
+        let server = listening(app::memory_app_with(kept.clone(), counted.clone())).await;
+        let pages: [&[(&str, &str)]; 3] =
+            [&[], &[("Sec-Fetch-Site", "same-origin")], &FROM_ELSEWHERE];
+
+        for said in pages {
+            for address in [
+                format!("{path}?query={}", encoded(asked.list)),
+                format!(
+                    "{path}?query={}&variables={}",
+                    encoded(asked.create),
+                    encoded(&json!({ "input": example.create }).to_string())
+                ),
+            ] {
+                let (status, _) = sent_over(server, "GET", &address, said, "").await;
+
+                assert_eq!(status, 404, "{said:?}: {address}");
+            }
+        }
+
+        assert_eq!(counted.times(), 0);
+        assert_eq!(whole(&kept), Vec::new());
+    }
+}
+
+// Who may do what is the routes' to say, and the graph says the same: in their
+// words, with what to come back with, and on record as they put it there.
+#[tokio::test]
+async fn a_caller_it_cannot_identify_is_refused_over_graphql_as_the_routes_refuse_them() {
+    for (asked, example) in over_graphql() {
+        let guarded = |operation: &str| {
+            ruled().into_iter().any(|(resource, named, grant)| {
+                resource == example.resource && named == operation && grant != Grant::Anyone
+            })
+        };
+        let collection = format!("/{}", example.resource);
+        let kept = Kept::default();
+        // Named by this header, and nobody without it.
+        let app = app::memory_app_with(kept.clone(), NamedBy("x-named"));
+
+        if guarded("create") {
+            let route = send(&app, "POST", &collection, Some(&example.create)).await;
+            let graph = asked_of(&app, &making(asked, &example), &[]).await;
+
+            assert_eq!(route.status, StatusCode::UNAUTHORIZED);
+            assert_eq!(graph.status, StatusCode::OK);
+            assert_eq!(graph.body["data"]["made"], Value::Null);
+            assert_eq!(graph.body["errors"][0]["extensions"], route.body);
+            assert!(graph.headers.contains_key(header::WWW_AUTHENTICATE));
+            assert_eq!(
+                graph.headers.get(header::WWW_AUTHENTICATE),
+                route.headers.get(header::WWW_AUTHENTICATE)
+            );
+
+            let tried = on_record(&kept);
+
+            assert_eq!(tried.len(), 2, "{tried:?}");
+            assert_eq!(tried[0], tried[1]);
+            assert_eq!(tried[0]["status"], json!(401));
+        }
+
+        if guarded("list") {
+            let graph = asked_of(&app, &document(asked.list, json!({})), &[]).await;
+
+            assert_eq!(graph.body["data"]["found"], Value::Null);
+            assert_eq!(
+                graph.body["errors"][0]["extensions"],
+                json!({ "error": "unauthenticated" })
+            );
+        }
+
+        // Nothing came of what was refused, and the same mutation from
+        // somebody is carried out.
+        let named = [("x-named", "somebody")];
+        let before = sent_with(&app, &collection, &named).await;
+        let made = asked_of(&app, &making(asked, &example), &named).await;
+        let after = sent_with(&app, &collection, &named).await;
+
+        assert_eq!(before.body["total"], json!(0));
+        assert_eq!(made.body.get("errors"), None, "{}", made.body);
+        assert_eq!(after.body["total"], json!(1));
+    }
+}
+
+// A request's time is on a mutation as on any write (`src/timeout.rs`): one
+// whose body has not arrived when it is up is answered 408, and never done.
+#[tokio::test]
+async fn a_mutation_still_arriving_when_the_time_is_up_is_never_carried_out() {
+    const LIMIT: Duration = Duration::from_millis(400);
+
+    for (asked, example) in over_graphql() {
+        let path = app::GRAPHQL_PATH.expect("an app that answers GraphQL");
+        let kept = Kept::default();
+        let (app, work) =
+            timeout::within(app::memory_app_with(kept.clone(), every_role()), LIMIT);
+        let server = listening(app).await;
+        let body = making(asked, &example);
+        // All but its closing brace, and then that, late.
+        let (most, last) = body.split_at(body.len() - 1);
+        let mut stream = TcpStream::connect(server).await.expect("a connection");
+
+        stream
+            .write_all(
+                format!(
+                    "POST {path} HTTP/1.1\r\nHost: app.test\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{most}",
+                    body.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .expect("a request that can be sent");
+
+        let (answer, _) = until_closed(&mut stream, LIMIT + Duration::from_secs(1))
+            .await
+            .expect("the connection closed within a second of the limit");
+
+        assert!(answer.starts_with("HTTP/1.1 408 "), "{answer}");
+
+        let _ = stream.write_all(last.as_bytes()).await;
+
+        assert_eq!(work.ended(Duration::from_secs(2)).await, 0);
+
+        let (_, listed) =
+            sent_over(server, "GET", &format!("/{}", example.resource), &[], "").await;
+
+        assert_eq!(listed["total"], json!(0));
+        assert!(
+            !whole(&kept)
+                .iter()
+                .any(|entry| entry.operation == AuditOperation::Create)
+        );
+    }
+}
+
+// A route asks who is calling and then reads its body, so a caller who took
+// until after the time was up to identify has nothing made
+// (`a_caller_identified_only_once_the_time_was_up_changes_nothing`). The graph
+// reads the body first, whole and in time, so it has to ask whether the time
+// is up once it knows the caller. They were answered 408, nothing is made,
+// and what is on record is the 408, as theirs. Nothing to try where the
+// mutation is open to anyone: nobody is waited for there.
+#[tokio::test]
+async fn a_caller_identified_only_once_the_time_was_up_changes_nothing_over_graphql() {
+    const LIMIT: Duration = Duration::from_millis(200);
+
+    for (asked, example) in over_graphql() {
+        let asked_who = ruled().into_iter().any(|(resource, operation, grant)| {
+            resource == example.resource && operation == "create" && grant != Grant::Anyone
+        });
+
+        if !asked_who {
+            continue;
+        }
+
+        let path = app::GRAPHQL_PATH.expect("an app that answers GraphQL");
+        let kept = Kept::default();
+        let slow = Arc::new(AtomicBool::new(true));
+        let (app, work) = timeout::within(
+            app::memory_app_with(
+                kept.clone(),
+                InItsOwnTime {
+                    slow: Arc::clone(&slow),
+                    takes: LIMIT + Duration::from_millis(150),
+                },
+            ),
+            LIMIT,
+        );
+        let collection = format!("/{}", example.resource);
+        let body = making(asked, &example);
+        let mut stream = TcpStream::connect(listening(app.clone()).await)
+            .await
+            .expect("a connection");
+
+        stream
+            .write_all(
+                format!(
+                    "POST {path} HTTP/1.1\r\nHost: app.test\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .expect("a request that can be sent");
+
+        let (answer, _) = until_closed(&mut stream, LIMIT + Duration::from_secs(1))
+            .await
+            .expect("the connection closed within a second of the limit");
+
+        assert!(answer.starts_with("HTTP/1.1 408 "), "{path}: {answer}");
+        assert_eq!(work.ended(Duration::from_secs(2)).await, 0, "{path}");
+
+        let tried: Vec<(u16, Option<Caller>)> = whole(&kept)
+            .into_iter()
+            .filter(|entry| entry.operation == AuditOperation::Create)
+            .map(|entry| (entry.status, entry.caller))
+            .collect();
+
+        assert_eq!(
+            tried,
+            [(408, Some(every_role().0))],
+            "{path}: what was put on record"
+        );
+
+        slow.store(false, Ordering::Relaxed);
+
+        let listed = send(&app, "GET", &collection, None).await;
+
+        assert_eq!(
+            listed.body["total"],
+            json!(0),
+            "{collection}: nothing was added"
+        );
+    }
+}
+
+// Two of the above again, with a query that needs no record and no example:
+// a project where no resource can be made and counted over GraphQL has
+// nothing to try those with, and its path is as open to the internet as any.
+#[tokio::test]
+async fn graphql_is_behind_the_listener_and_the_time_limit_whatever_the_project_serves() {
+    const LIMIT: Duration = Duration::from_millis(400);
+    const ASKED: &str = r#"{"query":"{ __typename }"}"#;
+
+    let Some(path) = app::GRAPHQL_PATH else {
+        return;
+    };
+    let counted = Counted::default();
+    let server = listening(app::memory_app_with(Kept::default(), counted.clone())).await;
+    let from = |lines: &[(&'static str, &'static str)]| -> Vec<(&'static str, &'static str)> {
+        lines
+            .iter()
+            .copied()
+            .chain([("Content-Type", "application/json")])
+            .collect()
+    };
+    let (refused, answer) = sent_over(server, "POST", path, &from(&FROM_ELSEWHERE), ASKED).await;
+    let own = [("Sec-Fetch-Site", "same-origin")];
+    let (answered, said) = sent_over(server, "POST", path, &from(&own), ASKED).await;
+
+    assert_eq!((refused, &answer["error"]), (403, &json!("cross_site")));
+    // The same from a page of this origin is answered, so it was the page that
+    // was refused and not the path that answers nothing.
+    assert_eq!(
+        (answered, &said),
+        (200, &json!({ "data": { "__typename": "Query" } }))
+    );
+    assert_eq!(counted.times(), 0, "nothing in it asks who is calling");
+
+    // And a body that has not all arrived when the time is up.
+    let (app, work) = timeout::within(
+        app::memory_app_with(Kept::default(), every_role()),
+        LIMIT,
+    );
+    let (most, _) = ASKED.split_at(ASKED.len() - 1);
+    let mut stream = TcpStream::connect(listening(app).await)
+        .await
+        .expect("a connection");
+
+    stream
+        .write_all(
+            format!(
+                "POST {path} HTTP/1.1\r\nHost: app.test\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{most}",
+                ASKED.len()
+            )
+            .as_bytes(),
+        )
+        .await
+        .expect("a request that can be sent");
+
+    let (answer, _) = until_closed(&mut stream, LIMIT + Duration::from_secs(1))
+        .await
+        .expect("the connection closed within a second of the limit");
+
+    assert!(answer.starts_with("HTTP/1.1 408 "), "{answer}");
+    assert_eq!(work.ended(Duration::from_secs(2)).await, 0);
+}

@@ -418,14 +418,16 @@ yours is refused with it, since what your files say of your resources is not kno
 
 Two keys bring a package that no template has to list (from 0.8.0). `"data":
 "tanstack-query"` under `web` has the pages import `@tanstack/react-query`, and
-`"graphql": "graph"` under `server` has the app import `graphql`. Neither is an option
+`"graphql": "graph"` under `server` has the app import `graphql`, or use the crates
+`apollo-compiler` and `apollo-parser` where the API is written in Rust. Neither is an option
 of a template and neither has a layer. `formation create` takes them as `--data` and
 `--graphql`, for any template, and does three things in the one run: it writes the key
 into the config, it adds the package to the template's `package.json` as it writes that
 file, and it generates the modules. The package goes in at the range `formation sync`
 names to a project that set the key by hand. For `--data` that is the `package.json`
 nearest the module of pages, in the list React is in. For `--graphql` it is the root's
-`dependencies`. A package the template lists already is left at the template's range.
+`dependencies`, or of a service in Rust the `[dependencies]` of its `Cargo.toml` (from
+0.9.0). A package the template lists already is left at the template's range.
 
 So a template needs nothing for either, and should list neither package: a project
 created without the option would hold a package nothing imports. A template whose own

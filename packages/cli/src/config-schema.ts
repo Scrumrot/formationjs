@@ -235,7 +235,7 @@ const SERVER: Readonly<Record<(typeof SERVER_KEYS)[number], ConfigSchema>> = {
   // "subgraph" is not offered while it is planned: an editor that completed
   // it would complete a config `sync` refuses.
   graphql: oneOf(
-    'A second surface over the same resources, beside the routes: GraphQL. "graph" answers queries and mutations at POST /graphql, through the handlers the routes ask: one record, a list, the record a field points at, and a create, a replace, a revise and a delete of a resource that has them. It needs "api" to be "hono", "express" or "fastify", an "app" module, and the graphql package among the project\'s dependencies. Left out, it is "none", and nothing is written for it.',
+    'A second surface over the same resources, beside the routes: GraphQL. "graph" answers queries and mutations at POST /graphql, through the handlers the routes ask: one record, a list, the record a field points at, and a create, a replace, a revise and a delete of a resource that has them. It needs "api" to be "hono", "express", "fastify" or "axum", an "app" module, and among the project\'s dependencies what answers it uses: the graphql package, or beside "axum" the crates apollo-compiler and apollo-parser. Left out, it is "none", and nothing is written for it.',
     available(graphIds, graphs),
     { default: NO_GRAPH },
   ),

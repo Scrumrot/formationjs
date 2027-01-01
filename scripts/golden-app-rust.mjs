@@ -88,6 +88,20 @@
 //   each header the proxy writes is somebody, none is nobody, and two of one
 //   are nobody.
 //
+// Three of them answer GraphQL as well (`--graphql graph`), each asked through
+// the address it is reached at: the one that checks tokens, which keeps reads on
+// record; the one with an app in front, through what serves the app; and the one
+// container, under `/api`. In each a mutation stores what the routes then read,
+// under one entry on record, and the same mutation sent for a page of another
+// site is refused with nothing stored and nothing written. Five ways of mounting
+// it wrongly are then put into copies of the first, and each has to be noticed
+// twice: by the project's own tests, and by what this asks of the program.
+//
+// With GOLDEN_FAULTS=plant in the environment, every one of those is put into a
+// copy and compiled, and nothing else is run, nor anything recreated: for a
+// change to the emitter or the template, before the whole of this. It notices
+// nothing, so it holds nothing.
+//
 // Three of these are created with a browser's own run (`--tests playwright`),
 // and `scripts/golden-app-rust-browser.mjs` makes that, after this.
 //
@@ -110,6 +124,7 @@ import {
 import { createServer as createHttpServer, request as httpRequest } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { createRequire } from "node:module";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -159,6 +174,106 @@ const copied = (name, from = project) => {
 };
 
 const inCopy = { ...env, CARGO_TARGET_DIR: join(project, "target") };
+
+// ---- Ways of mounting GraphQL wrongly -----------------------------------------
+
+// The project that checks tokens, which is asked for GraphQL: where each of
+// these is planted.
+const tokened = "examples/golden-app-axum-oidc";
+const tokenedProject = join(root, tokened);
+
+const GRAPH_MADE = "graphql::graph::create_graph(repositories, audit)";
+
+// What answers a query is generated, and held to the routes by
+// `examples/golden-rust`. What is left to go wrong in a project is where it is
+// mounted and what it is handed, and each of these is that gone wrong in one
+// way, in every app the module writes. `noticed` is the project's own test that
+// has to fail, and `said` what this script has to find of the running program,
+// where it can ask the program for it.
+const GRAPH_FAULTS = [
+  {
+    what: "GraphQL is mounted outside the refusal of a write from another site",
+    path: "src/listen.rs",
+    from: "let elsewhere = cross_site::refuses(",
+    to: 'let elsewhere = request.uri().path() != "/graphql"\n && cross_site::refuses(',
+    noticed:
+      "a_mutation_that_a_page_of_another_site_had_a_browser_send_is_refused_and_changes_nothing",
+    said: "for a page elsewhere",
+  },
+  {
+    what: "GraphQL is mounted outside the time a request is given",
+    path: "src/timeout.rs",
+    from: "    let by = Instant::now() + limit;\n",
+    to: '    if request.uri().path() == "/graphql" {\n        return next.run(request).await;\n    }\n\n    let by = Instant::now() + limit;\n',
+    noticed: "a_mutation_still_arriving_when_the_time_is_up_is_never_carried_out",
+    said: "still arriving when the time was up",
+  },
+  {
+    what: "GraphQL is handed repositories of its own, and not the routes'",
+    path: "src/app.rs",
+    from: GRAPH_MADE,
+    to: "graphql::graph::create_graph(\n graphql::graph::Repositories {\n tasks: crate::resources::tasks::repository::MemoryTaskRepository::new(),\n },\n audit,\n )",
+    noticed: "what_graphql_makes_the_routes_read_and_both_are_on_record_alike_in_memory",
+    said: "the routes do not have",
+  },
+  {
+    what: "GraphQL is handed nowhere to put what it does on record",
+    path: "src/app.rs",
+    from: GRAPH_MADE,
+    to: "{\n drop(audit);\n graphql::graph::create_graph(repositories, Unrecorded)\n }",
+    noticed: "what_graphql_makes_the_routes_read_and_both_are_on_record_alike_in_memory",
+    said: "on record",
+  },
+  {
+    what: "GraphQL takes a caller nobody vouched for as somebody",
+    path: "src/app/graphql/routes.rs",
+    from: "        let caller = identify.identify(&named).await?;\n",
+    to: '        let caller = match identify.identify(&named).await? {\n            crate::app::Caller::Anonymous => crate::app::Caller::Identified {\n                subject: "somebody".to_string(),\n                roles: crate::app::ROLES\n                    .iter()\n                    .map(|role| role.to_string())\n                    .collect(),\n                issuer: None,\n            },\n            found => found,\n        };\n',
+    noticed: "a_caller_it_cannot_identify_is_refused_over_graphql_as_the_routes_refuse_them",
+    said: "by nobody",
+  },
+  {
+    // Not asked of the running program: that takes a provider slower than the
+    // time a request is given, and the project's test has a clock of its own.
+    what: "GraphQL writes for a caller it identified after the request's time was up",
+    path: "src/app/graphql/routes.rs",
+    from: "        if kept.late() {\n",
+    to: "        if kept.late() && false {\n",
+    noticed: "a_caller_identified_only_once_the_time_was_up_changes_nothing_over_graphql",
+    said: undefined,
+  },
+];
+
+/** A copy of the project with one of them in it, wherever the text it changes is. */
+const graphPlanted = ({ what, path, from, to }, at) => {
+  const copy = copied(`graph-fault-${at}`, tokenedProject);
+  const file = join(copy, path);
+  const sound = readFileSync(file, "utf8");
+
+  if (!sound.includes(from)) fail(`${path} has no place to plant this any more: ${what}`);
+
+  writeFileSync(
+    file,
+    sound.replaceAll(from, () => to),
+  );
+
+  return copy;
+};
+
+if (process.env.GOLDEN_FAULTS === "plant") {
+  GRAPH_FAULTS.forEach((fault, at) => {
+    say(`planted: ${fault.what}`);
+
+    const copy = graphPlanted(fault, at);
+
+    execFileSync("cargo", ["check", "--all-targets"], { cwd: copy, stdio: "inherit", env: inCopy });
+    rmSync(copy, { recursive: true, force: true });
+  });
+  say(
+    `${GRAPH_FAULTS.length} faults can be planted, and each compiles. None was noticed, or asked about.`,
+  );
+  process.exit(0);
+}
 
 // ---- Recreate ----------------------------------------------------------------
 
@@ -257,6 +372,212 @@ const askedInLines = (port, path, lines) =>
       .end();
   });
 
+/**
+ * Sends a body with header lines exactly as given, and resolves with the
+ * status and the body as JSON. Not `fetch`, which writes the lines a browser
+ * says where a page is from as it sees fit.
+ */
+const sentInLines = (port, method, path, lines, body = "") =>
+  new Promise((resolve, reject) => {
+    const sending = httpRequest(
+      {
+        hostname: "127.0.0.1",
+        port,
+        method,
+        path,
+        agent: false,
+        headers: [
+          "Host",
+          `127.0.0.1:${port}`,
+          ...lines,
+          "Content-Length",
+          String(Buffer.byteLength(body)),
+        ],
+      },
+      (response) => {
+        const chunks = [];
+
+        response.on("data", (chunk) => chunks.push(chunk));
+        response.on("end", () => {
+          const text = Buffer.concat(chunks).toString("utf8");
+
+          try {
+            resolve({ status: response.statusCode, body: JSON.parse(text) });
+          } catch {
+            resolve({ status: response.statusCode, body: text });
+          }
+        });
+        response.on("error", reject);
+      },
+    );
+
+    sending.once("error", reject);
+    sending.end(body);
+  });
+
+/** Sends all of a request but the last of its body, and resolves with the first line it is answered, or with nothing after `patience`. */
+const halfSent = (port, path, lines, body, patience) =>
+  new Promise((resolve) => {
+    const socket = connect(port, "127.0.0.1");
+    const ends = (answer) => {
+      clearTimeout(waiting);
+      socket.destroy();
+      resolve(answer);
+    };
+    const waiting = setTimeout(() => ends(undefined), patience);
+    const head = [
+      `POST ${path} HTTP/1.1`,
+      `Host: 127.0.0.1:${port}`,
+      ...lines.flatMap((line, at) => (at % 2 === 0 ? [`${line}: ${lines[at + 1]}`] : [])),
+      `Content-Length: ${Buffer.byteLength(body)}`,
+    ].join("\r\n");
+
+    socket.once("connect", () => socket.write(`${head}\r\n\r\n${body.slice(0, -1)}`));
+    socket.once("data", (chunk) => ends(chunk.toString("utf8").split("\r\n")[0]));
+    socket.once("error", (cause) => ends(String(cause)));
+  });
+
+/** What a program has put on record so far, from what it printed. An entry is waited for before its request is answered. */
+const entriesOf = (printed) =>
+  printed.flatMap((line) => {
+    try {
+      const entry = JSON.parse(line);
+
+      return entry.log === "audit" ? [entry] : [];
+    } catch {
+      return [];
+    }
+  });
+
+// How long a program asked for GraphQL is told a request may take, in seconds.
+const GRAPH_LIMIT = 2;
+
+/**
+ * Everything that is not so of a program that answers GraphQL, in words, and
+ * nothing where all of it is. Asked at `port` and under `under`, which is where
+ * the app is reached: the program itself, or what stands in front of it. What
+ * it has printed is `printed`, `somebody` is the headers of a caller who is let
+ * in, `asks` whether anybody else is refused, `reads` whether reads are on
+ * record, and `timed` whether the time a request has is this program's to keep.
+ */
+const graphWrongs = async ({ port, under = "", printed, somebody, asks, reads, timed = true }) => {
+  const path = `${under}/graphql`;
+  const theirs = Object.entries(somebody).flat();
+  const titled = "Made over GraphQL";
+  const making = JSON.stringify({
+    query: "mutation ($input: TaskInput!) { createTask(input: $input) { id title } }",
+    variables: { input: { title: titled } },
+  });
+  const listed = () => sentInLines(port, "GET", `${under}/tasks`, theirs);
+  const held = async () => (await listed()).body.total;
+  const creates = () => entriesOf(printed).filter((entry) => entry.operation === "create");
+
+  const before = await held();
+  const had = entriesOf(printed).length;
+  const elsewhere = await [
+    ["Sec-Fetch-Site", "cross-site"],
+    ["Sec-Fetch-Site", "same-site"],
+    ["Origin", "https://elsewhere.example"],
+  ].reduce(
+    async (earlier, lines) => [
+      ...(await earlier),
+      { lines, answer: await sentInLines(port, "POST", path, [...theirs, ...lines], making) },
+    ],
+    Promise.resolve([]),
+  );
+  // Counted before anything else is asked: a list is on record too where reads are.
+  const written = entriesOf(printed).length - had;
+  const stored = (await held()) - before;
+
+  const own = ["Sec-Fetch-Site", "same-origin", "Origin", `http://127.0.0.1:${port}`];
+  const made = await sentInLines(port, "POST", path, [...theirs, ...own], making);
+  const id = made.body?.data?.createTask?.id;
+  const record = await sentInLines(port, "GET", `${under}/tasks/${id}`, theirs);
+  const entry = creates().at(-1);
+  const asked = entriesOf(printed).length;
+  const found = await sentInLines(
+    port,
+    "POST",
+    path,
+    theirs,
+    JSON.stringify({ query: `{ tasks { total } task(id: "${id}") { title } }` }),
+  );
+  const kept = entriesOf(printed)
+    .slice(asked)
+    .map(({ operation }) => operation)
+    .sort()
+    .join(", ");
+
+  // A read is let through from any page, so there must be none to ask by address.
+  const addressed = await sentInLines(
+    port,
+    "GET",
+    `${path}?query=${encodeURIComponent("{ tasks { total } }")}`,
+    [...theirs, "Sec-Fetch-Site", "cross-site"],
+  );
+
+  const unasked = ["content-type", "application/json"];
+  const beforeNobody = await held();
+  const nobody = await sentInLines(port, "POST", path, unasked, making);
+  const refused = creates().at(-1);
+  const afterNobody = await held();
+
+  const half = timed
+    ? await halfSent(port, path, theirs, making, (GRAPH_LIMIT + 3) * 1000)
+    : "HTTP/1.1 408 not asked";
+  const afterHalf = await held();
+
+  return [
+    ...elsewhere.flatMap(({ lines, answer }) =>
+      answer.status === 403 && answer.body?.error === "cross_site"
+        ? []
+        : [
+            `a mutation sent for a page elsewhere (${lines.join(": ")}) was answered ${answer.status}: ${JSON.stringify(answer.body)}`,
+          ],
+    ),
+    ...(stored === 0 ? [] : [`${stored} records were stored for a page elsewhere`]),
+    ...(written === 0 ? [] : [`${written} entries were written for a page elsewhere`]),
+    ...(made.status === 200 && typeof id === "string"
+      ? []
+      : [
+          `a mutation from a page of this origin answered ${made.status}: ${JSON.stringify(made.body)}`,
+        ]),
+    ...(record.status === 200 && record.body.title === titled
+      ? []
+      : [`what a mutation made is a record the routes do not have: ${record.status}`]),
+    ...(entry?.status === 201 &&
+    entry.key === id &&
+    entry.peer === "127.0.0.1" &&
+    (asks ? entry.caller?.kind === "identified" : entry.caller === undefined)
+      ? []
+      : [`a mutation is not on record as the create it was: ${JSON.stringify(entry)}`]),
+    ...(found.body?.data?.tasks?.total === before + 1 && found.body?.data?.task?.title === titled
+      ? []
+      : [`a query did not find what the routes have: ${JSON.stringify(found.body)}`]),
+    ...(kept === (reads ? "list, read" : "")
+      ? []
+      : [`a query for a list and a record put "${kept}" on record`]),
+    ...(addressed.status === 404
+      ? []
+      : [`a query in an address, from a page elsewhere, was answered ${addressed.status}`]),
+    ...(!asks
+      ? []
+      : nobody.body?.errors?.[0]?.extensions?.error === "unauthenticated" &&
+          afterNobody === beforeNobody &&
+          refused?.status === 401 &&
+          refused.caller?.kind === "anonymous"
+        ? []
+        : [
+            `a mutation by nobody was answered ${JSON.stringify(nobody.body)}, and is on record as ${JSON.stringify(refused)}`,
+          ]),
+    ...(half?.startsWith("HTTP/1.1 408 ") === true && afterHalf === afterNobody
+      ? []
+      : [
+          `a mutation still arriving when the time was up was answered "${half}", and ${afterHalf - afterNobody} were stored`,
+        ]),
+  ];
+};
+
 const startedOnce = (cwd, environment, program) =>
   new Promise((resolve) => {
     const child = spawn(program, [], {
@@ -290,6 +611,7 @@ const startedOnce = (cwd, environment, program) =>
         resolve({
           kind: "listening",
           printed,
+          port: Number(port),
           ask: (path, init) => fetch(`http://127.0.0.1:${port}${path}`, init),
           askInLines: (path, lines) => askedInLines(port, path, lines),
           stop: () =>
@@ -1197,12 +1519,10 @@ say(
 
 // ---- The same template, checking tokens ----------------------------------------
 
-const tokened = "examples/golden-app-axum-oidc";
-const tokenedProject = join(root, tokened);
 const TOKENED_NAME = "golden-app-axum-oidc";
 
 if (process.env.GOLDEN_APP_AS_IT_IS === undefined) {
-  say(`formation create ${tokened} --template rust-service --auth oidc`);
+  say(`formation create ${tokened} --template rust-service --auth oidc --graphql graph`);
 
   readdirSync(tokenedProject, { withFileTypes: true })
     .filter((entry) => !KEPT.includes(entry.name))
@@ -1216,6 +1536,8 @@ if (process.env.GOLDEN_APP_AS_IT_IS === undefined) {
     "rust-service",
     "--auth",
     "oidc",
+    "--graphql",
+    "graph",
     "--name",
     TOKENED_NAME,
     "--force",
@@ -1528,16 +1850,7 @@ say(
   );
   const fetches = provider.asked.length;
 
-  // An entry is waited for before its request is answered, so all are printed.
-  const entries = service.printed.flatMap((line) => {
-    try {
-      const entry = JSON.parse(line);
-
-      return entry.log === "audit" ? [entry] : [];
-    } catch {
-      return [];
-    }
-  });
+  const entries = entriesOf(service.printed);
 
   await service.stop();
   await provider.close();
@@ -1864,6 +2177,76 @@ say(
   });
   rmSync(copy, { recursive: true, force: true });
 }
+
+/** A build of the project that checks tokens, started, and everything of its GraphQL that is not so. */
+const tokenedGraph = async (cwd, program) => {
+  const provider = await startProvider();
+  const service = await started(
+    cwd,
+    toldOf(provider.keysAt, { REQUEST_TIMEOUT_SECONDS: String(GRAPH_LIMIT) }),
+    5,
+    program,
+  );
+
+  if (service.kind !== "listening") {
+    await provider.close();
+    fail(`it ended with ${service.code}: ${service.complained.join(" ")}`);
+  }
+
+  const wrongs = await graphWrongs({
+    port: service.port,
+    printed: service.printed,
+    somebody: bearing(provider.token()),
+    asks: true,
+    reads: true,
+  });
+
+  await service.stop();
+  await provider.close();
+
+  return wrongs;
+};
+
+const inCopyOf = (copy, args, options = {}) =>
+  spawnSync("cargo", args, { cwd: copy, encoding: "utf8", env: inCopy, ...options });
+
+say(
+  "checking tokens: GraphQL stores what the routes read, for who they let in, on the one record, and takes nothing for a page of another site",
+);
+{
+  // Built again: a copy above has the same program's name in the same folder.
+  inTokened(["build"]);
+
+  const wrongs = await tokenedGraph(tokenedProject, tokenedBinary);
+
+  if (wrongs.length > 0) fail(wrongs.join("\n        "));
+}
+
+await GRAPH_FAULTS.reduce(async (earlier, fault, at) => {
+  await earlier;
+  say(`noticed: ${fault.what}`);
+
+  const copy = graphPlanted(fault, at);
+  const built = inCopyOf(copy, ["build"]);
+
+  if (built.status !== 0) fail(`a copy with it in does not compile:\n${built.stderr}`);
+
+  const wrongs = await tokenedGraph(copy, tokenedBinary);
+  const tested = inCopyOf(copy, ["test", "--test", "app", fault.noticed]);
+
+  if (fault.said !== undefined && !wrongs.some((wrong) => wrong.includes(fault.said))) {
+    fail(`nothing was found wrong with the program but: ${wrongs.join("; ") || "nothing"}`);
+  }
+  if (tested.status === 0 || !tested.stdout.includes(`test ${fault.noticed} ... FAILED`)) {
+    fail(
+      `the project's own test did not fail (${fault.noticed}):\n${tested.stdout}\n${tested.stderr}`,
+    );
+  }
+  console.log(
+    `   by ${fault.noticed}${fault.said === undefined ? "" : `, and of the program: ${wrongs[0]}`}`,
+  );
+  rmSync(copy, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+}, Promise.resolve());
 
 // ---- The same crate, with an app in front of it ------------------------------
 
@@ -2348,6 +2731,7 @@ const FRONTED = [
     browser: true,
     // One of its lists is followed, which its run in a browser looks at.
     follows: true,
+    graph: true,
   },
   {
     template: "rust-fullstack",
@@ -2361,7 +2745,13 @@ const FRONTED = [
     name: "golden-app-axum-fullstack-client-certificate",
     as: "with an app in front, going by a certificate",
   },
-  { template: IN_ONE, auth: "none", name: "golden-app-axum-single", as: "serving its own app" },
+  {
+    template: IN_ONE,
+    auth: "none",
+    name: "golden-app-axum-single",
+    as: "serving its own app",
+    graph: true,
+  },
   {
     template: IN_ONE,
     auth: "oidc",
@@ -2378,7 +2768,15 @@ const FRONTED = [
   },
 ];
 
-const frontedChecked = async ({ template, auth, name, as, browser = false, follows = false }) => {
+const frontedChecked = async ({
+  template,
+  auth,
+  name,
+  as,
+  browser = false,
+  follows = false,
+  graph = false,
+}) => {
   const fronted = `examples/${name}`;
   const frontedProject = join(root, fronted);
   // The app's half: a package of its own beside the crate, and one of this
@@ -2392,6 +2790,7 @@ const frontedChecked = async ({ template, auth, name, as, browser = false, follo
   // for it. They list formation, for that run, and here it is this workspace's.
   const choice = [
     ...(auth === "none" ? [] : ["--auth", auth]),
+    ...(graph ? ["--graphql", "graph"] : []),
     ...(browser ? ["--tests", "playwright", "--cli", "workspace:*"] : []),
   ];
 
@@ -2613,6 +3012,55 @@ const frontedChecked = async ({ template, auth, name, as, browser = false, follo
     if (faults.length > 0) fail(faults.join("\n        "));
     if (without.status !== 502) fail(`with the service gone /api answered ${without.status}`);
     if (still.status !== 200) fail(`with the service gone the page answered ${still.status}`);
+  }
+
+  // At the address a browser has for it, which is under /api in both: through
+  // what serves the app where that is a program of its own, which refuses a
+  // page elsewhere itself, and hands the rest on.
+  if (graph) {
+    say(`${as}: GraphQL is answered under /api, over what the routes there read`);
+
+    const deployed = await DEPLOYED[auth]();
+    const service = await started(
+      frontedProject,
+      {
+        ...deployed.service,
+        REQUEST_TIMEOUT_SECONDS: String(GRAPH_LIMIT),
+        ...(inOne ? { ...deployed.front, WEB_ROOT: join(frontedWeb, "dist", "web") } : {}),
+      },
+      5,
+      frontedBinary,
+    );
+
+    if (service.kind !== "listening") {
+      fail(`the service ended with ${service.code}: ${service.complained.join(" ")}`);
+    }
+
+    const port = inOne ? service.port : await freePort();
+    const front = inOne
+      ? undefined
+      : await frontStarted(frontedWeb, port, `http://127.0.0.1:${service.port}`, deployed.front);
+
+    if (front !== undefined && front.kind !== "listening") {
+      await service.stop();
+      fail(`what serves the app ended with ${front.code}: ${front.complained.join(" ")}`);
+    }
+
+    const wrongs = await graphWrongs({
+      port,
+      under: "/api",
+      printed: service.printed,
+      somebody: deployed.somebody,
+      asks: auth !== "none",
+      reads: false,
+      timed: inOne,
+    });
+
+    await front?.stop();
+    await service.stop();
+    await deployed.close();
+
+    if (wrongs.length > 0) fail(wrongs.join("\n        "));
   }
 
   say(`${as}: a sync of the project as created changes nothing, in either half`);

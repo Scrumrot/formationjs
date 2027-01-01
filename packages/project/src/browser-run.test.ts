@@ -592,8 +592,10 @@ describe("what a template or a part gives a project to read its own files with",
     expect(included.map(({ path }) => path)).toEqual([
       "templates/rust-service/base/tests/app.rs",
       "templates/rust-service/base/tests/app.rs",
+      "templates/rust-service/base/tests/app.rs",
     ]);
     expect(included.map(({ then }) => then)).toEqual([
+      ".trim_start_matches('\\u{feff}')",
       ".trim_start_matches('\\u{feff}')",
       ".trim_start_matches('\\u{feff}')",
     ]);

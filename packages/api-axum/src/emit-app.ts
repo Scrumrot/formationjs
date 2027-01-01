@@ -1,11 +1,19 @@
 import type { Access, Audited, Operation } from "@formationjs/resource";
 import { isGuarded, rolesNamed } from "@formationjs/resource";
-import { CALLER_DESCRIBED, SECURITY_SCHEME } from "@formationjs/server-kit";
+import {
+  CALLER_DESCRIBED,
+  GRAPH_FOLDER,
+  GRAPH_MODULE,
+  GRAPH_PATH,
+  GRAPH_ROUTES_MODULE,
+  SECURITY_SCHEME,
+} from "@formationjs/server-kit";
 
 import { accessDeclarations, grantSource, sentOnce } from "./emit-access.js";
 import { auditDeclarations, keepsReads } from "./emit-audit.js";
 import { jsonConstant, jsonTests, readJson } from "./emit-openapi.js";
 import { followDeclarations } from "./emit-follow.js";
+import type { AxumGraphMount } from "./emit-graph.js";
 import type { AxumLogs } from "./logs.js";
 import { DEFAULT_AXUM_LOGS, sayFailed } from "./logs.js";
 import { moduleDeclaration, rustString } from "./rust.js";
@@ -169,6 +177,13 @@ export type AxumAppOptions = Readonly<{
    * and the module is the one written before there was a choice.
    */
   audited?: Audited;
+  /**
+   * The graph that answers GraphQL over the mounted resources, where the
+   * project asks for one: what `emitAxumGraph` says of the one it wrote. The
+   * app declares its module, so its files go in a folder under this module's
+   * own name: `src/app/graphql/` beside `src/app.rs`.
+   */
+  graph?: AxumGraphMount;
 }>;
 
 /**
@@ -202,12 +217,18 @@ const mounts = (
   callerPath: string | undefined,
   describedAt: string | undefined,
   audited: Audited | undefined,
+  graph: AxumGraphMount | undefined,
 ): readonly string[] => {
   // The last resource that takes it is handed the audit itself, and each
   // before it a copy: the pool is handed on the same way, and so is the way
   // of finding out who is calling, which the app's own route takes first.
-  const lastWriter = mounted.findLastIndex((resource) => takesAudit(resource, audited));
-  const lastAsker = mounted.findLastIndex(asks);
+  // Where there is a graph it is mounted after them all, and so is the last of
+  // what it takes.
+  const lastWriter =
+    graph?.records === true
+      ? mounted.length
+      : mounted.findLastIndex((resource) => takesAudit(resource, audited));
+  const lastAsker = graph?.identifies === true ? mounted.length : mounted.findLastIndex(asks);
   const lastFollowed = mounted.findLastIndex((resource) => resource.followed === true);
 
   return [
@@ -235,8 +256,93 @@ const mounts = (
 
       return `.nest(${rustString(`/${resource.slug}`)}, ${resource.module}::routes::${resource.routes}(${handed.join(", ")}))`;
     }),
+    // Inside this router, as every resource is, and not beside it: whatever is
+    // put around the app (a request's time, the refusal of a write from
+    // another site) is around this too.
+    ...(graph === undefined
+      ? []
+      : [
+          `.nest(${rustString(GRAPH_PATH)}, ${GRAPH_FOLDER}::${GRAPH_ROUTES_MODULE}::graph_routes(${[
+            `${GRAPH_FOLDER}::${GRAPH_MODULE}::create_graph(repositories${graph.records ? ", audit" : ""})`,
+            ...(graph.identifies ? ["identify"] : []),
+          ].join(", ")}))`,
+        ]),
   ];
 };
+
+/** The field that holds a resource's storage wherever all of them are held: its module's own name. */
+const fieldOf = (resource: AxumMounted): string => resource.module.split("::").at(-1) ?? "";
+
+/**
+ * The storage every resource's routes and the graph are both handed: made
+ * once, and held as the graph takes it. Each route is handed a copy, which is
+ * the same records (an in-memory repository) or the same database (a pool).
+ */
+const sharedStorage = (
+  mounted: readonly AxumMounted[],
+  repository: (resource: AxumMounted, last: boolean) => string,
+): readonly string[] => [
+  "// One set of repositories, for the routes and for GraphQL: a copy of one is",
+  "// the same records, so what either writes the other reads.",
+  `let repositories = ${GRAPH_FOLDER}::${GRAPH_MODULE}::Repositories {`,
+  ...mounted.map(
+    (resource, index) =>
+      `${fieldOf(resource)}: ${repository(resource, index === mounted.length - 1)},`,
+  ),
+  "};",
+  "",
+];
+
+/**
+ * Where GraphQL is answered, and how a project's own tests ask for it. In
+ * every app, as the path of the description is: those tests are written once,
+ * when a project is created, and have to compile whether it asks for GraphQL
+ * or not.
+ */
+const graphSaid = (
+  graph: AxumGraphMount | undefined,
+  exampled: readonly AxumMounted[],
+): readonly string[] => [
+  "/// The path the app answers GraphQL at, with a `POST`, or `None` in a project",
+  "/// whose formation.config.json asks for none.",
+  `pub const GRAPHQL_PATH: Option<&str> = ${graph === undefined ? "None" : `Some(${rustString(GRAPH_PATH)})`};`,
+  "",
+  "/// How a resource's example is made and counted over GraphQL: two documents to",
+  "/// send. A project's tests send them, and read back over the routes what they did.",
+  "pub struct GraphqlExample {",
+  "/// The path the resource is served under, as in its `ResourceExample`.",
+  "pub resource: &'static str,",
+  "/// Makes a record of `$input`, which is the example's `create`, and answers it",
+  "/// as `made`, with its key and nothing else.",
+  "pub create: &'static str,",
+  "/// Answers how many records there are, as `found { total }`.",
+  "pub list: &'static str,",
+  "}",
+  "",
+  "/// Every resource whose example can be sent as it stands. One that cannot be",
+  "/// made or listed over GraphQL is not here, and neither is one with a field",
+  "/// GraphQL has no word for, or one whose example needs another record first.",
+  ...((): readonly string[] => {
+    const asked = (graph?.asked ?? []).filter(({ slug }) =>
+      exampled.some((resource) => resource.slug === slug),
+    );
+
+    return asked.length === 0
+      ? ["pub const GRAPHQL_EXAMPLES: &[GraphqlExample] = &[];"]
+      : [
+          "pub const GRAPHQL_EXAMPLES: &[GraphqlExample] = &[",
+          ...asked.flatMap(({ slug, create, list }) => [
+            "GraphqlExample {",
+            `resource: ${rustString(slug)},`,
+            `create: ${rustString(create)},`,
+            `list: ${rustString(list)},`,
+            "},",
+          ]),
+          "];",
+        ];
+  })(),
+  "",
+];
 
 /**
  * What the app says of who may call: how callers are identified, where it
@@ -635,14 +741,13 @@ const askingWith = (
 const memoryFactory = (mounted: readonly AxumMounted[]): readonly string[] => {
   const askers = mounted.filter((resource) => resource.asks !== undefined);
   const lastAsker = askers.at(-1);
-  const field = (resource: AxumMounted): string => resource.module.split("::").at(-1) ?? "";
 
   return [
     "/// One in-memory repository per resource, by the name of its module.",
     "pub struct MemoryRepositories {",
     ...mounted.map(
       (resource) =>
-        `pub ${field(resource)}: ${resource.module}::repository::${resource.memoryRepository},`,
+        `pub ${fieldOf(resource)}: ${resource.module}::repository::${resource.memoryRepository},`,
     ),
     "}",
     "",
@@ -656,7 +761,7 @@ const memoryFactory = (mounted: readonly AxumMounted[]): readonly string[] => {
     "let made = MemoryRepositories {",
     ...mounted.map(
       (resource) =>
-        `${field(resource)}: ${resource.module}::repository::${resource.memoryRepository}::new(),`,
+        `${fieldOf(resource)}: ${resource.module}::repository::${resource.memoryRepository}::new(),`,
     ),
     "};",
     "",
@@ -667,9 +772,9 @@ const memoryFactory = (mounted: readonly AxumMounted[]): readonly string[] => {
     ...mounted.map((resource) =>
       resource.asks === undefined
         ? resource.shared === true
-          ? `${field(resource)}: made.${field(resource)}.clone(),`
-          : `${field(resource)}: made.${field(resource)},`
-        : `${field(resource)}: made.${field(resource)}.clone().asking(${askingWith(resource, mounted, resource === lastAsker)}),`,
+          ? `${fieldOf(resource)}: made.${fieldOf(resource)}.clone(),`
+          : `${fieldOf(resource)}: made.${fieldOf(resource)},`
+        : `${fieldOf(resource)}: made.${fieldOf(resource)}.clone().asking(${askingWith(resource, mounted, resource === lastAsker)}),`,
     ),
     "}",
     "}",
@@ -707,15 +812,29 @@ export const composeAxumApp = (
   // Named where a resource takes it, and held unused where none does: the
   // parameter is there either way, so that what calls the app does not change
   // with what the project's resources happen to do.
-  const audit = mounted.some((resource) => takesAudit(resource, options.audited))
-    ? "audit"
-    : "_audit";
+  const { graph } = options;
+  const audit =
+    graph?.records === true || mounted.some((resource) => takesAudit(resource, options.audited))
+      ? "audit"
+      : "_audit";
   // What the comments over the app's functions call what is put on record:
   // every attempt to change a record, or every request about one. The same
   // functions either way, so the words are all that is chosen here.
   const reads = keepsReads(options.audited);
   const callerPath = options.identifies?.callerPath;
-  const identify = callerPath !== undefined || mounted.some(asks) ? "identify" : "_identify";
+  const identify =
+    callerPath !== undefined || graph?.identifies === true || mounted.some(asks)
+      ? "identify"
+      : "_identify";
+  // A resource's storage as its routes are handed it, where the graph is
+  // handed the same: a copy, since the graph takes the one it is a copy of.
+  const shared = (resource: AxumMounted): string => `repositories.${fieldOf(resource)}.clone()`;
+  const inMemory = (resource: AxumMounted): string =>
+    linksMemory(mounted)
+      ? `repositories.${fieldOf(resource)}`
+      : `${resource.module}::repository::${resource.memoryRepository}::new()`;
+  const inPostgres = (resource: AxumMounted, last: boolean): string =>
+    `${resource.module}::postgres::${resource.postgresRepository ?? ""}::new(${last ? "pool" : "pool.clone()"})`;
   // Described only when every resource is: a document that left one out would
   // describe an API that is not the one being served. The same rule, for the
   // same reason, as a TypeScript app's.
@@ -748,6 +867,17 @@ export const composeAxumApp = (
     "use time::OffsetDateTime;",
     "use time::macros::format_description;",
     "",
+    // Declared here and not in `src/lib.rs`, which is the project's own file: a
+    // project that asks for GraphQL has all of it from a sync. What that makes
+    // of its place is a folder under this module's name.
+    ...(graph === undefined
+      ? []
+      : [
+          "/// What answers GraphQL, over the same repositories, the same audit sink and the",
+          "/// same way of finding out who is calling as the routes.",
+          `pub mod ${GRAPH_FOLDER};`,
+          "",
+        ]),
     "/// The resources this app serves, each under a path of its own name.",
     `pub const RESOURCES: [&str; ${mounted.length}] = [${mounted.map((resource) => rustString(resource.slug)).join(", ")}];`,
     "",
@@ -783,6 +913,7 @@ export const composeAxumApp = (
     "/// or `None` in a project whose formation.config.json asks for none.",
     `pub const OPENAPI_PATH: Option<&str> = ${described === undefined ? "None" : `Some(${rustString(described.path)})`};`,
     "",
+    ...graphSaid(graph, exampled),
     ...auditDeclarations("a record", true, options.audited),
     ...(follows ? followDeclarations : []),
     "async fn health() -> Json<Value> {",
@@ -839,15 +970,14 @@ export const composeAxumApp = (
         ]
       : [`pub fn memory_app_with<A: Audit, I: Identify>(${audit}: A, ${identify}: I) -> Router {`]),
     ...(linksMemory(mounted) ? ["let repositories = memory_repositories();", ""] : []),
+    ...(graph === undefined ? [] : sharedStorage(mounted, inMemory)),
     ...mounts(
       mounted,
-      (resource) =>
-        linksMemory(mounted)
-          ? `repositories.${resource.module.split("::").at(-1) ?? ""}`
-          : `${resource.module}::repository::${resource.memoryRepository}::new()`,
+      graph === undefined ? inMemory : shared,
       callerPath,
       described?.path,
       options.audited,
+      graph,
     ),
     "}",
     "",
@@ -897,13 +1027,14 @@ export const composeAxumApp = (
           `${identify}: I,`,
           ...(follows ? ["following: Following,"] : []),
           ") -> Router {",
+          ...(graph === undefined ? [] : sharedStorage(mounted, inPostgres)),
           ...mounts(
             mounted,
-            (resource, last) =>
-              `${resource.module}::postgres::${resource.postgresRepository ?? ""}::new(${last ? "pool" : "pool.clone()"})`,
+            graph === undefined ? inPostgres : shared,
             callerPath,
             described?.path,
             options.audited,
+            graph,
           ),
           "}",
           "",

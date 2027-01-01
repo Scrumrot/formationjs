@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
-import type { AxumLogs, AxumMounted } from "@formationjs/api-axum";
+import type { AxumInput, AxumLogs, AxumMounted } from "@formationjs/api-axum";
 import { AXUM_LOGS, emitAxumResource, isAxumLogs } from "@formationjs/api-axum";
 import { emitSpringResource } from "@formationjs/api-spring";
 import { expressAdapter } from "@formationjs/api-express";
@@ -438,6 +438,11 @@ export type MappedResource = Omit<ResourceMapEntry, "slug" | "path" | "pointsAt"
     references: readonly Readonly<{ field: string; to: string }>[];
   }>;
 
+/** The part of what a Rust resource is emitted from that anything over its module has to share. */
+export type WrittenWith = Readonly<
+  Pick<AxumInput, "resource" | "access" | "records" | "audit" | "audited" | "logs">
+>;
+
 export type GeneratedResource = Readonly<{
   /** The resource's name: `Order`. */
   name: string;
@@ -452,6 +457,14 @@ export type GeneratedResource = Readonly<{
   mount?: Omit<Mounted, "from">;
   /** The same, for a resource written as a Rust module: what its project's app mounts it by. */
   module?: AxumMounted;
+  /**
+   * And what that module was written with: the resource, its rules, what is put
+   * on record and where both are declared. Whatever else is written over the
+   * module (GraphQL) is written with these, and not with a second reading of
+   * the config: one that differed would read past a rule the routes hold, or
+   * leave off the record what they put on it.
+   */
+  written?: WrittenWith;
   /**
    * The same, for a resource written as Java classes: the resource itself and the rules it was
    * written with, since what a Java project has around its resources is written from both. Its
@@ -2692,16 +2705,8 @@ export const generateResource = async (
       request.server.client !== undefined && client === undefined
         ? [missingAdapter("client", request.server.client)]
         : [];
-    const emitted = whole({
+    const written: WrittenWith = {
       resource,
-      schemaOrigin: ingested.value.origin,
-      // The registry has already refused a database this language has no
-      // repository for, so one that is here is one the emitter writes.
-      ...(request.server.database === "postgres" ? { database: "postgres" } : {}),
-      ...(request.project === true ? { library: true } : {}),
-      // Worked out here and written down, where a TypeScript resource asks its
-      // validators when it is called: another language has none to ask.
-      ...(request.openapi === true ? { openapi: true } : {}),
       ...(request.logs === undefined ? {} : { logs: request.logs }),
       ...(request.audited === undefined ? {} : { audited: request.audited }),
       // Only to be refused, for now, in the emitter's own words.
@@ -2716,6 +2721,17 @@ export const generateResource = async (
               access: guarded.guard.access,
             },
           }),
+    };
+    const emitted = whole({
+      ...written,
+      schemaOrigin: ingested.value.origin,
+      // The registry has already refused a database this language has no
+      // repository for, so one that is here is one the emitter writes.
+      ...(request.server.database === "postgres" ? { database: "postgres" } : {}),
+      ...(request.project === true ? { library: true } : {}),
+      // Worked out here and written down, where a TypeScript resource asks its
+      // validators when it is called: another language has none to ask.
+      ...(request.openapi === true ? { openapi: true } : {}),
     });
     const diagnostics = [
       ...ingested.diagnostics,
@@ -2733,7 +2749,7 @@ export const generateResource = async (
       name: resource.name,
       folder: emitted.folder,
       files: emitted.files.map((file) => withHeader(file)),
-      ...(emitted.mount === undefined ? {} : { module: emitted.mount }),
+      ...(emitted.mount === undefined ? {} : { module: emitted.mount, written }),
       ...(emitted.components === undefined ? {} : { components: emitted.components }),
       // A table is SQL, whatever the service is written in, and a
       // project's migrations are planned from it either way.

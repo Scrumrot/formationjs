@@ -67,7 +67,7 @@ describe("resolving the server half of a stack", () => {
       });
     });
     expect(messages({ api: "spring", database: "postgres", graphql: "graph" }).join()).toMatch(
-      /graphql "graph" is built beside --api hono, express or fastify.*Beside --api spring it is on the roadmap/,
+      /graphql "graph" is built beside --api hono, express, fastify or axum.*Beside --api spring it is on the roadmap/,
     );
     expect(messages({ api: "spring", database: "postgres", mcp: "tools" }).join()).toMatch(
       /mcp "tools" is built beside --api .*Beside --api spring it is on the roadmap/,
@@ -168,10 +168,10 @@ describe("resolving the server half of a stack", () => {
     expect(resolveServer({ api: "axum", database: "postgres", graphql: "none" })).toEqual(
       resolveServer({ api: "axum", database: "postgres" }),
     );
-    // A graph is taken beside Hono, Express and Fastify, with any of the rest
-    // of a stack: it asks the handlers, which are the same whatever is beside
-    // them, through a binding each of the three has.
-    (["hono", "express", "fastify"] as const).forEach((api) => {
+    // A graph is taken beside Hono, Express, Fastify and Axum, with any of the
+    // rest of a stack: it asks the handlers, which are the same whatever is
+    // beside them, through a binding each of the four has.
+    (["hono", "express", "fastify", "axum"] as const).forEach((api) => {
       expect(resolveServer({ api, graphql: "graph" })).toEqual({
         kind: "valid",
         server: { api, graphql: "graph" },
@@ -181,18 +181,18 @@ describe("resolving the server half of a stack", () => {
         server: { api, database: "postgres", auth: "oidc", graphql: "graph" },
       });
     });
-    // Beside Axum it is refused, in words that say where it is built and what
-    // it does there, so the way on is in the message. Each of the three is a
+    // Beside Spring it is refused, in words that say where it is built and what
+    // it does there, so the way on is in the message. Each of the four is a
     // value of the one flag, so they are joined by "or".
-    expect(messages({ api: "axum", graphql: "graph" })).toEqual([
-      'graphql "graph" is built beside --api hono, express or fastify, where it answers queries and mutations. Beside --api axum it is on the roadmap but not implemented yet.',
+    expect(messages({ api: "spring", graphql: "graph" })).toEqual([
+      'graphql "graph" is built beside --api hono, express, fastify or axum, where it answers queries and mutations. Beside --api spring it is on the roadmap but not implemented yet.',
     ]);
-    expect(messages({ api: "axum", database: "postgres", graphql: "graph" })).toEqual(
-      messages({ api: "axum", graphql: "graph" }),
+    expect(messages({ api: "spring", database: "postgres", graphql: "graph" })).toEqual(
+      messages({ api: "spring", graphql: "graph" }),
     );
     // And with no service at all there are no handlers for it to ask.
     expect(messages({ database: "postgres", graphql: "graph" })).toEqual([
-      'graphql "graph" is served beside a service\'s routes, through the handlers they ask, so it needs --api hono, express or fastify beside it.',
+      'graphql "graph" is served beside a service\'s routes, through the handlers they ask, so it needs --api hono, express, fastify or axum beside it.',
     ]);
     // What a gateway needs is listed and not built, beside any framework.
     expect(
@@ -213,11 +213,11 @@ describe("resolving the server half of a stack", () => {
     ]);
   });
 
-  it("lists every graph with the frameworks it is built for: one, beside the three that are TypeScript", () => {
+  it("lists every graph with the frameworks it is built for: one, beside every one but Spring", () => {
     expect(graphIds).toEqual(["none", "graph", "subgraph"]);
     expect(graphIds.map((id) => [id, graphs[id].status, graphs[id].frameworks])).toEqual([
       ["none", "available", []],
-      ["graph", "available", ["hono", "express", "fastify"]],
+      ["graph", "available", ["hono", "express", "fastify", "axum"]],
       ["subgraph", "planned", []],
     ]);
   });
@@ -247,7 +247,7 @@ describe("resolving the server half of a stack", () => {
       server: { api: "hono", database: "postgres", auth: "oidc", graphql: "graph", mcp: "tools" },
     });
     // Beside each of the others it is refused in the registry's words, as a
-    // graph is beside Axum: where it is built, what it does there, and that
+    // graph is beside Spring: where it is built, what it does there, and that
     // the rest is not built yet.
     expect(
       (["express", "fastify", "axum"] as const).map((api) => messages({ api, mcp: "tools" })),
@@ -287,7 +287,7 @@ describe("resolving the server half of a stack", () => {
       about({ mcp: "a", graphql: "b", auth: "c", client: "d", database: "e", api: "f" }),
     ).toEqual(["api", "database", "client", "auth", "graphql", "mcp"]);
     expect(about({ api: "hono", database: "mysql" })).toEqual(["database"]);
-    expect(about({ api: "axum", graphql: "graph" })).toEqual(["graphql"]);
+    expect(about({ api: "spring", graphql: "graph" })).toEqual(["graphql"]);
     expect(about({ api: "express", mcp: "tools" })).toEqual(["mcp"]);
     expect(about({ database: "postgres", client: "fetch" })).toEqual(["client"]);
     expect(about({ database: "postgres", auth: "oidc" })).toEqual(["auth"]);

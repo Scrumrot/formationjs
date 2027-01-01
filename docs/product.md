@@ -1358,7 +1358,7 @@ question the registry already asks, and is listed there as `planned` before it i
   Built, the second slice: reads and references, served beside Hono's routes, and then
   beside Express's and Fastify's (see the third slice below).
   `"graphql": "graph"` is taken where `"api"` is `hono`, `express` or `fastify` and the
-  project has an `app` module, and is refused beside Axum in words that say where it is
+  project has an `app` module, and is refused beside Spring in words that say where it is
   built.
   `subgraph` stays planned. A run then writes three modules beside the app module
   (`src/graphql/schema.ts`, `graph.ts` and `routes.ts`) and mounts one route,
@@ -1608,7 +1608,8 @@ question the registry already asks, and is listed there as `planned` before it i
   Known and not closed: a write by the graph does not wake a followed list, which finds it
   at its next look (two seconds), as it does one made through the tools for an agent.
 
-  Not built: typed unions, the subgraph, and Rust.
+  Not built: typed unions and the subgraph. Rust has it too since, as the order of work
+  after 0.8.2 says below.
   `/graphql` is not in the OpenAPI document. Left as it was: a resource's routes on
   Express still read a body with Express's parser, so they inflate one and obey its
   charset, and Express finds their paths in any case. That is pinned in
@@ -2173,13 +2174,24 @@ UI kit (C#, Python, USWDS) is started until the list is done.
    under `Content-Type: application/json` alone, on one line, as the resource routes do,
    which a browser does not send across sites without asking first. A created Rust project
    refuses every request a browser says another site sent besides (`cross_site.rs` in the
-   `rust-service` template), and `/graphql` stands behind that once a project mounts it.
+   `rust-service` template), and `/graphql` stands behind that.
+
+   A created project can ask for it: `formation create --graphql graph` with any of the
+   three Rust templates, or `"graphql": "graph"` in a config followed by `formation sync`.
+   The modules are children of the app module (`src/app/graphql/`), which declares them, so
+   a sync is enough and `src/lib.rs`, the project's own file, has nothing to add. The app
+   makes one set of repositories and hands a copy of each to its routes and the set to the
+   graph, with the same audit sink and the same way of identifying a caller. The path is
+   nested in the app's router, so the timeout and the cross-site filter are around it. In the
+   two templates with an app it is `/api/graphql`, as it is in the TypeScript ones. The two
+   crates are listed in `Cargo.toml` by a create that asks, and named by `sync` where they
+   are missing.
 
    Not built for Rust: rules about one record (`records`), held moves
    (`x-formation-moves`), a field for who is calling and a field only the app can fill,
-   which the Rust routes do not have either. The emitter refuses each by name. A project
-   cannot ask for GraphQL on Rust yet: the registry still refuses `"graphql"` beside
-   `--api axum`.
+   which the Rust routes do not have either. Each is refused by name as a diagnostic of the
+   run, and nothing is written. Nor is the subgraph, or tools for an agent (`"mcp"`), which
+   are built beside Hono alone.
 
    A security review read the mutations on 2026-12-31 (the generated module line by line,
    against the routes, the TypeScript graph and the library's source). It found no way to
@@ -2203,23 +2215,43 @@ UI kit (C#, Python, USWDS) is started until the list is done.
    is. And a 500 or a 408 does not say which of a request's writes were made: they are on
    record, and a create is not safe to send again unasked.
 
-   Before a project may ask for GraphQL on Rust, what mounts it has to put `/graphql`
-   behind the template's own layers (the timeout, and the filter that refuses a write a
-   browser sends for a page of another site), hand it the routes' own repositories, audit
-   and caller, and be held by a test through the real listener: a mutation with
-   `Sec-Fetch-Site: cross-site` is a 403 with nothing stored.
+   What mounts it has to put `/graphql` behind the template's own layers (the timeout, and
+   the filter that refuses a write a browser sends for a page of another site), and hand it
+   the routes' own repositories, audit and caller. `tests/app.rs` in a created project holds
+   each through the real listener: a mutation with `Sec-Fetch-Site: cross-site` is a 403
+   with nothing stored and nothing on record. `scripts/golden-app-rust.mjs` asks the same of
+   the built program in three created projects, one of each template, and plants six ways of
+   mounting it wrongly. Five have to be noticed by both, and the sixth, a caller identified
+   after the request's time, by the project's test, which has a clock of its own.
 
-   A security review read what is built on 2026-12-31, before that refusal is lifted. It
+   One thing is in another order than in a route. A route identifies its caller before it
+   reads a body, so a caller identified after the request's time was up has a body that can
+   no longer be read, and nothing is made. The graph reads the body first, since whether
+   anybody has to be asked is in the query. As first built, a mutation whose body had
+   arrived was then still made after its caller was answered 408. A review on 2027-01-01
+   found that, and it is closed: the route keeps the body (`Lent`, in `routes.rs`) and asks
+   it once more when the caller is known. Past the time the answer is 408, nothing is made,
+   and the 408 is on record as the caller's. The example's own tests and a created
+   project's `tests/app.rs` hold it.
+
+   The same review found the project's GraphQL tests could pass having asked nothing, in a
+   project where no resource can be made and counted over GraphQL. One test now asks the
+   path with a query that needs no record. Left and known: one request from nobody can put
+   up to 201 lines on record where reads are kept, a request whose body cannot be read as a
+   query is answered and not put on record, and no journey signs in to GraphQL in a
+   full-stack project or by client certificate.
+
+   A security review read what is built on 2026-12-31, before a project could ask for it. It
    found no way to read past a rule and none to learn that a hidden record is there. It
    found one denial of service, which is closed: the cost of a request was counted for the
    operation that is run alone, and the library holds every operation of a document to the
    schema, so a second operation that unfolds to tens of millions of fields cost half a
    minute and a gigabyte. Every operation is counted now, and the fields of all of them
-   together (`tests/graphql.rs`, and two lines of `APART`). Three smaller things are open,
-   and the first is a condition of lifting the refusal. `emitAxumGraph` is told whether
-   reads are kept apart from how the resources were written, so the command line has to
-   give both from one value, with a test that a project that keeps its reads has a graph
-   that records them. A key may hold U+0000, here and in a route's address, which an audit
+   together (`tests/graphql.rs`, and two lines of `APART`). Three smaller things were found,
+   and the first is closed. `emitAxumGraph` is told whether
+   reads are kept apart from how the resources were written, so the command line gives
+   both from one value, the input each resource was emitted with, and a test holds that a
+   project that keeps its reads has a graph that records them. The other two are open. A key may hold U+0000, here and in a route's address, which an audit
    record kept in PostgreSQL text refuses: the request is then a 500 with no entry. And a
    body whose names are refused is answered with each name twice, so 100 KB of bytes that
    are not text come back as about 600 KB.

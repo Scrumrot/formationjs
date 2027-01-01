@@ -42,8 +42,14 @@ export type { AxumAppOptions, AxumMounted } from "./emit-app.js";
 export type { AxumLogs } from "./logs.js";
 export { AXUM_LOGS, DEFAULT_AXUM_LOGS, isAxumLogs } from "./logs.js";
 export type { AuditSource } from "./emit-audit.js";
-export type { AxumGraphInput, AxumGraphOutput, AxumGraphServed } from "./emit-graph.js";
-export { emitAxumGraph } from "./emit-graph.js";
+export type {
+  AxumGraphAsked,
+  AxumGraphInput,
+  AxumGraphMount,
+  AxumGraphOutput,
+  AxumGraphServed,
+} from "./emit-graph.js";
+export { GRAPH_CRATES, emitAxumGraph } from "./emit-graph.js";
 export { composeAxumApp, composeResourcesModule } from "./emit-app.js";
 export { ZOD_DATE, ZOD_DATE_TIME, ZOD_EMAIL, ZOD_UUID } from "./helpers.js";
 export { FOLLOWED_TYPE_NAMES } from "./emit-follow.js";

@@ -27,5 +27,4 @@ A graph with a mutation puts it on record in every project. So `emitAxumGraph` n
 `audit`, the module that declares an entry, wherever a resource can be written, and the
 `create_graph` it writes takes the `Audit` as its second argument. A resource with
 `x-formation-moves`, with a field for who is calling, or with a field only the app can
-fill on create is refused by name, as `emitAxumResource` refuses it. A project cannot ask
-for GraphQL on Rust yet: `"graphql"` beside `--api axum` is still refused.
+fill on create is refused by name, as `emitAxumResource` refuses it.

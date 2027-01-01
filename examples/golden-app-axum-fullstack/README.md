@@ -2325,6 +2325,19 @@ and message for message: a 422 lists each failing value at its dotted path
 (`lines.0.sku`), a body that does not say it is JSON is a 415, one that says so and is not is a 400, one over 100 kB a 413, a key already
 taken a 409.
 
+With `"graphql": "graph"` under `"server"` in `formation.config.json` it answers GraphQL as
+well, at `POST /api/graphql` (`POST /graphql` of the service alone): queries and mutations over the same records, by the same
+handlers. `formation create --graphql graph` sets it. To add it here, set the key, run
+`npx @formationjs/cli sync`, and list the two crates it then names
+(`cargo add apollo-compiler@1.34.0 apollo-parser@0.8.8`). The modules are in
+`src/app/graphql/`, and the schema is `schema.rs` there. Who may call, what is put on
+record, the time a request has and the refusal of a write from another site are what they
+are for a route, and `tests/app.rs` holds that. One thing is in another order. The body is read
+before it is asked who is calling, since the query says whether anybody has to be. So the
+time is asked again once the caller is known: a mutation whose caller is identified only
+after the time is up is not made, and is on record as the `408` its caller was answered,
+as for a route.
+
 ## Who is calling
 
 Nobody is asked. `"auth": "none"`, under `"server"` in `formation.config.json`, says that
