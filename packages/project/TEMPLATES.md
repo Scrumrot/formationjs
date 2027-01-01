@@ -117,7 +117,11 @@ Three things are not plain replacement:
   `{{crate}}` (the name as Rust spells it in a path: `my_api`) and `{{slug}}` (the name
   as a cluster and an image registry take it, `@acme/shop` as `acme-shop`). Into a `.json` file a
   value is written as the inside of a JSON string, so there a variable has to sit inside
-  one, and no value can break the file.
+  one, and no value can break the file. A folder named `{{package}}` in a layer's path is
+  written as the folders of a Java project's package (from 0.9.0):
+  `src/main/java/{{package}}/SignIn.java` becomes `src/main/java/com/example/shop/SignIn.java`,
+  and `{{package}}` inside a file is `com.example.shop`. It is for a template of a Java
+  service, and refused in any other.
 - **A Markdown file can be added to**, where a choice has something to say in it and
   the rest of the file is the base's. [A README a choice adds to](#a-readme-a-choice-adds-to)
   says how.

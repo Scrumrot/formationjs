@@ -178,6 +178,29 @@ describe("the class a service is started with", () => {
     expect(source).toContain("private static final int RESOURCES = 4;");
   });
 
+  it("answers who is calling, in a project that identifies its callers and in no other", () => {
+    const input = { basePackage: "shop", resources: [resourceOf("Order")] };
+    const asking = emitSpringApp({ ...input, identifies: true });
+    const added = asking.files
+      .map(({ path }) => path)
+      .filter((path) => !emitSpringApp(input).files.some((file) => file.path === path));
+
+    expect(added).toEqual([
+      "src/main/java/shop/kit/WhoAmI.java",
+      "src/test/java/shop/kit/WhoAmITest.java",
+    ]);
+    expect(contentOf(asking, "kit/WhoAmI.java")).toContain('PATH = "/whoami"');
+    expect(contentOf(asking, "ApplicationTest.java")).toContain('"200 /whoami"');
+    expect(contentOf(emitSpringApp(input), "ApplicationTest.java")).not.toContain("whoami");
+    asking.files.forEach(({ path, content }) => {
+      expect(
+        content.split("\n").filter((line) => line.length > 100),
+        path,
+      ).toEqual([]);
+      expect(content, path).not.toMatch(/%[A-Z]+%/);
+    });
+  });
+
   it("is written for a project that has no resource yet", () => {
     const source = contentOf(
       emitSpringApp({ basePackage: "shop", resources: [] }),

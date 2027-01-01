@@ -202,16 +202,16 @@ export const javaProblems = (config: ProjectConfig): readonly Diagnostic[] => {
             ["web"],
           ),
         ]),
-    ...(config.server.auth === undefined ||
+    // The registry has refused every word there is no such way for.
+    ...(config.server.auth !== "none" ||
     !config.resources.some(
       ({ access, records, moves }) =>
         access !== undefined || records !== undefined || moves !== undefined,
     )
       ? []
       : [
-          // The registry has refused every other word: "none" is what is left.
           invalidConfig(
-            `"auth" is ${JSON.stringify(config.server.auth)}, which says nobody is asked who they are, and a resource has rules about who may ask it what. Leave "auth" out: the service then asks an Identify bean of the project's own, and gives a caller it does not know what is open to "anyone".`,
+            `"auth" is "none", which says nobody is asked who they are, and a resource has rules about who may ask it what. Set "auth" to "oidc" or "client-certificate", then run formation sync and formation upgrade, which writes the class that asks. Or leave "auth" out: the service then asks an Identify bean of the project's own, and gives a caller it does not know what is open to "anyone".`,
             ["server", "auth"],
           ),
         ]),
@@ -225,11 +225,12 @@ export type JavaResource = Readonly<{ resource: Resource; guard?: Guard }>;
 export const ERROR_PATH = "/error";
 
 /**
- * How a caller proves who they are, for the description. Each rule is asked of the project's
- * own `Identify`, which formation has not seen, and the routes answer a stranger with
- * `WWW-Authenticate: Bearer`. So that is what is described, and not what a token is.
+ * How a caller proves who they are, for the description, in a project whose config leaves "auth"
+ * out. Each rule is asked of the project's own `Identify`, which formation has not seen, and the
+ * routes answer a stranger with `WWW-Authenticate: Bearer`. So that is what is described, and not
+ * what a token is.
  */
-const SECURITY_SCHEME = { type: "http", scheme: "bearer" } as const;
+const OWN_SCHEME = { type: "http", scheme: "bearer" } as const;
 
 /** The scheme a 401 names in a project whose own bean says who is calling. */
 export const OWN_CHALLENGE = "Bearer";
@@ -260,6 +261,8 @@ export const javaFiles = (
   basePackage: string,
   mounted: readonly JavaResource[],
   planned: MigrationOutput | undefined,
+  /** How a caller proves who they are, for the description, where the config says how that is. */
+  securityScheme?: unknown,
 ): Outcome<readonly JavaFile[]> => {
   const resources = mounted.map(({ resource }) => resource);
   // By slug, which is what the emitters look a resource's rules up by. One that
@@ -269,7 +272,12 @@ export const javaFiles = (
       guard === undefined ? [] : [[resource.slug, guard] as const],
     ),
   );
-  const app: SpringAppInput = { basePackage, resources, guards };
+  const app: SpringAppInput = {
+    basePackage,
+    resources,
+    guards,
+    identifies: securityScheme !== undefined,
+  };
   const clashes = folderClashes(resources);
 
   if (clashes.length > 0) return failed(clashes);
@@ -297,7 +305,7 @@ export const javaFiles = (
               name: basePackage,
               version: VERSION,
               path: config.server.openapi,
-              securityScheme: SECURITY_SCHEME,
+              securityScheme: securityScheme ?? OWN_SCHEME,
             }),
             what: "the description of the routes, or what serves it",
             key: ["server", "openapi"],

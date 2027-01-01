@@ -24,7 +24,8 @@
 //   resolved   every package pnpm-lock.yaml holds, every package the docs
 //              site's own lock file holds, every crate in the lock files
 //              of the Rust examples, and every Maven package in the lock
-//              files of the Java one: what the tests ran against, what builds
+//              files of the Java one and of the Java template's choice that
+//              has libraries of its own: what the tests ran against, what builds
 //              the site, and what this repository's own tools are
 //   providers  the Terraform providers the templates' lock files pin
 //
@@ -298,20 +299,25 @@ const mavenDefaults = [
  * The Java template carries the same two files to every project created from
  * it, and the wrapper with them. They are not read here: a test holds each to
  * the example's byte for byte (packages/cli/src/project-java.test.ts), so what
- * is asked of one is asked of both.
+ * is asked of one is asked of both. A project that checks bearer tokens has
+ * libraries more, and a lock file of its own that no example of the emitter's
+ * has: that one is read where the template keeps it.
  *
  * Both by name and not looked for: one that is not there is a build whose
  * versions nobody is checking, and has to fail.
  */
-const mavenResolved = ["gradle.lockfile", "buildscript-gradle.lockfile"].flatMap((file) => {
-  const path = join(JAVA_EXAMPLE, file);
+const mavenResolved = [
+  join(JAVA_EXAMPLE, "gradle.lockfile"),
+  join(JAVA_EXAMPLE, "buildscript-gradle.lockfile"),
+  join(root, "packages/project/templates/spring-service/auth/oidc/gradle.lockfile"),
+].flatMap((path) => {
   const held = [...readFileSync(path, "utf8").matchAll(/^([^\s:=#]+:[^\s:=]+):([^\s:=]+)=/gm)].map(
     ([, name, version]) => ({ ecosystem: "Maven", name, version, where: shown(path) }),
   );
 
   if (held.length === 0) {
     throw new Error(
-      `${shown(path)} names no package. Write it again: pnpm --filter @formationjs/example-golden-java run lock`,
+      `${shown(path)} names no package. Write it again: ./gradlew dependencies --write-locks, in a project created with it (examples/golden-java has a script for its own: lock).`,
     );
   }
 

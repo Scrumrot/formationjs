@@ -1,5 +1,5 @@
 import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { emitSpringBuild } from "@formationjs/api-spring";
 import { WRAPPER_JAR, builtIn } from "@formationjs/project";
@@ -35,10 +35,17 @@ const filesIn = async (folder: string): Promise<readonly string[]> =>
     )
     .toSorted();
 
-const inJava = (body: (project: Project) => Promise<void>, basePackage = "com.example.shop") =>
+const inJava = (
+  body: (project: Project) => Promise<void>,
+  asked: Readonly<{ auth?: string }> = {},
+) =>
   inDirectory(async (directory) => {
     const root = join(directory, "app");
-    const created = await executeCreate("app", { ...java, basePackage }, directory);
+    const created = await executeCreate(
+      "app",
+      { ...java, basePackage: "com.example.shop", ...asked },
+      directory,
+    );
 
     if (!created.ok) throw new Error(said(created));
 
@@ -232,8 +239,8 @@ describe("formation create --template spring-service", () => {
     }));
 
   it.each([
-    [{ auth: "oidc" }, "--auth"],
-    [{ auth: "client-certificate" }, "--auth"],
+    [{ auth: "password" }, "password"],
+    [{ auth: "saml" }, "saml"],
     [{ ui: "mui" }, "--ui"],
     [{ tests: "browser" }, "--tests"],
     [{ graphql: "graph" }, "hono, express or fastify"],
@@ -255,7 +262,9 @@ describe("formation create --template spring-service", () => {
 
 describe("what a Java project's config may say", () => {
   it.each([
-    [{ auth: "oidc" }, "Identify"],
+    // Every resource then has to say who may ask it what.
+    [{ auth: "oidc" }, '"access"'],
+    [{ auth: "saml" }, "saml"],
     [{ graphql: "graph" }, "graphql"],
     [{ mcp: "tools" }, "mcp"],
     [{ client: "fetch" }, "client"],
@@ -353,11 +362,14 @@ describe("what a Java project's config may say", () => {
 
 describe("who may do what in a Java project", () => {
   const SIGNED_IN = { read: "signed-in", write: ["clerk"] };
+  /** A server that says nothing of how callers are identified, which "none" is not. */
+  const withoutAuth = (server: Entry): Entry =>
+    Object.fromEntries(Object.entries(server).filter(([name]) => name !== "auth"));
 
   it("is asked of a bean of its own, where the config leaves auth out", () =>
     inJava(async (project) => {
       const result = await syncedWith(project, (config) => ({
-        ...config,
+        server: withoutAuth(config.server),
         resources: config.resources.map((entry) => ({ ...entry, access: SIGNED_IN })),
       }));
       const described = JSON.parse(
@@ -369,6 +381,8 @@ describe("who may do what in a Java project", () => {
       expect(await project.read("src/test/java/com/example/shop/ApplicationTest.java")).toContain(
         '"401 /tasks"',
       );
+      // The route that says who is calling is for a way formation wrote.
+      expect(await filesIn(join(project.root, JAVA))).not.toContain("kit/WhoAmI.java");
       expect(Object.values(described.components.securitySchemes as object)).toEqual([
         { type: "http", scheme: "bearer" },
       ]);
@@ -383,6 +397,7 @@ describe("who may do what in a Java project", () => {
 
       expect(result.ok).toBe(false);
       expect(said(result)).toContain("Identify");
+      expect(said(result)).toContain("formation upgrade");
     }));
 
   it("has to be said of every resource once it is said of one", () =>
@@ -390,7 +405,7 @@ describe("who may do what in a Java project", () => {
       const result = await syncedWith(
         project,
         (config) => ({
-          ...config,
+          server: withoutAuth(config.server),
           resources: [
             ...config.resources.map((entry) => ({ ...entry, access: SIGNED_IN })),
             { schema: "schemas/order.json" },
@@ -411,7 +426,7 @@ describe("who may do what in a Java project", () => {
         syncedWith(
           project,
           (config) => ({
-            ...config,
+            server: withoutAuth(config.server),
             resources: [
               {
                 schema: "schemas/ledger.json",
@@ -446,6 +461,124 @@ describe("who may do what in a Java project", () => {
 
       expect(said(aloud)).toBe("");
       expect(await filesIn(join(project.root, JAVA, "lines"))).toContain("LineRoutes.java");
+    }));
+});
+
+/** What each way of asking is, in a project's own classes and in its description. */
+const WAYS = [
+  {
+    auth: "oidc",
+    classes: ["ByToken.java", "ProviderKeys.java", "SignIn.java", "TokenKind.java"],
+    first: "OIDC_ISSUER",
+    scheme: { type: "http", scheme: "bearer" },
+    challenge: "Bearer",
+  },
+  {
+    auth: "client-certificate",
+    classes: ["ByCertificate.java", "SignIn.java"],
+    first: "CLIENT_CERT_SUBJECT_HEADER",
+    scheme: { type: "mutualTLS" },
+    challenge: "ClientCertificate",
+  },
+] as const;
+
+/** The classes of a project's own, which are beside the one it starts with. */
+const ownClasses = async (root: string): Promise<readonly string[]> =>
+  (await readdir(join(root, JAVA))).filter((name) => name.endsWith(".java")).toSorted();
+
+describe.each(WAYS)("a Java project with --auth $auth", ({ auth, classes, ...way }) => {
+  it("has the classes that ask in its own package, and a rule on every operation", () =>
+    inJava(
+      async ({ root, read }) => {
+        expect(await ownClasses(root)).toEqual(
+          ["Application.java", "CrossSite.java", ...classes].toSorted(),
+        );
+        await Promise.all(
+          classes.map(async (name) =>
+            expect(await read(`${JAVA}/${name}`), name).toMatch(/^package com\.example\.shop;\n/),
+          ),
+        );
+        expect(JSON.parse((await read("formation.config.json")) ?? "")).toMatchObject({
+          server: { auth },
+          resources: [{ access: { read: "signed-in", write: "signed-in" } }],
+        });
+        expect(await read(`${JAVA}/tasks/TaskResource.java`)).toContain(`"${way.challenge}"`);
+        // Its settings, where the README sends a reader and where a test's service has them.
+        expect(await read("README.md")).toContain(way.first);
+        expect(await read("src/test/resources/config/application.properties")).toContain(way.first);
+      },
+      { auth },
+    ));
+
+  it("answers who is calling, and describes how a caller proves it", () =>
+    inJava(
+      async ({ read }) => {
+        const described = JSON.parse(
+          (await read("src/main/resources/openapi.json")) ?? "",
+        ) as Readonly<{
+          paths: Entry;
+          components: Readonly<{ securitySchemes: Entry }>;
+        }>;
+
+        expect(await read(`${JAVA}/kit/WhoAmI.java`)).toContain('PATH = "/whoami"');
+        expect(Object.keys(described.paths)).toContain("/whoami");
+        expect(Object.values(described.components.securitySchemes)).toEqual([
+          expect.objectContaining(way.scheme),
+        ]);
+        expect(await read("src/test/java/com/example/shop/ApplicationTest.java")).toContain(
+          '"200 /whoami"',
+        );
+      },
+      { auth },
+    ));
+
+  it("says what to set before it is started, and is found as it was by a sync and an upgrade", () =>
+    inDirectory(async (directory) => {
+      const root = join(directory, "app");
+      const created = await executeCreate("app", { ...java, auth }, directory);
+
+      expect(said(created)).toBe("");
+      expect(JSON.stringify(created)).toMatch(
+        new RegExp(`gradlew bootRun  # set ${way.first}.*first`),
+      );
+
+      const synced = await executeSync(run, root);
+      const upgraded = await executeUpgrade(
+        { template: "spring-service", force: false, dryRun: false },
+        root,
+      );
+
+      expect(said(synced) + said(upgraded)).toBe("");
+      expect(upgraded.files.length).toBeGreaterThan(10);
+      expect(
+        [...synced.files, ...upgraded.files].filter(({ status }) => status !== "unchanged"),
+      ).toEqual([]);
+    }));
+
+  it("is what a project created open becomes, by a sync and an upgrade", () =>
+    inJava(async (project) => {
+      const openBuild = await project.read("build.gradle");
+      const synced = await syncedWith(project, (config) => ({
+        server: { ...config.server, auth },
+        resources: config.resources.map((entry) => ({
+          ...entry,
+          access: { read: "signed-in", write: "signed-in" },
+        })),
+      }));
+      const upgraded = await executeUpgrade(
+        { template: "spring-service", force: false, dryRun: false },
+        project.root,
+      );
+
+      expect(said(synced) + said(upgraded)).toBe("");
+      expect(await ownClasses(project.root)).toEqual(
+        ["Application.java", "CrossSite.java", ...classes].toSorted(),
+      );
+      // One library more for a token, with its lock, and none for a certificate.
+      expect((await project.read("build.gradle")) === openBuild).toBe(auth !== "oidc");
+      expect(
+        ((await project.read("gradle.lockfile")) ?? "").includes("spring-security-oauth2-jose"),
+      ).toBe(auth === "oidc");
     }));
 });
 
@@ -647,6 +780,55 @@ describe("the template's own files", () => {
         expect(await readFile(join(base, path), "utf8"), path).toBe(content),
       ),
     );
+  });
+
+  // As the kit's are: what formats a project's Java leaves a long string as it is.
+  it("hold no line of Java over a hundred characters", async () => {
+    const root = dirname(base);
+    const sources = (await filesIn(root)).filter((path) => path.endsWith(".java"));
+
+    expect(sources.length).toBeGreaterThan(10);
+    await Promise.all(
+      sources.map(async (path) =>
+        expect(
+          (await readFile(join(root, path), "utf8"))
+            .split("\n")
+            .filter((line) => line.length > 100),
+          path,
+        ).toEqual([]),
+      ),
+    );
+  });
+
+  it("add one library where a token is checked, and lock everything else as it was", async () => {
+    const layer = join(builtIn("spring-service").root, "auth", "oidc");
+    const { files } = emitSpringBuild({
+      name: "{{name}}",
+      basePackage: "{{package}}",
+      database: "postgres",
+      bearerTokens: true,
+    });
+    const linesOf = async (folder: string): Promise<readonly string[]> =>
+      (await readFile(join(folder, "gradle.lockfile"), "utf8"))
+        .split("\n")
+        .filter((line) => /^[^#\s].*:.*=/.test(line));
+    const [locked, before] = await Promise.all([linesOf(layer), linesOf(base)]);
+
+    expect(await readFile(join(layer, "build.gradle"), "utf8")).toBe(
+      files.find(({ path }) => path === "build.gradle")?.content,
+    );
+    expect(before.length).toBeGreaterThan(20);
+    expect(before.filter((line) => !locked.includes(line))).toEqual([]);
+    // Nothing of Spring Security's that stands in front of a route.
+    expect(
+      locked.filter((line) => !before.includes(line)).map((line) => line.split(":")[1]),
+    ).toEqual([
+      "nimbus-jose-jwt",
+      "spring-security-core",
+      "spring-security-crypto",
+      "spring-security-oauth2-core",
+      "spring-security-oauth2-jose",
+    ]);
   });
 
   // The versions a created project builds with are the ones that are built and

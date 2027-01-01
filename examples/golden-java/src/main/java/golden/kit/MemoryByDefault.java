@@ -33,7 +33,7 @@ public class MemoryByDefault implements EnvironmentPostProcessor {
                             + " and the run would end as if it had been.",
                     "Start the migration without the memory profile, and with DATABASE_URL set.");
         }
-        if (memory || migrating || DatabaseUrl.given(environment, "DATABASE_URL") != null) {
+        if (memory || migrating || GivenSettings.given(environment, "DATABASE_URL") != null) {
             return;
         }
         if (DatabasePassword.file(environment) != null) {

@@ -133,8 +133,8 @@ class DatabasePasswordTest {
         String url = "postgres://ann:pa$" + "{x}word@db/shop";
         String file = "/run/$" + "{y}";
 
-        assertEquals(url, DatabaseUrl.given(told("DATABASE_URL", url), "DATABASE_URL"));
-        assertNull(DatabaseUrl.given(told("DATABASE_URL", url), "DATABASE_URI"));
+        assertEquals(url, GivenSettings.given(told("DATABASE_URL", url), "DATABASE_URL"));
+        assertNull(GivenSettings.given(told("DATABASE_URL", url), "DATABASE_URI"));
         assertEquals(file, DatabasePassword.file(told("DATABASE_PASSWORD_FILE", file)));
         // With a database named nothing is chosen, and nothing is said of the name.
         assertEquals("", String.join(" ", settled(told("DATABASE_URL", url)).getActiveProfiles()));

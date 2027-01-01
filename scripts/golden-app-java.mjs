@@ -19,14 +19,27 @@
 //   resource that has rules about who may use it, and with no resource left.
 // - Its own tests fail where the service is wrong: a handful of faults, each
 //   put into a copy, and each has to be noticed by the test it is for.
+// - Created to authenticate its callers (`examples/golden-app-spring-oidc` by a
+//   bearer token, `examples/golden-app-spring-client-certificate` by what a
+//   proxy says of a certificate), it is as sound. Its jar is then asked as
+//   nobody, as a caller without the role and as one with it, and what was
+//   stored and what the audit record says is read. It does not start without
+//   its settings, and migrates without them. And each way of believing a
+//   caller it should not, put into a copy, is noticed by the project's own test.
+// - A project created open starts asking: "auth" is set, and `formation sync`
+//   and `formation upgrade` write what was not there.
 //
 // What the Java service answers, request by request, is not asked here:
 // `examples/golden-java` holds that to the TypeScript service.
 //
 // Gradle runs offline, from what `pnpm golden:java` left in its cache: this
 // project's lock files are that one's, so everything it needs is there. A
-// machine that has never built that example runs it first. No Gradle daemon is
-// left running, and none that somebody else started is stopped.
+// machine that has never built that example runs it first. One build is not
+// offline: the first of the project that checks tokens, which has the one
+// library more that does it (`spring-security-oauth2-jose`, with what that
+// brings). Its lock file names every version, so nothing is fetched that is in
+// the cache already. No Gradle daemon is left running, and none that somebody
+// else started is stopped.
 //
 // The Postgres half needs a server, named by GOLDEN_DATABASE_URL. CI names one.
 // Without it those steps say they were skipped, and on CI that is a failure.
@@ -35,7 +48,7 @@
 // and compiled, and nothing else is run: for a change to the emitter, before
 // the whole of this. It notices nothing, so it holds nothing.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import {
   cpSync,
   existsSync,
@@ -46,6 +59,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createServer, request } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -72,7 +86,9 @@ const MIGRATIONS = "src/main/resources/db/changelog/migrations";
 const env = Object.fromEntries(
   Object.entries(process.env).filter(
     ([name]) =>
-      !/^(DATABASE_URL|DATABASE_PASSWORD_FILE|TEST_DATABASE_URL|SPRING_.*|SERVER_.*)$/i.test(name),
+      !/^(DATABASE_URL|DATABASE_PASSWORD_FILE|TEST_DATABASE_URL|SPRING_.*|SERVER_.*|OIDC_.*|CLIENT_CERT_.*)$/i.test(
+        name,
+      ),
   ),
 );
 
@@ -93,12 +109,12 @@ const formation = (cwd, ...args) =>
   execFileSync(process.execPath, [cli, ...args], { cwd, stdio: "inherit", env });
 
 /** The project's own Gradle, in a folder, with a database for the tests or with none. */
-const gradle = (cwd, tasks, { database, quiet = false } = {}) =>
+const gradle = (cwd, tasks, { database, quiet = false, online = false } = {}) =>
   spawnSync(
     windows ? "cmd.exe" : "./gradlew",
     [
       ...(windows ? ["/c", ".\\gradlew.bat"] : []),
-      "--offline",
+      ...(online ? [] : ["--offline"]),
       "--no-daemon",
       "--console=plain",
       ...tasks,
@@ -123,10 +139,10 @@ const built = (cwd, tasks, options) => {
 };
 
 /** A copy of the project to change. With what Gradle built, so that it builds only what differs. */
-const copied = (name) => {
+const copied = (name, from = project) => {
   const copy = join(scratch, name);
 
-  cpSync(project, copy, { recursive: true, filter: (source) => !source.endsWith(".lock") });
+  cpSync(from, copy, { recursive: true, filter: (source) => !source.endsWith(".lock") });
 
   return copy;
 };
@@ -162,33 +178,55 @@ const configured = (folder, change) => {
 // Everything create writes is written again. What Gradle made stays.
 const KEPT = ["build", ".gradle"];
 
-if (process.env.GOLDEN_APP_AS_IT_IS === undefined) {
-  say(`formation create ${directory} --template spring-service --java-package ${PACKAGE}`);
+const recreated = (at, name, options = []) => {
+  if (process.env.GOLDEN_APP_AS_IT_IS !== undefined) return;
 
-  mkdirSync(project, { recursive: true });
-  readdirSync(project)
-    .filter((name) => !KEPT.includes(name))
-    .forEach((name) => rmSync(join(project, name), { recursive: true, force: true }));
+  say(
+    [
+      `formation create ${at} --template spring-service`,
+      ...options,
+      "--java-package",
+      PACKAGE,
+    ].join(" "),
+  );
+
+  const folder = join(root, at);
+
+  mkdirSync(folder, { recursive: true });
+  readdirSync(folder)
+    .filter((each) => !KEPT.includes(each))
+    .forEach((each) => rmSync(join(folder, each), { recursive: true, force: true }));
 
   formation(
     root,
     "create",
-    directory,
+    at,
     "--template",
     "spring-service",
+    ...options,
     "--name",
-    NAME,
+    name,
     "--java-package",
     PACKAGE,
     "--force",
   );
-}
+};
+
+recreated(directory, NAME);
+
+/** The two created to say who is calling. */
+const CERTIFIED_NAME = "golden-app-spring-client-certificate";
+const TOKENED_NAME = "golden-app-spring-oidc";
+
+recreated(`examples/${CERTIFIED_NAME}`, CERTIFIED_NAME, ["--auth", "client-certificate"]);
+recreated(`examples/${TOKENED_NAME}`, TOKENED_NAME, ["--auth", "oidc"]);
 
 // ---- The faults --------------------------------------------------------------
 
 /**
  * Each a mistake in what the project holds, and the test of its own that has to
  * notice. `inPostgres` is one only the tests that need a database can see.
+ * `app` is the project it is put in, where that is not the first.
  */
 const FAULTS = [
   {
@@ -234,6 +272,120 @@ const FAULTS = [
     noticed: "TaskPostgresTest",
     inPostgres: true,
   },
+  {
+    what: "a write a browser sent for another site is let through",
+    path: `${MAIN}/CrossSite.java`,
+    from: "if (!refuses(request)) {",
+    to: "if (request != null) {",
+    noticed: "CrossSiteTest",
+  },
+  // ---- Whom a service that asks believes. Each of these is somebody let in.
+  {
+    app: CERTIFIED_NAME,
+    what: "a header sent twice is believed",
+    path: `${MAIN}/kit/Headers.java`,
+    from: "lines.size() == 1 && ",
+    to: "!lines.isEmpty() && ",
+    noticed: "ByCertificateTest",
+  },
+  {
+    app: CERTIFIED_NAME,
+    what: "a certificate counts whoever issued it",
+    path: `${MAIN}/ByCertificate.java`,
+    from: "issuer == null || !settings.issuers().listed().contains(issuer)",
+    to: "issuer == null",
+    noticed: "ByCertificateTest",
+  },
+  {
+    app: CERTIFIED_NAME,
+    what: "a certificate the proxy says did not hold is believed",
+    path: `${MAIN}/ByCertificate.java`,
+    from: "verified.value().equals(read(headers, verified.header()))",
+    to: "verified.value() != null",
+    noticed: "ByCertificateTest",
+  },
+  {
+    app: CERTIFIED_NAME,
+    what: "it starts with no header to find a certificate's subject in",
+    path: `${MAIN}/ByCertificate.java`,
+    from: "if (subjectHeader.isEmpty()) {",
+    to: "if (subjectHeader == null) {",
+    noticed: "SignInTest",
+  },
+  {
+    app: TOKENED_NAME,
+    what: "a bearer token sent beside another is believed",
+    path: `${MAIN}/kit/Headers.java`,
+    from: "lines.size() == 1 && ",
+    to: "!lines.isEmpty() && ",
+    noticed: "ByTokenTest",
+  },
+  {
+    app: TOKENED_NAME,
+    what: "a token that has expired is let through",
+    path: `${MAIN}/ByToken.java`,
+    from: "                        time,\n",
+    to: "",
+    noticed: "ByTokenTest",
+  },
+  {
+    app: TOKENED_NAME,
+    what: "a token for another service is let through",
+    path: `${MAIN}/ByToken.java`,
+    from: "new JwtAudienceValidator(settings.audience())",
+    to: "new JwtIssuerValidator(settings.issuer())",
+    noticed: "ByTokenTest",
+  },
+  {
+    app: TOKENED_NAME,
+    what: "a token signed with a key that is not the provider's is let through",
+    path: `${MAIN}/ByToken.java`,
+    from: "!holds(token, usable(fitting.get(0)))",
+    to: "usable(fitting.get(0)) == null",
+    noticed: "ByTokenTest",
+  },
+  {
+    app: TOKENED_NAME,
+    what: "a token signed with nothing (alg none) is let through",
+    path: `${MAIN}/ByToken.java`,
+    from: "        } catch (ParseException unread) {\n            return Caller.NOBODY;",
+    to: [
+      "        } catch (ParseException unread) {",
+      "            try {",
+      "                return Caller.of(",
+      "                        com.nimbusds.jwt.PlainJWT.parse(bearer.group(1))",
+      "                                .getJWTClaimsSet()",
+      "                                .getSubject());",
+      "            } catch (ParseException neither) {",
+      "                return Caller.NOBODY;",
+      "            }",
+    ].join("\n"),
+    noticed: "ByTokenTest",
+  },
+  {
+    app: TOKENED_NAME,
+    what: "an ID token is let through",
+    path: `${MAIN}/ByToken.java`,
+    from: "if (why != null) {",
+    to: "if (why != null && claims == null) {",
+    noticed: "ByTokenTest",
+  },
+  {
+    app: TOKENED_NAME,
+    what: "the roles somebody has everywhere are read as the ones they have here",
+    path: `${MAIN}/ByToken.java`,
+    from: 'List.of("resource_access", audience, "roles")',
+    to: 'List.of("realm_access", "roles")',
+    noticed: "ByTokenTest",
+  },
+  {
+    app: TOKENED_NAME,
+    what: "it starts with no audience to hold a token to",
+    path: `${MAIN}/ByToken.java`,
+    from: 'Stream.of("OIDC_ISSUER", "OIDC_AUDIENCE", "OIDC_JWKS_URL")',
+    to: 'Stream.of("OIDC_ISSUER", "OIDC_JWKS_URL")',
+    noticed: "SignInTest",
+  },
 ];
 
 const failuresIn = (folder) => {
@@ -247,7 +399,7 @@ const failuresIn = (folder) => {
 };
 
 const planted = (fault, at) => {
-  const copy = copied(`fault-${at}`);
+  const copy = copied(`fault-${at}`, fault.app && join(root, "examples", fault.app));
 
   swap(copy, fault.path, fault.from, fault.to);
 
@@ -294,15 +446,15 @@ if (databaseUrl === undefined) {
 // ---- Run it ------------------------------------------------------------------
 
 const JAVA = env.JAVA_HOME === undefined ? "java" : join(env.JAVA_HOME, "bin", "java");
-const jarOf = (folder) => join(folder, "build", "libs", `${NAME}-0.0.1.jar`);
+const jarOf = (folder, name = NAME) => join(folder, "build", "libs", `${name}-0.0.1.jar`);
 
 /**
  * The jar, started on a port the system picks and on this machine alone.
  * Resolves once it says which, or with how it ended if it ended first.
  */
-const started = (environment = {}, args = []) =>
+const started = (environment = {}, args = [], jar = jarOf(project)) =>
   new Promise((resolve) => {
-    const child = spawn(JAVA, ["-jar", jarOf(project), ...args], {
+    const child = spawn(JAVA, ["-jar", jar, ...args], {
       env: { ...env, SERVER_PORT: "0", SERVER_ADDRESS: "127.0.0.1", ...environment },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -321,6 +473,7 @@ const started = (environment = {}, args = []) =>
         resolve({
           kind: "listening",
           printed,
+          port,
           ask: (path, init) => fetch(`http://127.0.0.1:${port}${path}`, init),
           stop: () =>
             new Promise((stopped) => {
@@ -340,8 +493,8 @@ const started = (environment = {}, args = []) =>
     child.once("close", (code) => resolve({ kind: "ended", code, printed }));
   });
 
-const listening = async (environment, args) => {
-  const service = await started(environment, args);
+const listening = async (environment, args, jar) => {
+  const service = await started(environment, args, jar);
 
   if (service.kind !== "listening") {
     fail(`it ended with ${service.code}:\n${service.printed.join("\n")}`);
@@ -351,8 +504,8 @@ const listening = async (environment, args) => {
 };
 
 /** A start that has to end by itself, and what it said. */
-const ending = async (environment, args) => {
-  const service = await started(environment, args);
+const ending = async (environment, args, jar) => {
+  const service = await started(environment, args, jar);
 
   if (service.kind === "listening") {
     await service.stop();
@@ -558,6 +711,8 @@ const RULED = {
   writeFileSync(join(copy, "schemas/memo.json"), JSON.stringify(MEMO));
   configured(copy, (config) => ({
     ...config,
+    // Taken out, and the project is one with an Identify bean of its own.
+    server: Object.fromEntries(Object.entries(config.server).filter(([name]) => name !== "auth")),
     resources: [
       ...config.resources.map((entry) => ({
         ...entry,
@@ -583,6 +738,354 @@ const RULED = {
   built(copy, ["check", "bootJar"], { database: databaseUrl });
 }
 
+// ---- Asking who is calling ---------------------------------------------------
+
+const ISSUER = "https://sso.golden.test/realms/app";
+const AUDIENCE = "golden";
+const KEY_ID = "golden";
+
+const encoded = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
+
+/** A token as a provider signs one, by Node's own crypto and by nothing the project has. */
+const tokenFrom = (privateKey, claims = {}) => {
+  const now = Math.floor(Date.now() / 1000);
+  const said = `${encoded({ alg: "RS256", kid: KEY_ID, typ: "JWT" })}.${encoded({
+    iss: ISSUER,
+    aud: AUDIENCE,
+    iat: now,
+    exp: now + 300,
+    ...claims,
+  })}`;
+
+  return `${said}.${sign("sha256", Buffer.from(said), privateKey).toString("base64url")}`;
+};
+
+const newKeys = () => generateKeyPairSync("rsa", { modulusLength: 2048 });
+
+const rolesHere = (...roles) => ({ resource_access: { [AUDIENCE]: { roles } } });
+
+/** A provider, as far as a service that checks tokens can tell: its key, at an address. */
+const withProvider = async (body) => {
+  const { publicKey, privateKey } = newKeys();
+  const server = createServer((_, response) => {
+    response.setHeader("content-type", "application/json");
+    response.end(
+      JSON.stringify({ keys: [{ ...publicKey.export({ format: "jwk" }), kid: KEY_ID }] }),
+    );
+  });
+
+  await new Promise((listened) => server.listen(0, "127.0.0.1", listened));
+
+  const done = await body({
+    keysAt: `http://127.0.0.1:${server.address().port}/certs`,
+    bearing: (claims, key = privateKey) => ({
+      authorization: `Bearer ${tokenFrom(key, claims)}`,
+    }),
+  });
+
+  server.closeAllConnections();
+  await new Promise((closed) => server.close(closed));
+
+  return done;
+};
+
+const JANE = "CN=DOE.JANE,O=Golden,C=US";
+const SAM = "CN=ROE.SAM,O=Golden,C=US";
+const PEOPLE = "CN=GOLDEN PEOPLE,O=Golden,C=US";
+
+const certified = (subject, issuer = PEOPLE, verdict = "SUCCESS") => ({
+  "x-subject": subject,
+  "x-issuer": issuer,
+  "x-verified": verdict,
+});
+
+/**
+ * The two ways of asking. Each is run with `withCallers`, which hands over the
+ * settings the jar is started with, somebody with the role a write asks for and
+ * somebody without, as the headers they send and the subject they are, and a
+ * number of requests that say they are the first and are nobody's.
+ */
+const ASKING = [
+  {
+    auth: "client-certificate",
+    name: CERTIFIED_NAME,
+    challenge: "ClientCertificate",
+    unset: ["CLIENT_CERT_SUBJECT_HEADER"],
+    withCallers: (body) =>
+      body({
+        settings: {
+          CLIENT_CERT_SUBJECT_HEADER: "x-subject",
+          CLIENT_CERT_ISSUER_HEADER: "x-issuer",
+          CLIENT_CERT_ISSUERS: JSON.stringify([PEOPLE]),
+          CLIENT_CERT_VERIFIED_HEADER: "x-verified",
+          CLIENT_CERT_ROLES: JSON.stringify({ [JANE]: ["maintainer"] }),
+        },
+        maintainer: { headers: certified(JANE), subject: JANE, issuer: PEOPLE },
+        another: { headers: certified(SAM), subject: SAM, issuer: PEOPLE },
+        impostors: {
+          "a certificate from another authority": certified(JANE, "CN=ELSEWHERE"),
+          "a certificate that did not hold": certified(JANE, PEOPLE, "FAILED:expired"),
+          "a subject sent twice": { ...certified(JANE), "x-subject": [JANE, JANE] },
+        },
+        // What a log may not hold: a certificate is no secret, and a turned-away issuer is said.
+        secrets: [],
+      }),
+  },
+  {
+    auth: "oidc",
+    name: TOKENED_NAME,
+    challenge: "Bearer",
+    unset: ["OIDC_ISSUER", "OIDC_AUDIENCE", "OIDC_JWKS_URL"],
+    withCallers: (body) =>
+      withProvider(({ keysAt, bearing }) => {
+        const jane = { sub: "jane", ...rolesHere("maintainer") };
+        const past = Math.floor(Date.now() / 1000) - 600;
+        const maintainer = bearing(jane);
+
+        return body({
+          settings: { OIDC_ISSUER: ISSUER, OIDC_AUDIENCE: AUDIENCE, OIDC_JWKS_URL: keysAt },
+          maintainer: { headers: maintainer, subject: "jane" },
+          another: {
+            headers: bearing({
+              sub: "sam",
+              ...rolesHere("viewer"),
+              realm_access: { roles: ["maintainer"] },
+            }),
+            subject: "sam",
+          },
+          impostors: {
+            "a token that expired": bearing({ ...jane, iat: past, exp: past + 300 }),
+            "a token for another service": bearing({ ...jane, aud: "another" }),
+            "a token signed with another key": bearing(jane, newKeys().privateKey),
+            "a token signed with nothing": {
+              authorization: `Bearer ${encoded({ alg: "none", kid: KEY_ID })}.${maintainer.authorization.split(".")[1]}.`,
+            },
+            "an ID token": bearing({ ...jane, typ: "ID" }),
+            "a token sent twice": {
+              authorization: [maintainer.authorization, maintainer.authorization],
+            },
+          },
+          secrets: [maintainer.authorization.split(".")[1]],
+        });
+      }),
+  },
+];
+
+/**
+ * A request as it is written: a header given as a list is sent as that many
+ * lines, which `fetch` would put together into one.
+ */
+const sent = ({ port }, path, { method = "GET", headers = {}, body } = {}) =>
+  new Promise((resolve, reject) => {
+    request({ host: "127.0.0.1", port, path, method, headers, agent: false }, (response) => {
+      const parts = [];
+
+      response.on("data", (part) => parts.push(part));
+      response.once("error", reject);
+      response.once("end", () =>
+        resolve({
+          status: response.statusCode,
+          challenge: response.headers["www-authenticate"],
+          json: JSON.parse(Buffer.concat(parts).toString("utf8")),
+        }),
+      );
+    })
+      .once("error", reject)
+      .end(body);
+  });
+
+/** The entries of the audit record among the lines a service printed. */
+const recordedIn = (printed) =>
+  printed
+    .filter((line) => line.startsWith("{") && line.includes('"log":"audit"'))
+    .map((line) => JSON.parse(line));
+
+for (const { auth, name, challenge, unset, withCallers } of ASKING) {
+  const created = join(root, "examples", name);
+
+  say(`--auth ${auth}: a sync of it changes nothing`);
+  {
+    const answered = execFileSync(process.execPath, [cli, "sync", "--dry-run"], {
+      cwd: created,
+      env: { ...env, NO_COLOR: "1" },
+      encoding: "utf8",
+    });
+
+    if (!answered.includes("Up to date")) fail(`it would write something:\n${answered}`);
+  }
+
+  say(`--auth ${auth}: gradlew check bootJar, with no database named`);
+  // The build that may fetch: see the top of this file.
+  built(created, ["check", "bootJar"], { online: auth === "oidc" });
+
+  say(`--auth ${auth}: it does not start untold, and says which setting is missing`);
+  {
+    const untold = await ending({}, [], jarOf(created, name));
+
+    if (untold.code === 0) fail("it ended as if it had done what it was asked");
+    unset
+      .filter((setting) => !untold.said.includes(setting))
+      .forEach((setting) => fail(`it did not name ${setting}:\n${untold.said}`));
+  }
+
+  say(`--auth ${auth}: with a role asked for by a write, it is as sound`);
+  const copy = copied(auth, created);
+
+  configured(copy, (config) => ({
+    ...config,
+    resources: config.resources.map((entry) => ({
+      ...entry,
+      access: { read: "signed-in", write: ["maintainer"] },
+    })),
+  }));
+  formation(copy, "sync");
+  built(copy, ["check", "bootJar"], { database: databaseUrl });
+
+  /** Asked as each of them, with the records in memory or in Postgres. */
+  const walked = (environment, stored) =>
+    withCallers(async ({ settings, maintainer, another, impostors, secrets }) => {
+      const service = await started({ ...settings, ...environment }, [], jarOf(copy, name));
+
+      held(service.kind === "listening", `it ended:\n${service.printed.join("\n")}`);
+
+      const whoAmI = async (headers) => (await sent(service, "/whoami", { headers })).json;
+      const write = (headers) =>
+        sent(service, "/tasks", { ...task, headers: { ...json, ...headers } });
+      const list = (headers) => sent(service, "/tasks", { headers });
+
+      const asked = await (async () => {
+        const nobody = await write({});
+
+        held(nobody.status === 401, `nobody was answered ${nobody.status}`);
+        held(
+          nobody.challenge === challenge,
+          `nobody was told to come back with ${nobody.challenge}`,
+        );
+        held((await list({})).status === 401, "nobody read the list");
+        held((await whoAmI({})).kind === "anonymous", "nobody is somebody");
+
+        for (const [what, headers] of Object.entries(impostors)) {
+          const answered = await write(headers);
+
+          held(answered.status === 401, `${what} was answered ${answered.status}`);
+          held(
+            (await whoAmI(headers)).kind === "anonymous",
+            `${what} is ${JSON.stringify(await whoAmI(headers))}`,
+          );
+        }
+
+        const refused = await write(another.headers);
+        const read = await list(another.headers);
+
+        held(refused.status === 403, `without the role it was answered ${refused.status}`);
+        held(
+          read.status === 200 && read.json.items.length === 0,
+          "a write that was refused was stored, or the list was refused",
+        );
+
+        // With the role, and by a browser that says another site's page had it send this.
+        const elsewhere = await write({
+          ...maintainer.headers,
+          "sec-fetch-site": "cross-site",
+        });
+
+        held(elsewhere.status === 403, `from another site it was answered ${elsewhere.status}`);
+        held(elsewhere.json.error === "cross_site", "it was refused for something else");
+
+        const made = await write(maintainer.headers);
+
+        held(made.status === 201, `with the role it was answered ${made.status}`);
+
+        const listed = (await list(maintainer.headers)).json;
+
+        held(listed.items.length === 1, `the list is ${JSON.stringify(listed)}`);
+        held(
+          JSON.stringify(await whoAmI(maintainer.headers)) ===
+            JSON.stringify({
+              kind: "identified",
+              subject: maintainer.subject,
+              roles: ["maintainer"],
+              ...(maintainer.issuer === undefined ? {} : { issuer: maintainer.issuer }),
+            }),
+          `whoami says ${JSON.stringify(await whoAmI(maintainer.headers))}`,
+        );
+        await stored?.();
+      })().then(
+        () => undefined,
+        (problem) => problem,
+      );
+
+      await service.stop();
+      if (asked !== undefined) throw asked;
+
+      const recorded = recordedIn(service.printed).map(({ caller, status }) => ({
+        who: caller?.subject ?? caller?.kind,
+        status,
+      }));
+      const nobodys = 1 + Object.keys(impostors).length;
+      const expected = [
+        ...Array.from({ length: nobodys }, () => ({ who: "anonymous", status: 401 })),
+        { who: another.subject, status: 403 },
+        { who: maintainer.subject, status: 201 },
+      ];
+
+      held(
+        JSON.stringify(recorded) === JSON.stringify(expected),
+        `the audit record says ${JSON.stringify(recorded)}`,
+      );
+      secrets.forEach((secret) =>
+        held(
+          !service.printed.some((line) => line.includes(secret)),
+          "it wrote a caller's token to its log",
+        ),
+      );
+    });
+
+  say(`--auth ${auth}: nobody, somebody without the role and somebody with it, in memory`);
+  await walked({}).catch((problem) => fail(problem.message));
+
+  if (databaseUrl !== undefined) {
+    await inPostgres(async (url, query) => {
+      say(
+        `--auth ${auth}: it migrates with none of the settings, and is asked the same on Postgres`,
+      );
+      const migrated = await started({ DATABASE_URL: url }, MIGRATE, jarOf(copy, name));
+
+      if (migrated.kind === "listening") await migrated.stop();
+      held(
+        migrated.kind === "ended" && migrated.code === 0,
+        `it ended with ${migrated.code}:\n${migrated.printed.join("\n")}`,
+      );
+      await walked({ DATABASE_URL: url }, async () =>
+        held(
+          (await query(`select 1 from "SCHEMA"."tasks"`)).rowCount === 1,
+          "not one row is there",
+        ),
+      );
+    });
+  }
+  rmSync(copy, { recursive: true, force: true, maxRetries: 5 });
+}
+
+say('a project created open starts asking: "auth" is set, then sync and upgrade');
+{
+  const copy = copied("asking");
+
+  configured(copy, (config) => ({
+    ...config,
+    server: { ...config.server, auth: "oidc" },
+    resources: config.resources.map((entry) => ({
+      ...entry,
+      access: { read: "signed-in", write: ["maintainer"] },
+    })),
+  }));
+  formation(copy, "sync");
+  formation(copy, "upgrade");
+
+  if (!existsSync(join(copy, MAIN, "SignIn.java"))) fail("nothing wrote SignIn.java");
+  built(copy, ["check"], { database: databaseUrl });
+}
+
 // ---- What its own tests notice -----------------------------------------------
 
 FAULTS.forEach((fault, at) => {
@@ -594,7 +1097,13 @@ FAULTS.forEach((fault, at) => {
   say(`noticed: ${fault.what}`);
 
   const copy = planted(fault, at);
-  const ran = gradle(copy, ["check"], { database: databaseUrl, quiet: true });
+  // One in how callers are found out is asked of the one test it is for: that the
+  // whole build fails with a test is seen with the faults of the first project.
+  const ran = gradle(
+    copy,
+    fault.app === undefined ? ["check"] : ["test", "--tests", `*.${fault.noticed}`],
+    { database: databaseUrl, quiet: true },
+  );
   const failed = failuresIn(copy);
 
   if (ran.status === 0) fail("nobody noticed: the build passed");
@@ -604,6 +1113,7 @@ FAULTS.forEach((fault, at) => {
     );
   }
   console.log(`   in ${failed.map((name) => name.replace(/^TEST-|\.xml$/g, "")).join(", ")}`);
+  rmSync(copy, { recursive: true, force: true, maxRetries: 5 });
 });
 
 say("noticed: code nobody tests");

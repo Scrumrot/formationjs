@@ -6,14 +6,11 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import com.zaxxer.hikari.HikariDataSource;
 import com.zaxxer.hikari.util.Credentials;
-
-import org.springframework.core.env.ConfigurableEnvironment;
 
 /**
  * The database {@code DATABASE_URL} names, in the form every other program takes it:
@@ -50,21 +47,6 @@ record DatabaseUrl(String jdbcUrl, String user, String password, Map<String, Str
                     "options", "options",
                     "application_name", "ApplicationName",
                     "connect_timeout", "connectTimeout");
-
-    /**
-     * A setting as it was given, or null where it was not. Not what the environment says its
-     * property is: Spring fills in whatever stands between a dollar sign with an opening brace
-     * and a closing brace, and a password may hold those. A name it knows changes the password,
-     * and one it does not is a failure that repeats the whole value in a log.
-     */
-    static String given(ConfigurableEnvironment environment, String name) {
-        return environment.getPropertySources().stream()
-                .map(source -> source.getProperty(name))
-                .filter(Objects::nonNull)
-                .map(Object::toString)
-                .findFirst()
-                .orElse(null);
-    }
 
     static DatabaseUrl read(String url) {
         if (url == null) {

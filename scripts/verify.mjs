@@ -126,7 +126,11 @@ const GENERATED = {
   ],
   // Hand-written files among them, as CI compares it: the whole folder.
   "golden:java": ["examples/golden-java"],
-  "golden:app:java": ["examples/golden-app-spring"],
+  "golden:app:java": [
+    "examples/golden-app-spring",
+    "examples/golden-app-spring-client-certificate",
+    "examples/golden-app-spring-oidc",
+  ],
 };
 
 // Under node_modules, which every checkout has and git never sees, so that a

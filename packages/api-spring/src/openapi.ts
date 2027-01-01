@@ -3,6 +3,8 @@ import type { Resource } from "@formationjs/resource";
 import { closedWhereUnstated, isGuarded } from "@formationjs/resource";
 import type { Guard } from "@formationjs/server-kit";
 import {
+  CALLER_DESCRIBED,
+  CALLER_PATH,
   SECURITY_SCHEME,
   componentNames,
   describeResource,
@@ -43,6 +45,8 @@ export type SpringOpenApiInput = Readonly<{
   guards?: Readonly<Record<string, Guard>>;
   /** How a caller proves who they are, as an OpenAPI Security Scheme Object. */
   securityScheme?: unknown;
+  /** Whether the project answers who is calling at a route of its own: see `emitSpringApp`. */
+  identifies?: boolean;
 }>;
 
 /** The rules a resource's routes are described with: the ones it was generated with, or none. */
@@ -77,12 +81,14 @@ const documentOf = (input: SpringOpenApiInput): unknown => {
     openapi: "3.1.0",
     info: { title: name, version },
     tags: parts.map(({ part }) => part.tag),
-    paths: Object.fromEntries(
-      parts.flatMap(({ slug, part }) => [
+    paths: Object.fromEntries([
+      // The service's own route, which no resource describes.
+      ...(input.identifies === true ? [[CALLER_PATH, CALLER_DESCRIBED] as const] : []),
+      ...parts.flatMap(({ slug, part }) => [
         ...(part.collection === undefined ? [] : [[`/${slug}`, part.collection] as const]),
         ...(part.one === undefined ? [] : [[`/${slug}/{${part.keyParameter}}`, part.one] as const]),
       ]),
-    ),
+    ]),
     components: {
       schemas: Object.fromEntries(parts.flatMap(({ part }) => Object.entries(part.schemas))),
       // Declared only where an operation points at it, as the other targets do.

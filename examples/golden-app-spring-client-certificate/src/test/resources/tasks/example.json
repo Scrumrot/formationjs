@@ -1,0 +1,62 @@
+{
+  "create": {
+    "title": "first title",
+    "notes": "first notes",
+    "done": true,
+    "priority": "low",
+    "dueOn": "2030-01-19"
+  },
+  "replace": {
+    "title": "second title",
+    "notes": "second notes",
+    "done": false,
+    "priority": "normal",
+    "dueOn": "2031-06-24"
+  },
+  "refused": [
+    {
+      "field": "title",
+      "that": "left out"
+    },
+    {
+      "field": "title",
+      "that": "null",
+      "value": null
+    },
+    {
+      "field": "title",
+      "that": "not a text",
+      "value": 7
+    },
+    {
+      "field": "title",
+      "that": "shorter than 1",
+      "value": ""
+    },
+    {
+      "field": "title",
+      "that": "longer than 200",
+      "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+      "field": "notes",
+      "that": "not a text",
+      "value": 7
+    },
+    {
+      "field": "done",
+      "that": "neither true nor false",
+      "value": "none of these"
+    },
+    {
+      "field": "priority",
+      "that": "none of its options",
+      "value": "none of these"
+    },
+    {
+      "field": "dueOn",
+      "that": "not a date",
+      "value": "none of these"
+    }
+  ]
+}

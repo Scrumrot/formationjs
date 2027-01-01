@@ -2321,12 +2321,41 @@ spring-service` writes a Gradle project, and `formation sync` and `formation add
    `examples/golden-app-spring` is the created project, held by
    `scripts/golden-app-java.mjs`: created, built offline, run in memory and on PostgreSQL,
    grown by a resource, a column and access rules, emptied, and broken on purpose.
+   `examples/golden-app-spring-client-certificate` and `examples/golden-app-spring-oidc` are
+   the two that authenticate, held by the same script.
+
+   Authentication is built (2026-12-31): `--auth client-certificate` and `--auth oidc`, and
+   `/whoami` with each. The classes that find out who is calling are the project's own, beside
+   `Application`, under the settings and rules the TypeScript and the Rust template have. The
+   service does not start with a setting that is missing or cannot mean what it says. A bearer
+   token is checked by Spring Security's `NimbusJwtDecoder` and its validators, from the one
+   dependency `spring-security-oauth2-jose`. Spring Security's filter chain is not in the
+   project: the generated handlers decide who may do what, and a second gate would have
+   defaults of its own. The key a token is checked with is chosen before the decoder is asked,
+   by the project's `ProviderKeys`, so a provider that is out of reach is a 500 and a token
+   that does not hold is nobody's. EdDSA is not taken, since the decoder's library needs
+   another one (Tink) for it. Neither way has been run against a real provider or proxy.
+
+   A security review of the two (2026-12-31, the classes line by line against the Rust and the
+   TypeScript ones, and the libraries' bytecode where a claim stood on it) found no way for a
+   request to be taken for a caller it is not. What it found is closed in the same change, each
+   with a test seen to fail first. Requests waited without limit, each on a thread, behind one
+   fetch of the keys: 64 may now, and keys are asked for ahead of time by one request. The
+   issuer was compared after the decoder had read it as an address, so `HTTPS://` and `/x/../`
+   passed: it is compared as text as well. An RSA key was measured by the bytes it was written
+   in. A key's own `exp`, `nbf` and `revoked` are read. Left, as in the other two
+   languages: a request with a token while the provider is away is answered 500, and what the
+   server logs for each of those is not held down. Left, and Java's alone: libraries are held
+   to a version by the lock file and not to a hash (`gradle/verification-metadata.xml`).
+
+   A write a browser sends for a page of another site is refused by a filter of the project's
+   (`CrossSite`), held to the list of cases the other two languages have. The routes' rule about
+   a body's type already refused such a write, and it is the second of the two here too.
 
    Not built, and each refused by name with no file written: CSV, a followed list, state
-   moves, a field only the app can fill, every `--auth` choice (and `/whoami` with it),
-   GraphQL, tools, a typed client, a web app in front of a Java service, any database but
-   PostgreSQL, and `formation adopt` and `formation resource` in Java. CSV has no key in a
-   config: the emitter alone can be asked for it.
+   moves, a field only the app can fill, GraphQL, tools, a typed client, a web app in front
+   of a Java service, any database but PostgreSQL, and `formation adopt` and `formation
+resource` in Java. CSV has no key in a config: the emitter alone can be asked for it.
 
    Not built, and with nothing to ask for them by: a health check, a container image,
    deployment files and a clean-room journey, a CI workflow in the template, and an

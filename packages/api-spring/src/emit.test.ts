@@ -636,6 +636,25 @@ describe("the description of the routes", () => {
     expect(described("Order").files[0]?.content).not.toContain("securitySchemes");
   });
 
+  it("describes the route that says who is calling, where there is one", () => {
+    const pathsOf = (identifies: boolean): readonly string[] => {
+      const { files } = emitSpringOpenApi({
+        resources: [resourceOf("Order")],
+        name: "shop",
+        version: "1",
+        basePackage: "com.example.shop",
+        identifies,
+      });
+
+      return Object.keys(
+        (JSON.parse(files[0]?.content ?? "") as Readonly<{ paths: object }>).paths,
+      );
+    };
+
+    expect(pathsOf(true)).toContain("/whoami");
+    expect(pathsOf(false)).toEqual(pathsOf(true).filter((path) => path !== "/whoami"));
+  });
+
   it("is refused where two resources would each file a schema under one name", () => {
     const { files, diagnostics } = described("Order", "OrderInput");
 
@@ -771,6 +790,24 @@ describe("the build", () => {
     // The build reads it there, and stops on one the service is not made for.
     expect(build().files[0]?.content).toContain("if (!(javaRelease in ['17', '21', '25'])) {");
     expect(build().files[0]?.content).toContain("options.release = javaRelease as int");
+  });
+
+  it("brings what checks a bearer token where one is sent, and no filter of anybody's", () => {
+    const sourceOf = (bearerTokens?: boolean): string =>
+      emitSpringBuild({
+        name: "shop",
+        basePackage: "shop",
+        ...(bearerTokens === undefined ? {} : { bearerTokens }),
+      }).files[0]?.content ?? "";
+    const libraries = (source: string): readonly string[] =>
+      [...source.matchAll(/^    implementation '([^']+)'$/gm)].map(([, name]) => name ?? "");
+
+    expect(libraries(sourceOf())).toEqual(["org.springframework.boot:spring-boot-starter-webmvc"]);
+    expect(sourceOf(false)).toBe(sourceOf());
+    expect(libraries(sourceOf(true))).toEqual([
+      "org.springframework.boot:spring-boot-starter-webmvc",
+      "org.springframework.security:spring-security-oauth2-jose",
+    ]);
   });
 
   it.each([undefined, "postgres" as const])(

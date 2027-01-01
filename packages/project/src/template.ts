@@ -193,9 +193,10 @@ export const templates: Readonly<Record<TemplateId, Template>> = {
       server: {
         api: "spring",
         db: "postgres",
-        // No "auth": nothing is generated for one yet. Left out and not
-        // "none", which would say that nobody is ever asked, and refuse the
-        // rules of a project that brings its own way of asking.
+        // Written out, as every template's is. A project that brings its own way
+        // of asking (an `Identify` bean) takes the key out, and is told so by
+        // the refusal of its rules beside "none".
+        auth: "none",
         out: "src/main/java/app",
         app: "src/main/java/app/Application.java",
         migrations: "src/main/resources/db/changelog/migrations",
@@ -203,7 +204,7 @@ export const templates: Readonly<Record<TemplateId, Template>> = {
       },
       resources: [{ schema: "schemas/task.json" }],
     },
-    options: {},
+    options: { auth: ["none", "oidc", "client-certificate"] },
   },
   // The service with a web app in front of it, and not a second service that
   // happens to look like the first: it is laid over the service template's own
@@ -903,6 +904,42 @@ const shown = (name: string): string =>
     (one) => `\\u${one.charCodeAt(0).toString(16).padStart(4, "0")}`,
   );
 
+/**
+ * A folder of a template that is the package of a Java project. Java wants a
+ * class in the folder its package names, and the package is the project's: so
+ * a class of a template's is in a folder of this name, and is written in as
+ * many as the package has parts. It is what a file says for the package too.
+ */
+const PACKAGE_FOLDER = "{{package}}";
+
+/**
+ * What `package` may be to name folders: names in lower case with dots between
+ * them, so nothing of it is a path. It is not the whole of what a Java package
+ * may be. The command line holds one to more before it gets here (a word Java
+ * keeps, a name Windows keeps: `packageProblem` in `api-spring`), and this
+ * package does not stand on that one.
+ */
+const PACKAGE = /^[a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)*$/;
+
+/**
+ * Where a file of a layer goes in a project, or nothing where that is in the
+ * package of a project that has none. The name of a file is never the
+ * package's: a file is not several.
+ */
+const placed = (path: string, basePackage: string): string | undefined => {
+  const names = published(path).split("/");
+  const folders = names.slice(0, -1);
+
+  return folders.includes(PACKAGE_FOLDER) && !PACKAGE.test(basePackage)
+    ? undefined
+    : [
+        ...folders.map((name) =>
+          name === PACKAGE_FOLDER ? basePackage.replaceAll(".", "/") : name,
+        ),
+        ...names.slice(-1),
+      ].join("/");
+};
+
 /** Everything under a directory that is not a directory. */
 const filesUnder = async (directory: string, prefix = ""): Promise<readonly Found[]> => {
   const entries = await readdir(directory, { withFileTypes: true });
@@ -1284,6 +1321,17 @@ const readLayer = async (
 
       if (found.link) return { problem: linkProblem(name, source) };
 
+      const lands = placed(found.path, variables.package);
+
+      if (lands === undefined) {
+        return {
+          problem: invalidTemplate(
+            `"${name}" is in the folder "${PACKAGE_FOLDER}", which is a Java project's package, and this project has none. Move it to a folder of the project, or write the template for a service in Java.`,
+            source,
+          ),
+        };
+      }
+
       const bytes = await readFile(source);
 
       // The one file that is no text, let through by its hash alone: see
@@ -1346,8 +1394,7 @@ const readLayer = async (
       // one that is read as a document: `JSON.parse` refuses it, so a
       // package.json saved that way was "not JSON" to this and sound to
       // every editor that showed it.
-      const path =
-        under === undefined ? published(found.path) : `${under}/${published(found.path)}`;
+      const path = under === undefined ? lands : `${under}/${lands}`;
       const manifest = manifests.includes(path);
       const held = manifest ? withoutByteOrderMark(text) : text;
       const content = (saying === undefined ? [held] : saying(path, held))
@@ -1517,9 +1564,15 @@ export const layerFileOf = async (
           (await placeOf(base.root, layer)).kind === "directory" ? await filesUnder(directory) : [];
 
         return files.flatMap((found) => {
-          const written = published(found.path);
+          // In whatever package the project has: the path says it, and nothing
+          // else here does.
+          const written = published(found.path)
+            .split(`${PACKAGE_FOLDER}/`)
+            .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+            .join("(?:[a-z0-9_]+/)+");
+          const at = base.under === undefined ? "" : `${base.under}/`;
 
-          return (base.under === undefined ? written : `${base.under}/${written}`) === path
+          return path.startsWith(at) && new RegExp(`^${written}$`).test(path.slice(at.length))
             ? [{ name: `${layer}/${found.path}`, source: join(directory, found.path) }]
             : [];
         });

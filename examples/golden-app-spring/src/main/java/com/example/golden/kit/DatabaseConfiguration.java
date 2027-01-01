@@ -39,7 +39,7 @@ public class DatabaseConfiguration {
     @Bean
     @ConfigurationProperties("spring.datasource.hikari")
     HikariDataSource dataSource(ConfigurableEnvironment environment) {
-        DatabaseUrl url = DatabaseUrl.read(DatabaseUrl.given(environment, "DATABASE_URL"));
+        DatabaseUrl url = DatabaseUrl.read(GivenSettings.given(environment, "DATABASE_URL"));
         String passwordFile = DatabasePassword.file(environment);
 
         return passwordFile == null ? url.pool() : url.pool(passwordFile);

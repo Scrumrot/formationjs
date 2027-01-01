@@ -69,6 +69,11 @@ export type SpringBuildInput = Readonly<{
   javaRelease?: number;
   /** Adds Postgres, Liquibase and the settings of both. */
   database?: "postgres";
+  /**
+   * Adds what checks a bearer token's signature, for a project whose callers
+   * send one. What reads the token is the template's and is not made here.
+   */
+  bearerTokens?: boolean;
 }>;
 
 export type SpringBuildOutput = Readonly<{
@@ -94,6 +99,19 @@ const DATABASE_DEPENDENCIES = `
     // Compiled against for one thing: which foreign key refused a write is on the driver's own
     // exception, and nowhere in Spring's.
     implementation 'org.postgresql:postgresql'
+`;
+
+/**
+ * What checks a bearer token: Spring Security's decoder and, with it, the
+ * library that does the arithmetic. The decoder alone. The starter
+ * (`spring-boot-starter-oauth2-resource-server`) would put a filter in front
+ * of every route, with rules of its own about who may pass, beside the ones the
+ * handlers are generated with.
+ */
+const TOKEN_DEPENDENCIES = `
+    // Checks a bearer token's signature and its claims: Spring Security's token decoder, and none of
+    // its filters. Who may do what is decided by the generated handlers, and by nothing else.
+    implementation 'org.springframework.security:spring-security-oauth2-jose'
 `;
 
 /**
@@ -136,7 +154,11 @@ check {
 }
 `;
 
-const buildSource = (basePackage: string, database: "postgres" | undefined): string =>
+const buildSource = (
+  basePackage: string,
+  database: "postgres" | undefined,
+  bearerTokens: boolean,
+): string =>
   `// What the plugins below bring to the build is locked too. This block comes first: Gradle takes
 // only a few kinds of block before the plugins, and has resolved them by the end of theirs.
 buildscript {
@@ -177,7 +199,7 @@ dependencies {
     // The versions Spring Boot was tested with, for everything below that names none.
     implementation platform(org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES)
     implementation 'org.springframework.boot:spring-boot-starter-webmvc'
-${database === undefined ? "" : DATABASE_DEPENDENCIES}
+${bearerTokens ? TOKEN_DEPENDENCIES : ""}${database === undefined ? "" : DATABASE_DEPENDENCIES}
     testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
 }
 
@@ -334,11 +356,12 @@ export const emitSpringBuild = ({
   basePackage,
   javaRelease = DEFAULT_JAVA_RELEASE,
   database,
+  bearerTokens = false,
 }: SpringBuildInput): SpringBuildOutput =>
   isJavaRelease(javaRelease)
     ? {
         files: [
-          { path: "build.gradle", content: buildSource(basePackage, database) },
+          { path: "build.gradle", content: buildSource(basePackage, database, bearerTokens) },
           { path: "settings.gradle", content: settingsSource(name) },
           { path: "gradle.properties", content: propertiesSource(javaRelease) },
           ...(database === undefined

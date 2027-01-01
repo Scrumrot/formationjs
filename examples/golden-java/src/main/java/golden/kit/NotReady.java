@@ -2,13 +2,16 @@
 // edited: code of your own goes in a file beside it.
 package golden.kit;
 
-/** Why the service cannot start, and what to do about it: each a sentence for whoever starts it. */
-final class NotReady extends RuntimeException {
+/**
+ * Why the service cannot start, and what to do about it: each a sentence or two for whoever starts
+ * it. They are printed as they are, so nothing in either may repeat a secret.
+ */
+public final class NotReady extends RuntimeException {
     private static final long serialVersionUID = 1L;
 
     private final String remedy;
 
-    NotReady(String message, String remedy) {
+    public NotReady(String message, String remedy) {
         super(message);
         this.remedy = remedy;
     }

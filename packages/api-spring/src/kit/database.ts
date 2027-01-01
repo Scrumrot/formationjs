@@ -604,6 +604,35 @@ public abstract class PostgresRepository<K, R, I> implements Repository<K, R, I>
 `,
   },
   {
+    name: "GivenSettings",
+    source: java`package %KIT%;
+
+import java.util.Objects;
+
+import org.springframework.core.env.ConfigurableEnvironment;
+
+/** Settings as they were given, for one that may hold anything: a password, or a list as JSON. */
+public final class GivenSettings {
+    private GivenSettings() {}
+
+    /**
+     * A setting as it was given, or null where it was not. Not what the environment says its
+     * property is: Spring fills in whatever stands between a dollar sign with an opening brace
+     * and a closing brace, and a password may hold those. A name it knows changes the password,
+     * and one it does not is a failure that repeats the whole value in a log.
+     */
+    public static String given(ConfigurableEnvironment environment, String name) {
+        return environment.getPropertySources().stream()
+                .map(source -> source.getProperty(name))
+                .filter(Objects::nonNull)
+                .map(Object::toString)
+                .findFirst()
+                .orElse(null);
+    }
+}
+`,
+  },
+  {
     name: "DatabaseUrl",
     source: java`package %KIT%;
 
@@ -611,14 +640,11 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import com.zaxxer.hikari.HikariDataSource;
 import com.zaxxer.hikari.util.Credentials;
-
-import org.springframework.core.env.ConfigurableEnvironment;
 
 /**
  * The database {@code DATABASE_URL} names, in the form every other program takes it:
@@ -655,21 +681,6 @@ record DatabaseUrl(String jdbcUrl, String user, String password, Map<String, Str
                     "options", "options",
                     "application_name", "ApplicationName",
                     "connect_timeout", "connectTimeout");
-
-    /**
-     * A setting as it was given, or null where it was not. Not what the environment says its
-     * property is: Spring fills in whatever stands between a dollar sign with an opening brace
-     * and a closing brace, and a password may hold those. A name it knows changes the password,
-     * and one it does not is a failure that repeats the whole value in a log.
-     */
-    static String given(ConfigurableEnvironment environment, String name) {
-        return environment.getPropertySources().stream()
-                .map(source -> source.getProperty(name))
-                .filter(Objects::nonNull)
-                .map(Object::toString)
-                .findFirst()
-                .orElse(null);
-    }
 
     static DatabaseUrl read(String url) {
         if (url == null) {
@@ -842,7 +853,7 @@ final class DatabasePassword {
 
     /** The file, or null where none is named. A name that is set and empty is one nobody set. */
     static String file(ConfigurableEnvironment environment) {
-        String given = DatabaseUrl.given(environment, NAMED_BY);
+        String given = GivenSettings.given(environment, NAMED_BY);
         String named = given == null ? "" : given.strip();
 
         return named.isEmpty() ? null : named;
@@ -938,7 +949,7 @@ public class MemoryByDefault implements EnvironmentPostProcessor {
                             + " and the run would end as if it had been.",
                     "Start the migration without the memory profile, and with DATABASE_URL set.");
         }
-        if (memory || migrating || DatabaseUrl.given(environment, "DATABASE_URL") != null) {
+        if (memory || migrating || GivenSettings.given(environment, "DATABASE_URL") != null) {
             return;
         }
         if (DatabasePassword.file(environment) != null) {
@@ -977,7 +988,7 @@ public class MemoryConfiguration {
     @Bean
     @Lazy(false)
     Memory memory(ConfigurableEnvironment environment) {
-        LOG.warn(said(DatabaseUrl.given(environment, "DATABASE_URL") != null));
+        LOG.warn(said(GivenSettings.given(environment, "DATABASE_URL") != null));
         return new Memory(Clock.systemUTC());
     }
 
@@ -999,13 +1010,16 @@ public class MemoryConfiguration {
     name: "NotReady",
     source: java`package %KIT%;
 
-/** Why the service cannot start, and what to do about it: each a sentence for whoever starts it. */
-final class NotReady extends RuntimeException {
+/**
+ * Why the service cannot start, and what to do about it: each a sentence or two for whoever starts
+ * it. They are printed as they are, so nothing in either may repeat a secret.
+ */
+public final class NotReady extends RuntimeException {
     private static final long serialVersionUID = 1L;
 
     private final String remedy;
 
-    NotReady(String message, String remedy) {
+    public NotReady(String message, String remedy) {
         super(message);
         this.remedy = remedy;
     }
@@ -1223,7 +1237,7 @@ public class DatabaseConfiguration {
     @Bean
     @ConfigurationProperties("spring.datasource.hikari")
     HikariDataSource dataSource(ConfigurableEnvironment environment) {
-        DatabaseUrl url = DatabaseUrl.read(DatabaseUrl.given(environment, "DATABASE_URL"));
+        DatabaseUrl url = DatabaseUrl.read(GivenSettings.given(environment, "DATABASE_URL"));
         String passwordFile = DatabasePassword.file(environment);
 
         return passwordFile == null ? url.pool() : url.pool(passwordFile);
@@ -2409,8 +2423,8 @@ class DatabasePasswordTest {
         String url = "postgres://ann:pa$" + "{x}word@db/shop";
         String file = "/run/$" + "{y}";
 
-        assertEquals(url, DatabaseUrl.given(told("DATABASE_URL", url), "DATABASE_URL"));
-        assertNull(DatabaseUrl.given(told("DATABASE_URL", url), "DATABASE_URI"));
+        assertEquals(url, GivenSettings.given(told("DATABASE_URL", url), "DATABASE_URL"));
+        assertNull(GivenSettings.given(told("DATABASE_URL", url), "DATABASE_URI"));
         assertEquals(file, DatabasePassword.file(told("DATABASE_PASSWORD_FILE", file)));
         // With a database named nothing is chosen, and nothing is said of the name.
         assertEquals("", String.join(" ", settled(told("DATABASE_URL", url)).getActiveProfiles()));

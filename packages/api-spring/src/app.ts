@@ -2,11 +2,13 @@ import type { Diagnostic, GeneratedFile } from "@formationjs/core";
 import type { Resource } from "@formationjs/resource";
 import { closedWhereUnstated, supports } from "@formationjs/resource";
 import type { Guard } from "@formationjs/server-kit";
+import { CALLER_PATH } from "@formationjs/server-kit";
 
 import { javaString } from "./java.js";
 import { java } from "./kit/file.js";
 import { KIT_FOLDER } from "./kit/index.js";
 import { folderOf, packageRefusal, testFolderOf } from "./packages.js";
+import { whoAmIFiles } from "./who-am-i.js";
 
 /**
  * The class the service is started with, and a test that starts it.
@@ -31,6 +33,11 @@ export type SpringAppInput = Readonly<{
   resources: readonly Resource[];
   /** The rules each resource was generated with, by its slug. One that is not here is open. */
   guards?: Readonly<Record<string, Pick<Guard, "access">>>;
+  /**
+   * Whether the project identifies its callers in a way its config names. It then answers who
+   * is calling at a route of its own, and does not start with nothing to find that out.
+   */
+  identifies?: boolean;
 }>;
 
 export type SpringAppOutput = Readonly<{
@@ -182,7 +189,11 @@ export const emitSpringApp = (input: SpringAppInput): SpringAppOutput => {
   const { basePackage, resources } = input;
   const diagnostics = packageRefusal(basePackage);
   const kit = `${basePackage}.${KIT_FOLDER}`;
-  const lists = listsOf(input).map((list) => `\n                    ${javaString(list)}`);
+  // Asked by a stranger, who is told that they are one.
+  const lists = [
+    ...listsOf(input),
+    ...(input.identifies === true ? [`200 ${CALLER_PATH}`] : []),
+  ].map((list) => `\n                    ${javaString(list)}`);
   const gaps: Readonly<Record<string, string>> = {
     "%BASE%": basePackage,
     "%KIT%": kit,
@@ -202,6 +213,7 @@ export const emitSpringApp = (input: SpringAppInput): SpringAppOutput => {
               path: `${testFolderOf(basePackage)}/${APPLICATION}Test.java`,
               content: filled(TEST),
             },
+            ...(input.identifies === true ? whoAmIFiles(basePackage) : []),
           ],
     diagnostics,
   };
