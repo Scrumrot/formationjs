@@ -478,7 +478,7 @@ describe("what a change reaches", () => {
       .filter((path) => path.startsWith("examples/golden-rust/typescript/"))
       .map((path) => `${path}/routes.ts`);
 
-    expect(new Set(direct).size).toBe(9);
+    expect(new Set(direct).size).toBe(10);
     expect(further.length).toBeGreaterThan(2);
     [...direct, ...further].forEach((path) =>
       expect(jobsFor([path]), path).toEqual([...RUST, ...JAVA]),
@@ -495,7 +495,7 @@ describe("what a change reaches", () => {
       ).matchAll(/"\.\.\/(golden-rust\/[^"]+\.json)"/g),
     ].map(([, path]) => `examples/${path}`);
 
-    expect(read.length).toBe(3);
+    expect(read.length).toBe(4);
     [...read, "examples/golden-rust/guarded/migrations/0001_create_tables.sql"].forEach((path) =>
       expect(jobsFor([path]), path).toEqual([...RUST, ...JAVA]),
     );

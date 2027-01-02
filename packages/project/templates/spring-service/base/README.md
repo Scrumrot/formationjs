@@ -159,6 +159,16 @@ the route's own body under `extensions`, and the response itself is a `200`.
 The graph asks the generated routes of a resource and no others. A controller of your own for
 the same records, under rules of its own, is not reached through `/graphql`.
 
+With `"subgraph"` in place of `"graph"` it is a federated subgraph (Apollo Federation 2): one of
+several services whose schemas a gateway joins into one. It answers the same, and three things
+besides. Its schema marks each type that can be read by its key (`@key`). `_service` answers that
+schema to anybody. `_entities` answers the records a gateway names by their keys, each as a read by
+the resource's own handler, under the same rules and with the same entry on record, and no more
+than 201 in one request. It needs the same library and no other.
+
+Keep a subgraph on a network only the gateway is on, and have the gateway pass on who is calling as
+a client would say it, since this service decides for itself who may read what.
+
 ## Who is calling
 
 `"auth"` under `"server"` in `formation.config.json` says whether this service authenticates
@@ -446,6 +456,6 @@ overlay that goes with it) are not built for Java yet.
 ## What is not here yet
 
 Deployment files for AWS, a check of the libraries against known vulnerabilities, a time limit on a
-request, lists as CSV, lists that can be followed, states with moves, a federated GraphQL
-subgraph, tools for an agent, and a web app. A config or a schema that asks for one of formation's
-own features is refused by name, and nothing is written.
+request, lists as CSV, lists that can be followed, states with moves, tools for an agent, and a web
+app. A config or a schema that asks for one of formation's own features is refused by name, and
+nothing is written.

@@ -1390,6 +1390,9 @@ importers:
       '@formationjs/server-kit':
         specifier: workspace:*
         version: link:../../packages/server-kit
+      '@theguild/federation-composition':
+        specifier: ^0.30.0
+        version: 0.30.0(graphql@16.15.0)
       '@types/node':
         specifier: ^22.20.7
         version: 22.20.7

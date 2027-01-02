@@ -243,7 +243,6 @@ describe("formation create --template spring-service", () => {
     [{ auth: "saml" }, "saml"],
     [{ ui: "mui" }, "--ui"],
     [{ tests: "browser" }, "--tests"],
-    [{ graphql: "subgraph" }, "hono, express, fastify or axum"],
     [{ mcp: "tools" }, "beside --api hono"],
     [{ api: "hono" }, "service (hono, express, fastify)"],
     [{ template: "service", api: "spring" }, "create from spring-service"],
@@ -265,7 +264,6 @@ describe("what a Java project's config may say", () => {
     // Every resource then has to say who may ask it what.
     [{ auth: "oidc" }, '"access"'],
     [{ auth: "saml" }, "saml"],
-    [{ graphql: "subgraph" }, "graphql"],
     [{ mcp: "tools" }, "mcp"],
     [{ client: "fetch" }, "client"],
     [{ db: undefined }, 'add "db" postgres'],

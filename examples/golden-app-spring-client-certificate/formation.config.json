@@ -6,7 +6,8 @@
     "out": "src/main/java/com/example/golden",
     "app": "src/main/java/com/example/golden/Application.java",
     "migrations": "src/main/resources/db/changelog/migrations",
-    "openapi": "/openapi.json"
+    "openapi": "/openapi.json",
+    "graphql": "subgraph"
   },
   "resources": [
     {

@@ -35,10 +35,14 @@
 //   caller it should not, put into a copy, is noticed by the project's own test.
 // - A project created open starts asking: "auth" is set, and `formation sync`
 //   and `formation upgrade` write what was not there.
-// - Created to answer GraphQL as well (the one that checks tokens is), its jar
+// - Created to answer GraphQL as well (the one that checks tokens as a graph, the
+//   one that reads a certificate as a subgraph, and the first with none), its jar
 //   is asked over GraphQL for what it was asked by a route: by nobody, by a
 //   caller without the role and by one with it, and what was stored and put on
 //   record is read again. Its lock files are what Gradle itself writes.
+// - The subgraph's jar is asked what a gateway asks as well: its schema, by
+//   nobody, and a record by its key, by one who may read it and by one who may
+//   not. What each is told is what the route tells them, and so is the record of it.
 // - A project created without GraphQL is given it: "graphql" is set, `formation
 //   sync` says what to add to the build and then to the lock files, and with
 //   both done it has the files of one that was created with it.
@@ -233,19 +237,35 @@ recreated(directory, NAME);
 const CERTIFIED_NAME = "golden-app-spring-client-certificate";
 const TOKENED_NAME = "golden-app-spring-oidc";
 
-recreated(`examples/${CERTIFIED_NAME}`, CERTIFIED_NAME, ["--auth", "client-certificate"]);
+// As a subgraph, so that one created project is each of the three: a subgraph, a
+// graph, and neither.
+recreated(`examples/${CERTIFIED_NAME}`, CERTIFIED_NAME, [
+  ...["--auth", "client-certificate"],
+  ...["--graphql", "subgraph"],
+]);
 // With GraphQL beside its routes: the one with the most in its lock file, and with
 // callers that a rule can tell apart.
 recreated(`examples/${TOKENED_NAME}`, TOKENED_NAME, ["--auth", "oidc", "--graphql", "graph"]);
 
 // ---- The faults --------------------------------------------------------------
 
+/** Where a record a gateway asked for is read, and the same read by another hand. */
+const ENTITY_READ = "Object record = one(named.type(), named.key(), spot.in(found.size()));";
+const entityReadBy = (by) =>
+  [
+    "Answer answer =",
+    "                    handlers.get(named.type()).read(new Intake.By(" + by + "), named.key());",
+    "            Object record =",
+    "                    answer.status() == 404 ? null : body(answer, spot.in(found.size()));",
+  ].join("\n");
+
 /**
  * Each a mistake in what the project holds, and the test of its own that has to
  * notice. `inPostgres` is one only the tests that need a database can see.
  * `app` is the project it is put in, where that is not the first. `ruled` is
  * one that only shows where a write asks for a role, which the project is given
- * before the fault is put into it.
+ * before the fault is put into it, and `audited` one that shows where reads are
+ * put on record besides.
  */
 const FAULTS = [
   {
@@ -612,6 +632,42 @@ const FAULTS = [
     ].join("\n"),
     noticed: "GraphqlTest",
   },
+  // ---- What a gateway asks of a subgraph, answered past what a route goes through.
+  {
+    app: CERTIFIED_NAME,
+    ruled: true,
+    what: "a record a gateway asks for is read as the gateway, whoever is calling",
+    path: `${MAIN}/kit/GraphRun.java`,
+    from: ENTITY_READ,
+    to: entityReadBy('Caller.of("gateway", "maintainer"), by.arrival()'),
+    noticed: "GraphqlTest",
+  },
+  {
+    app: CERTIFIED_NAME,
+    ruled: true,
+    audited: true,
+    what: "a record a gateway reads is not put on record",
+    path: `${MAIN}/kit/GraphRun.java`,
+    from: ENTITY_READ,
+    to: entityReadBy("by.caller(), null"),
+    noticed: "GraphqlTest",
+  },
+  {
+    app: CERTIFIED_NAME,
+    what: "the records a gateway names are not counted as reads",
+    path: `${MAIN}/kit/GraphWalk.java`,
+    from: "        calls += at.each() * listed.many();\n",
+    to: "",
+    noticed: "GraphqlTest",
+  },
+  {
+    app: CERTIFIED_NAME,
+    what: "the schema is answered under as many names as a request gives it",
+    path: `${MAIN}/kit/GraphWalk.java`,
+    from: "case QUERY, MUTATION -> isRenamed && name.equals(GraphEntities.SERVICE);",
+    to: "case QUERY, MUTATION -> isRenamed && name.isEmpty();",
+    noticed: "GraphqlTest",
+  },
 ];
 
 const failuresIn = (folder) => {
@@ -624,10 +680,14 @@ const failuresIn = (folder) => {
         .filter((name) => /<(?:failure|error)\b/.test(readFileSync(join(results, name), "utf8")));
 };
 
-/** A project whose every resource is for somebody signed in to read, and for a role to write. */
-const ruled = (folder) => {
+/**
+ * A project whose every resource is for somebody signed in to read, and for a role
+ * to write. With `audited`, every read of one is put on record too.
+ */
+const ruled = (folder, audited = false) => {
   configured(folder, (config) => ({
     ...config,
+    server: { ...config.server, ...(audited ? { audit: "reads-and-writes" } : {}) },
     resources: config.resources.map((entry) => ({
       ...entry,
       access: { read: "signed-in", write: ["maintainer"] },
@@ -639,7 +699,7 @@ const ruled = (folder) => {
 const planted = (fault, at) => {
   const copy = copied(`fault-${at}`, fault.app && join(root, "examples", fault.app));
 
-  if (fault.ruled === true) ruled(copy);
+  if (fault.ruled === true) ruled(copy, fault.audited);
 
   swap(copy, fault.path, fault.from, fault.to);
 
@@ -1212,6 +1272,7 @@ const ASKING = [
   {
     auth: "client-certificate",
     name: CERTIFIED_NAME,
+    graphql: "subgraph",
     challenge: "ClientCertificate",
     unset: ["CLIENT_CERT_SUBJECT_HEADER"],
     withCallers: (body) =>
@@ -1237,7 +1298,7 @@ const ASKING = [
   {
     auth: "oidc",
     name: TOKENED_NAME,
-    graphql: true,
+    graphql: "graph",
     challenge: "Bearer",
     unset: ["OIDC_ISSUER", "OIDC_AUDIENCE", "OIDC_JWKS_URL"],
     withCallers: (body) =>
@@ -1359,9 +1420,81 @@ const askedOverGraph = async (service, { maintainer, another, routes }) => {
     ((await over({}, query)).json.data?.task ?? null) === null,
     "nobody read a record over GraphQL",
   );
+
+  return made;
 };
 
-for (const { auth, name, challenge, unset, withCallers, graphql = false } of ASKING) {
+const NO_TASK = "00000000-0000-4000-8000-000000000000";
+
+/**
+ * The same service asked what a gateway asks: its schema, and a record by its key,
+ * as somebody who may read it and as nobody. Each is held to the route's answer.
+ */
+const askedByAGateway = async (service, { maintainer, another, made, schema }) => {
+  const over = (headers, body) =>
+    sent(service, "/graphql", {
+      method: "POST",
+      headers: { ...json, ...headers },
+      body: JSON.stringify(body),
+    });
+  const byRoute = (headers) => sent(service, `/tasks/${made.id}`, { headers });
+  const entities = (headers, ids) =>
+    over(headers, {
+      query:
+        "query ($r: [_Any!]!) { _entities(representations: $r) { __typename ... on Task { id title } } }",
+      variables: { r: ids.map((id) => ({ __typename: "Task", id })) },
+    });
+  const described = await over({}, { query: "{ _service { sdl } }" });
+  const renamed = await over({}, { query: "{ s: _service { sdl } }" });
+
+  held(described.json.data?._service?.sdl === schema, "the schema is not the one it was built of");
+  held(renamed.status === 422, `its schema under another name was answered ${renamed.status}`);
+
+  const refused = await byRoute({});
+  const nobody = await entities({}, [made.id, NO_TASK]);
+
+  held(refused.status === 401, `nobody read the record by its route: ${refused.status}`);
+  held(
+    JSON.stringify(nobody.json.data) === JSON.stringify({ _entities: [null, null] }) &&
+      nobody.challenge === refused.challenge &&
+      JSON.stringify(nobody.json.errors.map((one) => one.extensions)) ===
+        JSON.stringify([refused.json, refused.json]),
+    `a gateway with nobody behind it was answered ${JSON.stringify(nobody)}`,
+  );
+
+  const read = await byRoute(another.headers);
+  const somebody = await entities(another.headers, [made.id, NO_TASK, made.id]);
+  const record = { __typename: "Task", id: read.json.id, title: read.json.title };
+
+  held(read.status === 200, `the route answered ${read.status}`);
+  held(
+    JSON.stringify(somebody.json) ===
+      JSON.stringify({ data: { _entities: [record, null, record] } }),
+    `a gateway with somebody behind it was answered ${JSON.stringify(somebody)}`,
+  );
+
+  const many = await entities(
+    maintainer.headers,
+    Array.from({ length: 202 }, () => made.id),
+  );
+
+  held(many.status === 422, `202 records in one request were answered ${many.status}`);
+};
+
+/** Who read the one record, in `askedOverGraph` and then in `askedByAGateway`, and how it went. */
+const readsDue = ({ maintainer, another }) => [
+  { who: another.subject, status: 200 },
+  { who: another.subject, status: 200 },
+  { who: "anonymous", status: 401 },
+  { who: "anonymous", status: 401 },
+  { who: "anonymous", status: 401 },
+  { who: another.subject, status: 200 },
+  // Once, though the request names it twice.
+  { who: another.subject, status: 200 },
+  { who: maintainer.subject, status: 422 },
+];
+
+for (const { auth, name, challenge, unset, withCallers, graphql } of ASKING) {
   const created = join(root, "examples", name);
 
   say(`--auth ${auth}: a sync of it changes nothing`);
@@ -1379,9 +1512,9 @@ for (const { auth, name, challenge, unset, withCallers, graphql = false } of ASK
   // The build that may fetch: see the top of this file.
   built(created, ["check", "bootJar"], { online: auth === "oidc" });
 
-  if (graphql) {
-    say(`--auth ${auth} --graphql graph: its lock files are the ones Gradle writes`);
-    const locked = copied("locked", created);
+  {
+    say(`--auth ${auth} --graphql ${graphql}: its lock files are the ones Gradle writes`);
+    const locked = copied(`locked-${auth}`, created);
 
     built(locked, ["dependencies", "--write-locks"]);
     ["gradle.lockfile", "buildscript-gradle.lockfile"].forEach((file) => {
@@ -1403,8 +1536,9 @@ for (const { auth, name, challenge, unset, withCallers, graphql = false } of ASK
 
   say(`--auth ${auth}: with a role asked for by a write, it is as sound`);
   const copy = copied(auth, created);
+  const isSubgraph = graphql === "subgraph";
 
-  ruled(copy);
+  ruled(copy, isSubgraph);
   built(copy, ["check", "bootJar"], { database: databaseUrl });
 
   /** Asked as each of them, with the records in memory or in Postgres. */
@@ -1465,11 +1599,19 @@ for (const { auth, name, challenge, unset, withCallers, graphql = false } of ASK
         const listed = (await list(maintainer.headers)).json;
 
         held(listed.items.length === 1, `the list is ${JSON.stringify(listed)}`);
-        if (graphql) {
-          await askedOverGraph(service, {
+
+        const madeOverGraph = await askedOverGraph(service, {
+          maintainer,
+          another,
+          routes: { nobody, refused, elsewhere },
+        });
+
+        if (isSubgraph) {
+          await askedByAGateway(service, {
             maintainer,
             another,
-            routes: { nobody, refused, elsewhere },
+            made: madeOverGraph,
+            schema: reading(copy)("src/main/resources/schema.graphqls"),
           });
         }
         held(
@@ -1483,18 +1625,20 @@ for (const { auth, name, challenge, unset, withCallers, graphql = false } of ASK
           `whoami says ${JSON.stringify(await whoAmI(maintainer.headers))}`,
         );
         await stored?.();
+
+        return madeOverGraph;
       })().then(
-        () => undefined,
-        (problem) => problem,
+        (madeOverGraph) => ({ madeOverGraph }),
+        (problem) => ({ problem }),
       );
 
       await service.stop();
-      if (asked !== undefined) throw asked;
+      if (asked.problem !== undefined) throw asked.problem;
 
-      const recorded = recordedIn(service.printed).map(({ caller, status }) => ({
-        who: caller?.subject ?? caller?.kind,
-        status,
-      }));
+      const entries = recordedIn(service.printed);
+      const who = ({ caller, status }) => ({ who: caller?.subject ?? caller?.kind, status });
+      const isRead = ({ operation }) => operation === "read" || operation === "list";
+      const recorded = entries.filter((entry) => !isRead(entry)).map(who);
       const nobodys = 1 + Object.keys(impostors).length;
       const expected = [
         ...Array.from({ length: nobodys }, () => ({ who: "anonymous", status: 401 })),
@@ -1502,18 +1646,25 @@ for (const { auth, name, challenge, unset, withCallers, graphql = false } of ASK
         { who: maintainer.subject, status: 201 },
         // The same three over GraphQL. What was refused for where it came from, or
         // asked by another method, reached no handler, by either way in.
-        ...(graphql
-          ? [
-              { who: "anonymous", status: 401 },
-              { who: another.subject, status: 403 },
-              { who: maintainer.subject, status: 201 },
-            ]
-          : []),
+        { who: "anonymous", status: 401 },
+        { who: another.subject, status: 403 },
+        { who: maintainer.subject, status: 201 },
       ];
 
       held(
         JSON.stringify(recorded) === JSON.stringify(expected),
         `the audit record says ${JSON.stringify(recorded)}`,
+      );
+      // Of the one record both ways in were asked for. Where reads are not put on
+      // record there is none of them, and so none to hold.
+      const reads = entries.filter(isRead);
+      const ofIt = reads.filter(({ key }) => key === asked.madeOverGraph.id).map(who);
+
+      held(
+        isSubgraph
+          ? JSON.stringify(ofIt) === JSON.stringify(readsDue({ maintainer, another }))
+          : reads.length === 0,
+        `the audit record says of who read it ${JSON.stringify(isSubgraph ? ofIt : reads)}`,
       );
       secrets.forEach((secret) =>
         held(
@@ -1540,7 +1691,7 @@ for (const { auth, name, challenge, unset, withCallers, graphql = false } of ASK
       );
       await walked({ DATABASE_URL: url }, async () =>
         held(
-          (await query(`select 1 from "SCHEMA"."tasks"`)).rowCount === (graphql ? 2 : 1),
+          (await query(`select 1 from "SCHEMA"."tasks"`)).rowCount === 2,
           "the rows are not the ones that were made",
         ),
       );

@@ -17,6 +17,13 @@ export const JAR = fileURLToPath(new URL("../build/libs/golden-java-0.0.1.jar", 
 
 export const isBuilt = (): boolean => existsSync(JAR);
 
+/** What it makes of the second project, which serves a subgraph (`joined/`). */
+export const JOINED_JAR = fileURLToPath(
+  new URL("../joined/build/libs/golden-java-joined-0.0.1.jar", import.meta.url),
+);
+
+export const isJoinedBuilt = (): boolean => existsSync(JOINED_JAR);
+
 /** The JDK the build ran on, which is the one `JAVA_HOME` names where it names one. */
 export const JAVA =
   process.env["JAVA_HOME"] === undefined ? "java" : join(process.env["JAVA_HOME"], "bin", "java");
@@ -39,11 +46,11 @@ const AUDITED = '{"log":"audit",';
 const PROPERTIES_LAUNCHER = "org.springframework.boot.loader.launch.PropertiesLauncher";
 
 /**
- * One JVM for a whole run. It is told on its standard input to start a service
+ * One JVM of each jar for a whole run. It is told on its standard input to start a service
  * and says which port it is on, and it ends when that input does, which is
  * when this process is over however it ends.
  */
-const startMachine = (): Machine => {
+const startMachine = (jar: string): Machine => {
   // Without a DATABASE_URL of this shell's. Each service is told its database
   // as it is started, and one named around that is most often the database a
   // developer works on, which no case here should reach.
@@ -52,7 +59,7 @@ const startMachine = (): Machine => {
     JAVA,
     // The jar's own class is the service. The one that hands out services is
     // started by name, by the loader Boot puts in every jar.
-    ["-Dloader.main=golden.Services", "-cp", JAR, PROPERTIES_LAUNCHER],
+    ["-Dloader.main=golden.Services", "-cp", jar, PROPERTIES_LAUNCHER],
     { env: inherited },
   );
   // Whoever is waiting for a port, in the order they asked: the JVM starts one
@@ -103,18 +110,18 @@ const startMachine = (): Machine => {
   };
 };
 
-// Started by the first case that asks, and kept: held in a list because it is
+// Started by the first case that asks, and kept: held by its jar because it is
 // made once and then only read.
-const machines: Machine[] = [];
+const machines = new Map<string, Machine>();
 
-const machine = (): Machine => {
-  const [running] = machines;
+const machine = (jar: string): Machine => {
+  const running = machines.get(jar);
 
   if (running !== undefined) return running;
 
-  const started = startMachine();
+  const started = startMachine(jar);
 
-  machines.push(started);
+  machines.set(jar, started);
   return started;
 };
 
@@ -142,8 +149,12 @@ export type Heard = Readonly<{
  * migrated first. "ruled" is the one with rules on what is otherwise anyone's
  * (`Ruled.java`).
  */
-const started = async (url?: string, how: "start" | "ruled" = "start"): Promise<Heard> => {
-  const { tell, listening, entry, before } = machine();
+const started = async (
+  url?: string,
+  how: "start" | "ruled" = "start",
+  jar: string = JAR,
+): Promise<Heard> => {
+  const { tell, listening, entry, before } = machine(jar);
   const listens = listening();
 
   tell(url === undefined ? how : `${how} ${url}`);
@@ -231,6 +242,9 @@ export const javaHeardOn = (url: string): Promise<Heard> => started(url);
 
 /** The service under the rules of `Ruled.java`, in memory or over a schema a case made. */
 export const javaRuled = (url?: string): Promise<Heard> => started(url, "ruled");
+
+/** The service of the second project, a subgraph, in memory or over a schema a case made. */
+export const javaJoined = (url?: string): Promise<Heard> => started(url, "start", JOINED_JAR);
 
 /**
  * A request in the very header lines given, over a connection of its own: see

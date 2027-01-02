@@ -66,13 +66,12 @@ describe("resolving the server half of a stack", () => {
         server: { api: "spring", database: "postgres", auth },
       });
     });
-    expect(resolveServer({ api: "spring", database: "postgres", graphql: "graph" })).toEqual({
-      kind: "valid",
-      server: { api: "spring", database: "postgres", graphql: "graph" },
+    ["graph", "subgraph"].forEach((graphql) => {
+      expect(resolveServer({ api: "spring", database: "postgres", graphql })).toEqual({
+        kind: "valid",
+        server: { api: "spring", database: "postgres", graphql },
+      });
     });
-    expect(messages({ api: "spring", database: "postgres", graphql: "subgraph" }).join()).toMatch(
-      /graphql "subgraph" is built beside --api hono, express, fastify or axum,.*Beside --api spring it is on the roadmap/,
-    );
     expect(messages({ api: "spring", database: "postgres", mcp: "tools" }).join()).toMatch(
       /mcp "tools" is built beside --api .*Beside --api spring it is on the roadmap/,
     );
@@ -191,17 +190,14 @@ describe("resolving the server half of a stack", () => {
     expect(messages({ database: "postgres", graphql: "graph" })).toEqual([
       'graphql "graph" is served beside a service\'s routes, through the handlers they ask, so it needs --api hono, express, fastify, axum or spring beside it.',
     ]);
-    // As a subgraph it is built beside the same four, and refused by name beside
-    // the one a graph is refused beside.
-    (["hono", "express", "fastify", "axum"] as const).forEach((api) => {
+    // As a subgraph it is built beside the same five, so there is no framework
+    // left that a graph is built beside and a subgraph is refused beside.
+    (["hono", "express", "fastify", "axum", "spring"] as const).forEach((api) => {
       expect(resolveServer({ api, database: "postgres", graphql: "subgraph" })).toEqual({
         kind: "valid",
         server: { api, database: "postgres", graphql: "subgraph" },
       });
     });
-    expect(messages({ api: "spring", database: "postgres", graphql: "subgraph" })).toEqual([
-      'graphql "subgraph" is built beside --api hono, express, fastify or axum, where it answers queries and mutations. Beside --api spring it is on the roadmap but not implemented yet.',
-    ]);
     expect(messages({ api: "hono", graphql: "/graphql" })).toEqual([
       'Unknown graphql "/graphql". Known: none, graph, subgraph.',
     ]);
@@ -216,7 +212,7 @@ describe("resolving the server half of a stack", () => {
     expect(graphIds.map((id) => [id, graphs[id].status, graphs[id].frameworks])).toEqual([
       ["none", "available", []],
       ["graph", "available", ["hono", "express", "fastify", "axum", "spring"]],
-      ["subgraph", "available", ["hono", "express", "fastify", "axum"]],
+      ["subgraph", "available", ["hono", "express", "fastify", "axum", "spring"]],
     ]);
   });
 
@@ -244,9 +240,8 @@ describe("resolving the server half of a stack", () => {
       kind: "valid",
       server: { api: "hono", database: "postgres", auth: "oidc", graphql: "graph", mcp: "tools" },
     });
-    // Beside each of the others it is refused in the registry's words, as a
-    // subgraph is beside Axum: where it is built, what it does there, and that
-    // the rest is not built yet.
+    // Beside each of the others it is refused in the registry's words: where it
+    // is built, what it does there, and that the rest is not built yet.
     expect(
       (["express", "fastify", "axum"] as const).map((api) => messages({ api, mcp: "tools" })),
     ).toEqual(
@@ -285,9 +280,9 @@ describe("resolving the server half of a stack", () => {
       about({ mcp: "a", graphql: "b", auth: "c", client: "d", database: "e", api: "f" }),
     ).toEqual(["api", "database", "client", "auth", "graphql", "mcp"]);
     expect(about({ api: "hono", database: "mysql" })).toEqual(["database"]);
-    expect(about({ api: "spring", database: "postgres", graphql: "subgraph" })).toEqual([
-      "graphql",
-    ]);
+    // A subgraph is built beside every framework, so what is left to be its
+    // fault is having no framework at all.
+    expect(about({ database: "postgres", graphql: "subgraph" })).toEqual(["graphql"]);
     expect(about({ api: "express", mcp: "tools" })).toEqual(["mcp"]);
     expect(about({ database: "postgres", client: "fetch" })).toEqual(["client"]);
     expect(about({ database: "postgres", auth: "oidc" })).toEqual(["auth"]);

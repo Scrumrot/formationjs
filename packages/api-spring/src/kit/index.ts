@@ -6,7 +6,7 @@ import { javaString } from "../java.js";
 import { translatePattern } from "../pattern.js";
 import { DATABASE_FILES } from "./database.js";
 import type { KitFile } from "./file.js";
-import { GRAPH_FILES } from "./graph.js";
+import { graphFiles } from "./graph.js";
 import { GUARD_FILES } from "./guard.js";
 import { GUARD_TEST_FILES } from "./guard-tests.js";
 import { DATABASE_HEALTH_FILES, HEALTH_FILES, READY_PATH } from "./health.js";
@@ -35,10 +35,11 @@ const FILES: readonly KitFile[] = [
 /**
  * Every class of the kit a resource's files can see. The database's are among
  * them for a project without one too: it may have one tomorrow, and a
- * resource's name should not stop being allowed on that day.
+ * resource's name should not stop being allowed on that day. So are those only
+ * a subgraph has.
  */
 export const KIT_CLASSES: readonly string[] = [
-  ...[...FILES, ...DATABASE_FILES, ...DATABASE_HEALTH_FILES, ...GRAPH_FILES]
+  ...[...FILES, ...DATABASE_FILES, ...DATABASE_HEALTH_FILES, ...graphFiles(true)]
     .filter((file) => file.test !== true)
     .map((file) => file.name),
   // Written with the description of the routes (`openapi.ts`) and for a project that

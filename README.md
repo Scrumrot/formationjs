@@ -313,14 +313,15 @@ project's `package.json` (for `--graphql` on a service in Rust, two crates in it
 the range `formation sync` names to a project that set the
 key by hand, and writes those files in the same run. `--mcp` has no package to list. So
 nothing is left to add by hand: the
-project's next `formation sync` writes nothing and asks for no package. Eight projects
+project's next `formation sync` writes nothing and asks for no package. Nine projects
 made this way are kept in this repository, and formation's own checks compile each and
 run its tests. Three of them answer GraphQL from Rust: `examples/golden-app-axum-oidc` (as a
 subgraph), `examples/golden-app-axum-fullstack` and `examples/golden-app-axum-single`. Three are
 `service` with `--graphql graph`, one to a framework:
 `examples/golden-app-oidc` on Hono with `--auth oidc`, `examples/golden-app-express`
 and `examples/golden-app-fastify`. The one on Hono has `--mcp tools` as well.
-One answers GraphQL from Java, `examples/golden-app-spring-oidc`.
+Two answer GraphQL from Java: `examples/golden-app-spring-oidc`, and as a subgraph
+`examples/golden-app-spring-client-certificate`.
 `examples/golden-app-fullstack-oidc` is `fullstack`
 on Hono with `--auth oidc` and `--data tanstack-query`. `none` is taken for each and is
 what leaving the option out means.
@@ -2018,8 +2019,8 @@ from. [`examples/golden-app-spring`](./examples/golden-app-spring) is its commit
 recreates it, builds it on Java 17, 21 and 25, runs it in memory and on a Postgres server, and
 puts faults into it that its own tests have to notice.
 
-`--graphql graph` has it answer GraphQL too, at `POST /graphql`
-([GraphQL from a service in Java](#graphql-from-a-service-in-java)).
+`--graphql graph` has it answer GraphQL too, at `POST /graphql`, and `--graphql subgraph` as
+a federated subgraph ([GraphQL from a service in Java](#graphql-from-a-service-in-java)).
 
 `--auth oidc` and `--auth client-certificate` create one that authenticates its callers, by a
 bearer token or by what a proxy says of a client certificate ([Who may call it](#who-may-call-it)).
@@ -2039,9 +2040,8 @@ Clean-room journeys walk the image and the compose file for each `--auth`
 to a cluster yet.
 
 It has less than the other templates so far. It has no Terraform and no overlay for AWS. It refuses
-by name, before a file is written, a web app or a typed client,
-a federated subgraph, tools, CSV, a followed list, a state with moves, a field only the app can fill, and any
-database but Postgres. `formation adopt` and `formation resource` do not write Java.
+by name, before a file is written, a web app or a typed client, tools, CSV, a followed list, a
+state with moves, a field only the app can fill, and any database but Postgres. `formation adopt` and `formation resource` do not write Java.
 
 `rust-fullstack` is that crate with the app in front of it, and is put together the way
 `fullstack` is: the `rust-service` template's files, with the same parts laid over them.
@@ -2893,7 +2893,8 @@ Not built: a list that is followed (subscriptions), and Java (Spring Boot).
 
 #### A federated subgraph
 
-From 0.9.0 a project on Hono, Express, Fastify or Axum can be a subgraph of Apollo Federation 2:
+From 0.9.0 a project on any of the five frameworks (Hono, Express, Fastify, Axum or Spring) can
+be a subgraph of Apollo Federation 2:
 one of several services whose schemas a gateway joins into one. Say `"subgraph"` where the
 project would say `"graph"`, or create it so:
 
@@ -2911,8 +2912,8 @@ same handlers, and three things besides:
   (`graphql/entity-unkeyed`).
 - **`_service { sdl }`** answers the schema's text, which is what a gateway's schema is
   composed from. It is answered to anybody, in a project that identifies its callers too,
-  and it is the text in `src/graphql/schema.ts` (`src/app/graphql/schema.rs` in Rust).
-  `__schema` and `__type` stay refused.
+  and it is the text in `src/graphql/schema.ts` (`src/app/graphql/schema.rs` in Rust,
+  `src/main/resources/schema.graphqls` in Java). `__schema` and `__type` stay refused.
 - **`_entities(representations: ...)`** answers the record each representation names, in the
   order they were sent. Each is a read by the resource's own handler: the access rules, the
   record rules and the entry on record are the ones of its route. A record that is not
@@ -2982,7 +2983,8 @@ for these:
 - Where a query does not fit the schema, the place the message gives may be another.
 - Records are read one after another, and not side by side.
 
-It is refused beside Spring, where it is not built yet.
+What differs in Java is under
+[GraphQL from a service in Java](#graphql-from-a-service-in-java).
 
 #### GraphQL from a service in Rust
 
@@ -3063,8 +3065,17 @@ Gradle would write them.
   For each resource that has a create and a list, and whose whole input GraphQL can say, it
   sends the same create over GraphQL and by the route, as nobody, as somebody with no role and
   as somebody with every role, and compares the answers, what is stored and what is on record.
-- **What it does not build** is a federated subgraph, and what its routes do not: a state with
-  moves (`x-formation-moves`) and a field only the app can fill. Each is refused by name, and
+- **As a [federated subgraph](#a-federated-subgraph)**: say `"subgraph"` where the project would
+  say `"graph"`, in the config or after `--graphql`. It needs the same one library. `sync` adds
+  the classes that read what a gateway sends, and `src/main/resources/federation.graphqls`,
+  which is what the specification defines and is sent to nobody. `GraphqlTest` then asks for
+  the schema as nobody, and for each record by its key as each caller, beside the route that
+  reads the same one. In a request with several operations, a name that an operation may not
+  give a field is refused in the ones that are not run too, where TypeScript looks at the one
+  that is. Where a query does not fit the schema, the place the message gives may be another,
+  and records are read one after another, and not side by side.
+- **What it does not build** is what its routes do not: a state with moves
+  (`x-formation-moves`) and a field only the app can fill. Each is refused by name, and
   nothing is written. Rules about one record (`"records"`) and a field for who is calling
   (`x-formation-caller`) hold as on the routes.
 

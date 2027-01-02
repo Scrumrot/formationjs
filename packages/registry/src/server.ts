@@ -174,14 +174,13 @@ export const graphs: Readonly<Record<GraphId, Graph>> = {
     status: "available",
     frameworks: ["hono", "express", "fastify", "axum", "spring"],
   },
-  // The same with what a gateway asks besides (Apollo Federation 2): the same
-  // modules with two more fields of `Query`. Beside the TypeScript frameworks and
-  // beside Axum. What answers from Java has no `_entities` yet, so beside Spring
-  // it is refused by name.
+  // The same with what a gateway asks besides (Apollo Federation 2), beside
+  // every framework a graph is built for. A framework that is added and is not
+  // listed here has no `_entities` yet, and a subgraph is refused there by name.
   subgraph: {
     label: "GraphQL, as a subgraph a gateway joins to others",
     status: "available",
-    frameworks: ["hono", "express", "fastify", "axum"],
+    frameworks: ["hono", "express", "fastify", "axum", "spring"],
   },
 };
 

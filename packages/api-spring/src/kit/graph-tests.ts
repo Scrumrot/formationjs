@@ -1,12 +1,20 @@
 import type { KitFile } from "./file.js";
 import { java } from "./file.js";
+import {
+  SUBGRAPH_CALLERS,
+  SUBGRAPH_CALLERS_IMPORTS,
+  SUBGRAPH_TEST_FILES,
+} from "./subgraph-tests.js";
 
 /**
  * The tests of what answers GraphQL, over the kit's own notes and a schema of
  * theirs. Written into every project that has a graph, so that its coverage is
  * held by what it was given and not by what somebody has yet to write.
+ *
+ * A subgraph's are the same with cases for what a gateway asks, and with other
+ * ones where the two differ: in which names a field may have.
  */
-export const GRAPH_TEST_FILES: readonly KitFile[] = [
+export const graphTestFiles = (isSubgraph: boolean): readonly KitFile[] => [
   {
     name: "GraphCallersTest",
     test: true,
@@ -21,7 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.HashMap;
+${isSubgraph ? SUBGRAPH_CALLERS_IMPORTS : ""}import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -89,7 +97,12 @@ class GraphCallersTest {
                     Map.of(),
                     Map.of(
                             "Note", Map.of("parentRecord", new Follow("parent", "Note")),
-                            "Card", Map.of("parentRecord", new Follow("parent", "Note"))));
+                            "Card", Map.of("parentRecord", new Follow("parent", "Note")))${
+                              isSubgraph
+                                ? java`,
+                    Map.of("Note", "slug", "Card", "slug")`
+                                : ""
+                            });
 
     /** A list and a record under two rules, so that one taken for the other is seen. */
     private static final Access RULES =
@@ -146,7 +159,12 @@ class GraphCallersTest {
         asked.clear();
         return new Graph(
                 SCHEMA,
-                FIELDS,
+${
+  isSubgraph
+    ? java`                GraphNotes.federation("Note | Card"),
+`
+    : ""
+}                FIELDS,
                 List.of(
                         new Handlers<>(ruled, notes, intake),
                         new Handlers<>(open, cards, intake)),
@@ -477,8 +495,13 @@ class GraphCallersTest {
                         + " notes list for ann 422",
                 "{ ... { ... on Query { notes { nobody } } } } | notes list for ann 422",
                 // Over what a request may come to, in what the count got to and past it.
-                "{ cards(limit: 200) { items { a: slug } } notes { total } } |"
-                        + " notes list for ann 422, cards list 422"
+${
+  isSubgraph
+    ? java`                "{ cards(limit: 200) { items { a: parent b: parent } } notes { total } } |"
+`
+    : java`                "{ cards(limit: 200) { items { a: slug } } notes { total } } |"
+`
+}                        + " notes list for ann 422, cards list 422"
             })
     void putsARefusedRequestOnRecordAsWhatItAskedFor(String document, String record) {
         String body = "{\"query\":" + Json.text(document) + ",\"variables\":{\"v\":\"sent\"}}";
@@ -621,7 +644,13 @@ class GraphCallersTest {
                         document.getDefinitionsOfType(OperationDefinition.class).get(0),
                         GraphWalk.fragments(document),
                         variables,
-                        text));
+                        text${
+                          isSubgraph
+                            ? java`,
+                        new GraphRepresented(
+                                new GraphEntities(FIELDS.entities()), variables, text)`
+                            : ""
+                        }));
         assertEquals(1, asks[0]);
     }
 
@@ -680,7 +709,7 @@ class GraphCallersTest {
         assertEquals(List.of(), entries);
         assertEquals(2, asks);
     }
-}
+${isSubgraph ? SUBGRAPH_CALLERS : ""}}
 `,
   },
   {
@@ -795,13 +824,40 @@ final class GraphNotes {
             }
             """;
 
-    static final GraphFields FIELDS =
+${
+  isSubgraph
+    ? java`    /** What the specification of a subgraph defines, as far as these tests ask of it. */
+    static String federation(String several) {
+        return """
+                type _Service {
+                  sdl: String!
+                }
+
+                extend type Query {
+                  _service: _Service!
+                  _entities(representations: [_Any!]!): [_Entity]!
+                }
+
+                scalar _Any
+
+                union _Entity = """
+                + several;
+    }
+
+`
+    : ""
+}    static final GraphFields FIELDS =
             new GraphFields(
                     Map.of("note", "Note"),
                     Map.of("notes", "Note"),
                     Map.of(),
                     Map.of(),
-                    Map.of("Note", Map.of("parentRecord", new Follow("parent", "Note"))));
+                    Map.of("Note", Map.of("parentRecord", new Follow("parent", "Note")))${
+                      isSubgraph
+                        ? java`,
+                    Map.of("Note", "slug")`
+                        : ""
+                    });
 
     /** What was asked of storage, in the order it was. */
     final List<String> asked = new ArrayList<>();
@@ -843,7 +899,7 @@ final class GraphNotes {
             make(body);
         }
         asked.clear();
-        graph = new Graph(SCHEMA, FIELDS, List.of(handlers), intake);
+        graph = new Graph(SCHEMA, ${isSubgraph ? java`federation("Note"), ` : ""}FIELDS, List.of(handlers), intake);
     }
 
     void make(String body) {
@@ -1177,8 +1233,18 @@ class GraphRoutesTest {
     }
 
     private static Graph graph(List<Handlers<?, ?, ?>> handlers) throws IOException {
-        return new Graph(GraphRoutes.schema(), GraphServed.FIELDS, handlers, INTAKE);
-    }
+${
+  isSubgraph
+    ? java`        return new Graph(
+                GraphRoutes.schema(),
+                GraphRoutes.federation(),
+                GraphServed.FIELDS,
+                handlers,
+                INTAKE);
+`
+    : java`        return new Graph(GraphRoutes.schema(), GraphServed.FIELDS, handlers, INTAKE);
+`
+}    }
 
     private static Resource<String, Note, Input> named(String type) {
         return Resource.<String, Note>keyed(KeyType.TEXT, "slug", Note::slug, true)
@@ -1657,7 +1723,12 @@ class GraphTest {
                 () ->
                         new Graph(
                                 GraphNotes.SCHEMA,
-                                GraphNotes.FIELDS,
+${
+  isSubgraph
+    ? java`                                GraphNotes.federation("Note"),
+`
+    : ""
+}                                GraphNotes.FIELDS,
                                 List.of(),
                                 new Intake(headers -> Caller.NOBODY, entry -> {})));
     }
@@ -1670,11 +1741,27 @@ class GraphTest {
         Handlers<?, ?, ?> other =
                 new Handlers<>(Notes.NOTE.guarded(Guard.OPEN), new Notes.Memory(), intake);
 
-        new Graph(GraphNotes.SCHEMA, GraphNotes.FIELDS, List.of(one), intake);
+${
+  isSubgraph
+    ? java`        overNotes(List.of(one), intake);
+        assertThrows(
+                IllegalStateException.class, () -> overNotes(List.of(one, other), intake));
+    }
+
+    private static Graph overNotes(List<Handlers<?, ?, ?>> handlers, Intake intake) {
+        return new Graph(
+                GraphNotes.SCHEMA,
+                GraphNotes.federation("Note"),
+                GraphNotes.FIELDS,
+                handlers,
+                intake);
+`
+    : java`        new Graph(GraphNotes.SCHEMA, GraphNotes.FIELDS, List.of(one), intake);
         assertThrows(
                 IllegalStateException.class,
                 () -> new Graph(GraphNotes.SCHEMA, GraphNotes.FIELDS, List.of(one, other), intake));
-    }
+`
+}    }
 }
 `,
   },
@@ -1808,7 +1895,14 @@ class GraphWalkTest {
                 "Hands its fields and fragments more than 10000 values");
     }
 
-    @Test
+${
+  isSubgraph
+    ? java`    @Test
+    void takesAnotherNameForAFieldOfQueryAndDoesNotDescribeItself() {
+        passes("{ a: note(id: \"a\") { slug } b: __typename }");
+        isOver(
+`
+    : java`    @Test
     void takesAnotherNameForAFieldOfQueryOnly() {
         passes("{ a: note(id: \"a\") { slug } b: __typename }");
         isOver(
@@ -1816,7 +1910,8 @@ class GraphWalkTest {
                 "Asks for a field below Query under another name, which only a field of Query may");
         isOver("{ notes { a: total } }", "Asks for a field below Query under another name");
         isOver(
-                "{ __schema { types { name } } }",
+`
+}                "{ __schema { types { name } } }",
                 "Asks the schema about itself, which this service does not answer");
     }
 
@@ -1832,9 +1927,15 @@ class GraphWalkTest {
 
         assertTrue(
                 said.contains(
-                        "only a field of Query may be, counting the operations of the document that"
+${
+  isSubgraph
+    ? java`                        "or its key and __typename under two, counting the operations of the"
+                                + " document that are not the one to run"),
+`
+    : java`                        "only a field of Query may be, counting the operations of the document that"
                                 + " are not the one to run"),
-                said);
+`
+}                said);
 
         String lists = times(11, "a#: notes(limit: 1) { total }");
 
@@ -1948,7 +2049,12 @@ class GraphWritesTest {
                             "deleteNote", GraphFields.removed("Note", Notes.NoteRoutes.class),
                             "createCard", new Write(Operation.CREATE, "Card")),
                     Map.of("Note", "etag"),
-                    Map.of("Note", Map.of("parentRecord", new Follow("parent", "Note"))));
+                    Map.of("Note", Map.of("parentRecord", new Follow("parent", "Note")))${
+                      isSubgraph
+                        ? java`,
+                    Map.of("Note", "slug")`
+                        : ""
+                    });
 
     private static final Access RULES =
             Access.asking("Bearer")
@@ -2033,7 +2139,12 @@ class GraphWritesTest {
         make(Asking.body("b", null, ",\"parent\":\"a\""));
         return new Graph(
                 SCHEMA,
-                FIELDS,
+${
+  isSubgraph
+    ? java`                GraphNotes.federation("Note | Card"),
+`
+    : ""
+}                FIELDS,
                 List.of(
                         new Handlers<>(ruled, new Watched(stored), intake),
                         new Handlers<>(open, new Watched(new Notes.Memory(open)), intake)),
@@ -2566,8 +2677,13 @@ class GraphWritesTest {
                 said.startsWith(
                         "422 {\"errors\":[{\"message\":\"query: Asks for more than 201 reads,"
                                 + " counting one for every record that points at another and one"
-                                + " for every etag\""),
-                said);
+${
+  isSubgraph
+    ? java`                                + " for every etag and one for every representation\""),
+`
+    : java`                                + " for every etag\""),
+`
+}                said);
         assertEquals(List.of(), asked);
     }
 
@@ -2575,11 +2691,18 @@ class GraphWritesTest {
     void saysOfAMutationWhatItMayNotAsk() {
         for (Map.Entry<String, String> each :
                 Map.of(
-                                "mutation { deleteNote(id: \"b\") reviseNote(id: \"a\", input: {})"
+${
+  isSubgraph
+    ? java`                                "mutation { deleteNote(id: \"b\") reviseNote(id: \"a\", input: {})"
+                                        + " { a: about b: about } }",
+                                "Gives a field a name it may not have",
+`
+    : java`                                "mutation { deleteNote(id: \"b\") reviseNote(id: \"a\", input: {})"
                                         + " { s: slug } }",
                                 "Asks for a field below Query or Mutation under another name, which"
                                         + " only a field of theirs may be",
-                                "subscription { deleteNote(id: \"b\") }",
+`
+}                                "subscription { deleteNote(id: \"b\") }",
                                 "Only a query or a mutation is answered here: nothing is followed"
                                         + " over GraphQL",
                                 "mutation { deleteNote(id: \"b\") __schema { types { name } } }",
@@ -2600,4 +2723,5 @@ class GraphWritesTest {
 }
 `,
   },
+  ...(isSubgraph ? SUBGRAPH_TEST_FILES : []),
 ];

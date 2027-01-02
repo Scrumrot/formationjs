@@ -27,13 +27,21 @@
 // file (its header) is added here, in its words, and its reader of schemas is
 // used as it is.
 //
+// A second project is in `joined/`: the subgraph. It is made from the schemas, the
+// rules and the audit of `examples/golden-api/joined/hono`, read from that
+// project's own config, so that what that service is held to holds this one as it
+// stands. A project of its own, with its own build and lock files, because a
+// service has one schema and one graph: in the first project it would have been the
+// first project's that changed. It has the first's wrapper (`gradlew -p joined`)
+// and a copy of its `Services`, written here.
+//
 // Written by hand, and never touched by this: `Services`, `ServicesTest` and
 // `TablesTest` in `src/*/java/golden/`, the wrapper Gradle wrote for itself
 // (`gradlew`, `gradlew.bat`, `gradle/wrapper/`), and the spec. Nor the lock
 // files, which are Gradle's too: `npm run lock` writes them, after this.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, parse } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { emitGraphRoutes } from "@formationjs/api-hono";
@@ -141,9 +149,11 @@ const settled = (what, kind, outcome) => {
  * The rules of each guarded resource, by its slug, read from that project's
  * config by the same functions the CLI reads it with.
  */
-const rulesOf = (resources) => {
-  const stated = guarded.resources.map(({ schema, access, records }) => {
-    const resource = resources.find(({ name }) => `schemas/${name.toLowerCase()}.json` === schema);
+const rulesOf = (config, resources) => {
+  const stated = config.resources.map(({ schema, access, records }) => {
+    const resource = resources.find(
+      ({ name }) => parse(schema).name.toLowerCase() === name.toLowerCase(),
+    );
 
     if (resource === undefined) throw new Error(`${schema} was read as no resource`);
     return {
@@ -375,6 +385,114 @@ const ruledAmong = (resources) =>
     };
   });
 
+/** The files of a project, written under a folder. */
+const writeAll = (folder, files) =>
+  Promise.all(
+    files.map(async (file) => {
+      const path = join(folder, file.path);
+
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, await written(file));
+    }),
+  );
+
+// ---- The subgraph -----------------------------------------------------------------
+
+/** The TypeScript service it is held to, which says what it is made from. */
+const JOINED_TWIN = join(here, "../golden-api/joined/hono");
+const JOINED = join(here, "joined");
+
+/**
+ * The schemas of that service as this generator reads them. Its members are
+ * written in Zod, which the Java target's reader of schemas is not handed here:
+ * the same resource in JSON Schema is the Rust example's. That the two say the
+ * same is held by the spec, which compares the schema each service answers.
+ */
+const asRead = (schema) =>
+  schema.endsWith("/member.ts")
+    ? "../golden-rust/linked/schemas/member.json"
+    : schema.replace(/^(\.\.\/){2}/, "../golden-api/");
+
+/** A class written by hand in the first project, as it is in the second too, where it is generated. */
+const copied = (path) => ({
+  path,
+  content: readFileSync(join(here, path), "utf8").replace(
+    "Not generated.",
+    "A copy, by generate.mjs.",
+  ),
+});
+
+const generateJoined = async () => {
+  const config = JSON.parse(readFileSync(join(JOINED_TWIN, "formation.config.json"), "utf8"));
+  const name = "golden-java-joined";
+  const resources = await resourcesOf(
+    config.resources.map(({ schema, access: _, records: __, ...options }) => ({
+      schema: asRead(schema),
+      ...options,
+    })),
+  );
+  const rules = rulesOf(config, resources);
+  const accessOf = ({ slug }) => rules[slug].access;
+  const guards = Object.fromEntries(
+    resources.map((resource) => [resource.slug, accessOf(resource)]),
+  );
+  const files = [
+    ...filesOf(
+      "build",
+      emitSpringBuild({ name, basePackage: BASE, database: DATABASE, graphql: true }),
+    ),
+    ...filesOf("kit", emitSpringKit({ basePackage: BASE, database: DATABASE })),
+    ...filesOf("app", emitSpringApp({ basePackage: BASE, resources, guards })),
+    ...resources.flatMap((resource) =>
+      filesOf(
+        resource.slug,
+        emitSpringResource({
+          resource,
+          schemaOrigin: "generated",
+          basePackage: BASE,
+          database: DATABASE,
+          access: accessOf(resource),
+          audit: config.server.audit,
+        }),
+      ),
+    ),
+    ...filesOf(
+      "openapi",
+      emitSpringOpenApi({
+        resources,
+        name,
+        version: "0.0.1",
+        basePackage: BASE,
+        guards,
+        securityScheme: SECURITY_SCHEME,
+      }),
+    ),
+    ...filesOf(
+      "graphql",
+      emitSpringGraph({
+        basePackage: BASE,
+        served: resources.map((resource) => ({
+          resource,
+          access: accessOf(resource),
+          records: undefined,
+        })),
+        subgraph: config.server.graphql === "subgraph",
+      }),
+    ),
+    callersClass(BASE),
+    copied(`src/main/java/${BASE}/Services.java`),
+    ...filesOf(
+      "migrations",
+      emitSpringMigrations({ resources, previous: undefined, existing: [] }),
+    ),
+  ];
+
+  // All of its sources are made, and so all are taken away first.
+  rmSync(join(JOINED, "src"), { recursive: true, force: true });
+  await writeAll(JOINED, files);
+  console.log(`golden-java/joined: ${files.length} files`);
+};
+
 const generate = async () => {
   execFileSync(
     process.execPath,
@@ -390,7 +508,7 @@ const generate = async () => {
     })),
   ];
   const resources = await resourcesOf(entries);
-  const rules = rulesOf(resources);
+  const rules = rulesOf(guarded, resources);
   const open = resources.slice(0, SCHEMAS.length);
   const files = [
     ...filesOf(
@@ -509,15 +627,9 @@ const generate = async () => {
     rmSync(join(here, folder), { recursive: true, force: true }),
   );
 
-  await Promise.all(
-    files.map(async (file) => {
-      const path = join(here, file.path);
-
-      mkdirSync(dirname(path), { recursive: true });
-      writeFileSync(path, await written(file));
-    }),
-  );
+  await writeAll(here, files);
   console.log(`golden-java: ${files.length} files`);
 };
 
 await generate();
+await generateJoined();

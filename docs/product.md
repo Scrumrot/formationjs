@@ -2259,7 +2259,34 @@ UI kit (C#, Python, USWDS) is started until the list is done.
    the Rust library refuses is pinned with the others: one name for `__typename` in a fragment
    on one type and for a field of another kind in a fragment on another.
 
-   Not built: the subgraph on Java, a field that points at an entity of another
+   Built, the fourth slice: **the subgraph on Java** (Spring), on 2027-01-01, held to the
+   TypeScript one to the character.
+   `examples/golden-java/joined` is a second Gradle project, of the schemas, the rules and the
+   audit of `examples/golden-api/joined`. `examples/golden-java/spec/subgraph.test.ts` sends its
+   jar the shared list, in memory and on PostgreSQL, compares each answer and each entry with
+   the TypeScript service's, and composes the schema the running jar answers, alone and with a
+   TypeScript service's. No gateway was run over it. The kit has the same classes as for a
+   graph, with what a gateway asks written in where the project asked for it, and three of its
+   own (`GraphEntities`, `GraphRepresented`, `GraphNames`), so a project that says `"graph"`
+   is written what it was, to the byte. Two differences from TypeScript stay, both because
+   graphql-java holds every operation of a document to the schema: a name a field may not
+   have, or a cost over the limit, is refused in an operation that is not the one run, and a
+   document that hands its fields over 10,000 values is refused for that first. Both are
+   pinned in the spec. `examples/golden-app-spring-client-certificate` is created with it.
+
+   Reviewed on 2027-01-02 before it was pushed, with 9,000 queries made at random sent to the
+   Java and the TypeScript service as six kinds of caller. No record was read that its route
+   refuses, a record that is hidden and one that is not there could not be told apart, nothing
+   a caller sent became a 500 or an entry of its own wording, and no answer or entry differed.
+   One thing was slow: a record written as the default of a variable was read again for each
+   time the variable was named, which a document has room to do thousands of times, so 8 kB
+   from nobody took a third of a second to refuse. A default is read once now. Nothing had
+   noticed a default that was not counted, and three tests do since. Seen and left: where a
+   query does not fit the schema, the places a message gives may differ from TypeScript's.
+   Open, in TypeScript and not in this change: the same default with hundreds of names of its
+   own is read for each naming there too, half a second at the worst that was found.
+
+   Not built: a field that points at an entity of another
    service (a stub type with `resolvable: false`), `@shareable`, `@external`, `@requires`,
    `@provides`, `@override`, compound keys, and a gateway of ours. Open, and seen through the
    gateway that was run:
@@ -2650,7 +2677,7 @@ spring-service` writes a Gradle project, and `formation sync` and `formation add
    ten digits is answered 400 on Java, where TypeScript runs the query and refuses the field.
 
    Not built, and each refused by name with no file written: CSV, a followed list, state
-   moves, a field only the app can fill, a federated GraphQL subgraph, tools, a typed client, a web app in front
+   moves, a field only the app can fill, tools, a typed client, a web app in front
    of a Java service, any database but PostgreSQL, and `formation adopt` and `formation
 resource` in Java. CSV has no key in a config: the emitter alone can be asked for it.
 

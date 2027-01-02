@@ -2689,7 +2689,7 @@ export const generateProject = async (
           ),
           planned,
           auth === undefined ? undefined : SECURITY_SCHEMES[auth],
-          server.graphql !== undefined,
+          server.graphql,
         )
       : undefined;
 
