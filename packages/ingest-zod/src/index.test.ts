@@ -493,6 +493,55 @@ describe("the moves of a field of a Zod schema that is a record's state", () => 
     }));
 });
 
+describe("a field of a Zod schema whose value no two records share", () => {
+  const team = (...said: readonly string[]): string =>
+    [
+      'import { z } from "zod";',
+      "",
+      "export const Member = z.object({",
+      "  teamId: z.string(),",
+      ...said.map(
+        (value, at) =>
+          `  field${at}: z.string().meta({ "x-formation-unique": ${value} } as never),`,
+      ),
+      "});",
+      "",
+    ].join("\n");
+
+  it("is read from its metadata, alone and within other fields", () =>
+    inScratch("unique", team("true", '["teamId"]'), async (file) => {
+      const read = await fromZodModule(file);
+
+      if (read.kind === "failed") {
+        throw new Error(read.diagnostics.map((diagnostic) => diagnostic.message).join("; "));
+      }
+
+      expect(fieldOf(read.value.form, "field0").unique).toEqual({ within: [] });
+      expect(fieldOf(read.value.form, "field1").unique).toEqual({ within: ["teamId"] });
+      expect("unique" in fieldOf(read.value.form, "teamId")).toBe(false);
+    }));
+
+  // JSON has no form for these: left to Zod the function took the keyword with
+  // it, and the field was not unique and nothing said so.
+  it("is refused for what JSON would change or drop", () =>
+    inScratch(
+      "unique-dropped",
+      team("() => true", 'new Set(["teamId"])', "[undefined]"),
+      async (file) => {
+        const read = await fromZodModule(file);
+
+        expect(read.kind).toBe("failed");
+        expect(
+          read.diagnostics.map(({ code, message }) => [code, message.split(" Here ")[1]]),
+        ).toEqual([
+          ["schema/keyword-unusable", 'it is "a function".'],
+          ["schema/keyword-unusable", 'it is "an instance of Set".'],
+          ["schema/keyword-unusable", "it is [null]."],
+        ]);
+      },
+    ));
+});
+
 // Zod writes its JSON Schema through JSON, and metadata takes any value. So
 // what JSON has no form for was changed or dropped before anything here read
 // it: a `Map` arrived as `{}`, which is a state with no moves at all, a key

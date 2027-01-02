@@ -66,6 +66,7 @@ export type {
   ResourceOptions,
   SortField,
   SortKind,
+  Unique,
   Wake,
 } from "./resource.js";
 export {
@@ -119,6 +120,7 @@ export {
   suppliedFields,
   supports,
   targetFromForm,
+  uniqueFields,
 } from "./resource.js";
 export type { ExampleBodies, ExampleNeed, Exampled, JsonValue } from "./example.js";
 export { EXAMPLE_SUBJECT, exampleOf } from "./example.js";

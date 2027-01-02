@@ -496,6 +496,11 @@ describe("what is refused, by name and with no file written", () => {
           }),
         ]),
     ],
+    [
+      'a unique constraint ("note", "x-formation-unique")',
+      () =>
+        emit([field("note", { kind: "string", max: { value: 80 } }, { unique: { within: [] } })]),
+    ],
     ['app can fill ("owner")', () => emit([...plain, field("owner", text, { readOnly: true })])],
     ["(a union)", () => emit([field("either", { kind: "union", variants: [text, whole] })])],
     [

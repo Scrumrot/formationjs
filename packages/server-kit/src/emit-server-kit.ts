@@ -15,7 +15,15 @@ import { wakeShowsWrites } from "./emit-follow.js";
 import { emitHandlers, handlersExports } from "./emit-handlers.js";
 import { emitModel, modelDiagnostics } from "./emit-model.js";
 import { emitOpenApi } from "./emit-openapi.js";
-import { asked, dangles, emitRepository, needsManaged, pinned } from "./emit-repository.js";
+import {
+  asked,
+  dangles,
+  emitRepository,
+  needsManaged,
+  pinned,
+  unshared,
+} from "./emit-repository.js";
+import { takesCsv } from "./emit-import.js";
 import { emitTypes, typesExports } from "./emit-types.js";
 import type { ServerNames } from "./names.js";
 import type { Kept } from "./records.js";
@@ -45,6 +53,7 @@ const repositoryTypes = (
     ? [names.updateResultType, names.changeType, names.revisionType]
     : []),
   ...(dangles(resource) ? [names.referenceType] : []),
+  ...(unshared(resource) ? [names.uniqueType] : []),
   ...(supports(resource, "delete") ? [names.partingType, names.removalType] : []),
   ...(supports(resource, "delete") && kept?.delete !== undefined ? [names.leaveType] : []),
   ...(pinned(resource) ? [names.referrerType] : []),
@@ -186,6 +195,9 @@ export const emitServerKit = (input: ServerKitInput): ServerKitOutput => {
       ...modelDiagnostics(input, names),
       ...exampled.diagnostics,
       ...(wakeShowsWrites(input.resource, kept) ? [showsWrites(input.resource)] : []),
+      ...(supports(input.resource, "create") && !takesCsv(input.resource)
+        ? [importLeftOut(input.resource)]
+        : []),
     ],
   };
 };
@@ -203,6 +215,17 @@ const showsWrites = (resource: Resource): Diagnostic => ({
   severity: "warning",
   code: "resource/follow-shows-writes",
   message: `"wake" is "shows-writes" for ${resource.name}, and its "records" keep some of them from callers who may list it. A record these routes store ends the wait of everybody who follows the list in that process, also of a caller who is not given the record. That caller is sent nothing for it. When their own next record or comment comes can still differ, so somebody who measures it can tell that something was written, and about when. Never what it was, by whom or for whom. With "wake" left out the list keeps to its turn every two seconds and a write makes nobody look.`,
+});
+
+/**
+ * What is said of a resource whose create takes no file of records, which every
+ * other resource's does. A caller who sends one is answered 415, as of any body
+ * that is not JSON, and whoever generated the service is told it here first.
+ */
+const importLeftOut = (resource: Resource): Diagnostic => ({
+  severity: "warning",
+  code: "resource/import-left-out",
+  message: `A create of ${resource.name} takes no file of records (text/csv). It has a unique constraint ("x-formation-unique" on ${(resource.uniques ?? []).map((unique) => `"${unique.field}"`).join(", ")}), and the rows of a file are not held to one yet. Its list is still answered as CSV, and each record sent as JSON is held to the constraint.`,
 });
 
 /**

@@ -39,6 +39,7 @@ import {
   statedDefault,
   suppliedFields,
   targetFromForm,
+  uniqueFields,
 } from "./resource.js";
 
 const field = (
@@ -55,6 +56,7 @@ const field = (
       | "caller"
       | "defaultValue"
       | "moves"
+      | "unique"
     >
   > = {},
 ): FieldNode => ({
@@ -2341,5 +2343,164 @@ describe("a field that is a record's state, and the moves between its words", ()
     expect(elsewhere.diagnostics).toEqual([]);
     // And nothing generated acts on moves that API keeps.
     expect(elsewhere.kind === "ok" && "moves" in elsewhere.value).toBe(false);
+  });
+});
+
+describe("a value no two records share", () => {
+  const short: FieldShape = { kind: "string", max: { value: 80 } };
+  const alone = { unique: { within: [] } } as const;
+  const inside = (...within: readonly string[]) => ({ unique: { within } });
+  const said = (fields: readonly FieldNode[], options: ResourceOptions = {}) =>
+    derive(fields, options).diagnostics.map((entry) => `${entry.code}: ${entry.message}`);
+  const because = (name: string, reasons: string): string =>
+    `resource/unique-unusable: "${name}" is said to be unique ("x-formation-unique"), and it cannot be: ${reasons}. The field, and each field it is unique within, is one of the record's own that holds one value: text, a number, true or false, a date, or one of a closed set.`;
+
+  it("is on the resource, in the order of the fields that say so, and absent where none does", () => {
+    const fields = [
+      field("slug", short, alone),
+      field("day", { kind: "date", time: false, encoding: "iso-string" }),
+      field("seat", whole, inside("day", "open")),
+      field("open", { kind: "boolean" }),
+    ];
+
+    expect(resource(fields).uniques).toEqual([
+      { field: "slug", within: [] },
+      { field: "seat", within: ["day", "open"] },
+    ]);
+    expect(uniqueFields({ field: "seat", within: ["day", "open"] })).toEqual([
+      "day",
+      "open",
+      "seat",
+    ]);
+    expect(said(fields)).toEqual([]);
+    expect("uniques" in resource([field("slug", short)])).toBe(false);
+    // A table that is another API's is held to it there, or nowhere.
+    expect(
+      "uniques" in
+        resource([field("id", uuid, { readOnly: true }), ...fields], { heldElsewhere: true }),
+    ).toBe(false);
+  });
+
+  it.each<readonly [string, readonly FieldNode[], string, string]>([
+    [
+      "a list",
+      [field("tags", { kind: "array", of: text }, alone)],
+      "tags",
+      "it holds a list, which is not one value in a column of its own",
+    ],
+    [
+      "within a group",
+      [
+        field("place", { kind: "object", fields: [field("x", whole)] }),
+        field("name", short, inside("place")),
+      ],
+      "name",
+      'it is unique within "place", and that holds a group of fields, which is not one value in a column of its own',
+    ],
+    [
+      "within a name that is no field",
+      [field("name", short, inside("team"))],
+      "name",
+      'it is unique within "team", and the record has no field of that name at its top (it has "name")',
+    ],
+    [
+      "a password",
+      [field("secret", { ...short, format: "password" } as FieldShape, alone)],
+      "secret",
+      "it is a password, and a write told that its value is taken would be told somebody else's",
+    ],
+    [
+      "a moment the server stamps",
+      [field("name", short), field("createdAt", instant, { readOnly: true, ...alone })],
+      "createdAt",
+      "it is stamped by the server with the moment of a write, which no caller can change",
+    ],
+    [
+      "options of two kinds",
+      [
+        field(
+          "size",
+          { kind: "enum", options: ["s", 4].map((value) => ({ value, label: String(value) })) },
+          alone,
+        ),
+      ],
+      "size",
+      "it has options that are text and options that are numbers, which no one column holds",
+    ],
+  ])("is refused of %s", (_what, fields, name, reasons) => {
+    expect(said(fields)).toEqual([because(name, reasons)]);
+  });
+
+  it("is refused of the record's key, and within it", () => {
+    const keyed = (extra: Parameters<typeof field>[2], name: Parameters<typeof field>[2]) => [
+      field("sku", short, extra),
+      field("name", short, name),
+    ];
+
+    expect(said(keyed(alone, {}), { key: "sku" })).toEqual([
+      because("sku", "it is the record's key, which no two records share as it is"),
+    ]);
+    expect(said(keyed({}, inside("sku")), { key: "sku" })).toEqual([
+      because(
+        "name",
+        'it is unique within "sku", and that is the record\'s key, which no two records share as it is',
+      ),
+    ]);
+  });
+
+  it("is refused from inside a nested value", () => {
+    const street: FieldNode = { ...field("street", short, alone), path: ["address", "street"] };
+
+    expect(said([field("address", { kind: "object", fields: [street] })])).toEqual([
+      'resource/unique-unusable: "address.street" is said to be unique ("x-formation-unique"), from inside a nested value. Only a record\'s own fields can be: a nested value is stored whole, in one column, and no constraint is on part of it. Move the field to the top of the schema, or take "x-formation-unique" off it.',
+    ]);
+  });
+
+  it("is refused where two fields state one constraint", () => {
+    expect(
+      said([field("team", short, inside("name")), field("name", short, inside("team"))]),
+    ).toEqual([
+      'resource/unique-unusable: "name" and "team" state one unique constraint twice ("x-formation-unique"): each is unique within the same fields ("team", "name" together). Say it on one of them, the one a caller is to be told of when the values are taken.',
+    ]);
+    // One field of the two alone is another constraint.
+    expect(said([field("team", short, alone), field("name", short, inside("team"))])).toEqual([]);
+  });
+
+  it("is refused on text that may be longer than the index of a constraint holds, with the bound to write", () => {
+    const most = (value: number): FieldShape => ({ kind: "string", max: { value } });
+    const choice: FieldShape = { kind: "enum", options: [{ value: "a", label: "A" }] };
+    const signed = field("owner", text, { readOnly: true, caller: "creator" });
+    const held =
+      "Postgres keeps the values in an index whose entries are under 2,704 bytes, and refuses a row with a longer one, which would be a fault of the service and not an answer.";
+
+    expect(derive([field("name", text, alone)]).kind).toBe("failed");
+    expect(said([field("name", text, alone)])).toEqual([
+      `resource/unique-unbounded: The unique constraint on "name" holds text with no maximum length ("name"). ${held} Give "name" a "maxLength" of 650 or less.`,
+    ]);
+    expect(said([field("name", most(651), alone)])).toEqual([
+      `resource/unique-unbounded: The unique constraint on "name" may hold up to 2604 bytes, at four bytes a character. ${held} Give "name" a "maxLength" of 650 or less.`,
+    ]);
+    expect(said([field("name", most(650), alone)])).toEqual([]);
+    // Over all its text, and with what the fields of a size of their own take.
+    expect(said([field("team", text), field("name", short, inside("team"))])).toEqual([
+      `resource/unique-unbounded: The unique constraint on "team", "name" holds text with no maximum length ("team"). ${held} Give each of "team", "name" a "maxLength", 650 or less when added together.`,
+    ]);
+    expect(said([field("team", most(400)), field("name", most(251), inside("team"))])).toEqual([
+      `resource/unique-unbounded: The unique constraint on "team", "name" may hold up to 2604 bytes, at four bytes a character. ${held} Give each of "team", "name" a "maxLength", 650 or less when added together.`,
+    ]);
+    expect(said([signed, field("name", most(139), inside("owner"))])).toEqual([
+      `resource/unique-unbounded: The unique constraint on "owner", "name" may hold up to 2604 bytes, at four bytes a character. ${held} Give "name" a "maxLength" of 138 or less.`,
+    ]);
+    expect(said([signed, field("name", most(138), inside("owner"))])).toEqual([]);
+    // What has a size of its own is asked for none.
+    expect(
+      said([
+        field("ref", uuid, alone),
+        field("seat", whole, alone),
+        field("kind", choice, alone),
+        field("day", { kind: "date", time: false, encoding: "iso-string" }, alone),
+        field("at", { kind: "date", time: true, encoding: "iso-string" }, alone),
+      ]),
+    ).toEqual([]);
   });
 });

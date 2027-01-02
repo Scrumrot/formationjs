@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Section",
+  "description": "A section of a course. Its name is its own within the course, and a room has one section at a time.",
+  "type": "object",
+  "required": ["id", "courseId", "name"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "format": "uuid",
+      "readOnly": true
+    },
+    "courseId": {
+      "type": "string",
+      "format": "uuid",
+      "x-formation-references": "Course"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "x-formation-unique": ["courseId"]
+    },
+    "room": {
+      "type": "string",
+      "maxLength": 20
+    },
+    "startsAt": {
+      "type": "string",
+      "format": "date-time",
+      "x-formation-unique": ["room"]
+    }
+  }
+}

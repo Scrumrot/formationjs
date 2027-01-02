@@ -32,9 +32,11 @@ import {
   statedDefault,
   suppliedFields,
   supports,
+  uniqueFields,
 } from "@formationjs/resource";
 
 import type { Mounted } from "./adapters.js";
+import { takesCsv } from "./emit-import.js";
 import type { ServerNames } from "./names.js";
 import { MODEL_MODULE, access, keyText, keyTypeText, nounOf } from "./names.js";
 import type { Kept } from "./records.js";
@@ -90,6 +92,11 @@ export const pointingFields = (resource: Resource): Resource["references"] =>
  */
 export const refusesImport = (resource: Resource): boolean =>
   supports(resource, "create") && (resource.key.mintedBy === "client" || dangles(resource));
+
+/** Whether a write can be refused for a value another record has: see `Resource.uniques`. */
+export const unshared = (resource: Resource): boolean =>
+  (supports(resource, "create") || supports(resource, "update")) &&
+  (resource.uniques ?? []).length > 0;
 
 /** Whether a remove can be refused for what points at the record. */
 export const pinned = (resource: Resource): boolean =>
@@ -189,6 +196,113 @@ const closed = (variants: readonly string[]): readonly string[] =>
 /** The variant a write that points at nothing ends in, where one can. */
 const danglingVariant = (resource: Resource, names: ServerNames): readonly string[] =>
   dangles(resource) ? [`  | Readonly<{ kind: "dangling"; field: ${names.referenceType} }>`] : [];
+
+/** The variant a write of a value another record has ends in, where one can. */
+const takenVariant = (resource: Resource, names: ServerNames): readonly string[] =>
+  unshared(resource) ? [`  | Readonly<{ kind: "taken"; field: ${names.uniqueType} }>`] : [];
+
+/** The type of the field a write is refused at for a value another record has. */
+const uniqueTypes = (resource: Resource, names: ServerNames): readonly string[] =>
+  unshared(resource)
+    ? [
+        "/**",
+        ` * The fields of ${withArticle(nounOf(resource))} whose value is no other record's, alone or beside other`,
+        " * fields. A write of a value another record has is not made, and ends `taken`,",
+        " * with the field. Nothing says which record has it.",
+        " */",
+        `export type ${names.uniqueType} = ${(resource.uniques ?? [])
+          .map((unique) => quote(unique.field))
+          .join(" | ")};`,
+        "",
+      ]
+    : [];
+
+/** Whether any field a unique constraint is on is held as a `Date`, which `===` compares as an object. */
+const uniqueDates = (resource: Resource): boolean =>
+  (resource.uniques ?? [])
+    .flatMap(uniqueFields)
+    .some((name) =>
+      resource.fields.some(
+        (field) =>
+          fieldName(field) === name &&
+          field.shape.kind === "date" &&
+          field.shape.encoding === "date-object",
+      ),
+    );
+
+/** What the memory repository holds its records apart by: the constraints, as a table of data. */
+const uniqueConstants = (resource: Resource, names: ServerNames): readonly string[] =>
+  unshared(resource)
+    ? [
+        "/**",
+        " * The unique constraints: the field each is said of, and every field it is on.",
+        " * No two records have the same value in all of them.",
+        " */",
+        `const UNIQUE: readonly Readonly<{ field: ${names.uniqueType}; on: readonly (keyof ${names.recordType})[] }>[] = [`,
+        ...(resource.uniques ?? []).map(
+          (unique) =>
+            `{ field: ${quote(unique.field)}, on: [${uniqueFields(unique).map(quote).join(", ")}] },`,
+        ),
+        "];",
+        "",
+        ...(uniqueDates(resource)
+          ? [
+              "/** A value as two are compared: a moment by its time, and not as an object. */",
+              "const asCompared = (value: unknown): unknown =>",
+              "  value instanceof Date ? value.getTime() : value;",
+              "",
+            ]
+          : []),
+      ]
+    : [];
+
+/**
+ * `taken`, inside the repository: the first constraint a record about to be
+ * stored breaks. What a unique index does, in its words: a value is compared
+ * as it is stored, a record with a blank in any of the fields is held apart
+ * from nothing, and a record is not held apart from itself.
+ *
+ * It reads every record there is. The repository is for tests and for a start
+ * before a database is chosen, and an index kept beside the map is a second
+ * thing that has to be right on every write and every remove.
+ */
+const takenFunction = (resource: Resource, names: ServerNames): readonly string[] => {
+  const of = (record: string): string =>
+    uniqueDates(resource) ? `asCompared(${record}[name])` : `${record}[name]`;
+
+  return unshared(resource)
+    ? [
+        "/**",
+        " * The field of a record about to be stored whose value another one has, as a",
+        " * unique index would say. A record with nothing in one of the fields a",
+        " * constraint is on takes no place in it, and one is not compared with itself.",
+        " * Nothing is awaited between this and the store that follows it.",
+        " */",
+        `const taken = (record: ${names.recordType}): ${names.uniqueType} | undefined =>`,
+        "UNIQUE.find(",
+        "({ on }) =>",
+        "on.every((name) => record[name] !== undefined && record[name] !== null) &&",
+        "[...records.values()].some(",
+        "(other) =>",
+        `${access("other", resource.key.name)} !== ${access("record", resource.key.name)} &&`,
+        `on.every((name) => ${of("other")} === ${of("record")}),`,
+        "),",
+        ")?.field;",
+        "",
+      ]
+    : [];
+};
+
+/** The lines that ask `taken` of a record, and answer. */
+const askTaken = (resource: Resource): readonly string[] =>
+  unshared(resource)
+    ? [
+        "const held = taken(record);",
+        "",
+        `if (held !== undefined) return { kind: "taken", field: held };`,
+        "",
+      ]
+    : [];
 
 /**
  * The fields that point, as a type, and what points at a record, as another.
@@ -1574,6 +1688,7 @@ const reviseTypes = (resource: Resource, names: ServerNames): readonly string[] 
           `  | Readonly<{ kind: "missing" }>`,
           `  | Readonly<{ kind: "contended" }>`,
           ...danglingVariant(resource, names),
+          ...takenVariant(resource, names),
         ]),
         "",
       ]
@@ -1772,7 +1887,11 @@ const typeMembers = (
     read: `read: (${who(asks.read)}id: ${names.keyType}) => Promise<${names.recordType} | undefined>;`,
     create: [
       `create: (${who(asks.create)}input: ${names.inputType}) => Promise<${names.createResultType}>;`,
-      `createAll: (${who(asks.create)}inputs: readonly ${names.inputType}[]) => Promise<${names.importResultType}>;`,
+      ...(takesCsv(resource)
+        ? [
+            `createAll: (${who(asks.create)}inputs: readonly ${names.inputType}[]) => Promise<${names.importResultType}>;`,
+          ]
+        : []),
     ].join("\n"),
     update: [
       ...(replaces(kept, resource)
@@ -1814,8 +1933,12 @@ const madeFunction = (
   return [
     "/**",
     " * The record a create stores, made and not stored. Whatever can fail in making",
-    " * one fails here, before anything is kept: a file of records is all made",
-    " * before any of it is stored.",
+    ...(takesCsv(resource)
+      ? [
+          " * one fails here, before anything is kept: a file of records is all made",
+          " * before any of it is stored.",
+        ]
+      : [" * one fails here, before anything is kept."]),
     " */",
     `const made = (${signed.length > 0 ? "subject: string, " : ""}input: ${names.inputType}): ${names.recordType} => {`,
     ...(numbers(resource)
@@ -1855,11 +1978,40 @@ const madeFunction = (
 /** The arguments a create hands on to what it calls, the caller first where that is asked as somebody. */
 const asSubject = (asked: boolean, rest: string): string => (asked ? `subject, ${rest}` : rest);
 
+/**
+ * Whether what a write points at is asked before whether its values are taken,
+ * where both are.
+ *
+ * It is where a field names a record not every caller is given. Whoever is not
+ * given the record is told that and nothing else: told first that a value
+ * unique within it is taken, they would have been told what is in it. Anywhere
+ * else the order is the table's own, which looks a value up in its index as it
+ * stores the row and asks about its foreign keys once the row is stored.
+ */
+const asksSeenFirst = (kept: Kept | undefined): boolean => (kept?.seen.length ?? 0) > 0;
+
 const createMethod = (resource: Resource, kept: Kept | undefined): readonly string[] => {
   const key = resource.key;
   const sent = access("input", key.name);
   const points = (kept?.seen.length ?? 0) > 0;
   const signed = (kept?.stamps.length ?? 0) > 0;
+  const astray = !dangles(resource)
+    ? []
+    : [
+        // The record's own key, where the client names it: a record may
+        // point at itself, and is then the record its field is the key of.
+        `const astray = dangling(${points ? "subject, " : ""}input${
+          !pointsInward(resource) || key.mintedBy !== "client"
+            ? ""
+            : mintsUuid(resource)
+              ? ", key"
+              : `, ${sent}`
+        });`,
+        "",
+        `if (astray !== undefined) return { kind: "dangling", field: astray };`,
+        "",
+      ];
+  const making = [`const record = made(${asSubject(signed, "input")});`, ""];
 
   return [
     asksWho(kept).create ? "create: async (subject, input) => {" : "create: async (input) => {",
@@ -1875,24 +2027,11 @@ const createMethod = (resource: Resource, kept: Kept | undefined): readonly stri
       : key.mintedBy === "client"
         ? [`if (records.has(${sent})) return { kind: "conflict" };`, ""]
         : []),
-    ...(dangles(resource)
-      ? [
-          // The record's own key, where the client names it: a record may
-          // point at itself, and is then the record its field is the key of.
-          `const astray = dangling(${points ? "subject, " : ""}input${
-            !pointsInward(resource) || key.mintedBy !== "client"
-              ? ""
-              : mintsUuid(resource)
-                ? ", key"
-                : `, ${sent}`
-          });`,
-          "",
-          `if (astray !== undefined) return { kind: "dangling", field: astray };`,
-          "",
-        ]
-      : []),
-    `const record = made(${asSubject(signed, "input")});`,
-    "",
+    ...(!unshared(resource)
+      ? [...astray, ...making]
+      : asksSeenFirst(kept)
+        ? [...astray, ...making, ...askTaken(resource)]
+        : [...making, ...askTaken(resource), ...astray]),
     `records.set(${access("record", key.name)}, record);`,
     `return { kind: "created", record };`,
     "},",
@@ -1998,6 +2137,24 @@ const updateMethod = (
     ...managedWith(resource, "other"),
   ];
   const points = (scoped?.seen.length ?? 0) > 0;
+  const astray = !dangles(resource)
+    ? []
+    : [
+        // The record written over, where a rule asks about what a field names:
+        // a field left as it is is not asked about. And with it the key, where
+        // the function takes one: a record may name itself.
+        `const astray = dangling(${points ? "subject, " : ""}input${
+          !points
+            ? ""
+            : pointsInward(resource) && resource.key.mintedBy === "client"
+              ? ", id, existing"
+              : ", existing"
+        });`,
+        "",
+        `if (astray !== undefined) return { kind: "dangling", field: astray };`,
+        "",
+      ];
+  const askedFirst = !unshared(resource) || asksSeenFirst(scoped);
 
   return [
     replaces(scoped, resource)
@@ -2009,23 +2166,7 @@ const updateMethod = (
     "",
     `if (existing === undefined) return { kind: "missing" };`,
     "",
-    ...(dangles(resource)
-      ? [
-          // The record written over, where a rule asks about what a field names:
-          // a field left as it is is not asked about. And with it the key, where
-          // the function takes one: a record may name itself.
-          `const astray = dangling(${points ? "subject, " : ""}input${
-            !points
-              ? ""
-              : pointsInward(resource) && resource.key.mintedBy === "client"
-                ? ", id, existing"
-                : ", existing"
-          });`,
-          "",
-          `if (astray !== undefined) return { kind: "dangling", field: astray };`,
-          "",
-        ]
-      : []),
+    ...(askedFirst ? astray : []),
     ...(touched.length > 0 ? ["const now = new Date();"] : []),
     `const record: ${names.recordType} = {`,
     spreadInput(resource),
@@ -2036,6 +2177,8 @@ const updateMethod = (
     ...stamps(touched),
     "};",
     "",
+    ...askTaken(resource),
+    ...(askedFirst ? [] : astray),
     "records.set(id, record);",
     `return { kind: "updated", record };`,
     replaces(scoped, resource) ? "}," : "};",
@@ -2201,7 +2344,10 @@ const methods = (
           "return record !== undefined && shown(subject, record) ? record : undefined;",
           "},",
         ],
-  create: [...createMethod(resource, kept), ...createAllMethod(resource, names, kept)],
+  create: [
+    ...createMethod(resource, kept),
+    ...(takesCsv(resource) ? createAllMethod(resource, names, kept) : []),
+  ],
   update: [
     // Where a replace is no method it is a function of the factory's, written
     // above the methods (`emitRepository`), and only the revise is one.
@@ -2305,9 +2451,10 @@ export const emitRepository = (resource: Resource, names: ServerNames, kept?: Ke
             `  | Readonly<{ kind: "created"; record: ${names.recordType} }>`,
             `  | Readonly<{ kind: "conflict" }>`,
             ...danglingVariant(resource, names),
+            ...takenVariant(resource, names),
           ]),
           "",
-          ...importTypes(resource, names),
+          ...(takesCsv(resource) ? importTypes(resource, names) : []),
         ]
       : []),
     ...(supports(resource, "update")
@@ -2321,11 +2468,13 @@ export const emitRepository = (resource: Resource, names: ServerNames, kept?: Ke
             `  | Readonly<{ kind: "updated"; record: ${names.recordType} }>`,
             `  | Readonly<{ kind: "missing" }>`,
             ...danglingVariant(resource, names),
+            ...takenVariant(resource, names),
           ]),
           "",
         ]
       : []),
     ...referenceTypes(resource, names),
+    ...uniqueTypes(resource, names),
     ...(managed
       ? [
           "/**",
@@ -2345,6 +2494,7 @@ export const emitRepository = (resource: Resource, names: ServerNames, kept?: Ke
     ...settledFunction(resource, names),
     ...orderFunctions(resource, names),
     ...filterFunctions(resource, names),
+    ...uniqueConstants(resource, names),
     "/**",
     ` * Everything the routes ask of storage. A database adapter implements this`,
     " * type; the routes never learn which one they were given.",
@@ -2376,6 +2526,13 @@ export const emitRepository = (resource: Resource, names: ServerNames, kept?: Ke
           " *",
           " * A write that names, in a field which holds another record's key, a record",
           " * there is not, is not made: it ends `dangling`, with the field.",
+        ]
+      : []),
+    ...(unshared(resource)
+      ? [
+          " *",
+          " * A write of a value another record has, in a field whose value is no other",
+          " * record's, is not made: it ends `taken`, with the field.",
         ]
       : []),
     ...(pinned(resource)
@@ -2476,6 +2633,7 @@ export const emitRepository = (resource: Resource, names: ServerNames, kept?: Ke
     ...shownFunctions(resource, names, kept),
     ...danglingFunction(resource, names, kept),
     ...referrerFunction(resource, names),
+    ...takenFunction(resource, names),
     ...(supports(resource, "create") ? madeFunction(resource, names, kept) : []),
     ...(supports(resource, "update") && !replaces(kept, resource)
       ? updateMethod(resource, names, kept)

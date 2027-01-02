@@ -171,6 +171,28 @@ export type Moves = Readonly<{
   moves: readonly FieldMove[];
 }>;
 
+/**
+ * Values no two records of a resource share (`FieldNode.unique`, held against
+ * the fields: see `uniquesOf`): what a database calls a unique constraint.
+ *
+ * Compared as they are stored, text letter for letter. A record with no value
+ * in the field, or in any field of `within`, takes no place: any number of
+ * records may lack one. That is a unique constraint's own rule for a null, and
+ * every repository keeps it.
+ */
+export type Unique = Readonly<{
+  /** The field that says so, and the one a write that is refused is told of. */
+  field: string;
+  /** The fields it is unique within, as the schema lists them. Empty where the value is unique alone. */
+  within: readonly string[];
+}>;
+
+/**
+ * Every field one constraint is on. The ones it is unique within come first:
+ * an index read by its first column is one on what the values are grouped by.
+ */
+export const uniqueFields = (unique: Unique): readonly string[] => [...unique.within, unique.field];
+
 export type Resource = Readonly<{
   /** PascalCase singular: `Order`. */
   name: string;
@@ -224,6 +246,12 @@ export type Resource = Readonly<{
    * then every module is the one written before there was such a thing.
    */
   moves?: Moves;
+  /**
+   * The values no two records share, in the order of the fields that say so
+   * (`x-formation-unique`). Absent where there is none, and then every module
+   * is the one written before there was such a thing.
+   */
+  uniques?: readonly Unique[];
   /**
    * The schema's examples of itself as a whole, as it wrote them and
    * unchecked: see `exampleOf`, which is what reads them.
@@ -1573,6 +1601,208 @@ const movesOf = (
       };
 };
 
+// ---- Values no two records share ---------------------------------------------------
+//
+// A schema says of a field that its value is no other record's, alone or
+// beside other fields (`FieldNode.unique`). What that takes of the fields is
+// decided here. What it takes of who may see the records is decided where the
+// record rules are (`access.ts`): a value that is taken tells of a record.
+
+const ununique = (message: string, path: readonly string[]): Diagnostic => ({
+  severity: "error",
+  code: "resource/unique-unusable",
+  message,
+  path,
+});
+
+/**
+ * Everything that keeps one top-level field out of a unique constraint.
+ *
+ * A subset of shapes is let in on purpose: the five a table holds in one
+ * column of a type it compares. A list and a group are whole documents, and
+ * whether two of those are one is a question with an answer nobody wrote.
+ *
+ * A password is refused although it is text. A caller is told a value is
+ * taken, and told that of a password they have learned somebody's.
+ */
+const unheldBecause = (field: FieldNode, key: ResourceKey): readonly string[] => {
+  const shape = field.shape;
+  const role = roleOf(field, key);
+
+  return [
+    ...(nameOf(field) === key.name
+      ? ["is the record's key, which no two records share as it is"]
+      : []),
+    ...(shape.kind === "string" ||
+    shape.kind === "number" ||
+    shape.kind === "boolean" ||
+    shape.kind === "date" ||
+    shape.kind === "enum"
+      ? []
+      : [`holds ${kindNamed(shape)}, which is not one value in a column of its own`]),
+    ...(shape.kind === "enum" &&
+    new Set(shape.options.map((option) => typeof option.value)).size > 1
+      ? ["has options that are text and options that are numbers, which no one column holds"]
+      : []),
+    ...(shape.kind === "string" && shape.format === "password"
+      ? ["is a password, and a write told that its value is taken would be told somebody else's"]
+      : []),
+    ...(field.readOnly === true && (role === "created-at" || role === "updated-at")
+      ? ["is stamped by the server with the moment of a write, which no caller can change"]
+      : []),
+  ];
+};
+
+/**
+ * The most bytes the values of one constraint may come to for its index to
+ * hold them whatever they are. Postgres keeps an entry under 2,704 bytes, its
+ * own few included, and refuses the row of a longer one.
+ */
+const INDEXED_BYTES = 2600;
+
+/** The most a code point takes in UTF-8, which is what a schema's length counts. */
+const BYTES_A_CHARACTER = 4;
+
+/**
+ * Whether how long a value of a field is, is the schema's to say: text that is
+ * neither a UUID nor filled with who is calling. Everything else that one
+ * column holds has a size of its own.
+ */
+const takesLimit = ({ shape, caller }: FieldNode): boolean =>
+  shape.kind === "string" && shape.format !== "uuid" && caller === undefined;
+
+/** The most bytes a value of a field takes in an index, or nothing where the schema sets no limit. */
+const mostBytes = ({ shape, caller }: FieldNode): number | undefined =>
+  shape.kind === "string" && shape.format !== "uuid"
+    ? // A length is in code points, and a code point is at most four bytes. A
+      // field filled with who is calling has the limit every subject has,
+      // whatever the schema says of it.
+      caller !== undefined
+      ? CALLER_SUBJECT_MAX * BYTES_A_CHARACTER
+      : shape.max === undefined
+        ? undefined
+        : shape.max.value * BYTES_A_CHARACTER
+    : shape.kind === "enum"
+      ? Math.max(0, ...shape.options.map((option) => String(option.value).length * 3))
+      : 16;
+
+/**
+ * The unique constraints a schema states, or everything that keeps one from
+ * being held.
+ *
+ * Refused and not passed over, as a reference is: a rule that was dropped is
+ * one its author believes the service keeps. A field inside a nested value is
+ * refused for the reason a reference there is: a nested value is one document,
+ * and no constraint is on part of it.
+ */
+const uniquesOf = (
+  fields: readonly FieldNode[],
+  key: ResourceKey,
+): Readonly<{ uniques: readonly Unique[]; diagnostics: readonly Diagnostic[] }> => {
+  const said = flattenFields(fields).filter((field) => field.unique !== undefined);
+  const own = said.filter((field) => field.path.length === 1);
+  const uniques = own.map((field): Unique => ({
+    field: nameOf(field),
+    within: field.unique?.within ?? [],
+  }));
+  const named = (name: string): string => `"${legible(name)}"`;
+  const asSet = (unique: Unique): string => JSON.stringify([...uniqueFields(unique)].sort());
+  const wrong = said.flatMap((field): readonly Diagnostic[] => {
+    const name = legible(field.path.join("."));
+
+    if (field.path.length > 1) {
+      return [
+        ununique(
+          `"${name}" is said to be unique ("x-formation-unique"), from inside a nested value. Only a record's own fields can be: a nested value is stored whole, in one column, and no constraint is on part of it. Move the field to the top of the schema, or take "x-formation-unique" off it.`,
+          field.path,
+        ),
+      ];
+    }
+
+    const within = field.unique?.within ?? [];
+    const reasons = [
+      ...unheldBecause(field, key).map((reason) => `it ${reason}`),
+      ...within.flatMap((other) => {
+        const beside = fields.find((candidate) => nameOf(candidate) === other);
+
+        return beside === undefined
+          ? [
+              `it is unique within ${named(other)}, and the record has no field of that name at its top (it has ${fields.map((candidate) => named(nameOf(candidate))).join(", ")})`,
+            ]
+          : unheldBecause(beside, key).map(
+              (reason) => `it is unique within ${named(other)}, and that ${reason}`,
+            );
+      }),
+    ];
+
+    return reasons.length === 0
+      ? []
+      : [
+          ununique(
+            `"${name}" is said to be unique ("x-formation-unique"), and it cannot be: ${reasons.join("; ")}. The field, and each field it is unique within, is one of the record's own that holds one value: text, a number, true or false, a date, or one of a closed set.`,
+            field.path,
+          ),
+        ];
+  });
+  const again = uniques.flatMap((unique, at): readonly Diagnostic[] => {
+    const first = uniques.findIndex((other) => asSet(other) === asSet(unique));
+    const other = uniques[first];
+
+    return first === at || other === undefined
+      ? []
+      : [
+          ununique(
+            `${named(unique.field)} and ${named(other.field)} state one unique constraint twice ("x-formation-unique"): each is unique within the same fields (${uniqueFields(unique).map(named).join(", ")} together). Say it on one of them, the one a caller is to be told of when the values are taken.`,
+            [unique.field],
+          ),
+        ];
+  });
+  const long = uniques.flatMap((unique): readonly Diagnostic[] => {
+    const held = uniqueFields(unique).flatMap((name) => {
+      const field = fields.find((candidate) => nameOf(candidate) === name);
+
+      return field === undefined
+        ? []
+        : [{ name, bytes: mostBytes(field), limited: takesLimit(field) }];
+    });
+    const limited = held.filter((one) => one.limited);
+    const open = limited.filter(({ bytes }) => bytes === undefined);
+    const most = held.reduce((total, { bytes }) => total + (bytes ?? 0), 0);
+    // What the fields whose size nobody states leave for the ones that state one.
+    const left = held
+      .filter((one) => !one.limited)
+      .reduce((total, { bytes }) => total - (bytes ?? 0), INDEXED_BYTES);
+    const room = Math.floor(left / BYTES_A_CHARACTER);
+    const names = limited.map(({ name }) => named(name));
+
+    return open.length === 0 && most <= INDEXED_BYTES
+      ? []
+      : [
+          {
+            severity: "error",
+            code: "resource/unique-unbounded",
+            message: `The unique constraint on ${uniqueFields(unique).map(named).join(", ")} ${
+              open.length > 0
+                ? `holds text with no maximum length (${open.map(({ name }) => named(name)).join(", ")})`
+                : `may hold up to ${most} bytes, at four bytes a character`
+            }. Postgres keeps the values in an index whose entries are under 2,704 bytes, and refuses a row with a longer one, which would be a fault of the service and not an answer. ${
+              room < 1 || names.length === 0
+                ? 'The rest of the constraint leaves no room for it: take a field out of "x-formation-unique".'
+                : names.length === 1
+                  ? `Give ${names[0]} a "maxLength" of ${room} or less.`
+                  : `Give each of ${names.join(", ")} a "maxLength", ${room} or less when added together.`
+            }`,
+            path: [unique.field],
+          },
+        ];
+  });
+
+  return {
+    uniques,
+    diagnostics: [...wrong, ...again, ...(wrong.length + again.length > 0 ? [] : long)],
+  };
+};
+
 /**
  * The words that may follow one word, in the order the schema lists them.
  * None for a word the schema does not know: a record that holds one (written
@@ -1811,6 +2041,9 @@ export const resourceFromForm = (
   const pointed = form.fields.map((field) => referenceOf(field, self, options.others));
   const moved: ReturnType<typeof movesOf> =
     options.heldElsewhere === true ? { diagnostics: [] } : movesOf(form.fields, key);
+  // That API's to keep as well, where there is one.
+  const alone: ReturnType<typeof uniquesOf> =
+    options.heldElsewhere === true ? { uniques: [], diagnostics: [] } : uniquesOf(form.fields, key);
   const unpointable = [
     ...pointed.flatMap((entry) => entry.diagnostics),
     ...nestedReferences(form.fields),
@@ -1819,6 +2052,7 @@ export const resourceFromForm = (
     ...(options.heldElsewhere === true ? [] : callerFields(form.fields, key)),
     // Nor is this, for the same reason: the moves are that API's to keep.
     ...moved.diagnostics,
+    ...alone.diagnostics.filter((entry) => entry.severity === "error"),
   ];
 
   if (unpointable.length > 0) return failed(unpointable);
@@ -1846,6 +2080,7 @@ export const resourceFromForm = (
       ...(options.referrers ?? []).filter((referrer) => referrer.from.name !== form.name),
     ],
     ...(moved.moves === undefined ? {} : { moves: moved.moves }),
+    ...(alone.uniques.length === 0 ? {} : { uniques: alone.uniques }),
     ...(options.follow === true
       ? {
           followed: true as const,
@@ -1864,6 +2099,7 @@ export const resourceFromForm = (
     ...(options.heldElsewhere === true ? [] : unfilled(managed)),
     ...ignoredDefaults(form.fields),
     ...nestedReadOnly(form.fields),
+    ...alone.diagnostics,
   ]);
 };
 

@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Poster",
+  "description": "A poster of a club, given to whoever is given the club and changed by whoever made it. Its title is its own within the club.",
+  "type": "object",
+  "required": ["id", "clubId", "title", "maker"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "format": "uuid",
+      "readOnly": true
+    },
+    "clubId": {
+      "type": "string",
+      "format": "uuid",
+      "x-formation-references": "Club"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "x-formation-unique": ["clubId"]
+    },
+    "maker": {
+      "type": "string",
+      "readOnly": true,
+      "x-formation-caller": "creator"
+    }
+  }
+}

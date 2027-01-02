@@ -33,6 +33,7 @@ import {
   putsOnRecord,
   readsBody,
   sentOnce,
+  takesCsv,
 } from "@formationjs/server-kit";
 
 /**
@@ -199,7 +200,9 @@ const send = ({ resource, server }: ApiAdapterInput): readonly string[] => [
     : []),
   ...(supports(resource, "create")
     ? [
-        "// A create's 201 has a location, and a file of records' has none.",
+        ...(takesCsv(resource)
+          ? ["// A create's 201 has a location, and a file of records' has none."]
+          : []),
         `if ("location" in answer) {`,
         "// The path the request came to is the path these routes are registered",
         "// under, as it was asked for and not as a pattern.",
@@ -366,6 +369,8 @@ const routes = (
   who: CallerArgument,
   how: (operation: Operation) => string,
   followed: readonly string[],
+  // Whether a create also takes a file of records, as CSV (`takesCsv`).
+  files: boolean,
 ): Readonly<Record<Operation, readonly string[]>> => {
   const params = `{ Params: Readonly<{ ${keyText(key)}: string }> }`;
   const own = access("request.params", key);
@@ -412,9 +417,15 @@ const routes = (
       "send(",
       "request,",
       "reply,",
-      `sendsCsv(${CONTENT_TYPE_OF}(request.raw.rawHeaders))`,
-      `? await handlers.createFromCsv(${who("create", "create")}() => fileOf(request.raw)${how("create")})`,
-      `: await handlers.create(${who("create", "create")}() => bodyOf(request.raw)${how("create")}),`,
+      ...(files
+        ? [
+            `sendsCsv(${CONTENT_TYPE_OF}(request.raw.rawHeaders))`,
+            `? await handlers.createFromCsv(${who("create", "create")}() => fileOf(request.raw)${how("create")})`,
+            `: await handlers.create(${who("create", "create")}() => bodyOf(request.raw)${how("create")}),`,
+          ]
+        : [
+            `await handlers.create(${who("create", "create")}() => bodyOf(request.raw)${how("create")}),`,
+          ]),
       "),",
       "),",
       ");",
@@ -454,10 +465,9 @@ const routeSummary = (resource: Resource, key: string): Readonly<Record<Operatio
     // A 409 is promised only where a create can come to one: where the client
     // mints the key, and may send one that is taken. It is what the API's
     // description says, too.
-    create:
-      resource.key.mintedBy === "client"
-        ? `POST   ${collection}  create from a JSON body: 201 with a Location, 422 with issues, or 409; from a text/csv one, every record or none`
-        : `POST   ${collection}  create from a JSON body: 201 with a Location, or 422 with issues; from a text/csv one, every record or none`,
+    create: `POST   ${collection}  create from a JSON body: 201 with a Location, ${
+      resource.key.mintedBy === "client" ? "422 with issues, or 409" : "or 422 with issues"
+    }${takesCsv(resource) ? "; from a text/csv one, every record or none" : ""}`,
     update: [
       `PUT    ${one}  replace from a JSON body: 200, 422 with issues, 404, 409, or 412`,
       ` *   PATCH  ${one}  replace the fields a JSON body names: 200, 422 with issues, 404, 409, or 412`,
@@ -481,6 +491,7 @@ export const emitRoutes = (input: ApiAdapterInput): string => {
     askedFor(guarded, server.audited, { request: "request", both: "request, reply" }),
     (operation) => (onRecord(operation, server.audited) ? ", arrival(request, reply)" : ""),
     follows(resource) ? followed(guarded) : [],
+    takesCsv(resource),
   );
 
   return [
@@ -490,14 +501,14 @@ export const emitRoutes = (input: ApiAdapterInput): string => {
     ...(recorded || follows(resource) || readsBody(resource) ? [""] : []),
     `import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";`,
     "",
-    `import { ${[...(readsBody(resource) ? ["MALFORMED", "MAX_BODY_BYTES", ...(supports(resource, "create") ? ["MAX_CSV_BYTES"] : []), "TIMED_OUT", "TOO_LARGE", "UNSUPPORTED"] : []), ...(follows(resource) ? ["EVENT_HEADERS", "asksForEvents"] : []), server.names.handlersFactory, ...(supports(resource, "create") ? ["sendsCsv"] : []), ...(readsBody(resource) ? ["sendsJson"] : []), ...(guarded && recorded ? [UNIDENTIFIED] : [])].join(", ")} } from "./${server.handlersModule}";`,
+    `import { ${[...(readsBody(resource) ? ["MALFORMED", "MAX_BODY_BYTES", ...(takesCsv(resource) ? ["MAX_CSV_BYTES"] : []), "TIMED_OUT", "TOO_LARGE", "UNSUPPORTED"] : []), ...(follows(resource) ? ["EVENT_HEADERS", "asksForEvents"] : []), server.names.handlersFactory, ...(takesCsv(resource) ? ["sendsCsv"] : []), ...(readsBody(resource) ? ["sendsJson"] : []), ...(guarded && recorded ? [UNIDENTIFIED] : [])].join(", ")} } from "./${server.handlersModule}";`,
     `import type { ${[...(recorded ? [ARRIVED_TYPE, AUDIT_TYPE] : follows(resource) ? [ARRIVED_TYPE] : []), ...(guarded && recorded ? [AUDIT_ENTRY_TYPE] : []), ...(follows(resource) ? [FOLLOWING_TYPE] : []), ...(guarded ? [IDENTIFY_TYPE] : []), follows(resource) ? server.names.followAnswerType : server.names.answerType].join(", ")} } from "./${server.handlersModule}";`,
     `import type { ${server.names.repositoryType} } from "./${server.repositoryModule}";`,
     "",
     ...send(input),
     ...contained("Fastify"),
     ...(readsBody(resource) ? bodyOf : []),
-    ...(supports(resource, "create") ? fileOf : []),
+    ...(takesCsv(resource) ? fileOf : []),
     // A header is read for two things: to find out who is calling, and to put
     // on record what a request's headers said of where it came from.
     ...(guarded || recorded || follows(resource) ? sentOnce : []),

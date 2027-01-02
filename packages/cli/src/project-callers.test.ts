@@ -1116,6 +1116,121 @@ describe("which of its records a caller is given", () => {
     );
   });
 
+  it("refuses a value unique across records that are not everybody's, and writes one unique within whose they are", async () => {
+    const folderOf = (unique: unknown) => ({
+      schema: schema("Folder", {
+        owner: stamp,
+        name: { type: "string", maxLength: 80, "x-formation-unique": unique },
+      }),
+      entry: { records: { read: "owner", write: "owner" } },
+    });
+    const across = await synced([folderOf(true)], { app: "src/app.ts" });
+    const within = await synced([folderOf(["owner"])], { app: "src/app.ts" });
+
+    expect(across).toMatchObject({ ok: false, files: [] });
+    expect(refusals(across)).toEqual([["project/records-unusable", "resources.0.records.read"]]);
+    expect(messages(across)[0]).toContain(
+      'Make it unique within the field "read" goes by, whose records each caller sees all or none of: "x-formation-unique": ["owner"].',
+    );
+    expect(errors(within)).toEqual([]);
+    expect(written(within, "src/app.ts").replace(/\s+/g, " ")).toContain(
+      '{ resource: "folders", field: "name", on: ["owner", "name"] }',
+    );
+  });
+
+  it("warns, under access, of a value a caller who may read nothing is told is taken, and generates it", async () => {
+    const ran = await synced(
+      [
+        {
+          schema: schema("Signup", {
+            email: { type: "string", maxLength: 80, "x-formation-unique": true },
+          }),
+          entry: { access: { read: ["staff"], write: ["staff"], create: "anyone" } },
+        },
+      ],
+      { app: "src/app.ts" },
+    );
+
+    expect(errors(ran)).toEqual([]);
+    expect(
+      ran.diagnostics
+        .filter((one) => one.message.includes("x-formation-unique") && one.path !== undefined)
+        .filter((one) => one.code === "project/records-unusable")
+        .map((one) => [one.severity, one.path?.join("."), one.message.slice(0, 48)]),
+    ).toEqual([
+      ["warning", "resources.0.access", '"access" opens create of Signup to "anyone", and'],
+    ]);
+    expect(written(ran, "src/app.ts")).toContain("uniques");
+  });
+
+  it("refuses two indexes of one name, whichever two tables they are on, and names both fields", async () => {
+    const short = { type: "string", maxLength: 80, "x-formation-unique": true };
+    const key = { type: "string", format: "uuid", readOnly: true };
+    const boss = { type: "string", format: "uuid", "x-formation-references": "Person" };
+    const WITH = { db: "postgres" };
+    const unique = await synced(
+      [
+        { schema: schema("Team", { ownersName: short }) },
+        { schema: schema("TeamsOwner", { name: short }) },
+      ],
+      WITH,
+    );
+    const pointing = await synced(
+      [
+        { schema: schema("Person", { id: key, name: text }) },
+        { schema: schema("Team", { id: key, ownersBossId: boss }) },
+        { schema: schema("TeamsOwner", { id: key, bossId: boss }) },
+      ],
+      WITH,
+    );
+    const apart = await synced(
+      [
+        { schema: schema("Team", { ownersName: short }) },
+        { schema: schema("TeamsOwner", { label: short }) },
+      ],
+      WITH,
+    );
+
+    expect(unique).toMatchObject({ ok: false, files: [] });
+    expect(messages(unique)).toEqual([
+      '"ownersName" of Team and "name" of TeamsOwner would each have an index called "teams_owners_name_key". An index is named after its table and its column, and Postgres has one of a name in a schema, whichever table it is on: the migration would fail at the second. Rename one of the two fields, or give one resource a different "plural".',
+    ]);
+    expect(errors(unique)[0]?.path).toEqual(["resources", "1"]);
+    expect(messages(pointing)).toEqual([
+      expect.stringContaining(
+        '"ownersBossId" of Team and "bossId" of TeamsOwner would each have an index called "teams_owners_boss_id_idx".',
+      ),
+    ]);
+    expect(errors(apart)).toEqual([]);
+  });
+
+  it("refuses a unique constraint beside an API that has no answer for one, by name", async () => {
+    const one = {
+      schema: schema("Folder", {
+        name: { type: "string", maxLength: 80, "x-formation-unique": true },
+      }),
+      entry: { access: undefined },
+    };
+    const ran = await Promise.all(
+      [
+        { api: "axum", auth: undefined },
+        {
+          api: "spring",
+          auth: undefined,
+          db: "postgres",
+          out: "src/main/java/app",
+          app: "src/main/java/app/Application.java",
+          migrations: "src/main/resources/db/changelog/migrations",
+        },
+      ].map((server) => synced([one], server)),
+    );
+
+    ran.forEach((result) => {
+      expect(result).toMatchObject({ ok: false, files: [] });
+      expect(messages(result).join("\n")).toContain('"x-formation-unique"');
+    });
+  });
+
   it("refuses a resource that points at a hidden one and states no rules of its own", async () => {
     const ran = await synced([
       { schema: thread, entry: { records: members } },

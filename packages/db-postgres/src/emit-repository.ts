@@ -25,6 +25,7 @@ import {
   sortFields,
   suppliedFields,
   supports,
+  uniqueFields,
 } from "@formationjs/resource";
 import type { Kept, ServerBinding } from "@formationjs/server-kit";
 import {
@@ -39,6 +40,8 @@ import {
   pointingFields,
   refusesImport,
   replaces,
+  takesCsv,
+  unshared,
 } from "@formationjs/server-kit";
 
 import type { MappedColumn } from "./emit-table.js";
@@ -51,6 +54,7 @@ import {
   mappedColumns,
   pointingColumns,
   tableName,
+  uniqueFieldConstraints,
 } from "./emit-table.js";
 import { tsString } from "@formationjs/core";
 
@@ -214,6 +218,18 @@ const writeValue = (mapped: MappedColumn, source: string): string => {
 
 const placeholder = (mapped: MappedColumn, position: number): string =>
   mapped.column.storage === "document" ? `$${position}::jsonb` : `$${position}`;
+
+/**
+ * The same, where a column is being written. An instant that a unique
+ * constraint is on is kept to the millisecond, which is all a record shows of
+ * it (`selected`): with the microseconds of the text it was sent as, two
+ * records that read alike would both have been let in.
+ */
+const stored = (resource: Resource, mapped: MappedColumn, position: number): string =>
+  mapped.column.type === "timestamptz" &&
+  (resource.uniques ?? []).flatMap(uniqueFields).includes(mapped.column.field)
+    ? `date_trunc('milliseconds', $${position}::timestamptz)`
+    : placeholder(mapped, position);
 
 /** The columns a client's input fills, in column order. */
 const inputColumns = (resource: Resource, columns: readonly MappedColumn[]): readonly Written[] => {
@@ -957,7 +973,7 @@ const statements = (resource: Resource, sortName: string, kept?: Kept): Statemen
   const assignments = [
     ...replaced.map(
       (written, index) =>
-        `${ident(written.mapped.column.name)} = ${placeholder(written.mapped, index + 2)}`,
+        `${ident(written.mapped.column.name)} = ${stored(resource, written.mapped, index + 2)}`,
     ),
     ...stamped.map((mapped) => `${ident(mapped.column.name)} = ${stampExpression(mapped)}`),
   ];
@@ -1075,8 +1091,8 @@ const statements = (resource: Resource, sortName: string, kept?: Kept): Statemen
           created.length === 0
             ? `insert into ${table} default values`
             : creating.length > 0
-              ? `insert into ${table} (${created.map((written) => ident(written.mapped.column.name)).join(", ")})\nselect ${created.map((written, index) => placeholder(written.mapped, index + 1)).join(", ")}\nwhere ${creating.join(" and ")}`
-              : `insert into ${table} (${created.map((written) => ident(written.mapped.column.name)).join(", ")})\nvalues (${created.map((written, index) => placeholder(written.mapped, index + 1)).join(", ")})`,
+              ? `insert into ${table} (${created.map((written) => ident(written.mapped.column.name)).join(", ")})\nselect ${created.map((written, index) => stored(resource, written.mapped, index + 1)).join(", ")}\nwhere ${creating.join(" and ")}`
+              : `insert into ${table} (${created.map((written) => ident(written.mapped.column.name)).join(", ")})\nvalues (${created.map((written, index) => stored(resource, written.mapped, index + 1)).join(", ")})`,
           // A key the client mints can already be taken. Doing nothing and
           // returning no row turns that into a result, with no error code to parse.
           ...(resource.key.mintedBy === "client" ? [`on conflict (${keyColumn}) do nothing`] : []),
@@ -1089,7 +1105,9 @@ const statements = (resource: Resource, sortName: string, kept?: Kept): Statemen
             `const TAKEN = ${template(`select 1 as "taken" from ${table} where ${keyColumn} = $1`)};`,
           ]
         : []),
-      `const CREATE_ALL = ${template(createAllSql(resource, kept))};`,
+      ...(takesCsv(resource)
+        ? [`const CREATE_ALL = ${template(createAllSql(resource, kept))};`]
+        : []),
     ],
     update:
       assignments.length === 0
@@ -1470,6 +1488,107 @@ const pointingGuard = (resource: Resource, server: ServerBinding): readonly stri
 };
 
 /**
+ * The same for a value another record has: what turns a write a unique
+ * constraint of this table refused into the field it is refused at.
+ *
+ * By the constraint's name, and by no other sign. `23505` is also what a key
+ * taken by somebody else's write is, and what a unique index an owner added
+ * by hand says: neither is the value of a field the schema calls unique, and
+ * answered as one it would send somebody to change a field nothing is wrong
+ * with. Those are thrown on.
+ */
+const sharedGuard = (resource: Resource, server: ServerBinding): readonly string[] =>
+  unshared(resource)
+    ? [
+        "// This table's unique constraints, by name, and the field each is told at.",
+        `const UNIQUE: readonly (readonly [string, ${server.names.uniqueType}])[] = [`,
+        ...uniqueFieldConstraints(resource).map(
+          (unique) => `[${quote(unique.name)}, ${quote(unique.field)}],`,
+        ),
+        "];",
+        "",
+        "/**",
+        " * Runs a write, and answers with the field where a unique constraint of this",
+        " * table refused it: another record has the value. Read by the constraint's name,",
+        " * since any other unique index refuses with the same code, and by the table where",
+        " * the error names one: another schema's table may have a constraint called the",
+        " * same. Anything else thrown is thrown on.",
+        " */",
+        "const unshared = async <Result>(",
+        "  write: () => Promise<Result>,",
+        `): Promise<Result | Readonly<{ kind: "taken"; field: ${server.names.uniqueType} }>> => {`,
+        "try {",
+        "return await write();",
+        "} catch (thrown) {",
+        "const said =",
+        `typeof thrown === "object" && thrown !== null`,
+        "? (thrown as Readonly<Record<string, unknown>>)",
+        ": {};",
+        "const field =",
+        `said["code"] === "23505" && [undefined, ${quote(tableName(resource))}].includes(said["table"] as string | undefined)`,
+        `? UNIQUE.find(([name]) => name === said["constraint"])?.[1]`,
+        ": undefined;",
+        "",
+        "if (field === undefined) throw thrown;",
+        "",
+        `return { kind: "taken", field };`,
+        "}",
+        "};",
+        "",
+      ]
+    : [];
+
+/**
+ * What a write the database ended for the sake of another is made again by.
+ *
+ * Two writes that each take the value the other gives up wait for each other
+ * inside the constraint. Postgres ends one of them (a deadlock, `40P01`) and
+ * keeps nothing of it, so it is a race that was lost and no fault: made again,
+ * it is answered as if it had come second. The services in Java and in Rust
+ * read the code the same way.
+ *
+ * A create and a replace are one statement, which is made again here. A revise
+ * has a round of its own, and asks `change` again as it does of a row that was
+ * written over (`methods`).
+ */
+const endedGuard = (resource: Resource, whole: boolean): readonly string[] =>
+  unshared(resource)
+    ? [
+        "/**",
+        " * Whether the database ended a write for the sake of one beside it: each waited",
+        " * for a value the other was giving up (a deadlock). Nothing of it was kept.",
+        " */",
+        "const ended = (thrown: unknown): boolean =>",
+        `typeof thrown === "object" && thrown !== null && (thrown as Readonly<Record<string, unknown>>)["code"] === "40P01";`,
+        "",
+        ...(whole
+          ? [
+              "/** Runs a statement, and again where the database ended it so. */",
+              "const again = async <Result>(run: () => Promise<Result>, left = ATTEMPTS): Promise<Result> => {",
+              "try {",
+              "return await run();",
+              "} catch (thrown) {",
+              "if (left <= 1 || !ended(thrown)) throw thrown;",
+              "",
+              "return again(run, left - 1);",
+              "}",
+              "};",
+              "",
+            ]
+          : []),
+      ]
+    : [];
+
+/**
+ * What a write is run through: the guards that read a refusal of the table's
+ * as an answer, one inside the other, and none where nothing can be refused.
+ */
+const writeGuards = (resource: Resource, result: string): readonly Guarding[] => [
+  ...(dangles(resource) ? [{ by: "pointing", result }] : []),
+  ...(unshared(resource) ? [{ by: "unshared", result }] : []),
+];
+
+/**
  * The same for a remove: what still holds the key of the record that was to
  * go. Each field that can has two names its key may go by (`constraintsFrom`).
  */
@@ -1510,18 +1629,31 @@ const pinnedGuard = (resource: Resource, server: ServerBinding): readonly string
       ]
     : [];
 
+type Guarding = Readonly<{ by: string; result: string }>;
+
+/** What opens a method run through guards, and what closes it. */
+const opening = (guards: readonly Guarding[]): string =>
+  guards
+    .map(
+      ({ by, result }, at) =>
+        `${by}<${result}>(${at === guards.length - 1 ? "async () => {" : "() =>"}`,
+    )
+    .join(" ");
+
+const closing = (guards: readonly Guarding[]): string => `}${")".repeat(guards.length)},`;
+
 /**
- * A method's lines, run through one of the two above where a foreign key can
+ * A method's lines, run through the guards above where a constraint can
  * refuse what it does, and as they always were where none can.
  */
 const guarded = (
   head: string,
   body: readonly string[],
-  guard?: Readonly<{ by: string; result: string }>,
+  guards: readonly Guarding[],
 ): readonly string[] =>
-  guard === undefined
+  guards.length === 0
     ? [`${head} => {`, ...body, "},"]
-    : [`${head} =>`, `${guard.by}<${guard.result}>(async () => {`, ...body, "}),"];
+    : [`${head} =>`, opening(guards), ...body, closing(guards)];
 
 /**
  * The place a list is read on from, as the statement takes it: the JSON of the
@@ -1640,6 +1772,10 @@ const unseenFunction = (resource: Resource, server: ServerBinding): readonly str
   ];
 };
 
+/** A statement that is a whole write, made again where the database can end it for another's sake. */
+const onceMore = (resource: Resource, statement: string): string =>
+  unshared(resource) ? `again(() => ${statement})` : statement;
+
 const methods = (
   resource: Resource,
   built: Statements,
@@ -1665,6 +1801,10 @@ const methods = (
   // The key of the record being written, where the question of a write is
   // handed it (`asksOwnKey`): what a create was sent, and what a revise is of.
   const inward = kept !== undefined && points && asksOwnKey(resource, kept);
+  const revising = writeGuards(
+    resource,
+    `${server.names.revisionType}<${server.names.refusalType}>`,
+  );
   const sentKey = inward ? `, ${access("input", resource.key.name)}` : "";
 
   return {
@@ -1716,7 +1856,7 @@ const methods = (
       `create: async (${who(asks.create, takesInput ? "input" : "")})`,
       [
         ...(needsManaged(resource) ? ["const supplied = options.managed(input);"] : []),
-        `const [row] = await rows(CREATE, [${[...built.createValues, ...(points ? ["subject"] : [])].join(", ")}]);`,
+        `const [row] = await ${onceMore(resource, `rows(CREATE, [${[...built.createValues, ...(points ? ["subject"] : [])].join(", ")}])`)};`,
         "",
         ...(!points
           ? [
@@ -1748,8 +1888,8 @@ const methods = (
                   ]),
             ]),
       ],
-      dangles(resource) ? { by: "pointing", result: server.names.createResultType } : undefined,
-    ).concat(createAllMethod(resource, server)),
+      writeGuards(resource, server.names.createResultType),
+    ).concat(takesCsv(resource) ? createAllMethod(resource, server) : []),
     update: built.updates
       ? [
           // The same, for a replace that sets a stamp and nothing a client sent.
@@ -1757,19 +1897,15 @@ const methods = (
             ? guarded(
                 `update: async (${["id", ...(built.updateValues.length > 0 ? ["input"] : [])].join(", ")})`,
                 [
-                  `const [row] = await rows(UPDATE, [${["id", ...built.updateValues].join(", ")}]);`,
+                  `const [row] = await ${onceMore(resource, `rows(UPDATE, [${["id", ...built.updateValues].join(", ")}])`)};`,
                   "",
                   `return row === undefined ? { kind: "missing" } : { kind: "updated", record: toRecord(row) };`,
                 ],
-                dangles(resource)
-                  ? { by: "pointing", result: server.names.updateResultType }
-                  : undefined,
+                writeGuards(resource, server.names.updateResultType),
               )
             : []),
           `revise: async <${server.names.refusalType}>(${typedWho(asks.revise)}id: ${server.names.keyType}, change: ${server.names.changeType}<${server.names.refusalType}>) => ${
-            dangles(resource)
-              ? `pointing<${server.names.revisionType}<${server.names.refusalType}>>(async () => {`
-              : "{"
+            revising.length > 0 ? opening(revising) : "{"
           }`,
           `const attempt = async (left: number): Promise<${server.names.revisionType}<${server.names.refusalType}>> => {`,
           ...(hides
@@ -1824,7 +1960,17 @@ const methods = (
                     : "// And only while what it now names is its caller's to see.",
               ]
             : []),
-          `const [row] = await rows(REVISE, [${["id", ...built.updateValues, `held["xmin"]`, ...(asks.revise ? ["subject"] : [])].join(", ")}]);`,
+          ...(unshared(resource)
+            ? [
+                "// One the database ended for the sake of another write wrote nothing either,",
+                "// and is the same to what follows.",
+              ]
+            : []),
+          `const [row] = await rows(REVISE, [${["id", ...built.updateValues, `held["xmin"]`, ...(asks.revise ? ["subject"] : [])].join(", ")}])${
+            unshared(resource)
+              ? ".catch((thrown: unknown): readonly Row[] => { if (!ended(thrown)) throw thrown; return []; })"
+              : ""
+          };`,
           "",
           `if (row !== undefined) return { kind: "revised", record: toRecord(row) };`,
           "",
@@ -1834,7 +1980,7 @@ const methods = (
           "};",
           "",
           "return attempt(ATTEMPTS);",
-          dangles(resource) ? "})," : "},",
+          revising.length > 0 ? closing(revising) : "},",
         ]
       : [
           // Nothing in this resource is a client's to change, so replacing a
@@ -2014,9 +2160,14 @@ export const emitPostgresRepository = (resource: Resource, server: ServerBinding
     written &&
     [...built.createValues, ...built.updateValues].some((value) => value.startsWith("plain("));
 
+  // Whether a write is one statement, which a create is and a replace may be.
+  const whole =
+    supports(resource, "create") ||
+    (supports(resource, "update") && built.updates && replaces(kept, resource));
   const reads = returnsRecord(resource);
   const revises = supports(resource, "update");
   const removes = supports(resource, "delete");
+  const imports = takesCsv(resource) && refusesImport(resource);
   const modelTypes = [
     ...(reads ? [server.names.recordType] : []),
     // The input's type is named where the app's own function is handed one, and
@@ -2031,7 +2182,7 @@ export const emitPostgresRepository = (resource: Resource, server: ServerBinding
       : []),
     // The revision is named only where a revise tries again, and has to say
     // what each try comes to.
-    `import type { ${[...(revises ? [server.names.changeType] : []), ...(refusesImport(resource) ? [server.names.importResultType] : []), ...(managed ? [server.names.managedType] : []), ...(removes ? [server.names.partingType, server.names.removalType] : []), server.names.repositoryType, ...(dangles(resource) && supports(resource, "create") ? [server.names.createResultType] : []), ...(dangles(resource) && revises && built.updates && replaces(kept, resource) ? [server.names.updateResultType] : []), ...(dangles(resource) ? [server.names.referenceType] : []), ...(pinned(resource) ? [server.names.referrerType] : []), ...(revises && built.updates ? [server.names.revisionType] : []), ...(supports(resource, "list") ? [server.names.sortType] : [])].join(", ")} } from "./${server.repositoryModule}";`,
+    `import type { ${[...(revises ? [server.names.changeType] : []), ...(imports ? [server.names.importResultType] : []), ...(managed ? [server.names.managedType] : []), ...(removes ? [server.names.partingType, server.names.removalType] : []), server.names.repositoryType, ...((dangles(resource) || unshared(resource)) && supports(resource, "create") ? [server.names.createResultType] : []), ...((dangles(resource) || unshared(resource)) && revises && built.updates && replaces(kept, resource) ? [server.names.updateResultType] : []), ...(dangles(resource) ? [server.names.referenceType] : []), ...(unshared(resource) ? [server.names.uniqueType] : []), ...(pinned(resource) ? [server.names.referrerType] : []), ...(revises && built.updates ? [server.names.revisionType] : []), ...(supports(resource, "list") ? [server.names.sortType] : [])].join(", ")} } from "./${server.repositoryModule}";`,
     "",
     "/**",
     " * All this module asks of a Postgres client: run one statement with its",
@@ -2079,16 +2230,20 @@ export const emitPostgresRepository = (resource: Resource, server: ServerBinding
         ]
       : []),
     ...built.declarations.map(withColumns),
-    ...(dangles(resource) || pinned(resource) ? [""] : []),
+    ...(dangles(resource) || pinned(resource) || unshared(resource) ? [""] : []),
     ...refusedBy(resource),
     ...pointingGuard(resource, server),
+    ...sharedGuard(resource, server),
+    ...endedGuard(resource, whole),
     ...pinnedGuard(resource, server),
-    ...((revises && built.updates) || removes || refusesImport(resource)
+    ...((revises && built.updates) || removes || imports || (unshared(resource) && whole)
       ? [
           "",
-          refusesImport(resource)
+          imports
             ? "// How many times a revise, a remove or a file of records asks before it gives up."
-            : "// How many times a revise or a remove asks before it gives up: see the repository type.",
+            : unshared(resource) && whole
+              ? "// How many times a write is tried before it gives up, where another comes between."
+              : "// How many times a revise or a remove asks before it gives up: see the repository type.",
           `const ATTEMPTS = ${REVISE_ATTEMPTS};`,
         ]
       : []),

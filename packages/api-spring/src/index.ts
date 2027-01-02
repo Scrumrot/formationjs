@@ -181,6 +181,15 @@ const notYet = (input: SpringInput): readonly NotYet[] => {
               'Take "x-formation-moves" off the field: whoever may update a record then sets it to any of its words.',
           },
         ]),
+    ...(resource.uniques === undefined
+      ? []
+      : [
+          {
+            what: `a unique constraint (${listed(resource.uniques.map((unique) => unique.field))}, "x-formation-unique")`,
+            instead:
+              'Take "x-formation-unique" off the field: two records may then have the same value in it.',
+          },
+        ]),
     ...(supplied.length === 0 || !supports(resource, "create")
       ? []
       : [

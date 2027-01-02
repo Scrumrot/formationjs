@@ -339,6 +339,20 @@ export const emitAxumResource = ({
             `The axum target cannot yet generate a resource whose state has moves: "${resource.moves.field}" of "${resource.name}" says which of its words may follow which ("x-formation-moves"), and a Rust service would store any word over any other. The moves are held by a TypeScript API (hono, express, fastify) and not yet by a Rust one: take the keyword out, or generate this project with a TypeScript API.`,
           ),
         ]),
+    // The table refuses the second of two such rows whatever the service does,
+    // and a service that does not know why answers it as its own fault. So it
+    // is refused, and not written with the rule half kept.
+    ...(resource.uniques === undefined
+      ? []
+      : [
+          unsupported(
+            `The axum target cannot yet generate a resource with a unique constraint: ${resource.uniques
+              .map((unique) => `"${unique.field}"`)
+              .join(
+                ", ",
+              )} of "${resource.name}" ${resource.uniques.length === 1 ? "is" : "are"} said to hold a value no other record has ("x-formation-unique"), and a Rust service would answer a value that is taken as a fault of its own (500). It is answered by a TypeScript API (hono, express, fastify) and not yet by a Rust one: take the keyword out, or generate this project with a TypeScript API.`,
+          ),
+        ]),
     // A followed list on this target keeps to its turns: a record is sent at the
     // next one, and a write in the same process makes nobody look sooner. So the
     // one thing a config can ask of a wake that is not that is refused, in so

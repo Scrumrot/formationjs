@@ -177,3 +177,25 @@ execFileSync(process.execPath, [cli, "sync", "--force"], {
     cwd: fileURLToPath(new URL(`./joined/${project}`, import.meta.url)),
   }),
 );
+
+// And values no two records share (unique/): `"x-formation-unique"`. A course
+// has one alone, and one it may lack; its state has moves, and its list is
+// followed. A section has one within the course it points at, and a moment
+// within a room, both of which it may lack. A locker is under a key its maker
+// chooses, so that a key that is taken and a label that is taken are told
+// apart. And two resources not every caller is given the records of, which is
+// where a value that is taken could tell of one: a folder's name is its own
+// within its maker's, and a paper's label within the folder it is seen through.
+// A paper may also name a second folder, for a field that points at a hidden
+// record and can change. And a club names its callers, of which one can be taken
+// out, with a poster that everybody in it is given and only its maker changes.
+//
+// Made three times with nothing different but `api`, the one on Hono with a
+// database, a client, GraphQL and tools for an agent besides. Each run warns of
+// every resource here that its create takes no file of records.
+["hono", "express", "fastify"].forEach((project) =>
+  execFileSync(process.execPath, [cli, "sync", "--force"], {
+    stdio: "inherit",
+    cwd: fileURLToPath(new URL(`./unique/${project}`, import.meta.url)),
+  }),
+);

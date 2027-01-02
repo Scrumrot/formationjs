@@ -608,7 +608,7 @@ const exportOf = async (ask: Ask, example: ResourceExample): Promise<void> => {
     .filter(([, value]) => typeof value === "string")
     .reduce<Promise<readonly string[]>>(async (previous, [name]) => {
       const before = await previous;
-      const answer = await send(ask, "POST", at, { ...body, [name]: "=SUM(1,2)" });
+      const answer = await another(ask, example, { [name]: "=SUM(1,2)" });
 
       return answer.status === 201 ? [...before, name] : before;
     }, Promise.resolve([]));
@@ -841,6 +841,133 @@ type Fit = (resource: string, body: unknown) => unknown;
 /** A body as the app's example has it. */
 const asIs: Fit = (_resource, body) => body;
 
+/** A unique constraint, as `src/app.ts` publishes it: no two records have the same in all of `on`, and `field` is told. */
+type Sole = Readonly<{ resource: string; field: string; on: readonly string[] }>;
+
+/**
+ * Every unique constraint the project's schemas state ("x-formation-unique").
+ * `src/app.ts` has a `uniques` only where some schema states one, so a name
+ * imported from it would not compile in a project with none: the module is asked
+ * whether it has one, as it is for `moves`.
+ */
+const soles: readonly Sole[] = (published as Readonly<{ uniques?: readonly Sole[] }>).uniques ?? [];
+
+const solesOf = (resource: string): readonly Sole[] =>
+  soles.filter((sole) => sole.resource === resource);
+
+/** The other values an example gives of each field no two records may share, by the field. */
+const spareOf = (example: ResourceExample): Readonly<Record<string, readonly unknown[]>> =>
+  (example.bodies as Readonly<{ spare?: Readonly<Record<string, readonly unknown[]>> }>).spare ??
+  {};
+
+/** Whether a write was refused for a value another record has: at a field that says it is unique, and for nothing else. */
+const isTaken = (resource: string, answer: Answer): boolean => {
+  const { issues = [] } = (answer.body ?? {}) as Readonly<{
+    issues?: readonly Readonly<{ path: string }>[];
+  }>;
+
+  return (
+    answer.status === 422 &&
+    issues.length > 0 &&
+    issues.every(({ path }) => solesOf(resource).some(({ field }) => field === path))
+  );
+};
+
+/**
+ * What a further record of a resource has that no other does, in the fields its
+ * unique constraints are on: the example's other values. A constraint those set
+ * nothing apart in goes by a field that points, and the record it points at is
+ * made afresh.
+ */
+const setApart = async (
+  ask: Ask,
+  example: ResourceExample,
+  nth: number,
+  fit: Fit = asIs,
+): Promise<Readonly<Record<string, unknown>>> => {
+  const body = example.bodies.create as Readonly<Record<string, unknown>>;
+  const values = Object.fromEntries(
+    Object.entries(spareOf(example)).flatMap(([name, spare]) =>
+      name in body && nth < spare.length ? [[name, spare[nth]]] : [],
+    ),
+  );
+  const left = solesOf(example.resource).filter(({ on }) => !on.some((name) => name in values));
+
+  return (linked.find((one) => one.resource === example.resource)?.needs ?? [])
+    .filter((need) => left.some(({ on }) => on.includes(need.field)))
+    .reduce<Promise<Readonly<Record<string, unknown>>>>(
+      async (previous, need) => ({
+        ...(await previous),
+        [need.field]: await made(ask, need.of, [example.resource], fit),
+      }),
+      Promise.resolve(values),
+    );
+};
+
+/** What a record holds in the fields of its resource's unique constraints, of those a client sends. */
+const heldAlone = (
+  example: ResourceExample,
+  record: unknown,
+): Readonly<Record<string, unknown>> => {
+  const on = solesOf(example.resource).flatMap((sole) => sole.on);
+
+  return Object.fromEntries(
+    Object.entries(record as Readonly<Record<string, unknown>>).filter(
+      ([name]) => on.includes(name) && name in (example.bodies.create as object),
+    ),
+  );
+};
+
+/**
+ * Whether so many records of a resource can be made beside one another: its
+ * unique constraints each go by a field with that many values, or by one that
+ * points, whose record is made afresh. A closed set of three words, unique by
+ * itself, makes three records.
+ */
+const takesMany = (example: ResourceExample, count: number): boolean =>
+  solesOf(example.resource).every(
+    ({ on }) =>
+      on.some((name) => (spareOf(example)[name]?.length ?? 0) >= count - 1) ||
+      linked.some(
+        (one) =>
+          one.resource === example.resource && one.needs.some(({ field }) => on.includes(field)),
+      ),
+  );
+
+/**
+ * Creates a record from an example that may have been made already: as it is, and
+ * where a unique constraint refuses that, with values of its own. Every case that
+ * makes two records of a resource makes the second through this. `change` is what
+ * the case itself says of the record, and is sent as it stands.
+ */
+const another = async (
+  ask: Ask,
+  example: ResourceExample,
+  change: Readonly<Record<string, unknown>> = {},
+  fit: Fit = asIs,
+): Promise<Answer> => {
+  const at = `/${example.resource}`;
+  const body = example.bodies.create as Readonly<Record<string, unknown>>;
+  // One more than there are values: past the last of them what sets a record
+  // apart is the record it points at, where it points at one.
+  const tries = 1 + Math.max(0, ...Object.values(spareOf(example)).map(({ length }) => length));
+
+  return Array.from({ length: tries }, (_, nth) => nth).reduce<Promise<Answer>>(
+    async (previous, nth) => {
+      const answer = await previous;
+
+      return isTaken(example.resource, answer)
+        ? send(ask, "POST", at, {
+            ...body,
+            ...(await setApart(ask, example, nth, fit)),
+            ...change,
+          })
+        : answer;
+    },
+    send(ask, "POST", at, { ...body, ...change }),
+  );
+};
+
 /**
  * Makes a record of a resource for another's to point at, from that
  * resource's own example, and answers its key.
@@ -873,7 +1000,11 @@ const made = async (
     );
   }
 
-  const created = await send(ask, "POST", `/${resource}`, fit(resource, example.bodies.create));
+  const fitted = {
+    ...example,
+    bodies: { ...example.bodies, create: fit(resource, example.bodies.create) },
+  };
+  const created = await another(ask, fitted, {}, fit);
 
   expect(created, `a record of ${resource}, for another to point at`).toMatchObject({
     status: 201,
@@ -907,7 +1038,11 @@ const standing = async (
 
   return {
     ...example,
-    bodies: { create: pointed(example.bodies.create), replace: pointed(example.bodies.replace) },
+    bodies: {
+      ...example.bodies,
+      create: pointed(example.bodies.create),
+      replace: pointed(example.bodies.replace),
+    },
   };
 };
 
@@ -1154,12 +1289,29 @@ describe("the app", () => {
       }),
   );
 
+  // A resource with a unique constraint takes no file: which row of one a value
+  // that is taken is in, nothing says yet. It is refused as what it is not.
+  it.each(exporting.filter(({ resource }) => solesOf(resource).length > 0))(
+    "takes no file of $resource, and stores nothing of one",
+    async (example) => {
+      const ask = await serving(memoryRepositories());
+      const at = `/${example.resource}`;
+
+      expect(
+        await sendFile(ask, at, fileOf(example.resource, example.bodies.create)),
+      ).toMatchObject({ status: 415 });
+      expect(await send(ask, "GET", at)).toMatchObject({ status: 200, body: { total: 0 } });
+    },
+  );
+
+  const importing = exporting.filter(({ resource }) => solesOf(resource).length === 0);
+
   // And what is listed as a file is taken back in as it was.
-  it.each(exporting)("takes the file $resource is listed as back in, in memory", async (example) =>
+  it.each(importing)("takes the file $resource is listed as back in, in memory", async (example) =>
     roundTripOf(await serving(memoryRepositories()), example, () => serving(memoryRepositories())),
   );
 
-  it.each(exporting)(
+  it.each(importing)(
     "takes the file $resource is listed as back in, in a Postgres its own migrations set up",
     (example) =>
       inDatabase(async (database) => {
@@ -1578,6 +1730,7 @@ const readied = async (ask: Ask, resource: string, fit: Fit = asIs): Promise<Res
   return {
     ...example,
     bodies: {
+      ...example.bodies,
       create: fit(resource, example.bodies.create),
       replace: fit(resource, example.bodies.replace),
     },
@@ -1892,7 +2045,7 @@ const notGiven = async (
   const first = await send(mine, "POST", at, own.bodies.create);
 
   expect(first).toMatchObject({ status: 201 });
-  expect(await send(mine, "POST", at, own.bodies.create)).toMatchObject({ status: 201 });
+  expect(await another(mine, own)).toMatchObject({ status: 201 });
 
   const before = await listsTold(mine, at, key, first.body as Body);
   const other = await readied(theirs, resource, sentBy(STRANGER));
@@ -1998,7 +2151,7 @@ const notGiven = async (
       }
 
       const make = async (): Promise<string> => {
-        const posted = await send(mine, "POST", from, ready.bodies.create);
+        const posted = await another(mine, ready);
 
         expect(posted).toMatchObject({ status: 201 });
 
@@ -2293,7 +2446,7 @@ const eachWriteByItsRule = async (
 
       const own = await readied(mine, resource, fit);
       const made = async (): Promise<Answer> => {
-        const created = await send(mine, "POST", at, own.bodies.create);
+        const created = await another(mine, own, {}, fit);
 
         expect(created, `POST ${at}, ${how}`).toMatchObject({ status: 201 });
 
@@ -2439,7 +2592,7 @@ const signedByItsMaker = async (
 
   held(created, 201, `POST ${at}, with ${field} naming somebody else`);
 
-  const made = await send(mine, "POST", at, own.bodies.create);
+  const made = await another(mine, own);
 
   expect(made).toMatchObject({ status: 201, body: { [field]: CALLER } });
 
@@ -2480,7 +2633,7 @@ const signedByItsMaker = async (
   // others made, where every record is every caller's to read.
   const already = (await listed()).map((item) => item[key]);
 
-  expect(await send(theirs, "POST", at, other.bodies.create)).toMatchObject({
+  expect(await another(theirs, other, {}, sentBy(STRANGER))).toMatchObject({
     status: 201,
     body: { [field]: STRANGER },
   });
@@ -3044,15 +3197,38 @@ const moving = stating.flatMap((stated) => {
           ...stated,
           operations: example.operations,
           key: example.key,
-          // One record and no more: a second create of the same body is a 409.
-          once: example.key in (example.bodies.create as Body),
+          // One record and no more: a second create of the same body is a 409,
+          // or there are fewer values to tell records apart by than a walk takes.
+          once:
+            example.key in (example.bodies.create as Body) ||
+            !takesMany(
+              example,
+              stated.words.length + stated.follows.flatMap(({ to }) => to).length,
+            ),
         },
       ];
 });
 
 type Moving = (typeof moving)[number];
 
+/** A record a case made: where it is, and what it holds in the fields a unique constraint is on, which a replace of it keeps. */
+type Brought = Readonly<{ one: string; own: Body }>;
+
 const changing = moving.filter(({ operations }) => operations.includes("update"));
+
+/**
+ * Every property of every JSON Schema the config names, read from the files. A
+ * schema written in Zod is not read here.
+ */
+const propertiesInSchemas = (config.resources ?? []).flatMap((resource) => {
+  if (resource.schema === undefined || !resource.schema.endsWith(".json")) return [];
+
+  const schema = JSON.parse(
+    readFileSync(new URL(`../${resource.schema}`, import.meta.url), "utf8").replace(/^\uFEFF/, ""),
+  ) as Readonly<{ properties?: Readonly<Record<string, Readonly<Record<string, unknown>>>> }>;
+
+  return Object.entries(schema.properties ?? {});
+});
 
 /**
  * The fields a JSON Schema the config names gives moves, read from the files:
@@ -3062,28 +3238,20 @@ const changing = moving.filter(({ operations }) => operations.includes("update")
  * passes when it publishes nothing. A schema written in Zod is not read
  * here, so this is every one that can be, and not every one there is.
  */
-const statedInSchemas = (config.resources ?? []).flatMap((resource) => {
-  if (resource.schema === undefined || !resource.schema.endsWith(".json")) return [];
+const statedInSchemas = propertiesInSchemas.flatMap(([field, property]) => {
+  const listed = property["x-formation-moves"];
 
-  const schema = JSON.parse(
-    readFileSync(new URL(`../${resource.schema}`, import.meta.url), "utf8").replace(/^\uFEFF/, ""),
-  ) as Readonly<{ properties?: Readonly<Record<string, Readonly<Record<string, unknown>>>> }>;
-
-  return Object.entries(schema.properties ?? {}).flatMap(([field, property]) => {
-    const listed = property["x-formation-moves"];
-
-    return listed === undefined
-      ? []
-      : [
-          {
-            field,
-            start: property["default"],
-            follows: Object.entries(listed as Readonly<Record<string, readonly string[]>>)
-              .filter(([, to]) => to.length > 0)
-              .map(([from, to]) => ({ from, to })),
-          },
-        ];
-  });
+  return listed === undefined
+    ? []
+    : [
+        {
+          field,
+          start: property["default"],
+          follows: Object.entries(listed as Readonly<Record<string, readonly string[]>>)
+            .filter(([, to]) => to.length > 0)
+            .map(([from, to]) => ({ from, to })),
+        },
+      ];
 });
 
 /** A field's moves as text that can be compared, whatever order its words were listed in. */
@@ -3275,13 +3443,14 @@ const reached = (stated: Stated): readonly (readonly string[])[] =>
 const movedAsListed = async (repositories: Repositories, entry: Moving): Promise<void> => {
   const ask = await serving(repositories);
   const example = await readied(ask, entry.resource);
-  const replacing = (word: string): Body => ({
+  const replacing = (word: string, own: Body): Body => ({
     ...(example.bodies.replace as Body),
+    ...own,
     [entry.field]: word,
   });
   /** A record of its own, brought to the last word of a way by the moves on it. */
-  const brought = async (way: readonly string[]): Promise<string> => {
-    const created = await send(ask, "POST", `/${entry.resource}`, example.bodies.create);
+  const brought = async (way: readonly string[]): Promise<Brought> => {
+    const created = await another(ask, example);
 
     expect(created).toMatchObject({ status: 201, body: { [entry.field]: entry.start } });
 
@@ -3293,17 +3462,17 @@ const movedAsListed = async (repositories: Repositories, entry: Moving): Promise
         `${one}, on the way, to ${word}`,
       ).toMatchObject({ status: 200, body: { [entry.field]: word } });
     });
-    return one;
+    return { one, own: heldAlone(example, created.body) };
   };
   /** What is asked of a record that holds a word, short of moving it. */
-  const held = async (one: string, from: string): Promise<void> => {
+  const held = async ({ one, own }: Brought, from: string): Promise<void> => {
     const listed = followsOf(entry, from);
 
     await eachInTurn(
       entry.words.filter((word) => word !== from && !listed.includes(word)),
       async (word) => {
         expect(
-          await send(ask, "PUT", one, replacing(word)),
+          await send(ask, "PUT", one, replacing(word, own)),
           `PUT ${one}, from ${from} to ${word}`,
         ).toEqual(notAMove(entry, from));
         expect(
@@ -3320,16 +3489,21 @@ const movedAsListed = async (repositories: Repositories, entry: Moving): Promise
     ).toMatchObject({ status: 200, body: { [entry.field]: from } });
   };
   /** A listed move, made. By a revise and by a replace in turn, so that both make one. */
-  const moved = async (one: string, from: string, next: string, revise: boolean): Promise<void> => {
+  const moved = async (
+    { one, own }: Brought,
+    from: string,
+    next: string,
+    revise: boolean,
+  ): Promise<void> => {
     expect(
       revise
         ? await send(ask, "PATCH", one, { [entry.field]: next })
-        : await send(ask, "PUT", one, replacing(next)),
+        : await send(ask, "PUT", one, replacing(next, own)),
       `${revise ? "PATCH" : "PUT"} ${one}, from ${from} to ${next}`,
     ).toMatchObject({ status: 200, body: { [entry.field]: next } });
   };
   /** The one record there is, walked: at each word, to the first word that follows and was not held yet. */
-  const walked = async (one: string, from: string, been: readonly string[]): Promise<void> => {
+  const walked = async (one: Brought, from: string, been: readonly string[]): Promise<void> => {
     await held(one, from);
 
     const next = followsOf(entry, from).find((word) => !been.includes(word));
@@ -3510,7 +3684,7 @@ describe("a record's state, and the moves between its words", () => {
   );
 
   it.skip.each(changing.filter(({ once }) => once).map(({ resource }) => resource))(
-    "asks of the state of %s only the words one record passes through: its example holds its own key, and a second create of it is a 409",
+    "asks of the state of %s only the words one record passes through: its example makes one record, or too few for one to each word",
     () => undefined,
   );
 
@@ -3553,6 +3727,218 @@ describe("a record's state, and the moves between its words", () => {
       inDatabase(async (database) => {
         await migrate(database, "migrations");
         await notToldOfAMove(postgresRepositories(database.client), entry);
+      }),
+  );
+});
+
+// ---- A value no two records share ---------------------------------------------
+//
+// A schema can say that no two records have one value in a field, or one in a
+// field and others together ("x-formation-unique"). A write that would make two
+// is answered 422, at the field that says so, and stores nothing. In Postgres a
+// unique constraint keeps it, and in memory each repository looks before it
+// stores, so both are asked.
+
+/** What a write is answered that would make two records of one value. The words are the service's. */
+const takenAt = (field: string): Answer => ({
+  status: 422,
+  body: { error: "invalid", issues: [{ path: field, message: expect.any(String) as unknown }] },
+});
+
+/**
+ * Each constraint a record can be made to run into: its resource has an example to
+ * create, and the example holds a value in every field the constraint is on,
+ * but for who made the record, which the server writes.
+ *
+ * Not one that holds only where a smaller one of the same resource does: a name
+ * unique alone is taken before the same name within a team is asked about.
+ */
+const colliding = soles.flatMap((sole) => {
+  const example = everyExample.find((one) => one.resource === sole.resource);
+  const body = (example?.bodies.create ?? {}) as Body;
+  const given = sole.on.filter((name) => !signedIn(sole.resource).includes(name));
+
+  return example === undefined ||
+    !example.operations.includes("create") ||
+    !given.every((name) => (body[name] ?? null) !== null) ||
+    solesOf(sole.resource).some(
+      (other) => other.field !== sole.field && other.on.every((name) => sole.on.includes(name)),
+    )
+    ? []
+    : [{ ...sole, given, operations: example.operations, key: example.key }];
+});
+
+/** The constraints that are in a JSON Schema the config names, read from the files: `soles` counted a second way. */
+const solesInSchemas = propertiesInSchemas.flatMap(([field, property]) => {
+  const said = property["x-formation-unique"];
+
+  return said === undefined
+    ? []
+    : [JSON.stringify([...(Array.isArray(said) ? (said as readonly string[]) : []), field])];
+});
+
+/**
+ * One value, asked for twice: by a create, and by each write the resource has of a
+ * record that was made with another. And a record keeps its own.
+ */
+const heldApart = async (
+  repositories: Repositories,
+  { resource, field, given, operations, key }: (typeof colliding)[number],
+): Promise<void> => {
+  const ask = await serving(repositories);
+  const example = await readied(ask, resource);
+  const at = `/${resource}`;
+  const body = example.bodies.create as Body;
+  const first = await send(ask, "POST", at, body);
+
+  expect(first).toMatchObject({ status: 201 });
+
+  const one = `${at}/${encodeURIComponent(String((first.body as Body)[key]))}`;
+  const same = Object.fromEntries(given.map((name) => [name, body[name]]));
+  // Apart in every other constraint the resource has, so that this one is what
+  // refuses it.
+  const beside = { ...body, ...(await setApart(ask, example, 0)) };
+  const count = async (): Promise<unknown> =>
+    operations.includes("list")
+      ? ((await send(ask, "GET", at)).body as Readonly<{ total: number }>).total
+      : undefined;
+  const before = await count();
+
+  expect(await send(ask, "POST", at, { ...beside, ...same }), `POST ${at}`).toEqual(takenAt(field));
+  expect(await count(), `${at}, after a create that was refused`).toBe(before);
+
+  if (!operations.includes("update")) return;
+
+  // Its own value is no other record's.
+  expect(await send(ask, "PUT", one, body), `PUT ${one}, as it is`).toMatchObject({ status: 200 });
+  expect(await send(ask, "PATCH", one, same), `PATCH ${one}, as it is`).toMatchObject({
+    status: 200,
+  });
+
+  const second = await send(ask, "POST", at, beside);
+
+  expect(second, `POST ${at}, with values of its own`).toMatchObject({ status: 201 });
+
+  // A field that says who a record is for stays as it was made, and a write
+  // that changes it is refused for that.
+  const stays = rulesOf(resource)["read"] ?? "all";
+
+  if (given.includes(stays) && beside[stays as keyof typeof beside] !== same[stays]) return;
+
+  const other = `${at}/${encodeURIComponent(String((second.body as Body)[key]))}`;
+  // A key its client chose is in the body of a replace, and is the record's.
+  const keyed = key in body ? { [key]: (second.body as Body)[key] } : {};
+
+  expect(
+    await send(ask, "PUT", other, { ...beside, ...same, ...keyed }),
+    `PUT ${other}, with the value of another`,
+  ).toEqual(takenAt(field));
+  expect(
+    await send(ask, "PATCH", other, same),
+    `PATCH ${other}, with the value of another`,
+  ).toEqual(takenAt(field));
+  if (operations.includes("read")) {
+    expect(await send(ask, "GET", other), `${other}, after what was refused`).toEqual({
+      status: 200,
+      body: second.body,
+    });
+  }
+};
+
+/** Those a record may be made without a value for: the field is not among those the validator refuses to have left out. */
+const lackable = colliding.filter(
+  ({ resource, field }) =>
+    !everyExample
+      .filter((one) => one.resource === resource)
+      .some(({ refused }) => refused.some((one) => one.field === field && one.that === "left out")),
+);
+
+/**
+ * Any number of records may have nothing in a field that is unique. One that
+ * takes a default when it is left out is never without, and is held to that.
+ */
+const lackingIt = async (
+  repositories: Repositories,
+  { resource, field }: (typeof lackable)[number],
+): Promise<void> => {
+  const ask = await serving(repositories);
+  const example = await readied(ask, resource);
+  const without = (body: unknown): Body =>
+    Object.fromEntries(Object.entries(body as Body).filter(([name]) => name !== field));
+  const lacks = await example
+    .accepted(without(example.bodies.create))
+    .then((accepted) => ((accepted as Body)[field] ?? null) === null);
+
+  const at = `/${resource}`;
+  const first = await send(ask, "POST", at, without(example.bodies.create));
+
+  expect(first).toMatchObject({ status: 201 });
+  if (!lacks) {
+    expect((first.body as Body)[field] ?? null, `${field}, by default`).not.toBeNull();
+    return;
+  }
+  expect(
+    await send(
+      ask,
+      "POST",
+      at,
+      without({ ...(example.bodies.create as Body), ...(await setApart(ask, example, 0)) }),
+    ),
+    `POST ${at}, a second with no ${field}`,
+  ).toMatchObject({ status: 201 });
+};
+
+describe("a value no two records share", () => {
+  // Made of what the app publishes, and passes when it is given none: see the
+  // same over the record rules.
+  it("is asked about every field a JSON Schema of formation.config.json says is unique", () => {
+    const held = soles.map(({ on }) => JSON.stringify(on));
+    const alike = (all: readonly string[], one: string): number =>
+      all.filter((other) => other === one).length;
+
+    // Counted and not only looked for: two resources may each have a unique "code".
+    expect(
+      solesInSchemas.filter(
+        (said, at, all) => alike(all.slice(0, at + 1), said) > alike(held, said),
+      ),
+    ).toEqual([]);
+  });
+
+  it.skip.each(
+    soles.filter(
+      (sole) =>
+        !colliding.some((one) => one.resource === sole.resource && one.field === sole.field),
+    ),
+  )(
+    "does not ask whether $field of $resource is unique: src/app.ts publishes no example that holds a value of it, or a smaller constraint is told first",
+    () => undefined,
+  );
+
+  it.each(colliding)(
+    "refuses a $field of $resource that is taken, at the field, in memory",
+    async (entry) => heldApart(memoryRepositories(), entry),
+  );
+
+  it.each(colliding)(
+    "refuses a $field of $resource that is taken, at the field, in a Postgres its own migrations set up",
+    (entry) =>
+      inDatabase(async (database) => {
+        await migrate(database, "migrations");
+        await heldApart(postgresRepositories(database.client), entry);
+      }),
+  );
+
+  it.each(lackable)(
+    "lets any number of $resource have no $field, where one may, in memory",
+    async (entry) => lackingIt(memoryRepositories(), entry),
+  );
+
+  it.each(lackable)(
+    "lets any number of $resource have no $field, where one may, in a Postgres its own migrations set up",
+    (entry) =>
+      inDatabase(async (database) => {
+        await migrate(database, "migrations");
+        await lackingIt(postgresRepositories(database.client), entry);
       }),
   );
 });
@@ -4832,7 +5218,7 @@ describe.skipIf(AN_ATTEMPT === undefined)("how a request arrived, in the record 
 
       if (example.operations.includes("create")) {
         await send(ask, "POST", at, example.bodies.create);
-        await send(ask, "POST", at, example.bodies.create);
+        await another(ask, example);
       }
 
       const all = (await send(ask, "GET", at)).body as Page;
@@ -7629,11 +8015,11 @@ describe.skipIf(MADE === undefined)(
         await written(ask, { "sec-fetch-site": "same-origin", "content-type": "application/json" }),
       ).toMatchObject({ status: 201, held: 1 });
       // A program says neither header, and is asked for nothing more than its
-      // body's type.
-      expect(await written(ask, { "content-type": "application/json" })).toMatchObject({
-        status: 201,
-        held: 2,
-      });
+      // body's type. Of a service of its own: the same body twice may be one
+      // value too many of a field that is unique.
+      expect(
+        await written(await serving(memoryRepositories()), { "content-type": "application/json" }),
+      ).toMatchObject({ status: 201, held: 1 });
     });
 
     it("is refused where the browser says it comes from another site, and stores nothing", async () => {

@@ -192,6 +192,7 @@ const OURS = "x-formation-";
 
 /** The keyword a schema says a field's moves under. */
 const MOVES = "x-formation-moves";
+const UNIQUE = "x-formation-unique";
 
 /**
  * Whether a value is an object as a document holds one: made by `{}`, or with
@@ -236,7 +237,10 @@ const dropped = (value: unknown): string | undefined =>
  * What JSON keeps is handed on untouched: a plain object, frozen or with no
  * prototype, and anything else a document could hold, right or wrong.
  *
- * Of this keyword alone. The other two a schema's author writes are one word
+ * Of the fields a unique value is unique within as well (`x-formation-unique`):
+ * that is a list or `true`, and text is neither.
+ *
+ * Of these two alone. The other two a schema's author writes are one word
  * each, and a wrong word of either is already refused. Only what JSON drops is
  * replaced under those, and under one that is misspelt (`override`): a keyword
  * that is gone is refused by nobody.
@@ -283,7 +287,8 @@ const override = (context: OverrideContext): void => {
 
       // In a list, since text would be read as the word these hold: a resource
       // called "a function".
-      target[keyword] = keyword === MOVES ? kept(said) : named === undefined ? said : [named];
+      target[keyword] =
+        keyword === MOVES || keyword === UNIQUE ? kept(said) : named === undefined ? said : [named];
     });
 
   // Zod describes `.catch()` by writing the caught value over `default`. A

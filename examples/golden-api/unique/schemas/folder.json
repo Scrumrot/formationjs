@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Folder",
+  "description": "A folder only whoever made it is given. Its name is its own among theirs.",
+  "type": "object",
+  "required": ["id", "name", "owner"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "format": "uuid",
+      "readOnly": true
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "x-formation-unique": ["owner"]
+    },
+    "owner": {
+      "type": "string",
+      "readOnly": true,
+      "x-formation-caller": "creator"
+    }
+  }
+}

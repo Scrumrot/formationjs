@@ -1,0 +1,440 @@
+{
+  "version": 1,
+  "migrations": ["0001_create_tables.sql"],
+  "tables": [
+    {
+      "name": "clubs",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "gen_random_uuid()",
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "clubs_name_min_length",
+              "expression": "char_length(\"name\") >= 1"
+            },
+            {
+              "name": "clubs_name_max_length",
+              "expression": "char_length(\"name\") <= 80"
+            }
+          ]
+        },
+        {
+          "name": "members",
+          "type": "text[]",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ]
+    },
+    {
+      "name": "courses",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "gen_random_uuid()",
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "title",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "courses_title_min_length",
+              "expression": "char_length(\"title\") >= 1"
+            },
+            {
+              "name": "courses_title_max_length",
+              "expression": "char_length(\"title\") <= 80"
+            }
+          ]
+        },
+        {
+          "name": "code",
+          "type": "text",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "courses_code_max_length",
+              "expression": "char_length(\"code\") <= 12"
+            }
+          ]
+        },
+        {
+          "name": "status",
+          "type": "text",
+          "nullable": true,
+          "default": "'draft'",
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "courses_status_in",
+              "expression": "\"status\" in ('draft', 'open', 'closed')"
+            }
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "default": "now()",
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ],
+      "uniques": [
+        {
+          "name": "courses_title_key",
+          "columns": ["title"]
+        },
+        {
+          "name": "courses_code_key",
+          "columns": ["code"]
+        }
+      ]
+    },
+    {
+      "name": "folders",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "gen_random_uuid()",
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "folders_name_min_length",
+              "expression": "char_length(\"name\") >= 1"
+            },
+            {
+              "name": "folders_name_max_length",
+              "expression": "char_length(\"name\") <= 80"
+            }
+          ]
+        },
+        {
+          "name": "owner",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ],
+      "uniques": [
+        {
+          "name": "folders_owner__name_key",
+          "columns": ["owner", "name"]
+        }
+      ]
+    },
+    {
+      "name": "lockers",
+      "columns": [
+        {
+          "name": "number",
+          "type": "bigint",
+          "nullable": false,
+          "primaryKey": true,
+          "identity": false,
+          "checks": [
+            {
+              "name": "lockers_number_min",
+              "expression": "\"number\" >= 1"
+            },
+            {
+              "name": "lockers_number_max",
+              "expression": "\"number\" <= 9999"
+            }
+          ]
+        },
+        {
+          "name": "label",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "lockers_label_min_length",
+              "expression": "char_length(\"label\") >= 1"
+            },
+            {
+              "name": "lockers_label_max_length",
+              "expression": "char_length(\"label\") <= 40"
+            }
+          ]
+        }
+      ],
+      "uniques": [
+        {
+          "name": "lockers_label_key",
+          "columns": ["label"]
+        }
+      ]
+    },
+    {
+      "name": "papers",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "gen_random_uuid()",
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "folder_id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "label",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "papers_label_min_length",
+              "expression": "char_length(\"label\") >= 1"
+            },
+            {
+              "name": "papers_label_max_length",
+              "expression": "char_length(\"label\") <= 80"
+            }
+          ]
+        },
+        {
+          "name": "copy_in",
+          "type": "uuid",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "papers_folder_id_fkey",
+          "column": "folder_id",
+          "table": "folders",
+          "key": "id"
+        },
+        {
+          "name": "papers_copy_in_fkey",
+          "column": "copy_in",
+          "table": "folders",
+          "key": "id"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "papers_folder_id_idx",
+          "column": "folder_id"
+        },
+        {
+          "name": "papers_copy_in_idx",
+          "column": "copy_in"
+        }
+      ],
+      "uniques": [
+        {
+          "name": "papers_folder_id__label_key",
+          "columns": ["folder_id", "label"]
+        }
+      ]
+    },
+    {
+      "name": "posters",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "gen_random_uuid()",
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "club_id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "title",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "posters_title_min_length",
+              "expression": "char_length(\"title\") >= 1"
+            },
+            {
+              "name": "posters_title_max_length",
+              "expression": "char_length(\"title\") <= 80"
+            }
+          ]
+        },
+        {
+          "name": "maker",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "posters_club_id_fkey",
+          "column": "club_id",
+          "table": "clubs",
+          "key": "id"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "posters_club_id_idx",
+          "column": "club_id"
+        }
+      ],
+      "uniques": [
+        {
+          "name": "posters_club_id__title_key",
+          "columns": ["club_id", "title"]
+        }
+      ]
+    },
+    {
+      "name": "sections",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "gen_random_uuid()",
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "course_id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "sections_name_min_length",
+              "expression": "char_length(\"name\") >= 1"
+            },
+            {
+              "name": "sections_name_max_length",
+              "expression": "char_length(\"name\") <= 80"
+            }
+          ]
+        },
+        {
+          "name": "room",
+          "type": "text",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "sections_room_max_length",
+              "expression": "char_length(\"room\") <= 20"
+            }
+          ]
+        },
+        {
+          "name": "starts_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "sections_course_id_fkey",
+          "column": "course_id",
+          "table": "courses",
+          "key": "id"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "sections_course_id_idx",
+          "column": "course_id"
+        }
+      ],
+      "uniques": [
+        {
+          "name": "sections_course_id__name_key",
+          "columns": ["course_id", "name"]
+        },
+        {
+          "name": "sections_room__starts_at_key",
+          "columns": ["room", "starts_at"]
+        }
+      ]
+    }
+  ]
+}

@@ -9,6 +9,7 @@ import {
   numberRulesBrokenBy,
   supports,
   textRulesBrokenBy,
+  uniqueFields,
   unstorable,
 } from "./resource.js";
 
@@ -60,6 +61,15 @@ export type ExampleBodies = Readonly<{
   create: Readonly<Record<string, JsonValue>>;
   /** What a replace of that record is sent. A key the client mints is the same in both. */
   replace: Readonly<Record<string, JsonValue>>;
+  /**
+   * More values of each field a unique constraint is on, by the field: no two
+   * alike, and none of them in `create` or `replace`. A second record made from
+   * `create` takes one, or it is refused as the first one over again. Only for a
+   * resource with a unique constraint. A field is left out where there is none to
+   * give: a closed set the two bodies used up, or one that holds another
+   * record's key, whose values are records to make.
+   */
+  spare?: Readonly<Record<string, readonly JsonValue[]>>;
 }>;
 
 /**
@@ -707,6 +717,143 @@ function fieldValue(field: FieldNode, variant: Variant, ordinal: number): Made {
   return made.kind === "none" && field.nullable && !field.optional ? value(null) : made;
 }
 
+// ---- Values to spare ----------------------------------------------------------
+
+/**
+ * How many records a walk through the moves of a resource can take, each one of
+ * its own: one for each word, and one for each move. None without moves.
+ */
+const walkOf = (resource: Resource): number =>
+  (resource.moves?.words.length ?? 0) + (resource.moves?.moves.length ?? 0);
+
+/** The values kept beside those: a second record, a third, and what each is changed to. */
+const SPARE = 6;
+
+const LETTERS = "abcdefghijklmnopqrstuvwxyz";
+
+const spareText = (shape: TextShape, at: number, place: Place): readonly string[] => {
+  const tag = tagOf(place);
+  const letter = LETTERS[at % LETTERS.length] ?? "a";
+
+  // No default arm: a format added to the IR has to say here what other values of it look like, or fail to compile.
+  switch (shape.format ?? "plain") {
+    case "uuid":
+      return [`99999999-9999-4999-8999-${padded(at + 1, 12)}`];
+    case "email":
+      return [`other${at + 1}.${tag}@example.com`];
+    case "url":
+      return [`https://example.com/other${at + 1}/${tag}`];
+    case "phone":
+      return [`+120255501${padded((place.ordinal * 2 + 2 + at) % 100, 2)}`];
+    case "color":
+      return [`#${padded(at + 1, 6)}`];
+    case "password":
+    case "multiline":
+    case "plain":
+      // The number before the name: cut to a maximum, it is what is left.
+      return [
+        fitted(`other ${at + 1} ${nameAt(place)}`, shape),
+        fitted(`${at + 1}`, shape),
+        fitted(letter, shape),
+        ...(shape.pattern === undefined ? [] : samplesOf(shape.pattern.value, at + 2)),
+      ];
+  }
+};
+
+/** Values worth trying of a shape one column holds, plainest first. Each is held to the field's rules afterwards. */
+const spareValues = (shape: FieldShape, count: number, place: Place): readonly JsonValue[] => {
+  // Two over, for the two the bodies may have taken already.
+  const each = Array.from({ length: count + 2 }, (_, at) => at);
+
+  // A subset, with the rest named: nothing else is in a unique constraint.
+  switch (shape.kind) {
+    case "string":
+      // Every text of the first way of writing one, then those of the next.
+      return each
+        .flatMap((at) => spareText(shape, at, place).map((text, way) => ({ text, way })))
+        .sort((left, right) => left.way - right.way)
+        .map(({ text }) => text);
+    case "number":
+      return [...numberCandidates(shape), ...each.map((at) => at + 100)];
+    case "boolean":
+      return [true, false];
+    case "enum":
+      return shape.options.map((option) => option.value);
+    case "date": {
+      const from = timeOf(shape.min?.value) ?? INSTANTS[0];
+      const until = timeOf(shape.max?.value);
+
+      return [
+        ...each.map((at) => from + (at + 1) * DAY),
+        ...(until === undefined ? [] : each.map((at) => until - (at + 1) * DAY)),
+      ]
+        .filter(inFourDigits)
+        .map((time) => spelled(time, shape));
+    }
+    case "file":
+    case "array":
+    case "object":
+    case "union":
+    case "unsupported":
+      return [];
+  }
+};
+
+/** `ExampleBodies.spare` of a resource. Each value is put to the schema's own validator too, in the body that creates one. */
+const spareOf = (
+  resource: Resource,
+  bodies: ExampleBodies,
+  ask: AskValidator | undefined,
+): Readonly<Record<string, readonly JsonValue[]>> => {
+  const on = (resource.uniques ?? []).flatMap(uniqueFields);
+  const points = resource.references.map((reference) => reference.field);
+  // And a key its client chooses, which a second record needs another of too.
+  const keyed = resource.key.mintedBy === "client" ? [resource.key.name] : [];
+  const count = SPARE + walkOf(resource);
+
+  return Object.fromEntries(
+    inputFields(resource).flatMap((field, ordinal) => {
+      const name = fieldName(field);
+
+      if (![...on, ...keyed].includes(name) || points.includes(name)) return [];
+
+      const values = [
+        ...new Set(
+          [
+            ...(field.examples ?? []),
+            ...spareValues(field.shape, count, { path: field.path, ordinal }),
+          ].flatMap((candidate) => {
+            const made = statedField(field, candidate);
+
+            return made.kind === "value" && made.value !== null ? [made.value] : [];
+          }),
+        ),
+      ]
+        .filter(
+          (candidate) =>
+            candidate !== bodies.create[name] &&
+            candidate !== bodies.replace[name] &&
+            !(name === resource.key.name && offTheUrl(resource, candidate)) &&
+            (ask === undefined ||
+              refusalOf(resource, ask, { ...bodies.create, [name]: candidate }) === undefined),
+        )
+        .slice(0, count);
+
+      return values.length === 0 ? [] : [[name, values] as const];
+    }),
+  );
+};
+
+/** An example with what a second record takes, where the resource has a unique constraint. */
+const withSpare = (
+  resource: Resource,
+  made: Extract<Exampled, { kind: "made" }>,
+  ask: AskValidator | undefined,
+): Exampled =>
+  (resource.uniques ?? []).length === 0
+    ? made
+    : { ...made, bodies: { ...made.bodies, spare: spareOf(resource, made.bodies, ask) } };
+
 // ---- The resource -------------------------------------------------------------
 
 const ignored = (message: string, path?: readonly string[]): Diagnostic => ({
@@ -891,14 +1038,14 @@ export const exampleOf = (
     };
   }
 
-  if (ask === undefined) return chosen;
+  if (ask === undefined) return withSpare(resource, chosen, ask);
 
   const refusal =
     refusalOf(resource, ask, chosen.bodies.create) ??
     refusalOf(resource, ask, chosen.bodies.replace);
 
   return refusal === undefined
-    ? chosen
+    ? withSpare(resource, chosen, ask)
     : {
         kind: "none",
         diagnostics: [

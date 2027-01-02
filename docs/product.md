@@ -2186,11 +2186,11 @@ UI kit (C#, Python, USWDS) is started until the list is done.
    crates are listed in `Cargo.toml` by a create that asks, and named by `sync` where they
    are missing.
 
-   Not built for Rust: rules about one record (`records`), held moves
-   (`x-formation-moves`), a field for who is calling and a field only the app can fill,
-   which the Rust routes do not have either. Each is refused by name as a diagnostic of the
-   run, and nothing is written. Nor are tools for an agent (`"mcp"`), which are built beside
-   Hono alone.
+   Not built for Rust: rules about one record (`records`), held moves (`x-formation-moves`),
+   a unique constraint (`x-formation-unique`), a field for who is calling and a field only
+   the app can fill, which the Rust routes do not have either. Each is refused by name as a
+   diagnostic of the run, and nothing is written. Nor are tools for an agent (`"mcp"`),
+   which are built beside Hono alone.
 
    Built, the first slice of the **federated subgraph** (Apollo Federation 2), beside Hono,
    Express and Fastify: `"graphql": "subgraph"`. A type whose resource has a `read` is an
@@ -2741,8 +2741,41 @@ resource` in Java. CSV has no key in a config: the emitter alone can be asked fo
 
 3. **Constraints in the data model.** A unique constraint on one column or on several
    together, an exact decimal (`numeric`) where a schema holds money, and a choice of
-   referential action on delete (`restrict`, `cascade`, `set null`). Today no field can be
-   unique, a number is a float, and `on delete restrict` is the only rule.
+   referential action on delete (`restrict`, `cascade`, `set null`).
+
+   Built, the first slice: the **unique constraint**, in a schema, in the migrations and in a
+   TypeScript API. `"x-formation-unique"` on a field is `true`, or the fields it is unique
+   within. PostgreSQL holds it by a named constraint and the in-memory repository beside
+   its store, and a value that is taken is a `422` at the field, from a route, a GraphQL
+   mutation and a tool. Across records their readers cannot all see it is refused, unless
+   the constraint is also on the field the record rule goes by.
+
+   Reviewed on 2027-01-02 before it was pushed. The review asked what a taken value tells, and
+   whom; what each write answers first; and what PostgreSQL does that the store in memory does
+   not. No answer told a caller of a record that `"records"` keeps from them. It found six
+   things, and all six are closed. A caller whom `"access"` lets write a record and read none
+   learns which values are taken, which `sync` now warns of and does not refuse, since a form to
+   sign up with may want it. Moments stored with microseconds before the constraint was added
+   were held apart from the same moment sent again, and the migration now cuts them first. Two
+   writes that swapped their values ended in a deadlock and a `500`, and are now tried again.
+   Text longer than an index entry holds was a `500` in PostgreSQL and was stored in memory, and
+   a constraint on text with no such bound is now refused. Two fields of two resources could
+   give their indexes one name, which failed the migration, and are refused too. And the name
+   of a broken constraint was read without its table. Two differences between memory and
+   PostgreSQL are known and left, and both tell only of records the caller can see. Where a
+   write breaks several constraints, PostgreSQL names the first by its indexes and memory the
+   first by the schema. Where a value is taken and a reference to records that are everybody's
+   names none, in a resource that also points at hidden ones, memory answers the reference and
+   PostgreSQL the value.
+
+   Not built of it: the answer in Rust and in Java, which refuse the keyword by name; the
+   rows of a CSV file, so the create of such a resource takes none; text compared without
+   its case; and `formation schemas`, which reads a dump's `unique` constraints and passes them
+   over with nothing said.
+
+   Not built at all: the exact decimal, where a number is still a float, and the choice on
+   delete, where `restrict` is still the only rule.
+
 4. **An extension point for a project's own server logic.** A documented place for a
    handler that formation does not write, with a database transaction it can take part
    in. Today the way out is a hand-written route beside the generated ones, and nothing

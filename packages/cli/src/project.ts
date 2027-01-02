@@ -984,6 +984,35 @@ const clashesAmong = (
 };
 
 /**
+ * Two indexes of a project that would have one name, as the config's problem.
+ *
+ * Postgres names an index among all of a schema's, and not among its table's.
+ * So the second of the two fails the migration, or a later one that adds it to
+ * a database that has the first. Told apart from the spaces above because
+ * what is at fault is a field of each, and either can be renamed.
+ */
+const indexesTwice = (entries: readonly Entry[]): readonly Diagnostic[] =>
+  entries.flatMap(({ index, resource }, position) =>
+    (resource.indexes ?? [])
+      .flatMap((one) =>
+        entries.slice(0, position).flatMap((other) =>
+          // Two of one table are two of everything, and that is said already.
+          tableNames(other.resource.table)[0] === tableNames(resource.table)[0]
+            ? []
+            : (other.resource.indexes ?? [])
+                .filter((theirs) => theirs.name === one.name)
+                .map((theirs) => ({ one, theirs, other: other.resource.name })),
+        ),
+      )
+      .map(({ one, theirs, other }) =>
+        invalidConfig(
+          `"${legible(theirs.field)}" of ${other} and "${legible(one.field)}" of ${resource.name} would each have an index called "${legible(one.name)}". An index is named after its table and its column, and Postgres has one of a name in a schema, whichever table it is on: the migration would fail at the second. Rename one of the two fields, or give one resource a different "plural".`,
+          ["resources", String(index)],
+        ),
+      ),
+  );
+
+/**
  * Whether text is a path that is served as it is written: a slash and a name,
  * once or more, each name made of what a URL carries unescaped.
  *
@@ -2528,6 +2557,7 @@ export const generateProject = async (
   const first = [
     ...diagnostics,
     ...clashes,
+    ...indexesTwice(entries),
     ...taken,
     ...amongMigrations(config, root, entries),
     ...(server.graphql === undefined || config.server.app === undefined

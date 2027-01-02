@@ -42,8 +42,9 @@ import { isNullSchema, isRecord, own, resolvePointer } from "./select.js";
  *   that came from Zod has a `required` list nobody wrote.
  * - **A discriminator's `propertyName`**, which is a property's name.
  * - **What a keyword of formation's own says**, where that is text: the
- *   name of a resource, the word for how a date is held, and each word of
- *   the moves of a record's state (`ownValues`).
+ *   name of a resource, the word for how a date is held, each word of the
+ *   moves of a record's state, and each field a unique one is unique within
+ *   (`ownValues`).
  *
  * The keys of a discriminator's `mapping` are the values the union is told
  * apart by. A value is data, and is kept; what is asked of them is what is
@@ -155,8 +156,11 @@ export const CALLER = "x-formation-caller";
 /** The moves between the words of a field that is a record's state. */
 export const MOVES = "x-formation-moves";
 
+/** That no two records have the same value of a field, alone or beside other fields. */
+export const UNIQUE = "x-formation-unique";
+
 /** The keywords a schema's author writes, which are the ones a message lists. */
-const WRITTEN = [REFERENCES, CALLER, MOVES] as const;
+const WRITTEN = [REFERENCES, CALLER, MOVES, UNIQUE] as const;
 
 type Written = (typeof WRITTEN)[number];
 
@@ -340,6 +344,11 @@ const OF_ONE: Readonly<Record<Written, Readonly<{ inside: string; one: string }>
       "a list is stored whole and taken whole from whoever sends it, so no item of it is held to the word it was before",
     one: "one word of a closed set",
   },
+  [UNIQUE]: {
+    inside:
+      "a list is stored whole, in one column, so nothing holds an item of it to being no other record's",
+    one: "one value",
+  },
 };
 
 /**
@@ -406,7 +415,11 @@ const misplacedKeywords = (schema: JsonRecord, where: Where): readonly Diagnosti
  * not say what it shows; and `"object"` spelled that way was no statement at
  * all, and a date held as a `Date` was read as text.
  *
- * One keyword says an object and not text: the moves of a record's state,
+ * One keyword says a list of names: the fields a unique value is unique
+ * within. Each is matched against the record's own fields, and is asked about
+ * for the reason an entry of `required` is.
+ *
+ * And one says an object and not text: the moves of a record's state,
  * each word with the words that may follow it. Every one of those is matched
  * against the field's own words, so each is asked about as a name is. A word
  * spelled with a character nobody can see would otherwise be refused further
@@ -431,7 +444,15 @@ const ownValues = (schema: JsonRecord, where: Where): readonly Diagnostic[] =>
               where,
             ),
           )
-        : [];
+        : keyword === UNIQUE
+          ? strings(value).flatMap((name) =>
+              refused(
+                name,
+                () => `The name "${legible(name)}" in "${keyword}" of ${ofField(where.path)}`,
+                where,
+              ),
+            )
+          : [];
   });
 
 /**

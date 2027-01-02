@@ -8,6 +8,7 @@ import {
   kindNamed,
   refusesNames,
   requiredInRecord,
+  uniqueFields,
 } from "./resource.js";
 
 /**
@@ -691,6 +692,8 @@ export type RecordProblemKind =
   | "anonymous"
   /** Records that are not everybody's, under a key that tells of them. */
   | "key-tells"
+  /** Records that are not everybody's, with a value no two share: a taken one tells of them. */
+  | "unique-tells"
   /** The resource points at one whose records are not everybody's, and states no rules. */
   | "records-unstated"
   /** An operation is open to callers the resource it reaches would not let read. */
@@ -700,7 +703,9 @@ export type RecordProblemKind =
   /** A warning: a record shows the key of one its reader may not be given. */
   | "key-shown"
   /** A warning: a read-only field points at a hidden record, and nothing asks whose that one is. */
-  | "reference-unasked";
+  | "reference-unasked"
+  /** A warning: a value no two share is told to a caller who may write a record and read none. */
+  | "unique-shown";
 
 export type RecordProblem = Readonly<{
   kind: RecordProblemKind;
@@ -904,6 +909,69 @@ const readingOf = (resource: Resource): "read" | "list" | undefined =>
   (["read", "list"] as const).find((operation) => resource.operations.includes(operation));
 
 /**
+ * Whether everybody one grant lets through is let through by one of several.
+ * Roles are asked one by one: two roles may each be let through by another of
+ * them, and whoever holds either is then let through.
+ */
+const admittedBy = (grant: Grant, among: readonly Grant[]): boolean =>
+  grant.kind === "roles"
+    ? grant.roles.every((role) =>
+        among.some((than) => noWider({ kind: "roles", roles: [role] }, than)),
+      )
+    : among.some((than) => noWider(grant, than));
+
+/**
+ * What a unique constraint tells of a resource's records to callers `access`
+ * lets write one and read none: who may read is asked of a read, and whether
+ * a value is taken is answered to whoever writes. Said and not refused. A form
+ * to sign up with, open to anyone, may want exactly this, and nothing else
+ * answers it at the field.
+ *
+ * Asked whatever `records` says, and where it says nothing. It is about the
+ * callers who are given no record at all, which that key is not.
+ *
+ * Not of a constraint that is also on the field the server signs with who
+ * made the record: a caller then only ever meets a value of their own.
+ */
+const shownByUnique = (resource: Resource, access: Access): readonly RecordProblem[] => {
+  const signed = resource.managed
+    .filter((entry) => entry.role === "created-by")
+    .map((entry) => entry.name);
+  const told = (resource.uniques ?? []).filter(
+    (unique) => !uniqueFields(unique).some((name) => signed.includes(name)),
+  );
+  const grantOf = (operation: Operation) => {
+    const grant = resource.operations.includes(operation) ? access[operation] : undefined;
+
+    return grant === undefined ? [] : [{ operation, grant }];
+  };
+  const reading = (["read", "list"] as const).flatMap(grantOf);
+  const open = (["create", "update"] as const).flatMap(grantOf).filter(
+    ({ grant }) =>
+      !admittedBy(
+        grant,
+        reading.map((one) => one.grant),
+      ),
+  );
+  const single = told.length === 1;
+
+  return told.length === 0 || open.length === 0
+    ? []
+    : [
+        {
+          kind: "unique-shown",
+          message: `"access" opens ${open.map(({ operation, grant }) => `${operation} of ${resource.name} to ${grantInWords(grant)}`).join(", and ")}, and ${
+            reading.length === 0
+              ? "nobody may read one"
+              : reading
+                  .map(({ operation, grant }) => `${operation} only to ${grantInWords(grant)}`)
+                  .join(", and ")
+          }. No two records share ${quoted(told.map((unique) => unique.field))} ("x-formation-unique"), so a caller who may write ${withArticle(resource.name)} and read none learns from the answer which values are taken: a 422 at the field says there is ${withArticle(resource.name)} with that value. A value that is free is stored by the attempt. Nothing else of a record is told them. Where that is not meant, open ${open.map(({ operation }) => operation).join(" and ")} to nobody who may not read one, or make ${single ? "the value" : "each value"} unique within a field the server signs with who created the record ("x-formation-caller": "creator").`,
+        },
+      ];
+};
+
+/**
  * Whether a resource's records are not everybody's to see, by what its config
  * states and before any of it is checked: a rule that names anything at all.
  * Unchecked on purpose. A resource whose rule is wrong is told so itself, and
@@ -1040,7 +1108,7 @@ export const resolveRecords = (
     })();
 
     return first === undefined
-      ? { kind: "resolved", unused: [], warnings: [] }
+      ? { kind: "resolved", unused: [], warnings: shownByUnique(resource, access) }
       : {
           kind: "refused",
           problems: [
@@ -1280,6 +1348,34 @@ export const resolveRecords = (
             }. A resource whose records are not everybody's is known by a UUID the server mints: leave "key" out for one that is added, or make the key a read-only UUID.`,
           },
         ];
+  /**
+   * The same of a value no two records share, which `keyed` refuses of a key a
+   * client chooses: a write is told the value is taken, and so that there is a
+   * record with it, whoever that record is for.
+   *
+   * Not where the constraint is also on the field `read` goes by. Two records
+   * that agree on that field are given to the same callers: both hold one
+   * creator, or both point at one record, and a write that names a record its
+   * caller is not given is refused for that before its values are looked at. So
+   * whoever is told a value is taken is given the record that has it. A list
+   * of callers is never such a field, since no constraint is on a list.
+   */
+  const goesBy =
+    scopes.read === undefined || scopes.read.kind === "all" ? undefined : scopes.read.field;
+  const told: readonly RecordProblem[] =
+    goesBy === undefined
+      ? []
+      : (resource.uniques ?? [])
+          .filter((unique) => !uniqueFields(unique).includes(goesBy))
+          .map((unique) => ({
+            kind: "unique-tells",
+            rule: "read",
+            message: `"read" says not every ${resource.name} is every caller's to see, and "${unique.field}" is unique across all of them ("x-formation-unique"${unique.within.length === 0 ? "" : `, within ${quoted(unique.within)}`}): a value that is taken is refused, which tells whoever sent it of a record they may not see. ${
+              scopes.read?.kind === "list-field"
+                ? `"${goesBy}" is a list, which no value can be unique within. Take "x-formation-unique" off the field, or go by another field in "read".`
+                : `Make it unique within the field "read" goes by, whose records each caller sees all or none of: "x-formation-unique": [${quoted([...unique.within, goesBy].filter((name) => name !== unique.field))}]. Or take the keyword off.`
+            }`,
+          }));
   // The field `read` goes through, where it goes through one.
   const reached = scopes.read?.kind === "through" ? scopes.read.field : undefined;
   /**
@@ -1417,6 +1513,7 @@ export const resolveRecords = (
     ),
     ...anonymous,
     ...keyed,
+    ...told,
     ...wider,
   ];
   /**
@@ -1434,7 +1531,7 @@ export const resolveRecords = (
    * A field that is read-only is asked of nobody at all. What fills it is
    * the app's own function, which is handed the body and not the caller.
    */
-  const warnings: readonly RecordProblem[] = seen
+  const shown: readonly RecordProblem[] = seen
     .filter((one) => one.field !== reached)
     .map((one): RecordProblem => {
       const everybody = scopes.read?.kind === "all";
@@ -1459,7 +1556,7 @@ export const resolveRecords = (
     : {
         kind: "resolved",
         records: { read: scopes.read, update: scopes.update, delete: scopes.delete, seen },
-        warnings,
+        warnings: [...shown, ...shownByUnique(resource, access)],
         unused: recordRules.filter(
           (rule) =>
             rules[rule] !== undefined &&

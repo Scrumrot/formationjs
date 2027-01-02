@@ -70,7 +70,8 @@ import {
   rowIssueType,
   takesCsv,
 } from "./emit-import.js";
-import { dangles, pinned, pointingFields, refusesImport } from "./emit-repository.js";
+import { dangles, pinned, pointingFields, refusesImport, unshared } from "./emit-repository.js";
+import { takenMessage } from "./emit-unique.js";
 import type { ServerNames } from "./names.js";
 import type { Kept } from "./records.js";
 import {
@@ -1863,6 +1864,7 @@ const revising = (
     `case "contended":`,
     "return CONTENDED;",
     ...(dangles(resource) ? [`case "dangling":`, "return astray(revision.field);"] : []),
+    ...(unshared(resource) ? [`case "taken":`, "return shared(revision.field);"] : []),
     "}",
     "};",
     "",
@@ -2284,6 +2286,26 @@ const helpers = (
         " */",
         `const astray = (field: ${names.referenceType}): ${names.answerType} =>`,
         "  rejected([{ path: field, message: NO_SUCH[field] }]);",
+        "",
+      ]
+    : []),
+  ...(unshared(resource)
+    ? [
+        "// What is said of a field whose value another record has. Not which record, and",
+        "// not the value: the sender has it, and a log of answers need not.",
+        `const SHARED: Readonly<Record<${names.uniqueType}, string>> = {`,
+        ...(resource.uniques ?? []).map(
+          (unique) => `${keyText(unique.field)}: ${tsString(takenMessage(unique))},`,
+        ),
+        "};",
+        "",
+        "/**",
+        " * A write of a value another record has, as an answer. It is the field that is",
+        " * wrong with the request, as where a field names a record there is not, so a",
+        " * form shows it where the value was typed. A 409 would say it of the record.",
+        " */",
+        `const shared = (field: ${names.uniqueType}): ${names.answerType} =>`,
+        "  rejected([{ path: field, message: SHARED[field] }]);",
         "",
       ]
     : []),
@@ -2797,7 +2819,7 @@ const auditing = (
   const counts = countsListed(resource, audited);
   const wakes = tellsOf(resource, kept);
   // Whether a file of records taken in is put on record: as a create is.
-  const imports = attempts(resource, audited).includes("create");
+  const imports = attempts(resource, audited).includes("create") && takesCsv(resource);
   // Each takes how the request arrived last, and hands it on with the rest:
   // the handler it wraps is typed to take one too, and lets it pass.
   const one = (attempt: string, key: string, own: readonly string[]): string =>
@@ -3220,6 +3242,7 @@ const signatures = (
   names: ServerNames,
   guarded: boolean,
   recorded: (operation: Operation) => boolean,
+  files: boolean,
 ): Readonly<Record<Operation, string>> => {
   const one = (operation: Operation, name: string, own: readonly string[]): string =>
     `${name}: (${parameters(guarded, [...own, ...(recorded(operation) ? [`arrived: ${ARRIVED_TYPE}`] : [])])}) => Promise<${names.answerType}>;`;
@@ -3229,7 +3252,7 @@ const signatures = (
     read: one("read", "read", ["id: string"]),
     create: [
       one("create", "create", [`sent: ${SENT}`]),
-      one("create", "createFromCsv", [`sent: ${SENT_CSV}`]),
+      ...(files ? [one("create", "createFromCsv", [`sent: ${SENT_CSV}`])] : []),
     ].join("\n"),
     update: [
       one("update", "update", ["id: string", `sent: ${SENT}`, IF_MATCH]),
@@ -3907,6 +3930,9 @@ const bodies = (
     ...(dangles(resource)
       ? [`if (result.kind === "dangling") return astray(result.field);`, ""]
       : []),
+    ...(unshared(resource)
+      ? [`if (result.kind === "taken") return shared(result.field);`, ""]
+      : []),
     ...(tellsOf(resource, kept).made
       ? [
           "// Whoever follows the list looks for it now. That there is something is all they",
@@ -3927,7 +3953,7 @@ const bodies = (
     `      location: encodeURIComponent(String(${access("result.record", resource.key.name)})),`,
     "    };",
     "},",
-    ...importing(resource, names, guarded, kept),
+    ...(takesCsv(resource) ? importing(resource, names, guarded, kept) : []),
   ],
   update: [
     `update: async (${taking(guarded, ["raw", "sent", "ifMatch"])}) => {`,
@@ -3980,6 +4006,7 @@ const bodies = (
           `case "missing":`,
           "return NOT_FOUND;",
           ...(dangles(resource) ? [`case "dangling":`, "return astray(result.field);"] : []),
+          ...(unshared(resource) ? [`case "taken":`, "return shared(result.field);"] : []),
           "}",
         ]
       : [
@@ -4208,7 +4235,11 @@ const summaries = (resource: Resource): Readonly<Record<Operation, string>> => (
     resource.key.mintedBy === "client"
       ? "create   201 with the record and its location, 422 with issues, or 409"
       : "create   201 with the record and its location, or 422 with issues",
-    " *   createFromCsv   a file of records: 201 with how many it stored, 400 with the row it is no CSV on, or 422 with issues and their rows, and none stored",
+    ...(takesCsv(resource)
+      ? [
+          " *   createFromCsv   a file of records: 201 with how many it stored, 400 with the row it is no CSV on, or 422 with issues and their rows, and none stored",
+        ]
+      : []),
   ].join("\n"),
   update: [
     "update   replaces: 200 with the record, 422 with issues, 404, 409, or 412",
@@ -4238,7 +4269,12 @@ export const emitHandlers = (
   // `ServerBinding.kept`.
   const kept = guarded ? scoped : undefined;
   const records = putsOnRecord(resource, audited);
-  const signature = signatures(names, guarded, (operation) => onRecord(operation, audited));
+  const signature = signatures(
+    names,
+    guarded,
+    (operation) => onRecord(operation, audited),
+    takesCsv(resource),
+  );
   const body = bodies(resource, names, guarded, kept, guard);
   const modelTypes = [
     // A list answered as CSV writes records, and names their type to. So does
@@ -4266,6 +4302,7 @@ export const emitHandlers = (
     ...(supports(resource, "update") ? [names.revisionType] : []),
     ...(supports(resource, "delete") && kept?.delete !== undefined ? [names.leaveType] : []),
     ...(dangles(resource) ? [names.referenceType] : []),
+    ...(unshared(resource) ? [names.uniqueType] : []),
     ...(pinned(resource) ? [names.referrerType] : []),
   ];
 
@@ -4345,6 +4382,13 @@ export const emitHandlers = (
           " *",
           " * A write that names a record there is not, in a field that holds another",
           " * record's key, is a 422 with that field: nothing was written.",
+        ]
+      : []),
+    ...(unshared(resource)
+      ? [
+          " *",
+          " * A write of a value another record has, in a field whose value is no other",
+          " * record's, is a 422 with that field: nothing was written.",
         ]
       : []),
     ...(pinned(resource)

@@ -42,7 +42,7 @@ import {
   readsBody,
   refusesRequests,
 } from "./emit-handlers.js";
-import { CSV_ISSUES_SHOWN, MAX_CSV_BYTES } from "./emit-import.js";
+import { CSV_ISSUES_SHOWN, MAX_CSV_BYTES, takesCsv } from "./emit-import.js";
 import { EVENTS_MEDIA_TYPE, FOLLOW, UNFOLLOWED_PARAMETERS, follows } from "./emit-follow.js";
 import { defaulted } from "./emit-model.js";
 import { pinned } from "./emit-repository.js";
@@ -812,7 +812,10 @@ const operation = (
   const tags = [resource.slug];
   const followed = followedNotes(resource, names, guard);
   const { files } = described;
-  const unsent = files ? " Not sent for a file." : "";
+  // A create takes a file wherever the server has files at all and the resource
+  // takes one (`takesCsv`).
+  const filed = files && takesCsv(resource);
+  const unsent = filed ? " Not sent for a file." : "";
 
   return {
     list: {
@@ -867,14 +870,14 @@ const operation = (
     },
     create: {
       operationId: `create${resource.name}`,
-      summary: `Create ${article(noun)} ${noun}${files ? ", or take in a file of them" : ""}`,
+      summary: `Create ${article(noun)} ${noun}${filed ? ", or take in a file of them" : ""}`,
       tags,
-      requestBody: createBody(resource, names, files),
+      requestBody: createBody(resource, names, filed),
       ...secured(guard, "create"),
       responses: {
         ...refusals(resource, guard, "create"),
         "201": {
-          description: `The ${noun}, as stored${files ? "; or, for a file, how many were stored, with no Location and no ETag" : ""}.`,
+          description: `The ${noun}, as stored${filed ? "; or, for a file, how many were stored, with no Location and no ETag" : ""}.`,
           headers: {
             Location: {
               description: `Where it now lives.${unsent}`,
@@ -887,7 +890,7 @@ const operation = (
           },
           content: {
             "application/json": {
-              schema: !files
+              schema: !filed
                 ? ref(names.recordType)
                 : {
                     oneOf: [
@@ -902,7 +905,7 @@ const operation = (
             },
           },
         },
-        "400": !files
+        "400": !filed
           ? malformed
           : body(
               "The body was not JSON; or the file was not CSV, or not UTF-8, from `row` on. Nothing was stored.",
@@ -927,14 +930,14 @@ const operation = (
               ),
             }
           : {}),
-        "413": !files
+        "413": !filed
           ? tooLarge
           : problem(
               `The body was over ${MAX_BODY_BYTES} bytes, or the file over ${MAX_CSV_BYTES}, and was not read.`,
               "too_large",
             ),
-        "415": unsupported(files),
-        "422": !files
+        "415": unsupported(filed),
+        "422": !filed
           ? invalid(names)
           : body(
               `The body was rejected, and each issue names the value at fault by its dotted path. Or the file was: nothing in it was stored, each issue says the row it is on, and there are at most ${CSV_ISSUES_SHOWN} of them, with how many in all in \`total\`.`,
@@ -1174,7 +1177,7 @@ const fixedSchemas = (
         },
       }
     : {}),
-  ...(files && supports(resource, "create") ? { [names.rowIssueType]: rowIssueSchema } : {}),
+  ...(files && takesCsv(resource) ? { [names.rowIssueType]: rowIssueSchema } : {}),
 });
 
 /** Whether any operation answers with, or lists, a record. */

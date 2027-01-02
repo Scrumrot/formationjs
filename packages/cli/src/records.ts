@@ -172,7 +172,12 @@ export const settleRecords = (
             severity: "warning",
             code: "project/records-unusable",
             message: warning.message,
-            path: [...path, "records", ...(warning.rule === undefined ? [] : [warning.rule])],
+            // What a unique constraint shows is the doing of `access`, and an entry
+            // that is told so may have no `records` to look at.
+            path:
+              warning.kind === "unique-shown"
+                ? [...path, "access"]
+                : [...path, "records", ...(warning.rule === undefined ? [] : [warning.rule])],
           })),
         ],
       };

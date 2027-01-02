@@ -52,6 +52,7 @@ export type {
   FieldMove,
   FieldNode,
   FieldReference,
+  FieldUnique,
   FieldShape,
   FormIR,
   ValidatorIssue,

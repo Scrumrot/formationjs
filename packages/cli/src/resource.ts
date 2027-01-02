@@ -29,7 +29,7 @@ import {
   tsString,
   widestOf,
 } from "@formationjs/core";
-import { postgresAdapter, tableDefinition } from "@formationjs/db-postgres";
+import { indexNames, postgresAdapter, tableDefinition } from "@formationjs/db-postgres";
 import type {
   DetailsPageMoves,
   ListPageFilterKind,
@@ -135,6 +135,7 @@ import {
   ownHolds,
   serverNames,
   follows,
+  publishedUniques,
   tells,
   writes,
 } from "@formationjs/server-kit";
@@ -500,6 +501,11 @@ export type GeneratedResource = Readonly<{
   components?: readonly string[];
   /** The database adapter's own description of the table, for its migration planner. */
   table?: unknown;
+  /**
+   * What the table's indexes are called, each with the field it is for. A
+   * database keeps them beside every other table's, where two can meet.
+   */
+  indexes?: ReturnType<typeof indexNames>;
   /**
    * Where the API that has its records has them, for a resource whose routes
    * are somebody else's: the collection's path, under the API's own address.
@@ -879,7 +885,7 @@ const emitServed = (
     ],
     input: { module: kit.binding.modelModule, schemaExport: kit.binding.names.inputSchema },
     ...clientOf(client),
-    ...(stored?.table === undefined ? {} : { table: stored.table }),
+    ...(stored?.table === undefined ? {} : { table: stored.table, indexes: indexNames(resource) }),
     ...(kit.binding.openapiModule === undefined
       ? {}
       : // Every name the description may file a schema under, as the module
@@ -909,6 +915,7 @@ const emitServed = (
       ...(resource.moves === undefined
         ? {}
         : { moves: { ...resource.moves, may: guard?.moves ?? [] } }),
+      ...(resource.uniques === undefined ? {} : { uniques: publishedUniques(resource) }),
       ...(kit.binding.openapiModule === undefined
         ? {}
         : { openapi: kit.binding.names.openApiFactory }),
@@ -2661,7 +2668,9 @@ export const generateResource = async (
             ...(request.openapi === true
               ? { components: componentNames(resource, serverNames(resource)) }
               : {}),
-            ...(request.server.database === "postgres" ? { table: tableDefinition(resource) } : {}),
+            ...(request.server.database === "postgres"
+              ? { table: tableDefinition(resource), indexes: indexNames(resource) }
+              : {}),
           },
           said,
         );
@@ -2753,7 +2762,9 @@ export const generateResource = async (
       ...(emitted.components === undefined ? {} : { components: emitted.components }),
       // A table is SQL, whatever the service is written in, and a
       // project's migrations are planned from it either way.
-      ...(request.server.database === "postgres" ? { table: tableDefinition(resource) } : {}),
+      ...(request.server.database === "postgres"
+        ? { table: tableDefinition(resource), indexes: indexNames(resource) }
+        : {}),
     };
 
     // Nothing for a browser was asked for, and the module is all of it.
@@ -2852,7 +2863,9 @@ export const generateResource = async (
       files: [...emitted.files, ...views.value.files].map((file) => withHeader(file)),
       ...(emitted.mount === undefined ? {} : { mount: emitted.mount }),
       ...(emitted.components === undefined ? {} : { components: emitted.components }),
-      ...(emitted.table === undefined ? {} : { table: emitted.table }),
+      ...(emitted.table === undefined
+        ? {}
+        : { table: emitted.table, indexes: indexNames(resource) }),
       ...views.value.described,
     },
     [...diagnostics, ...views.diagnostics],

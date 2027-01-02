@@ -56,6 +56,7 @@ export {
   pinned,
   pointingFields,
   refusesImport,
+  unshared,
 } from "./emit-repository.js";
 export type { CsvKind } from "./emit-import.js";
 export {
@@ -66,6 +67,7 @@ export {
   csvKind,
   takesCsv,
 } from "./emit-import.js";
+export { publishedUniques, takenMessage } from "./emit-unique.js";
 export {
   CSV_LIMIT,
   CSV_MEDIA_TYPE,

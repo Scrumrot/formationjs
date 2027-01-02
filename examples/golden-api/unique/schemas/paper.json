@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Paper",
+  "description": "A paper in a folder, given to whoever is given the folder. Its label is its own within it. A copy of it may be in another.",
+  "type": "object",
+  "required": ["id", "folderId", "label"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "format": "uuid",
+      "readOnly": true
+    },
+    "folderId": {
+      "type": "string",
+      "format": "uuid",
+      "x-formation-references": "Folder"
+    },
+    "label": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "x-formation-unique": ["folderId"]
+    },
+    "copyIn": {
+      "type": "string",
+      "format": "uuid",
+      "x-formation-references": "Folder"
+    }
+  }
+}

@@ -591,6 +591,14 @@ In TypeScript (`src/app.ts`):
   record is not theirs to change is answered for a move as for a write that moves
   nothing. A resource with no example is asked nothing and skipped by name, as is a
   grant no caller of the tests can be refused by.
+- `uniques` (from 0.9.0), only where some resource's schema gives a field
+  `"x-formation-unique"`: each such field with its resource and every field the constraint is
+  on (`on`). Read it as `moves` is read, off the module as a whole. An example of such a
+  resource has `spare` in its `bodies`: other values of each of those fields, which a second
+  record made from the same body takes one of. The template's tests make every second
+  record that way, and ask of each constraint that a taken value is a `422` at the field,
+  by a create, a replace and a revise, that a record keeps its own, and that any number may
+  have none where the field may be left out. Such a resource takes no file, and is asked that too.
 
 With a `web` section, the module its `app` names (`src/web/pages.tsx`) exports `pages`,
 `authentication` and `callerPath`, and the types `Api`, `AppPage`, `Navigation`, `Viewer`,

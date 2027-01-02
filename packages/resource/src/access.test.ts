@@ -712,6 +712,168 @@ describe("resolveRecords", () => {
     expect(problems(resolve(bySlug, { read: "all", write: "members" }))).toEqual([]);
   });
 
+  describe("a value no two records share, of records that are not everybody's", () => {
+    const short: FieldShape = { kind: "string", max: { value: 80 } };
+    const unique = (name: string, ...within: readonly string[]): FieldNode => ({
+      ...field(name, short),
+      unique: { within },
+    });
+    const of = (...fields: readonly FieldNode[]): Resource =>
+      made("Thread", [...fields, field("members", names), author]);
+
+    it("is refused: whoever sends a value that is taken is told of a record they may not see", () => {
+      expect(said(resolve(of(unique("slug")), { read: "author", write: "author" }))).toEqual([
+        '"read" says not every Thread is every caller\'s to see, and "slug" is unique across all of them ("x-formation-unique"): a value that is taken is refused, which tells whoever sent it of a record they may not see. Make it unique within the field "read" goes by, whose records each caller sees all or none of: "x-formation-unique": ["author"]. Or take the keyword off.',
+      ]);
+      expect(
+        problems(
+          resolve(of(unique("slug"), unique("code", "slug")), { read: "author", write: "author" }),
+        ),
+      ).toEqual([
+        ["unique-tells", "read"],
+        ["unique-tells", "read"],
+      ]);
+    });
+
+    it("is refused under a list of callers, which nothing can be unique within", () => {
+      expect(said(resolve(of(unique("slug")), { read: "members", write: "author" }))).toEqual([
+        '"read" says not every Thread is every caller\'s to see, and "slug" is unique across all of them ("x-formation-unique"): a value that is taken is refused, which tells whoever sent it of a record they may not see. "members" is a list, which no value can be unique within. Take "x-formation-unique" off the field, or go by another field in "read".',
+      ]);
+      // Within who made it is not within who is given it.
+      expect(
+        problems(resolve(of(unique("slug", "author")), { read: "members", write: "author" })),
+      ).toEqual([["unique-tells", "read"]]);
+    });
+
+    it("is let be where it is unique within the field the rule goes by, or every record is seen", () => {
+      expect(
+        problems(resolve(of(unique("slug", "author")), { read: "author", write: "author" })),
+      ).toEqual([]);
+      expect(problems(resolve(of(unique("slug")), { read: "all", write: "author" }))).toEqual([]);
+
+      const inThread = made(
+        "Message",
+        [
+          field("threadId", uuid, { references: { resource: "Thread" } }),
+          unique("label", "threadId"),
+          author,
+        ],
+        { others: [threadTarget] },
+      );
+
+      expect(problems(resolve(inThread, { read: "threadId", write: "author" }, [members]))).toEqual(
+        [],
+      );
+      expect(problems(resolve(inThread, { read: "author", write: "author" }, [members]))).toEqual([
+        ["unique-tells", "read"],
+      ]);
+    });
+  });
+
+  describe("a value no two records share, told to callers who may write a record and read none", () => {
+    const short: FieldShape = { kind: "string", max: { value: 80 } };
+    const unique = (name: string, ...within: readonly string[]): FieldNode => ({
+      ...field(name, short),
+      unique: { within },
+    });
+    const staff = { kind: "roles", roles: ["staff"] } as const;
+    const anyone = { kind: "anyone" } as const;
+    const signup = made("Signup", [unique("email"), field("note", text)]);
+    const warned = (resolved: ResolvedRecords) =>
+      resolved.kind === "resolved"
+        ? resolved.warnings.map((one) => [one.kind, one.message])
+        : ["refused"];
+    const grants = (resource: Resource, over: Access): Access => ({
+      ...signedIn(resource),
+      ...over,
+    });
+    const kinds = (resolved: ResolvedRecords) => warned(resolved).map(([kind]) => kind);
+
+    it("is said where a create is open wider than a read, whatever `records` says", () => {
+      const access = grants(signup, { list: staff, read: staff, create: anyone, update: staff });
+      const sentence =
+        '"access" opens create of Signup to "anyone", and read only to the role "staff", and list only to the role "staff". No two records share "email" ("x-formation-unique"), so a caller who may write a Signup and read none learns from the answer which values are taken: a 422 at the field says there is a Signup with that value. A value that is free is stored by the attempt. Nothing else of a record is told them. Where that is not meant, open create to nobody who may not read one, or make the value unique within a field the server signs with who created the record ("x-formation-caller": "creator").';
+
+      expect(warned(resolve(signup, undefined, [], access))).toEqual([["unique-shown", sentence]]);
+      expect(warned(resolve(signup, { read: "all", write: "all" }, [], access))).toEqual([
+        ["unique-shown", sentence],
+      ]);
+    });
+
+    it("is said of an update alone, and of a resource nobody may read", () => {
+      const only = made("Signup", [unique("email")], { operations: ["create"] });
+
+      expect(
+        kinds(
+          resolve(
+            signup,
+            undefined,
+            [],
+            grants(signup, { list: staff, read: staff, create: staff }),
+          ),
+        ),
+      ).toEqual(["unique-shown"]);
+      expect(warned(resolve(only, undefined))[0]?.[1]).toContain(
+        '"access" opens create of Signup to "signed-in", and nobody may read one.',
+      );
+    });
+
+    it("is said where a `read` goes through a record, and this one's own read is narrower than its create", () => {
+      const inThread = made(
+        "Message",
+        [
+          field("threadId", uuid, { references: { resource: "Thread" } }),
+          unique("label", "threadId"),
+        ],
+        { others: [threadTarget] },
+      );
+
+      expect(
+        kinds(
+          resolve(
+            inThread,
+            { read: "threadId", write: "all" },
+            [members],
+            grants(inThread, { list: staff, read: staff }),
+          ),
+        ),
+      ).toEqual(["unique-shown"]);
+    });
+
+    it("is not said where whoever may write one may read one", () => {
+      const two = { kind: "roles", roles: ["staff", "lead"] } as const;
+      const lead = { kind: "roles", roles: ["lead"] } as const;
+
+      expect(kinds(resolve(signup, undefined))).toEqual([]);
+      // Each role by a way of its own.
+      expect(
+        kinds(
+          resolve(
+            signup,
+            undefined,
+            [],
+            grants(signup, { list: staff, read: lead, create: two, update: two }),
+          ),
+        ),
+      ).toEqual([]);
+      // No value to be told of.
+      expect(
+        kinds(resolve(thread, undefined, [], grants(thread, { list: staff, read: staff }))),
+      ).toEqual([]);
+    });
+
+    it("is not said of a constraint on the field the server signs, which is the caller's own", () => {
+      const own = made("Draft", [unique("title", "author"), author]);
+      const mixed = made("Draft", [unique("title", "author"), unique("slug"), author]);
+      const narrow = (resource: Resource) => grants(resource, { list: staff, read: staff });
+
+      expect(kinds(resolve(own, undefined, [], narrow(own)))).toEqual([]);
+      expect(warned(resolve(mixed, undefined, [], narrow(mixed)))[0]?.[1]).toContain(
+        'No two records share "slug" ("x-formation-unique")',
+      );
+    });
+  });
+
   it("refuses a resource that points at a hidden one and states no rules of its own", () => {
     expect(problems(resolve(message, undefined, [members]))).toEqual([
       ["records-unstated", undefined],

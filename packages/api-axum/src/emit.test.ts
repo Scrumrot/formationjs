@@ -1225,6 +1225,25 @@ describe("what is refused, and said", () => {
     ]);
   });
 
+  // The table would refuse the second of two such rows, and a Rust service would
+  // answer that as a fault of its own.
+  it("refuses a resource with a unique constraint", () => {
+    // Short enough for the index, or the resource is refused before it gets here.
+    const short: FieldShape = { kind: "string", max: { value: 80 } };
+    const named = (unique: FieldNode["unique"]): FieldNode => ({
+      ...field("name", short),
+      ...(unique === undefined ? {} : { unique }),
+    });
+    const output = emit([field("team", text), named({ within: [] })]);
+
+    expect(output.files).toEqual([]);
+    expect(errorsOf(output)).toEqual([
+      'The axum target cannot yet generate a resource with a unique constraint: "name" of "Order" is said to hold a value no other record has ("x-formation-unique"), and a Rust service would answer a value that is taken as a fault of its own (500). It is answered by a TypeScript API (hono, express, fastify) and not yet by a Rust one: take the keyword out, or generate this project with a TypeScript API.',
+    ]);
+    expect(emit([field("team", short), named({ within: ["team"] })]).files).toEqual([]);
+    expect(errorsOf(emit([field("team", text), named(undefined)]))).toEqual([]);
+  });
+
   // Until the Rust handlers hold a write to them. Written without them, the
   // service would take any word over any other under a schema that lists the
   // moves, which is worse than not being written.

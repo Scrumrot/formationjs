@@ -335,7 +335,7 @@ describe("the keywords of formation's own", () => {
         agentId: { ...key, "x-formation-references": "Agent", "x-formation-on-delete": "cascade" },
       }),
       [
-        'schema/keyword-unknown: "x-formation-refrences" of "customerId" is not a keyword formation has. It has "x-formation-references", "x-formation-caller", "x-formation-moves". One it does not know is refused and not passed over, because a hint that is misspelt would otherwise do nothing and say nothing.',
+        'schema/keyword-unknown: "x-formation-refrences" of "customerId" is not a keyword formation has. It has "x-formation-references", "x-formation-caller", "x-formation-moves", "x-formation-unique". One it does not know is refused and not passed over, because a hint that is misspelt would otherwise do nothing and say nothing.',
         'schema/keyword-unknown: "x-formation-on-delete" of "agentId" is not a keyword formation has.',
       ],
     );
@@ -477,7 +477,7 @@ describe("the keywords of formation's own", () => {
 
     it("refuses a misspelling of the keyword, and names the ones there are", () => {
       refusedAs(object({ author: { type: "string", "x-formation-callers": "creator" } }), [
-        'schema/keyword-unknown: "x-formation-callers" of "author" is not a keyword formation has. It has "x-formation-references", "x-formation-caller", "x-formation-moves".',
+        'schema/keyword-unknown: "x-formation-callers" of "author" is not a keyword formation has. It has "x-formation-references", "x-formation-caller", "x-formation-moves", "x-formation-unique".',
       ]);
     });
 
@@ -678,6 +678,72 @@ describe("the keywords of formation's own", () => {
           'schema/hidden-character: The word "submitted<U+200B>" in "x-formation-moves" of "status" holds a character',
         ],
       );
+    });
+  });
+
+  describe("a value no two records share", () => {
+    const unique = (said: unknown) => ({ type: "string", "x-formation-unique": said });
+    const IS =
+      'schema/keyword-unusable: "x-formation-unique" is true, for a value no two records share, or a list of other fields of the record (["teamId"]), for a value no two records share that have the same value of each of those. Here ';
+
+    it("is read as the fields it is unique within, none where it is unique alone", () => {
+      const read = fromJsonSchema(
+        object({
+          slug: unique(true),
+          name: unique(["teamId", "year"]),
+          teamId: { type: "string" },
+        }),
+      );
+
+      expect(
+        read.kind === "ok"
+          ? read.value.fields.map((field) => [field.path.join("."), field.unique])
+          : read.diagnostics,
+      ).toEqual([
+        ["slug", { within: [] }],
+        ["name", { within: ["teamId", "year"] }],
+        ["teamId", undefined],
+      ]);
+    });
+
+    it.each<readonly [string, unknown, string]>([
+      ["false", false, "it is false."],
+      ["a word", "teamId", 'it is "teamId".'],
+      ["an object", { within: ["teamId"] }, 'it is {"within":["teamId"]}.'],
+      ["null", null, "it is null."],
+      ["a list of what is no name", ["teamId", 3], 'it is ["teamId",3].'],
+      [
+        "an empty list",
+        [],
+        "the list is empty, which does not say whether the value is unique alone.",
+      ],
+      ["a name twice", ["teamId", "year", "teamId"], '"teamId" is listed twice.'],
+      [
+        "its own name",
+        ["teamId", "name"],
+        "the list names the field itself, which is always one of those held together.",
+      ],
+    ])("is refused as %s", (_what, said, because) => {
+      const refused = errorsOf(
+        fromJsonSchema(object({ name: unique(said), teamId: { type: "string" } })),
+      );
+
+      expect(refused.map(({ code, message }) => `${code}: ${message}`)).toEqual([IS + because]);
+    });
+
+    it("is said of a field, and not of the schema or of what is inside a list", () => {
+      refusedAs(object({ name: { type: "string" } }, { "x-formation-unique": true }), [
+        'schema/keyword-unusable: "x-formation-unique" is said of a field, a property of the schema, and here it is said of the schema itself.',
+      ]);
+      refusedAs(object({ tags: { type: "array", items: unique(true) } }), [
+        'schema/keyword-unusable: "x-formation-unique" is said of a field, a property of the schema, and here it is said of something inside "tags" (a list\'s items, say).',
+      ]);
+    });
+
+    it("refuses a character nobody can see in the name of a field it is unique within", () => {
+      refusedAs(object({ name: unique([`teamId${HIDDEN}`]), teamId: { type: "string" } }), [
+        'schema/hidden-character: The name "teamId<U+200B>" in "x-formation-unique" of "name" holds a character',
+      ]);
     });
   });
 

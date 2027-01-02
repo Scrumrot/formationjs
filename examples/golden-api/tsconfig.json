@@ -28,6 +28,7 @@
     "followed",
     "moved",
     "joined",
+    "unique",
     "guarded/src",
     "guarded/express/src",
     "guarded/fastify/src"

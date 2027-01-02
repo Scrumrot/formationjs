@@ -31,6 +31,7 @@ import {
   putsOnRecord,
   readsBody,
   sentOnce,
+  takesCsv,
 } from "@formationjs/server-kit";
 
 /**
@@ -207,7 +208,9 @@ const send = ({ resource, server }: ApiAdapterInput): readonly string[] => [
   ...(supports(resource, "create")
     ? [
         "// `baseUrl` is the path these routes were mounted under.",
-        "// A create's 201 has a location, and a file of records' has none.",
+        ...(takesCsv(resource)
+          ? ["// A create's 201 has a location, and a file of records' has none."]
+          : []),
         `if ("location" in answer) response.location(\`\${response.req.baseUrl}/\${answer.location}\`);`,
       ]
     : []),
@@ -488,6 +491,8 @@ const routes = (
   who: CallerArgument,
   how: (operation: Operation) => string,
   followed: readonly string[],
+  // Whether a create also takes a file of records, as CSV (`takesCsv`).
+  files: boolean,
 ): Readonly<Record<Operation, readonly string[]>> => ({
   list: [
     `router.get("/", (request, response) =>`,
@@ -522,9 +527,15 @@ const routes = (
     // other is a create's, read as JSON as it always was.
     "send(",
     "response,",
-    `sendsCsv(${CONTENT_TYPE_OF}(request.rawHeaders))`,
-    `? await handlers.createFromCsv(${who("create", "create")}() => fileOf(request, response)${how("create")})`,
-    `: await handlers.create(${who("create", "create")}() => bodyOf(request, response)${how("create")}),`,
+    ...(files
+      ? [
+          `sendsCsv(${CONTENT_TYPE_OF}(request.rawHeaders))`,
+          `? await handlers.createFromCsv(${who("create", "create")}() => fileOf(request, response)${how("create")})`,
+          `: await handlers.create(${who("create", "create")}() => bodyOf(request, response)${how("create")}),`,
+        ]
+      : [
+          `await handlers.create(${who("create", "create")}() => bodyOf(request, response)${how("create")}),`,
+        ]),
     ");",
     "}),",
     ");",
@@ -578,10 +589,9 @@ const routeSummary = (resource: Resource, key: string): Readonly<Record<Operatio
     // A 409 is promised only where a create can come to one: where the client
     // mints the key, and may send one that is taken. It is what the API's
     // description says, too.
-    create:
-      resource.key.mintedBy === "client"
-        ? `POST   ${collection}  create from a JSON body: 201 with a Location, 422 with issues, or 409; from a text/csv one, every record or none`
-        : `POST   ${collection}  create from a JSON body: 201 with a Location, or 422 with issues; from a text/csv one, every record or none`,
+    create: `POST   ${collection}  create from a JSON body: 201 with a Location, ${
+      resource.key.mintedBy === "client" ? "422 with issues, or 409" : "or 422 with issues"
+    }${takesCsv(resource) ? "; from a text/csv one, every record or none" : ""}`,
     update: [
       `PUT    ${one}  replace from a JSON body: 200, 422 with issues, 404, 409, or 412`,
       ` *   PATCH  ${one}  replace the fields a JSON body names: 200, 422 with issues, 404, 409, or 412`,
@@ -605,6 +615,7 @@ export const emitRoutes = (input: ApiAdapterInput): string => {
     askedFor(guarded, server.audited, { request: "request", both: "request, response" }),
     (operation) => (onRecord(operation, server.audited) ? ", arrival(request, response)" : ""),
     follows(resource) ? followed(guarded) : [],
+    takesCsv(resource),
   );
 
   return [
@@ -612,10 +623,10 @@ export const emitRoutes = (input: ApiAdapterInput): string => {
     ...(recorded || follows(resource) ? [arrivalImport] : []),
     ...(follows(resource) ? [`import { Readable, pipeline } from "node:stream";`] : []),
     ...(recorded || follows(resource) ? [""] : []),
-    `import { ${["Router", ...(supports(resource, "create") ? ["raw"] : []), ...(readsBody(resource) ? ["text"] : [])].join(", ")} } from "express";`,
+    `import { ${["Router", ...(takesCsv(resource) ? ["raw"] : []), ...(readsBody(resource) ? ["text"] : [])].join(", ")} } from "express";`,
     `import type { ${[...(readsBody(resource) || guarded || recorded || follows(resource) ? ["Request"] : []), "Response"].join(", ")} } from "express";`,
     "",
-    `import { ${[...(readsBody(resource) ? ["MALFORMED", "MAX_BODY_BYTES", ...(supports(resource, "create") ? ["MAX_CSV_BYTES"] : []), "TIMED_OUT", "TOO_LARGE", "UNSUPPORTED"] : []), ...(follows(resource) ? ["EVENT_HEADERS", "asksForEvents"] : []), server.names.handlersFactory, ...(supports(resource, "create") ? ["sendsCsv"] : []), ...(readsBody(resource) ? ["sendsJson"] : []), ...(guarded && recorded ? [UNIDENTIFIED] : [])].join(", ")} } from "./${server.handlersModule}";`,
+    `import { ${[...(readsBody(resource) ? ["MALFORMED", "MAX_BODY_BYTES", ...(takesCsv(resource) ? ["MAX_CSV_BYTES"] : []), "TIMED_OUT", "TOO_LARGE", "UNSUPPORTED"] : []), ...(follows(resource) ? ["EVENT_HEADERS", "asksForEvents"] : []), server.names.handlersFactory, ...(takesCsv(resource) ? ["sendsCsv"] : []), ...(readsBody(resource) ? ["sendsJson"] : []), ...(guarded && recorded ? [UNIDENTIFIED] : [])].join(", ")} } from "./${server.handlersModule}";`,
     `import type { ${[...(recorded ? [ARRIVED_TYPE, AUDIT_TYPE] : follows(resource) ? [ARRIVED_TYPE] : []), ...(guarded && recorded ? [AUDIT_ENTRY_TYPE] : []), ...(follows(resource) ? [FOLLOWING_TYPE] : []), ...(guarded ? [IDENTIFY_TYPE] : []), follows(resource) ? server.names.followAnswerType : server.names.answerType].join(", ")} } from "./${server.handlersModule}";`,
     `import type { ${server.names.repositoryType} } from "./${server.repositoryModule}";`,
     "",
@@ -623,7 +634,7 @@ export const emitRoutes = (input: ApiAdapterInput): string => {
     ...contained("Express"),
     ...(addressesOne(resource) ? decodable : []),
     ...(readsBody(resource) ? bodyOf : []),
-    ...(supports(resource, "create") ? fileOf : []),
+    ...(takesCsv(resource) ? fileOf : []),
     // A header is read for two things: to find out who is calling, and to put
     // on record what a request's headers said of where it came from.
     ...(guarded || recorded || follows(resource) ? sentOnce : []),
