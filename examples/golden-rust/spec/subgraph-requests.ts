@@ -609,6 +609,9 @@ const fields = Array.from(
   (_, at) => `e${at}: _entities(representations: $r) { __typename }`,
 ).join(" ");
 const wide = Object.fromEntries(Array.from({ length: 7_000 }, (_, at) => [`k${at}`, 1]));
+// The key first and the type last, so that what looks for either from one end goes
+// through every name for the other.
+const written = `{code:"B-1" ${Array.from({ length: 1_150 }, (_, at) => `a${at.toString(36)}:1`).join(" ")} __typename:"Badge"}`;
 
 /**
  * What is refused at once, however its representations and the fields that take
@@ -665,6 +668,14 @@ export const MULTIPLIED: readonly unknown[] = [
   // representations have to count as they are read: nothing below them does.
   {
     query: `{ ...D } fragment A on Query { _entities(representations: [${"{}".repeat(3_800)}]) } ${["B", "C", "D"].map((name, at) => `fragment ${name} on Query { ${`...${"ABC"[at]} `.repeat(17)}}`).join(" ")}`,
+  },
+  // A variable's default with as many names as a document has room for, which the rest
+  // of the document names thousands of times, in a list in a fragment that is spread
+  // in another that is spread. It is too few records to be over the count of fields,
+  // so the whole document is walked: a default has to be read once, and not once for
+  // each time it is named.
+  {
+    query: `query ($a: _Any! = ${written}) { ...C } fragment A on Query { _entities(representations: [${"$a ".repeat(16)}]) { __typename } } fragment B on Query { ${"...A ".repeat(17)}} fragment C on Query { ${"...B ".repeat(17)}}`,
   },
 ];
 

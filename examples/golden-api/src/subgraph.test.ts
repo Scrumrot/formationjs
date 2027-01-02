@@ -358,7 +358,7 @@ describe("a request that is refused whole", () => {
     const answers = await inTurn(MULTIPLIED, timed);
 
     expect(answers.map(({ status }) => status)).toEqual(answers.map(() => 422));
-    expect(answers).toHaveLength(10);
+    expect(answers).toHaveLength(11);
     // Generous: what is held is that none is the seconds it could be.
     answers.forEach(({ took }) => expect(took).toBeLessThan(1_000));
   });
