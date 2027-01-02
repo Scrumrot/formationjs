@@ -16,6 +16,7 @@ import {
 import type { Diagnostic, GeneratedFile, Outcome } from "@formationjs/core";
 import { failed, hasErrors, ok } from "@formationjs/core";
 import type { ProjectConfig } from "@formationjs/project";
+import type { ServedGraphId } from "@formationjs/registry";
 import type { Resource } from "@formationjs/resource";
 import type { Guard, MigrationOutput } from "@formationjs/server-kit";
 
@@ -149,8 +150,7 @@ export const javaLayoutUnused = (resource: string, at: readonly string[]): Diagn
  * Everything a Java project's config says that a Java project cannot have, each at its key
  * and with what to do instead. Asked before a schema is read, so nothing is written beside a
  * refusal. The registry has refused what is a choice of stack already ("client", "auth",
- * "mcp", a "graphql" that is a subgraph, any database but Postgres); this is what it does
- * not know.
+ * "mcp", any database but Postgres); this is what it does not know.
  */
 export const javaProblems = (config: ProjectConfig): readonly Diagnostic[] => {
   const { out, app, migrations, logs, imports } = config.server;
@@ -275,8 +275,8 @@ export const javaFiles = (
   planned: MigrationOutput | undefined,
   /** How a caller proves who they are, for the description, where the config says how that is. */
   securityScheme?: unknown,
-  /** Whether the project answers GraphQL beside its routes. */
-  graphql = false,
+  /** What answers GraphQL beside the project's routes, where anything does. */
+  graphql?: ServedGraphId,
 ): Outcome<readonly JavaFile[]> => {
   const resources = mounted.map(({ resource }) => resource);
   // By slug, which is what the emitters look a resource's rules up by. One that
@@ -325,7 +325,7 @@ export const javaFiles = (
             key: ["server", "openapi"],
           },
         ]),
-    ...(graphql
+    ...(graphql !== undefined
       ? [
           {
             ...emitSpringGraph({
@@ -335,6 +335,8 @@ export const javaFiles = (
                 access: guard,
                 records: guard?.records,
               })),
+              // The same schema with what a gateway asks besides, and what answers that.
+              subgraph: graphql === "subgraph",
             }),
             what: "what answers GraphQL, its schema, or a test of them",
             key: ["server", "graphql"],

@@ -4,6 +4,7 @@ import type { Guard, GraphOperation, GraphSchema, GraphWrite } from "@formationj
 import {
   GRAPH_PATH,
   graphDiagnostic,
+  graphFederationText,
   graphSchemaOf,
   graphSchemaText,
   keptOf,
@@ -12,8 +13,8 @@ import {
 import { mountTest } from "./graph-mount.js";
 import { guardOf, unasked } from "./guarded.js";
 import { javaString } from "./java.js";
-import { GRAPH_FILES } from "./kit/graph.js";
-import { GRAPH_TEST_FILES } from "./kit/graph-tests.js";
+import { graphFiles } from "./kit/graph.js";
+import { graphTestFiles } from "./kit/graph-tests.js";
 import { KIT_FOLDER } from "./kit/index.js";
 import { namesFor } from "./model.js";
 import { packageRefusal } from "./packages.js";
@@ -34,6 +35,14 @@ import { packageRefusal } from "./packages.js";
  *
  * It answers a query, and a mutation where a resource can be written.
  *
+ * Asked for a subgraph, it writes one of Apollo Federation 2, as the other
+ * targets do: the same graph with the two fields a gateway asks (`_service`, and
+ * `_entities` where a resource has a "read"), what the specification defines in
+ * a file of its own (`federation.graphqls`), and the classes that read what a
+ * gateway sends. Each record a gateway asks for is read by the handler its own
+ * route asks. The kit is one set of classes with gaps, and not a second one: what
+ * bounds a request and what it is refused with are then one text for both.
+ *
  * Who may do what, which records are a caller's, what a record may hold, which
  * version of one is written over and what is put on record are in none of the
  * files that answer. (The test of the service is told who may create a record.) The handlers a field asks say all of it when the service runs, so a
@@ -53,6 +62,11 @@ export type SpringGraphInput = Readonly<{
   basePackage: string;
   /** The resources the schema is of, in the order it is to have them. */
   served: readonly SpringGraphServed[];
+  /**
+   * Whether a gateway joins it to the schemas of other services. Left out, it is
+   * a graph by itself, with nothing of a subgraph in any of its files.
+   */
+  subgraph?: boolean;
 }>;
 
 export type SpringGraphServed = Readonly<{
@@ -75,6 +89,9 @@ export type SpringGraphOutput = Readonly<{
 }>;
 
 const SCHEMA_FILE = "schema.graphqls";
+
+/** What the specification of a subgraph defines. Read beside the schema, and sent to nobody. */
+const FEDERATION_FILE = "federation.graphqls";
 
 /** The path of `GRAPH_PATH` as a resource of that name would have it. */
 const SLUG = GRAPH_PATH.slice(1);
@@ -121,6 +138,15 @@ const ASKS: Readonly<Record<GraphOperation | GraphWrite, string>> = {
   update: "replaced",
   revise: "revised",
   remove: "removed",
+};
+
+/** A type a gateway may ask a record of, with the field its key is in and the routes that read one. */
+const joined = (type: string, by: string, routes: string, indent: string): string => {
+  const line = `Map.entry(${javaString(type)}, GraphFields.entity(${javaString(by)}, ${routes}.class))`;
+
+  return indent.length + line.length < 98
+    ? line
+    : `Map.entry(\n${indent}        ${javaString(type)},\n${indent}        GraphFields.entity(${javaString(by)}, ${routes}.class))`;
 };
 
 /** A follow, on one line where it fits on one and with each of its parts on its own where not. */
@@ -210,7 +236,16 @@ final class GraphServed {
                       schema.versions.map(({ type, name }) => entry(type, name)),
                       at,
                     )},
-                    ${entries(follows, at)});
+                    ${entries(follows, at)}${
+                      schema.subgraph === undefined
+                        ? ""
+                        : `,\n${" ".repeat(20)}${entries(
+                            schema.subgraph.entities.map(({ resource, key }) =>
+                              joined(resource, key, routesOf(resource), at),
+                            ),
+                            at,
+                          )}`
+                    });
 
     /**
      * The routes those are. The graph is handed their handlers and no others: routes a project
@@ -225,14 +260,21 @@ ${classes.join(",\n")});
 `;
 };
 
-export const emitSpringGraph = ({ basePackage, served }: SpringGraphInput): SpringGraphOutput => {
+export const emitSpringGraph = ({
+  basePackage,
+  served,
+  subgraph = false,
+}: SpringGraphInput): SpringGraphOutput => {
   // No resource at all is the schema's to refuse, in the words every target has
   // (`graphql/nothing-to-ask`).
   const refusals = [...packageRefusal(basePackage), ...served.flatMap(refusalsOf)];
 
   if (refusals.length > 0) return { files: [], diagnostics: refusals };
 
-  const outcome = graphSchemaOf(served.map(({ resource }) => resource));
+  const outcome = graphSchemaOf(
+    served.map(({ resource }) => resource),
+    { subgraph },
+  );
 
   if (outcome.kind === "failed") return { files: [], diagnostics: outcome.diagnostics };
 
@@ -244,11 +286,19 @@ export const emitSpringGraph = ({ basePackage, served }: SpringGraphInput): Spri
   return {
     files: [
       { path: `src/main/resources/${SCHEMA_FILE}`, content: graphSchemaText(schema) },
+      ...(subgraph
+        ? [
+            {
+              path: `src/main/resources/${FEDERATION_FILE}`,
+              content: graphFederationText(schema),
+            },
+          ]
+        : []),
       {
         path: at("GraphServed", "main"),
         content: servedOf(basePackage, kit, schema, served),
       },
-      ...[...GRAPH_FILES, ...GRAPH_TEST_FILES].map(({ name, test, source }) => ({
+      ...[...graphFiles(subgraph), ...graphTestFiles(subgraph)].map(({ name, test, source }) => ({
         path: at(name, test === true ? "test" : "main"),
         content: source.replaceAll("%KIT%", kit),
       })),

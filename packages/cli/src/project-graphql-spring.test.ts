@@ -82,7 +82,8 @@ const contentOf = (result: RunResult, path: string): string => {
 };
 
 /** What a run writes for GraphQL and for nothing else. */
-const isGraph = (path: string): boolean => /\/(Graph\w*\.java|schema\.graphqls)$/.test(path);
+const isGraph = (path: string): boolean =>
+  /\/(Graph\w*\.java|(schema|federation)\.graphqls)$/.test(path);
 
 const graphed =
   (server: Json = {}, resource: Json = {}): Said =>
@@ -245,13 +246,111 @@ describe("a Java project that answers GraphQL", () => {
     }));
 });
 
+describe("a Java project that is a subgraph", () => {
+  const subgraph: Said = (given) => ({
+    ...given,
+    server: { ...given.server, graphql: "subgraph" },
+  });
+  const OF_A_SUBGRAPH = [
+    "src/main/java/app/kit/GraphEntities.java",
+    "src/main/java/app/kit/GraphNames.java",
+    "src/main/java/app/kit/GraphRepresented.java",
+    "src/main/resources/federation.graphqls",
+    "src/test/java/app/kit/GraphEntitiesTest.java",
+  ];
+  const pathsOf = (ran: RunResult): readonly string[] =>
+    ran.files
+      .filter(({ path, status }) => isGraph(path) && status !== "removed")
+      .map(({ path }) => path)
+      .sort();
+
+  it("has what a gateway asks besides, and is otherwise what a graph is", () =>
+    inService({}, async ({ saying }) => {
+      const graph = await saying(graphed());
+      const ran = await saying(subgraph);
+      const schema = contentOf(ran, "src/main/resources/schema.graphqls");
+
+      expect(errors(ran)).toEqual([]);
+      expect(pathsOf(ran)).toEqual([...pathsOf(graph), ...OF_A_SUBGRAPH].sort());
+      expect(schema).toMatch(
+        /specs\.apollo\.dev\/federation\/v2\.3.*type Task @key\(fields: "id"\)/s,
+      );
+      // What the specification defines is the gateway's already, and is in no schema it is sent.
+      expect(schema).not.toMatch(/_entities|_service|scalar _Any/);
+      expect(contentOf(ran, "src/main/resources/federation.graphqls")).toMatch(
+        /_entities\(representations: \[_Any!\]!\)/,
+      );
+      expect(contentOf(ran, `${MAIN}/kit/GraphServed.java`)).toMatch(
+        /Map\.entry\("Task", GraphFields\.entity\("id", TaskRoutes\.class\)\)/,
+      );
+    }));
+
+  // A class left behind would be built against a kit that no longer has what it asks.
+  it("is a graph again where the key says so, with every file of a subgraph gone", () =>
+    inService({ graphql: "subgraph" }, async ({ root, created, saying }) => {
+      expect(pathsOf(created)).toEqual(expect.arrayContaining(OF_A_SUBGRAPH));
+
+      const ran = await saying(graphed(), false);
+
+      expect(errors(ran)).toEqual([]);
+      expect(
+        ran.files
+          .filter(({ status }) => status === "removed")
+          .map(({ path }) => path)
+          .sort(),
+      ).toEqual(OF_A_SUBGRAPH);
+      await expect(readFile(join(root, OF_A_SUBGRAPH[0] ?? ""), "utf8")).rejects.toThrow();
+    }));
+
+  // The schema's own words, which are every language's: nothing of them is said for Java.
+  it("says which type no gateway could ask for, and refuses a name that is taken", () =>
+    inService({}, async ({ saying, schema }) => {
+      const each =
+        (change: Json): Said =>
+        (given) => ({
+          ...(subgraph(given) as Config),
+          resources: given.resources.map((entry) => ({ ...entry, ...change })),
+        });
+      const unread = await saying(each({ operations: ["list", "create"] }));
+      const named = await saying(each({ name: "Query" }));
+
+      await schema((given) => ({
+        ...given,
+        required: [...(given["required"] as readonly string[]), "task-code"],
+        properties: {
+          ...(given["properties"] as Json),
+          "task-code": { type: "string", minLength: 1 },
+        },
+      }));
+
+      const unkeyed = await saying(each({ key: "task-code", operations: ["list", "read"] }));
+
+      // With nothing to read there is no entity, which is no fault of anything.
+      expect(errors(unread)).toEqual([]);
+      expect(contentOf(unread, "src/main/resources/schema.graphqls")).not.toContain("@key(");
+      expect(contentOf(unread, "src/test/java/app/GraphqlTest.java")).not.toContain(
+        "answersAGatewayAsTheRouteDoes",
+      );
+      expect(errors(named).map(({ code }) => code)).toEqual(["graphql/name-taken"]);
+      expect(errors(unkeyed)).toEqual([]);
+      expect(
+        unkeyed.diagnostics
+          .filter(({ code }) => code === "graphql/entity-unkeyed")
+          .map(({ severity, message }) => [severity, message.includes('its key is "task-code"')]),
+      ).toEqual([["warning", true]]);
+      expect(contentOf(unkeyed, "src/main/resources/schema.graphqls")).not.toContain("@key(");
+    }));
+});
+
 describe("the two files of a Java project's build", () => {
   const AUTHS = ["none", "client-certificate", "oidc"] as const;
 
   // What `emitSpringBuild` writes for examples/golden-java, which is built and
   // locked by Gradle, is what a created project has.
-  it.each(AUTHS)("ask for the library and lock it where GraphQL is asked for: %s", (auth) =>
-    inService({ auth, graphql: "graph" }, async ({ root, created }) => {
+  it.each(
+    AUTHS.flatMap((auth) => (["graph", "subgraph"] as const).map((graphql) => [auth, graphql])),
+  )("ask for the library and lock it where GraphQL is asked for: %s, %s", (auth, graphql) =>
+    inService({ auth, graphql }, async ({ root, created }) => {
       const emitted = emitSpringBuild({
         name: "app",
         basePackage: "app",

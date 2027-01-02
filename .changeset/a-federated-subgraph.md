@@ -27,7 +27,7 @@ handlers, and what a gateway asks besides.
 - A resource whose key is not a name GraphQL can say is no entity, which `sync` says
   (`graphql/entity-unkeyed`).
 
-It is refused beside Axum and Spring. A project that says `"graph"` is written what it was.
+A project that says `"graph"` is written what it was.
 
 `@formationjs/server-kit`: `graphSchemaOf` takes `{ subgraph: true }`, and
 `graphFederationText` is the text the specification adds to such a schema.

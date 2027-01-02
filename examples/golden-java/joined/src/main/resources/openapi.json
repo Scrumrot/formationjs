@@ -1,0 +1,3852 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "golden-java-joined",
+    "version": "0.0.1"
+  },
+  "tags": [
+    {
+      "name": "teams",
+      "description": "A team, which members belong to. It has no key of its own, so the server gives it one."
+    },
+    {
+      "name": "badges",
+      "description": "A door badge, known by the code printed on it: a key that is text, and the client's to choose."
+    },
+    {
+      "name": "desks",
+      "description": "A desk, known by its number: a key that is a whole number."
+    },
+    {
+      "name": "members"
+    }
+  ],
+  "paths": {
+    "/teams": {
+      "get": {
+        "operationId": "listTeams",
+        "summary": "List teams",
+        "tags": ["teams"],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many to return. Out of range, it is brought back into range.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "How many to skip. Not with `after`, which is another way to say where a page starts.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Where to read on from: the `next` a page of this list answered, handed back as it came. The teams returned are the ones that follow that place in the order the list is in. Read this way to its end, a list shows once every one of the teams that was there when the reading began and is still there. One written meanwhile may be shown or not. With no `sort` the list is in the order of its keys, and a new one lands anywhere in it: to watch a list for new ones, read it again, and not on from a `next` that was kept. A cursor is good for the order it was made under (the same `sort`, or none), and is refused with `offset`. Refused under a `sort` by `name`: no page in that order gives a cursor, and it is read on by `offset`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "What to put the teams in order of: a field's name for the smallest first, and with a `-` before it for the largest first. Those that are equal in it come in the order of their keys, and one that holds nothing in it comes last either way. Left out, the list is in its own order. By `name` the list has no cursor, since a cursor holds the value and text with no maximum length, or one over 256 characters, would make it too long to send back: such a list is read on by `offset`.",
+            "schema": {
+              "type": "string",
+              "enum": ["id", "-id", "name", "-name"]
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "description": "Only the teams that hold exactly this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name.contains",
+            "in": "query",
+            "description": "Only the teams whose `name` contains this text, anywhere in it. The letters A to Z match in either case, and nothing else is folded or normalised (an accented letter does not match its capital), and no character is a pattern. One that holds nothing there is left out, and empty text matches every one that holds some.",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "security": [
+          {
+            "caller": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of teams.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The caller could not be identified: nothing was sent to say who it is, or what was sent does not hold.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "What to come back with.",
+                "schema": {
+                  "const": "Bearer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unauthenticated"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is identified, and holds no role this is open to.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "forbidden"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The query was rejected: a parameter this list does not have, one given more than once, a value its field could not hold, an order it cannot be put in, or a cursor it cannot be read on from. Each issue names the parameter in `path`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "invalid"
+                    },
+                    "issues": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/TeamIssue"
+                      }
+                    }
+                  },
+                  "required": ["error", "issues"]
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createTeam",
+        "summary": "Create a team",
+        "tags": ["teams"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamInput"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "caller": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "The team, as stored.",
+            "headers": {
+              "Location": {
+                "description": "Where it now lives.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Team"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body was not JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "malformed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The caller could not be identified: nothing was sent to say who it is, or what was sent does not hold.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "What to come back with.",
+                "schema": {
+                  "const": "Bearer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unauthenticated"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body was over 102400 bytes, and was not read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "too_large"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request's `Content-Type` was not `application/json`, or there was none, and the body was not read. A type that ends in `+json` is not `application/json`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unsupported_media_type"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error", "message"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body was rejected. Each issue names the value at fault by its dotted path.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "invalid"
+                    },
+                    "issues": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/TeamIssue"
+                      }
+                    }
+                  },
+                  "required": ["error", "issues"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/teams/{teamKey}": {
+      "parameters": [
+        {
+          "name": "teamKey",
+          "in": "path",
+          "required": true,
+          "description": "The team's id.",
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "readTeam",
+        "summary": "Read one team",
+        "tags": ["teams"],
+        "security": [
+          {
+            "caller": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The team.",
+            "headers": {
+              "ETag": {
+                "description": "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Team"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The caller could not be identified: nothing was sent to say who it is, or what was sent does not hold.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "What to come back with.",
+                "schema": {
+                  "const": "Bearer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unauthenticated"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is identified, and holds no role this is open to.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "forbidden"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No team has that key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "not_found"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "replaceTeam",
+        "summary": "Replace a team",
+        "description": "Replaces the whole record: a field the body leaves out is gone, not kept.",
+        "tags": ["teams"],
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "The version of the record this may write over: the ETag it was read with. Left out, it writes over whatever is there. `*` is any record there is.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamInput"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "caller": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The team, as stored.",
+            "headers": {
+              "ETag": {
+                "description": "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Team"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body was not JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "malformed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The caller could not be identified: nothing was sent to say who it is, or what was sent does not hold.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "What to come back with.",
+                "schema": {
+                  "const": "Bearer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unauthenticated"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No team has that key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "not_found"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The team is not the one If-Match names: it has been written to since it was read. Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "changed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body was over 102400 bytes, and was not read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "too_large"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request's `Content-Type` was not `application/json`, or there was none, and the body was not read. A type that ends in `+json` is not `application/json`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unsupported_media_type"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error", "message"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body was rejected. Each issue names the value at fault by its dotted path.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "invalid"
+                    },
+                    "issues": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/TeamIssue"
+                      }
+                    }
+                  },
+                  "required": ["error", "issues"]
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "reviseTeam",
+        "summary": "Revise a team",
+        "description": "Replaces the fields the body names and keeps the rest. A field sent as null is blanked. Only the record's own fields are put in place: an object named in the body replaces the one held, whole. What results is validated as a whole record is.",
+        "tags": ["teams"],
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "The version of the record this may write over: the ETag it was read with. Left out, it writes over whatever is there. `*` is any record there is.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamPatch"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "caller": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The team, as stored.",
+            "headers": {
+              "ETag": {
+                "description": "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Team"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body was not JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "malformed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The caller could not be identified: nothing was sent to say who it is, or what was sent does not hold.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "What to come back with.",
+                "schema": {
+                  "const": "Bearer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unauthenticated"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No team has that key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "not_found"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The team is not the one If-Match names: it has been written to since it was read. Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "changed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body was over 102400 bytes, and was not read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "too_large"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request's `Content-Type` was not `application/json`, or there was none, and the body was not read. A type that ends in `+json` is not `application/json`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unsupported_media_type"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error", "message"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body was rejected. Each issue names the value at fault by its dotted path.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "invalid"
+                    },
+                    "issues": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/TeamIssue"
+                      }
+                    }
+                  },
+                  "required": ["error", "issues"]
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteTeam",
+        "summary": "Delete a team",
+        "tags": ["teams"],
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "The version of the record this may write over: the ETag it was read with. Left out, it writes over whatever is there. `*` is any record there is.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "caller": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "401": {
+            "description": "The caller could not be identified: nothing was sent to say who it is, or what was sent does not hold.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "What to come back with.",
+                "schema": {
+                  "const": "Bearer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unauthenticated"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No team has that key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "not_found"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another record still points at the team, which was not deleted. The answer says what points at it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "referenced"
+                    },
+                    "by": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "resource": {
+                              "const": "Member"
+                            },
+                            "field": {
+                              "const": "teamId"
+                            }
+                          },
+                          "required": ["resource", "field"]
+                        }
+                      ]
+                    }
+                  },
+                  "required": ["error", "by"]
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The team is not the one If-Match names: it has been written to since it was read. Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "changed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/badges": {
+      "get": {
+        "operationId": "listBadges",
+        "summary": "List badges",
+        "tags": ["badges"],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many to return. Out of range, it is brought back into range.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "How many to skip, which is the one way to say where a page starts: `total` says how far the list goes. This list has no cursor (a page has no `next`, and `after` is refused), since a cursor holds the key, and the key is text with no maximum length, or one over 256 characters, which would make a cursor too long to send back.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "What to put the badges in order of: a field's name for the smallest first, and with a `-` before it for the largest first. Those that are equal in it come in the order of their keys, and one that holds nothing in it comes last either way. Left out, the list is in its own order.",
+            "schema": {
+              "type": "string",
+              "enum": ["code", "-code", "colour", "-colour"]
+            }
+          },
+          {
+            "name": "code",
+            "in": "query",
+            "description": "Only the badges that hold exactly this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "colour",
+            "in": "query",
+            "description": "Only the badges that hold exactly this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "code.contains",
+            "in": "query",
+            "description": "Only the badges whose `code` contains this text, anywhere in it. The letters A to Z match in either case, and nothing else is folded or normalised (an accented letter does not match its capital), and no character is a pattern. One that holds nothing there is left out, and empty text matches every one that holds some.",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "colour.contains",
+            "in": "query",
+            "description": "Only the badges whose `colour` contains this text, anywhere in it. The letters A to Z match in either case, and nothing else is folded or normalised (an accented letter does not match its capital), and no character is a pattern. One that holds nothing there is left out, and empty text matches every one that holds some.",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of badges.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadgePage"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The query was rejected: a parameter this list does not have, one given more than once, a value its field could not hold, an order it cannot be put in, or a cursor it cannot be read on from. Each issue names the parameter in `path`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "invalid"
+                    },
+                    "issues": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/BadgeIssue"
+                      }
+                    }
+                  },
+                  "required": ["error", "issues"]
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createBadge",
+        "summary": "Create a badge",
+        "tags": ["badges"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BadgeInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The badge, as stored.",
+            "headers": {
+              "Location": {
+                "description": "Where it now lives.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Badge"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body was not JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "malformed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A badge with that key already exists.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "conflict"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body was over 102400 bytes, and was not read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "too_large"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request's `Content-Type` was not `application/json`, or there was none, and the body was not read. A type that ends in `+json` is not `application/json`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unsupported_media_type"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error", "message"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body was rejected. Each issue names the value at fault by its dotted path.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "invalid"
+                    },
+                    "issues": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/BadgeIssue"
+                      }
+                    }
+                  },
+                  "required": ["error", "issues"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/badges/{badgeKey}": {
+      "parameters": [
+        {
+          "name": "badgeKey",
+          "in": "path",
+          "required": true,
+          "description": "The badge's code.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "readBadge",
+        "summary": "Read one badge",
+        "tags": ["badges"],
+        "responses": {
+          "200": {
+            "description": "The badge.",
+            "headers": {
+              "ETag": {
+                "description": "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Badge"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No badge has that key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "not_found"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "replaceBadge",
+        "summary": "Replace a badge",
+        "description": "Replaces the whole record: a field the body leaves out is gone, not kept.",
+        "tags": ["badges"],
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "The version of the record this may write over: the ETag it was read with. Left out, it writes over whatever is there. `*` is any record there is.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BadgeInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The badge, as stored.",
+            "headers": {
+              "ETag": {
+                "description": "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Badge"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body was not JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "malformed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No badge has that key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "not_found"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The badge is not the one If-Match names: it has been written to since it was read. Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "changed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body was over 102400 bytes, and was not read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "too_large"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request's `Content-Type` was not `application/json`, or there was none, and the body was not read. A type that ends in `+json` is not `application/json`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unsupported_media_type"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error", "message"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body was rejected. Each issue names the value at fault by its dotted path.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "invalid"
+                    },
+                    "issues": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/BadgeIssue"
+                      }
+                    }
+                  },
+                  "required": ["error", "issues"]
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "reviseBadge",
+        "summary": "Revise a badge",
+        "description": "Replaces the fields the body names and keeps the rest. A field sent as null is blanked. Only the record's own fields are put in place: an object named in the body replaces the one held, whole. What results is validated as a whole record is.",
+        "tags": ["badges"],
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "The version of the record this may write over: the ETag it was read with. Left out, it writes over whatever is there. `*` is any record there is.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BadgePatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The badge, as stored.",
+            "headers": {
+              "ETag": {
+                "description": "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Badge"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body was not JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "malformed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No badge has that key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "not_found"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The badge is not the one If-Match names: it has been written to since it was read. Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "changed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body was over 102400 bytes, and was not read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "too_large"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request's `Content-Type` was not `application/json`, or there was none, and the body was not read. A type that ends in `+json` is not `application/json`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unsupported_media_type"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error", "message"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body was rejected. Each issue names the value at fault by its dotted path.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "invalid"
+                    },
+                    "issues": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/BadgeIssue"
+                      }
+                    }
+                  },
+                  "required": ["error", "issues"]
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteBadge",
+        "summary": "Delete a badge",
+        "tags": ["badges"],
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "The version of the record this may write over: the ETag it was read with. Left out, it writes over whatever is there. `*` is any record there is.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "404": {
+            "description": "No badge has that key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "not_found"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another record still points at the badge, which was not deleted. The answer says what points at it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "referenced"
+                    },
+                    "by": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "resource": {
+                              "const": "Member"
+                            },
+                            "field": {
+                              "const": "badgeCode"
+                            }
+                          },
+                          "required": ["resource", "field"]
+                        }
+                      ]
+                    }
+                  },
+                  "required": ["error", "by"]
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The badge is not the one If-Match names: it has been written to since it was read. Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "changed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/desks": {
+      "get": {
+        "operationId": "listDesks",
+        "summary": "List desks",
+        "tags": ["desks"],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many to return. Out of range, it is brought back into range.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "How many to skip. Not with `after`, which is another way to say where a page starts.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Where to read on from: the `next` a page of this list answered, handed back as it came. The desks returned are the ones that follow that place in the order the list is in. Read this way to its end, a list shows once every one of the desks that was there when the reading began and is still there. One written meanwhile may be shown or not. With no `sort` the list is in the order of its keys, and a new one lands anywhere in it: to watch a list for new ones, read it again, and not on from a `next` that was kept. A cursor is good for the order it was made under (the same `sort`, or none), and is refused with `offset`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "What to put the desks in order of: a field's name for the smallest first, and with a `-` before it for the largest first. Those that are equal in it come in the order of their keys, and one that holds nothing in it comes last either way. Left out, the list is in its own order.",
+            "schema": {
+              "type": "string",
+              "enum": ["number", "-number", "floor", "-floor"]
+            }
+          },
+          {
+            "name": "number",
+            "in": "query",
+            "description": "Only the desks that hold exactly this value.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "floor",
+            "in": "query",
+            "description": "Only the desks that hold exactly this value.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "number.from",
+            "in": "query",
+            "description": "Only the desks that hold at least this in `number`, this value included. One that holds nothing there is left out.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "number.to",
+            "in": "query",
+            "description": "Only the desks that hold at most this in `number`, this value included. One that holds nothing there is left out.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "floor.from",
+            "in": "query",
+            "description": "Only the desks that hold at least this in `floor`, this value included. One that holds nothing there is left out.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "floor.to",
+            "in": "query",
+            "description": "Only the desks that hold at most this in `floor`, this value included. One that holds nothing there is left out.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "security": [
+          {
+            "caller": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of desks.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeskPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The caller could not be identified: nothing was sent to say who it is, or what was sent does not hold.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "What to come back with.",
+                "schema": {
+                  "const": "Bearer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unauthenticated"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The query was rejected: a parameter this list does not have, one given more than once, a value its field could not hold, an order it cannot be put in, or a cursor it cannot be read on from. Each issue names the parameter in `path`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "invalid"
+                    },
+                    "issues": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/DeskIssue"
+                      }
+                    }
+                  },
+                  "required": ["error", "issues"]
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createDesk",
+        "summary": "Create a desk",
+        "tags": ["desks"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeskInput"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "caller": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "The desk, as stored.",
+            "headers": {
+              "Location": {
+                "description": "Where it now lives.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Desk"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body was not JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "malformed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The caller could not be identified: nothing was sent to say who it is, or what was sent does not hold.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "What to come back with.",
+                "schema": {
+                  "const": "Bearer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unauthenticated"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A desk with that key already exists.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "conflict"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body was over 102400 bytes, and was not read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "too_large"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request's `Content-Type` was not `application/json`, or there was none, and the body was not read. A type that ends in `+json` is not `application/json`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unsupported_media_type"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error", "message"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body was rejected. Each issue names the value at fault by its dotted path.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "invalid"
+                    },
+                    "issues": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/DeskIssue"
+                      }
+                    }
+                  },
+                  "required": ["error", "issues"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/desks/{deskKey}": {
+      "parameters": [
+        {
+          "name": "deskKey",
+          "in": "path",
+          "required": true,
+          "description": "The desk's number.",
+          "schema": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      ],
+      "get": {
+        "operationId": "readDesk",
+        "summary": "Read one desk",
+        "tags": ["desks"],
+        "security": [
+          {
+            "caller": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The desk.",
+            "headers": {
+              "ETag": {
+                "description": "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Desk"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The caller could not be identified: nothing was sent to say who it is, or what was sent does not hold.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "What to come back with.",
+                "schema": {
+                  "const": "Bearer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unauthenticated"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No desk has that key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "not_found"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "replaceDesk",
+        "summary": "Replace a desk",
+        "description": "Replaces the whole record: a field the body leaves out is gone, not kept.",
+        "tags": ["desks"],
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "The version of the record this may write over: the ETag it was read with. Left out, it writes over whatever is there. `*` is any record there is.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeskInput"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "caller": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The desk, as stored.",
+            "headers": {
+              "ETag": {
+                "description": "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Desk"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body was not JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "malformed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The caller could not be identified: nothing was sent to say who it is, or what was sent does not hold.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "What to come back with.",
+                "schema": {
+                  "const": "Bearer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unauthenticated"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No desk has that key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "not_found"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The desk is not the one If-Match names: it has been written to since it was read. Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "changed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body was over 102400 bytes, and was not read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "too_large"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request's `Content-Type` was not `application/json`, or there was none, and the body was not read. A type that ends in `+json` is not `application/json`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unsupported_media_type"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error", "message"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body was rejected. Each issue names the value at fault by its dotted path.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "invalid"
+                    },
+                    "issues": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/DeskIssue"
+                      }
+                    }
+                  },
+                  "required": ["error", "issues"]
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "reviseDesk",
+        "summary": "Revise a desk",
+        "description": "Replaces the fields the body names and keeps the rest. A field sent as null is blanked. Only the record's own fields are put in place: an object named in the body replaces the one held, whole. What results is validated as a whole record is.",
+        "tags": ["desks"],
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "The version of the record this may write over: the ETag it was read with. Left out, it writes over whatever is there. `*` is any record there is.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeskPatch"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "caller": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The desk, as stored.",
+            "headers": {
+              "ETag": {
+                "description": "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Desk"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body was not JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "malformed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The caller could not be identified: nothing was sent to say who it is, or what was sent does not hold.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "What to come back with.",
+                "schema": {
+                  "const": "Bearer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unauthenticated"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No desk has that key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "not_found"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The desk is not the one If-Match names: it has been written to since it was read. Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "changed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body was over 102400 bytes, and was not read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "too_large"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request's `Content-Type` was not `application/json`, or there was none, and the body was not read. A type that ends in `+json` is not `application/json`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unsupported_media_type"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error", "message"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body was rejected. Each issue names the value at fault by its dotted path.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "invalid"
+                    },
+                    "issues": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/DeskIssue"
+                      }
+                    }
+                  },
+                  "required": ["error", "issues"]
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteDesk",
+        "summary": "Delete a desk",
+        "tags": ["desks"],
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "The version of the record this may write over: the ETag it was read with. Left out, it writes over whatever is there. `*` is any record there is.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "caller": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "401": {
+            "description": "The caller could not be identified: nothing was sent to say who it is, or what was sent does not hold.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "What to come back with.",
+                "schema": {
+                  "const": "Bearer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unauthenticated"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No desk has that key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "not_found"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another record still points at the desk, which was not deleted. The answer says what points at it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "referenced"
+                    },
+                    "by": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "resource": {
+                              "const": "Member"
+                            },
+                            "field": {
+                              "const": "deskNumber"
+                            }
+                          },
+                          "required": ["resource", "field"]
+                        }
+                      ]
+                    }
+                  },
+                  "required": ["error", "by"]
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The desk is not the one If-Match names: it has been written to since it was read. Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "changed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/members": {
+      "get": {
+        "operationId": "listMembers",
+        "summary": "List members",
+        "tags": ["members"],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many to return. Out of range, it is brought back into range.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "How many to skip. Not with `after`, which is another way to say where a page starts.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Where to read on from: the `next` a page of this list answered, handed back as it came. The members returned are the ones that follow that place in the order the list is in. Read this way to its end, a list shows once every one of the members that was there when the reading began and is still there. One written meanwhile may be shown or not. With no `sort` the list is in the order of its keys, and a new one lands anywhere in it: to watch a list for new ones, read it again, and not on from a `next` that was kept. A cursor is good for the order it was made under (the same `sort`, or none), and is refused with `offset`. Refused under a `sort` by `name` or `badgeCode`: no page in that order gives a cursor, and it is read on by `offset`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "What to put the members in order of: a field's name for the smallest first, and with a `-` before it for the largest first. Those that are equal in it come in the order of their keys, and one that holds nothing in it comes last either way. Left out, the list is in its own order. By `name` or `badgeCode` the list has no cursor, since a cursor holds the value and text with no maximum length, or one over 256 characters, would make it too long to send back: such a list is read on by `offset`.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "id",
+                "-id",
+                "name",
+                "-name",
+                "teamId",
+                "-teamId",
+                "mentorId",
+                "-mentorId",
+                "badgeCode",
+                "-badgeCode",
+                "deskNumber",
+                "-deskNumber"
+              ]
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "description": "Only the members that hold exactly this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "query",
+            "description": "Only the members that hold exactly this value.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "mentorId",
+            "in": "query",
+            "description": "Only the members that hold exactly this value.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "badgeCode",
+            "in": "query",
+            "description": "Only the members that hold exactly this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "deskNumber",
+            "in": "query",
+            "description": "Only the members that hold exactly this value.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "deskNumber.from",
+            "in": "query",
+            "description": "Only the members that hold at least this in `deskNumber`, this value included. One that holds nothing there is left out.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "deskNumber.to",
+            "in": "query",
+            "description": "Only the members that hold at most this in `deskNumber`, this value included. One that holds nothing there is left out.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "name.contains",
+            "in": "query",
+            "description": "Only the members whose `name` contains this text, anywhere in it. The letters A to Z match in either case, and nothing else is folded or normalised (an accented letter does not match its capital), and no character is a pattern. One that holds nothing there is left out, and empty text matches every one that holds some.",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "badgeCode.contains",
+            "in": "query",
+            "description": "Only the members whose `badgeCode` contains this text, anywhere in it. The letters A to Z match in either case, and nothing else is folded or normalised (an accented letter does not match its capital), and no character is a pattern. One that holds nothing there is left out, and empty text matches every one that holds some.",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of members.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberPage"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The query was rejected: a parameter this list does not have, one given more than once, a value its field could not hold, an order it cannot be put in, or a cursor it cannot be read on from. Each issue names the parameter in `path`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "invalid"
+                    },
+                    "issues": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/MemberIssue"
+                      }
+                    }
+                  },
+                  "required": ["error", "issues"]
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createMember",
+        "summary": "Create a member",
+        "tags": ["members"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemberInput"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "caller": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "The member, as stored.",
+            "headers": {
+              "Location": {
+                "description": "Where it now lives.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Member"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body was not JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "malformed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The caller could not be identified: nothing was sent to say who it is, or what was sent does not hold.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "What to come back with.",
+                "schema": {
+                  "const": "Bearer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unauthenticated"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body was over 102400 bytes, and was not read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "too_large"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request's `Content-Type` was not `application/json`, or there was none, and the body was not read. A type that ends in `+json` is not `application/json`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unsupported_media_type"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error", "message"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body was rejected. Each issue names the value at fault by its dotted path.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "invalid"
+                    },
+                    "issues": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/MemberIssue"
+                      }
+                    }
+                  },
+                  "required": ["error", "issues"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/members/{memberKey}": {
+      "parameters": [
+        {
+          "name": "memberKey",
+          "in": "path",
+          "required": true,
+          "description": "The member's id.",
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "readMember",
+        "summary": "Read one member",
+        "tags": ["members"],
+        "security": [
+          {
+            "caller": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The member.",
+            "headers": {
+              "ETag": {
+                "description": "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Member"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The caller could not be identified: nothing was sent to say who it is, or what was sent does not hold.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "What to come back with.",
+                "schema": {
+                  "const": "Bearer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unauthenticated"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is identified, and holds no role this is open to.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "forbidden"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No member has that key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "not_found"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "replaceMember",
+        "summary": "Replace a member",
+        "description": "Replaces the whole record: a field the body leaves out is gone, not kept.",
+        "tags": ["members"],
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "The version of the record this may write over: the ETag it was read with. Left out, it writes over whatever is there. `*` is any record there is.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemberInput"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "caller": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The member, as stored.",
+            "headers": {
+              "ETag": {
+                "description": "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Member"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body was not JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "malformed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The caller could not be identified: nothing was sent to say who it is, or what was sent does not hold.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "What to come back with.",
+                "schema": {
+                  "const": "Bearer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unauthenticated"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No member has that key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "not_found"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The member is not the one If-Match names: it has been written to since it was read. Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "changed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body was over 102400 bytes, and was not read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "too_large"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request's `Content-Type` was not `application/json`, or there was none, and the body was not read. A type that ends in `+json` is not `application/json`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unsupported_media_type"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error", "message"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body was rejected. Each issue names the value at fault by its dotted path.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "invalid"
+                    },
+                    "issues": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/MemberIssue"
+                      }
+                    }
+                  },
+                  "required": ["error", "issues"]
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "reviseMember",
+        "summary": "Revise a member",
+        "description": "Replaces the fields the body names and keeps the rest. A field sent as null is blanked. Only the record's own fields are put in place: an object named in the body replaces the one held, whole. What results is validated as a whole record is.",
+        "tags": ["members"],
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "The version of the record this may write over: the ETag it was read with. Left out, it writes over whatever is there. `*` is any record there is.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemberPatch"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "caller": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The member, as stored.",
+            "headers": {
+              "ETag": {
+                "description": "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Member"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body was not JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "malformed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The caller could not be identified: nothing was sent to say who it is, or what was sent does not hold.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "What to come back with.",
+                "schema": {
+                  "const": "Bearer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unauthenticated"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No member has that key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "not_found"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The member is not the one If-Match names: it has been written to since it was read. Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "changed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body was over 102400 bytes, and was not read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "too_large"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request's `Content-Type` was not `application/json`, or there was none, and the body was not read. A type that ends in `+json` is not `application/json`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unsupported_media_type"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error", "message"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body was rejected. Each issue names the value at fault by its dotted path.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "invalid"
+                    },
+                    "issues": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/MemberIssue"
+                      }
+                    }
+                  },
+                  "required": ["error", "issues"]
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteMember",
+        "summary": "Delete a member",
+        "tags": ["members"],
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "The version of the record this may write over: the ETag it was read with. Left out, it writes over whatever is there. `*` is any record there is.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "caller": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "401": {
+            "description": "The caller could not be identified: nothing was sent to say who it is, or what was sent does not hold.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "What to come back with.",
+                "schema": {
+                  "const": "Bearer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unauthenticated"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No member has that key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "not_found"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another record still points at the member, which was not deleted. The answer says what points at it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "referenced"
+                    },
+                    "by": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "resource": {
+                              "const": "Member"
+                            },
+                            "field": {
+                              "const": "mentorId"
+                            }
+                          },
+                          "required": ["resource", "field"]
+                        }
+                      ]
+                    }
+                  },
+                  "required": ["error", "by"]
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The member is not the one If-Match names: it has been written to since it was read. Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "changed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Team": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": ["id", "name"],
+        "additionalProperties": false
+      },
+      "TeamWithoutKey": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": ["name"],
+        "additionalProperties": false
+      },
+      "TeamInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": ["name"]
+      },
+      "TeamPatch": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "TeamPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Team"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many there are in all, so a caller can page."
+          },
+          "next": {
+            "type": "string",
+            "description": "A cursor for the page after this one, to be sent back as `after`. There exactly when at least one more follows this page in the order the list is in. Never under a `sort` by `name`, which has no cursor: there a page says nothing of what follows it, and `total` says how far the list goes."
+          }
+        },
+        "required": ["items", "total"]
+      },
+      "TeamIssue": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The dotted path of the value at fault: `lines.0.sku`. For a list's query, the parameter's name."
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": ["path", "message"]
+      },
+      "Badge": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 1
+          },
+          "colour": {
+            "type": "string"
+          }
+        },
+        "required": ["code"],
+        "additionalProperties": false
+      },
+      "BadgeInput": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 1
+          },
+          "colour": {
+            "type": "string"
+          }
+        },
+        "required": ["code"]
+      },
+      "BadgePatch": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "colour": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "BadgePage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Badge"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many there are in all, so a caller can page."
+          }
+        },
+        "required": ["items", "total"]
+      },
+      "BadgeIssue": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The dotted path of the value at fault: `lines.0.sku`. For a list's query, the parameter's name."
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": ["path", "message"]
+      },
+      "Desk": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "floor": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": ["number"],
+        "additionalProperties": false
+      },
+      "DeskInput": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "floor": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": ["number"]
+      },
+      "DeskPatch": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "floor": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "DeskPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Desk"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many there are in all, so a caller can page."
+          },
+          "next": {
+            "type": "string",
+            "description": "A cursor for the page after this one, to be sent back as `after`. There exactly when at least one more follows this page in the order the list is in."
+          }
+        },
+        "required": ["items", "total"]
+      },
+      "DeskIssue": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The dotted path of the value at fault: `lines.0.sku`. For a list's query, the parameter's name."
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": ["path", "message"]
+      },
+      "Member": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "teamId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "mentorId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "badgeCode": {
+            "type": "string"
+          },
+          "deskNumber": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["id", "name", "teamId", "mentorId"],
+        "additionalProperties": false
+      },
+      "MemberWithoutKey": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "teamId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "mentorId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "badgeCode": {
+            "type": "string"
+          },
+          "deskNumber": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["name", "teamId", "mentorId"],
+        "additionalProperties": false
+      },
+      "MemberInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "teamId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "mentorId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "badgeCode": {
+            "type": "string"
+          },
+          "deskNumber": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["name", "teamId", "mentorId"]
+      },
+      "MemberPatch": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mentorId": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "badgeCode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deskNumber": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "MemberPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Member"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many there are in all, so a caller can page."
+          },
+          "next": {
+            "type": "string",
+            "description": "A cursor for the page after this one, to be sent back as `after`. There exactly when at least one more follows this page in the order the list is in. Never under a `sort` by `name` or `badgeCode`, which has no cursor: there a page says nothing of what follows it, and `total` says how far the list goes."
+          }
+        },
+        "required": ["items", "total"]
+      },
+      "MemberIssue": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The dotted path of the value at fault: `lines.0.sku`. For a list's query, the parameter's name."
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": ["path", "message"]
+      }
+    },
+    "securitySchemes": {
+      "caller": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    }
+  }
+}

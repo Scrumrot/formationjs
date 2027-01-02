@@ -214,7 +214,7 @@ const RULES = [
     // one keeps them in, are the guarded project's. The rest is Rust's alone.
     why: "what the Rust service is made from and asked, which the Java one is too",
     under:
-      /^examples\/golden-rust\/(spec\/(agreement|descriptions|graphql-(asking|callers|requests|services|write-requests|writes)|journeys|serving)\.ts$|guarded\/(formation\.config\.json$|migrations\/)|typescript\/|(linked\/)?schemas\/)/,
+      /^examples\/golden-rust\/(spec\/(agreement|descriptions|graphql-(asking|callers|requests|services|write-requests|writes)|journeys|serving|subgraph-requests)\.ts$|guarded\/(formation\.config\.json$|migrations\/)|typescript\/|(linked\/)?schemas\/)/,
     jobs: [...RUST_EXAMPLES, ...JAVA_EXAMPLES],
   },
   {

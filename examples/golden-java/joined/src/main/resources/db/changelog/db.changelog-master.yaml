@@ -1,0 +1,9 @@
+# Every migration in the folder, in the order of their names. A new one is a new file there, and
+# this file stays as it is. One that a database has had must stay as it was when it ran: Liquibase
+# keeps its checksum, and the service does not start where it differs.
+databaseChangeLog:
+  - includeAll:
+      path: migrations/
+      relativeToChangelogFile: true
+      endsWithFilter: .sql
+      errorIfMissingOrEmpty: false

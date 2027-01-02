@@ -6,8 +6,8 @@
   "description": "Golden project for the Java target: a generated Spring Boot resource, held by its own tests and to the answers the TypeScript one gives.",
   "scripts": {
     "generate": "node ./generate.mjs",
-    "check": "node ./gradle.mjs check bootJar",
-    "lock": "node ./gradle.mjs dependencies --write-locks",
+    "check": "node ./gradle.mjs check bootJar && node ./gradle.mjs -p joined check bootJar",
+    "lock": "node ./gradle.mjs dependencies --write-locks && node ./gradle.mjs -p joined dependencies --write-locks",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run"
   },
@@ -23,6 +23,7 @@
     "@formationjs/ingest-json-schema": "workspace:*",
     "@formationjs/resource": "workspace:*",
     "@formationjs/server-kit": "workspace:*",
+    "@theguild/federation-composition": "^0.30.0",
     "@types/node": "^22.20.7",
     "@types/pg": "^8.23.1",
     "pg": "^8.23.1",

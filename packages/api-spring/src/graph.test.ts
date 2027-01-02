@@ -1,10 +1,17 @@
 import type { RecordScopes, Resource, ResourceOptions } from "@formationjs/resource";
 import { EVERY_RECORD, resourceFromForm } from "@formationjs/resource";
-import { GRAPH_LIMITS, graphSchemaOf, graphSchemaText } from "@formationjs/server-kit";
+import {
+  GRAPH_LIMITS,
+  graphFederationText,
+  graphSchemaOf,
+  graphSchemaText,
+} from "@formationjs/server-kit";
 import { describe, expect, it } from "vitest";
 
 import type { SpringGraphInput, SpringGraphOutput, SpringGraphServed } from "./index.js";
 import { emitSpringBuild, emitSpringGraph, emitSpringKit, KIT_CLASSES } from "./index.js";
+import { SUBGRAPH_FILES } from "./kit/subgraph.js";
+import { SUBGRAPH_TEST_FILES } from "./kit/subgraph-tests.js";
 
 // What is written for GraphQL, and for what nothing is. What the Java answers
 // is asked where it runs: `examples/golden-java/spec/graphql.test.ts`, and the
@@ -260,6 +267,109 @@ describe("emitSpringGraph", () => {
   });
 });
 
+describe("a subgraph", () => {
+  const WRITTEN = resourceOf("Note", { operations: ["list", "read", "create"] });
+  const input = { served: [open(WRITTEN)] };
+  const subgraph = emit({ ...input, subgraph: true });
+  const namesOf = ({ files }: SpringGraphOutput): readonly string[] =>
+    files.map(({ path }) => path.split("/").at(-1) ?? "");
+  const ADDED = [...SUBGRAPH_FILES, ...SUBGRAPH_TEST_FILES].map(({ name }) => `${name}.java`);
+
+  // A project that asked for a graph is not to change because a subgraph can be
+  // asked for, and is not to hold a class, a field or a word that answers nothing there.
+  it("leaves nothing of itself in a graph", () => {
+    const graph = emit(input);
+    const OF_A_GATEWAY =
+      /federation|subgraph|gateway|_entities|_service|_Any|_Entity|\bsdl\b|represent|GraphEntities|GraphRepresented|GraphNames|MAX_NAME|entities/i;
+
+    expect(emit({ ...input, subgraph: false })).toEqual(graph);
+    expect(graph.files.length).toBeGreaterThan(20);
+    expect(
+      graph.files
+        .filter(({ path, content }) => OF_A_GATEWAY.test(`${path}\n${content}`))
+        .map(({ path }) => path),
+    ).toEqual([]);
+    // And the same words are what a subgraph's files are found by, so the rule can find one.
+    expect(
+      subgraph.files.filter(({ content }) => OF_A_GATEWAY.test(content)).length,
+    ).toBeGreaterThan(8);
+    expect(namesOf(subgraph)).toEqual(
+      expect.arrayContaining([...namesOf(graph), ...ADDED, "federation.graphqls"]),
+    );
+    expect(subgraph.files).toHaveLength(graph.files.length + ADDED.length + 1);
+  });
+
+  it("has the schema every other target has, and what the specification defines in a file of its own", () => {
+    const schema = graphSchemaOf([WRITTEN], { subgraph: true });
+
+    if (schema.kind === "failed") throw new Error("no schema");
+    expect(contentOf(subgraph, "resources/schema.graphqls")).toBe(graphSchemaText(schema.value));
+    expect(contentOf(subgraph, "resources/federation.graphqls")).toBe(
+      graphFederationText(schema.value),
+    );
+  });
+
+  // By the routes that read one, and where there are none there is no entity: a field
+  // for an operation the routes lack does not compile.
+  it("says which types are entities, with the key of each and the routes that read one", () => {
+    const served = contentOf(
+      emit({
+        subgraph: true,
+        served: [open(WRITTEN), open(resourceOf("Order", { operations: ["list"] }))],
+      }),
+      "kit/GraphServed.java",
+    );
+
+    expect([...served.matchAll(/GraphFields\.entity\([^)]*\)/g)].map(([text]) => text)).toEqual([
+      'GraphFields.entity("id", NoteRoutes.class)',
+    ]);
+  });
+
+  it("holds a name to the length every other target does, and fits a line of Java", () => {
+    expect(contentOf(subgraph, "kit/GraphNames.java")).toContain(
+      `MAX_NAME = ${GRAPH_LIMITS.name};`,
+    );
+    subgraph.files
+      .filter(({ path }) => path.endsWith(".java"))
+      .forEach(({ path, content }) => {
+        expect(content, path).not.toMatch(/%[A-Z]+%/);
+        expect(
+          content.split("\n").filter((line) => line.length > 100),
+          path,
+        ).toEqual([]);
+      });
+  });
+
+  it("has its test ask what a gateway does, of what the project can make and read", () => {
+    const testOf = (served: readonly SpringGraphServed[]): string =>
+      contentOf(emit({ subgraph: true, served }), "/GraphqlTest.java");
+    const both = testOf([
+      open(WRITTEN),
+      open(resourceOf("Order", { operations: ["list", "create"] })),
+    ]);
+    const unread = testOf([open(resourceOf("Order", { operations: ["list", "create"] }))]);
+    const unmade = testOf([OPEN]);
+
+    expect(both).toMatch(/List\.of\(201, 201, 201\),\s+"Note"\)/);
+    expect(both).toMatch(/List\.of\(201, 201, 201\),\s+""\)/);
+    expect(both).toContain("void answersAGatewayAsTheRouteDoes(");
+    [both, unread, unmade].forEach((source) => {
+      expect(source).toContain("void answersItsSchemaToAnybody(");
+      const imported = [...source.matchAll(/^import (?:static )?[\w.]+\.(\w+);$/gm)].map(
+        ([, name = ""]) => name,
+      );
+
+      expect(
+        imported.filter(
+          (name) => (source.match(new RegExp(`\\b${name}\\b`, "g")) ?? []).length < 2,
+        ),
+      ).toEqual([]);
+    });
+    // Nothing to ask it of is no test, which would be one that fails for having no case.
+    [unread, unmade].forEach((source) => expect(source).not.toContain("entities()"));
+  });
+});
+
 describe("the test of where it is mounted", () => {
   const mount = (input: Partial<SpringGraphInput> = {}): string =>
     contentOf(emit(input), "src/test/java/com/example/shop/GraphqlTest.java");
@@ -363,7 +473,7 @@ describe("a project without it", () => {
 
   // A resource's own class of one of these names would stand for the kit's.
   it("leaves no name of its classes for a resource to take", () => {
-    const names = emit()
+    const names = emit({ subgraph: true })
       .files.filter(({ path }) => path.startsWith("src/main/java/"))
       .map(({ path }) => path.split("/").at(-1)?.replace(".java", ""));
 

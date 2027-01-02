@@ -1,0 +1,46 @@
+{
+  "create": {
+    "number": 1,
+    "floor": 2
+  },
+  "replace": {
+    "number": 1,
+    "floor": 9
+  },
+  "refused": [
+    {
+      "field": "number",
+      "that": "left out"
+    },
+    {
+      "field": "number",
+      "that": "null",
+      "value": null
+    },
+    {
+      "field": "number",
+      "that": "not a number",
+      "value": "none of these"
+    },
+    {
+      "field": "number",
+      "that": "not a whole number",
+      "value": 1.5
+    },
+    {
+      "field": "number",
+      "that": "too small",
+      "value": 0
+    },
+    {
+      "field": "floor",
+      "that": "not a number",
+      "value": "none of these"
+    },
+    {
+      "field": "floor",
+      "that": "not a whole number",
+      "value": 1.5
+    }
+  ]
+}

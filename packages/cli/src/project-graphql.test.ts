@@ -385,17 +385,4 @@ describe("a project that answers GraphQL", () => {
       expect(errors(empty)[0]?.message).toMatch(/has no field to ask by|no resource/i);
       expect(errors(without)).toEqual([]);
     }));
-
-  it("refuses a subgraph beside Spring, and says where it is built", () =>
-    inService({ template: "spring-service" }, async ({ saying }) => {
-      const ran = await saying((given) => ({
-        ...given,
-        server: { ...given.server, graphql: "subgraph" },
-      }));
-
-      expect(ran.ok).toBe(false);
-      expect(errors(ran).map((diagnostic) => diagnostic.message)).toEqual([
-        'graphql "subgraph" is built beside "api" hono, express, fastify or axum, where it answers queries and mutations. Beside "api" spring it is on the roadmap but not implemented yet.',
-      ]);
-    }));
 });

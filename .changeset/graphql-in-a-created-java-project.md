@@ -8,7 +8,7 @@
 
 A project in Java can ask for GraphQL: `"graphql": "graph"` under `"server"` is taken beside
 `"api": "spring"`, and `formation create --template spring-service --graphql graph` makes a
-project with it. `"subgraph"` stays refused beside Spring.
+project with it.
 
 - `POST /graphql` is a controller beside the routes, so the limit on a body, the refusal of an
   address not written as its own and the filter that refuses a write from another site cover

@@ -1,5 +1,6 @@
 import type { KitFile } from "./file.js";
 import { java } from "./file.js";
+import { SUBGRAPH_FILES } from "./subgraph.js";
 
 /**
  * What answers GraphQL, for a project that has it: written by `emitSpringGraph`
@@ -9,8 +10,14 @@ import { java } from "./file.js";
  *
  * In the kit's package, because it asks the handlers, and how they are asked
  * without a request of their own is no more than the kit's to know.
+ *
+ * A subgraph is the same classes with what a gateway asks for written into
+ * them, and the classes of `SUBGRAPH_FILES` besides. Written in here and not
+ * left for the service to find out as it runs: a graph that is no subgraph has
+ * then nothing in it that reads records by a list of keys, and its files are
+ * what they were before there were subgraphs.
  */
-export const GRAPH_FILES: readonly KitFile[] = [
+export const graphFiles = (isSubgraph: boolean): readonly KitFile[] => [
   {
     name: "Graph",
     source: java`package %KIT%;
@@ -52,7 +59,16 @@ import graphql.schema.GraphQLSchema;
  * <p>It answers a query, and a mutation where the schema has one: where a resource it is of can be
  * written. Nothing is followed. It does not describe itself either, and what it says of a query
  * that does not fit the schema is where, and never which names would have.
- */
+${
+  isSubgraph
+    ? java` *
+ * <p>It is a subgraph: a gateway joins its schema to those of other services, and asks here for the
+ * records of this one by their keys. Each of those is a read, asked of the handler its route asks,
+ * as whoever is calling. What it says of itself is its schema's text, and to anybody: a gateway has
+ * to read it, and there is nothing in it but what a client of the service is told.
+`
+    : ""
+} */
 final class Graph {
     /** How long a document may be, in the units JavaScript counts text in. */
     static final int MAX_DOCUMENT = 8_000;
@@ -96,7 +112,13 @@ final class Graph {
     private static final Map<String, String> HEADERS = Map.of("Cache-Control", "no-store");
 
     private final GraphCheck check;
-    private final GraphFields fields;
+${
+  isSubgraph
+    ? java`    private final GraphEntities entities;
+    private final String sdl;
+`
+    : ""
+}    private final GraphFields fields;
     private final Intake intake;
     private final Map<String, Handlers<?, ?, ?>> handlers = new HashMap<>();
 
@@ -106,11 +128,30 @@ final class Graph {
     /**
      * Over the handlers of the resources the schema is of. One that is missing stops the service
      * from starting, and is not a failure of the first query that comes to it.
-     */
+${
+  isSubgraph
+    ? java`     *
+     * @param federation what the specification of a subgraph defines, read after the schema to
+     *     build the one that runs, and not sent to a gateway, which has these of its own
+`
+    : ""
+}     */
     Graph(
-            String schema, GraphFields fields, List<Handlers<?, ?, ?>> all, Intake intake) {
+${
+  isSubgraph
+    ? java`            String schema,
+            String federation,
+            GraphFields fields,
+            List<Handlers<?, ?, ?>> all,
+            Intake intake) {
+        this.entities = new GraphEntities(fields.entities());
+        this.check = new GraphCheck(schema + "\n" + federation, entities);
+        this.sdl = schema;
+`
+    : java`            String schema, GraphFields fields, List<Handlers<?, ?, ?>> all, Intake intake) {
         this.check = new GraphCheck(schema);
-        this.fields = fields;
+`
+}        this.fields = fields;
         this.intake = intake;
         // One set of handlers for a resource. A second would be asked in place of the first, and
         // under its rules, which may be none.
@@ -154,7 +195,16 @@ final class Graph {
     Map<String, Handlers<?, ?, ?>> handlers() {
         return handlers;
     }
-
+${
+  isSubgraph
+    ? java`
+    /** The schema as it was written, and nothing that was read after it. */
+    String sdl() {
+        return sdl;
+    }
+`
+    : ""
+}
     /** One query, the values of its variables, and which operation of the document to run. */
     private record Sent(String query, Map<String, Object> variables, String operation) {}
 
@@ -186,9 +236,18 @@ final class Graph {
 
         Document document = parsed.document();
         OperationDefinition run = operation(document, sent.operation());
+${
+  isSubgraph
+    ? java`        GraphRepresented represented =
+                new GraphRepresented(entities, sent.variables(), text);
         GraphWalk.Found found =
+                GraphWalk.of(
+                        fields, this::asks, document, run, sent.variables(), represented);
+`
+    : java`        GraphWalk.Found found =
                 GraphWalk.of(fields, this::asks, document, run, sent.variables());
-        List<GraphAsked> asked =
+`
+}        List<GraphAsked> asked =
                 GraphAsked.of(
                         fields,
                         check.rootOf(run).getFieldDefinitions().stream()
@@ -197,7 +256,12 @@ final class Graph {
                         run,
                         GraphWalk.fragments(document),
                         sent.variables(),
-                        text);
+                        text${
+                          isSubgraph
+                            ? java`,
+                        represented`
+                            : ""
+                        });
         // Of what it names as well: the count stops at a limit, and a request that is refused there
         // is on record as theirs all the same.
         Caller caller =
@@ -1205,13 +1269,24 @@ import java.util.stream.Stream;
  * @param writes the fields of Mutation, each with the handler it asks
  * @param versions by type, the field that answers a record's version, where its type has one
  * @param follows by type, the fields that answer the record another field of it points at
- */
+${
+  isSubgraph
+    ? java` * @param entities the types a gateway may ask a record of by its key, each with the field the key
+ *     is in
+`
+    : ""
+} */
 record GraphFields(
         Map<String, String> records,
         Map<String, String> lists,
         Map<String, Write> writes,
         Map<String, String> versions,
-        Map<String, Map<String, Follow>> follows) {
+        Map<String, Map<String, Follow>> follows${
+          isSubgraph
+            ? java`,
+        Map<String, String> entities`
+            : ""
+        }) {
     /** The handler a field of Mutation asks, and the type of the record it writes. */
     record Write(Operation operation, String type) {}
 
@@ -1248,7 +1323,16 @@ record GraphFields(
         return type;
     }
 
-    static String listed(String type, Class<? extends Routes.Listed> routes) {
+${
+  isSubgraph
+    ? java`    /** A record a gateway asks for is read as its own route reads it, so there has to be one. */
+    static String entity(String by, Class<? extends Routes.Read> routes) {
+        return by;
+    }
+
+`
+    : ""
+}    static String listed(String type, Class<? extends Routes.Listed> routes) {
         return type;
     }
 
@@ -1279,7 +1363,12 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.List;
+${
+  isSubgraph
+    ? java`import java.util.IdentityHashMap;
+`
+    : ""
+}import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -1311,7 +1400,14 @@ record GraphAsked(String type, Operation operation, String key) {
      * One for each handler, however many times it was asked, in the schema's order. So a request
      * that is refused whole is on record as so many entries as the schema has fields, and never as
      * many as its sender wrote.
-     *
+${
+  isSubgraph
+    ? java`     *
+     * <p>A record a gateway asks for is a read of it like any other, and is put with the reads of
+     * its resource. One of a type this service does not answer for is a read of nothing.
+`
+    : ""
+}     *
      * @param roots the fields of Query or of Mutation, whichever is run, in the schema's order
      */
     static List<GraphAsked> of(
@@ -1320,24 +1416,76 @@ record GraphAsked(String type, Operation operation, String key) {
             OperationDefinition run,
             Map<String, FragmentDefinition> fragments,
             Map<String, Object> variables,
-            GraphText text) {
+            GraphText text${
+              isSubgraph
+                ? java`,
+            GraphRepresented represented`
+                : ""
+            }) {
         Map<String, Set<String>> keys = new HashMap<>();
         // The key a variable holds is made ready once. One may be sixteen thousand characters, a
         // document has room for a thousand fields that name the same one, and this is done for
         // any request, before it is known who sent it.
         Map<String, String> held = new HashMap<>();
 
-        for (Field field : atTheTop(run.getSelectionSet(), fragments)) {
+${
+  isSubgraph
+    ? java`        Map<GraphRepresented.Listed, Boolean> lists = new IdentityHashMap<>();
+        Map<String, Value<?>> defaults = GraphRepresented.defaults(run);
+
+`
+    : ""
+}        for (Field field : atTheTop(run.getSelectionSet(), fragments)) {
             keys.computeIfAbsent(field.getName(), name -> new HashSet<>())
                     .add(key(field, variables, text, held));
-        }
-        return roots.stream()
+${
+  isSubgraph
+    ? java`            if (field.getName().equals(GraphEntities.FIELD) && !GraphWalk.isWrite(run)) {
+                lists.put(represented.of(field, defaults), true);
+            }
+`
+    : ""
+}        }
+${
+  isSubgraph
+    ? java`        // Each list once, however many fields were handed it.
+        lists.keySet().forEach(list -> join(list, fields, keys));
+`
+    : ""
+}        return roots.stream()
                 .filter(keys::containsKey)
-                .map(name -> named(asks(fields, run, name), keys.get(name)))
+${
+  isSubgraph
+    ? java`                // The two a gateway asks are of no one resource: what it named is with the reads.
+                .filter(name -> !GraphEntities.isAskedByAGateway(name))
+`
+    : ""
+}                .map(name -> named(asks(fields, run, name), keys.get(name)))
                 .toList();
     }
 
-    /** Two keys that differ are as many as it takes for none to be named. */
+${
+  isSubgraph
+    ? java`    /** Puts what a gateway's list names with the keys of the field of Query that reads the same. */
+    private static void join(
+            GraphRepresented.Listed list, GraphFields fields, Map<String, Set<String>> keys) {
+        Map<String, String> reads = new HashMap<>();
+
+        fields.records().forEach((name, type) -> reads.put(type, name));
+        list.named()
+                .forEach(
+                        each ->
+                                keys.computeIfAbsent(
+                                                reads.get(each.type()), name -> new HashSet<>())
+                                        .add(
+                                                each.key() == null
+                                                        ? null
+                                                        : GraphRun.keyed(each.key())));
+    }
+
+`
+    : ""
+}    /** Two keys that differ are as many as it takes for none to be named. */
     private static GraphAsked named(GraphFields.Write asks, Set<String> keys) {
         boolean isOfOne =
                 asks.operation() != Operation.LIST && asks.operation() != Operation.CREATE;
@@ -1458,9 +1606,18 @@ import graphql.language.NullValue;
 import graphql.language.OperationDefinition;
 import graphql.language.Selection;
 import graphql.language.SelectionSet;
-import graphql.language.Value;
-import graphql.language.VariableDefinition;
-import graphql.language.VariableReference;
+${
+  isSubgraph
+    ? java`import graphql.language.TypeName;
+`
+    : ""
+}import graphql.language.Value;
+${
+  isSubgraph
+    ? ""
+    : java`import graphql.language.VariableDefinition;
+`
+}import graphql.language.VariableReference;
 
 /**
  * Counts what a document asks for, before the library is asked anything of it and before any
@@ -1484,7 +1641,12 @@ final class GraphWalk {
      * How many times the handlers are asked. A record a field points at is one call for each record
      * that has the field, so under a list it is one for each record of the page. A record's version
      * counts as one too: it is made of the whole record, as a read is.
-     */
+${
+  isSubgraph
+    ? java`     * And one for each representation a gateway sends, whether or not it names a record there is.
+`
+    : ""
+}     */
     static final int MAX_CALLS = 201;
 
     /**
@@ -1524,14 +1686,87 @@ final class GraphWalk {
         MUTATION,
         PAGE,
         RECORD,
-        VALUE
+${
+  isSubgraph
+    ? java`        /** The records a gateway asked for, which are of several types, so many of each. */
+        ENTITIES,
+        /**
+         * A value inside a record. Its fields are the record's own, and may have another name as a
+         * record's may. Those of any other value may not.
+         */
+        PART,
+`
+    : ""
+}        VALUE
     }
 
     /**
      * Where a walk is: in which part of the schema and of which type, how many records a page there
      * has, how many fields deep, of how many records what it finds is asked, and inside how many
      * fragments written where they stand since the last field.
+${
+  isSubgraph
+    ? java`     * And how many records of each type a gateway asked for there, and what has been asked for so
+     * far of the place in the answer it is at.
      */
+    private record Spot(
+            Within within,
+            String of,
+            int many,
+            Map<String, Integer> counts,
+            int level,
+            long each,
+            int inline,
+            GraphNames names) {
+        static Spot top(Within within) {
+            return new Spot(within, null, 0, Map.of(), 1, 1, 0, new GraphNames());
+        }
+
+        Spot below(Within inside, String type, int page, long asked) {
+            return new Spot(inside, type, page, Map.of(), level + 1, asked, 0, names);
+        }
+
+        /** As it is, in the place of the answer that a field is under. */
+        Spot under(Field field) {
+            return new Spot(
+                    within,
+                    of,
+                    many,
+                    counts,
+                    level,
+                    each,
+                    inline,
+                    names.place(field.getResultKey()));
+        }
+
+        /**
+         * Where a fragment stands, by the type it is on. Among the records a gateway asked for,
+         * one on a type is asked of the records of that type and no others. It counts for one
+         * where there are none, since a selection that added nothing to the count would be walked
+         * for nothing. Each type is a place of its own, since no record is of two. Anywhere else a
+         * record is of one type already, and a fragment changes nothing about where it is.
+         */
+        Spot among(TypeName condition, GraphFields fields) {
+            if (within != Within.ENTITIES
+                    || condition == null
+                    || !fields.entities().containsKey(condition.getName())) {
+                return this;
+            }
+
+            String type = condition.getName();
+
+            return new Spot(
+                    Within.RECORD,
+                    type,
+                    0,
+                    Map.of(),
+                    level,
+                    counts.getOrDefault(type, 1),
+                    inline,
+                    names.place(type));
+        }
+`
+    : java`     */
     private record Spot(Within within, String of, int many, int level, long each, int inline) {
         static Spot top(Within within) {
             return new Spot(within, null, 0, 1, 1, 0);
@@ -1544,7 +1779,8 @@ final class GraphWalk {
         boolean isTop() {
             return within == Within.QUERY || within == Within.MUTATION;
         }
-    }
+`
+}    }
 
     /**
      * What a walk came to.
@@ -1559,7 +1795,12 @@ final class GraphWalk {
     private final Predicate<String> asking;
     private final Map<String, Object> variables;
     private final Map<String, FragmentDefinition> fragments;
-    private final Map<String, Value<?>> defaults = new HashMap<>();
+${
+  isSubgraph
+    ? java`    private final GraphRepresented represented;
+`
+    : ""
+}    private final Map<String, Value<?>> defaults = new HashMap<>();
     private final Set<String> open = new HashSet<>();
 
     private long cost;
@@ -1577,12 +1818,22 @@ final class GraphWalk {
             GraphFields fields,
             Predicate<String> asking,
             Document document,
-            Map<String, Object> variables) {
+            Map<String, Object> variables${
+              isSubgraph
+                ? java`,
+            GraphRepresented represented`
+                : ""
+            }) {
         this.fields = fields;
         this.asking = asking;
         this.variables = variables;
         this.fragments = fragments(document);
-    }
+${
+  isSubgraph
+    ? java`        this.represented = represented;
+`
+    : ""
+}    }
 
     /** @param asking whether the resource of a type asks who is calling */
     static Found of(
@@ -1590,8 +1841,13 @@ final class GraphWalk {
             Predicate<String> asking,
             Document document,
             OperationDefinition run,
-            Map<String, Object> variables) {
-        GraphWalk walk = new GraphWalk(fields, asking, document, variables);
+            Map<String, Object> variables${
+              isSubgraph
+                ? java`,
+            GraphRepresented represented`
+                : ""
+            }) {
+        GraphWalk walk = new GraphWalk(fields, asking, document, variables${isSubgraph ? java`, represented` : ""});
 
         walk.operation(run);
 
@@ -1646,13 +1902,19 @@ final class GraphWalk {
     }
 
     private void operation(OperationDefinition operation) {
-        defaults.clear();
+${
+  isSubgraph
+    ? java`        defaults.clear();
+        defaults.putAll(GraphRepresented.defaults(operation));
+`
+    : java`        defaults.clear();
         for (VariableDefinition variable : operation.getVariableDefinitions()) {
             if (variable.getDefaultValue() != null) {
                 defaults.put(variable.getName(), variable.getDefaultValue());
             }
         }
-        // A mutation where nothing can be written is one that is not run, beside one that is.
+`
+}        // A mutation where nothing can be written is one that is not run, beside one that is.
         selected(
                 operation.getSelectionSet(),
                 Spot.top(
@@ -1672,12 +1934,21 @@ final class GraphWalk {
             return "Has more than " + MAX_DEPTH + " fragments written inside one another";
         }
         if (renamed) {
-            return fields.writes().isEmpty()
+${
+  isSubgraph
+    ? java`            return "Gives a field a name it may not have: _service, what it answers and the fields"
+                    + " of a page keep their own, and a field of a record is asked for under one"
+                    + " name alone, of at most "
+                    + GraphNames.MAX_NAME
+                    + " characters, or its key and __typename under two";
+`
+    : java`            return fields.writes().isEmpty()
                     ? "Asks for a field below Query under another name, which only a field of Query"
                             + " may be"
                     : "Asks for a field below Query or Mutation under another name, which only a"
                             + " field of theirs may be";
-        }
+`
+}        }
         if (cost > MAX_COST) {
             return "Asks for more than "
                     + MAX_COST
@@ -1706,7 +1977,14 @@ final class GraphWalk {
                                 .findFirst()
                                 .map(name -> " and one for every " + name)
                                 .orElse("")
-                : null;
+${
+  isSubgraph
+    ? java`                        + (fields.entities().isEmpty()
+                                ? ""
+                                : " and one for every representation")
+`
+    : ""
+}                : null;
     }
 
     private void selected(SelectionSet set, Spot at) {
@@ -1724,8 +2002,17 @@ final class GraphWalk {
             cost += at.each();
             given += handed(selection);
             if (selection instanceof Field field) {
-                selected(field.getSelectionSet(), field(field, at));
-            } else if (selection instanceof InlineFragment fragment) {
+${
+  isSubgraph
+    ? java`                Spot below = field(field, at);
+
+                if (field.getSelectionSet() != null) {
+                    selected(field.getSelectionSet(), below.under(field));
+                }
+`
+    : java`                selected(field.getSelectionSet(), field(field, at));
+`
+}            } else if (selection instanceof InlineFragment fragment) {
                 inline(fragment, at);
             } else if (selection instanceof FragmentSpread spread) {
                 spread(spread.getName(), at);
@@ -1738,7 +2025,24 @@ final class GraphWalk {
             nested = true;
             return;
         }
+${
+  isSubgraph
+    ? java`
+        Spot on = at.among(fragment.getTypeCondition(), fields);
+
         selected(
+                fragment.getSelectionSet(),
+                new Spot(
+                        on.within(),
+                        on.of(),
+                        on.many(),
+                        on.counts(),
+                        on.level(),
+                        on.each(),
+                        on.inline() + 1,
+                        on.names()));
+`
+    : java`        selected(
                 fragment.getSelectionSet(),
                 new Spot(
                         at.within(),
@@ -1747,14 +2051,15 @@ final class GraphWalk {
                         at.level(),
                         at.each(),
                         at.inline() + 1));
-    }
+`
+}    }
 
     /** One that spreads itself is not followed a second time: the schema's rules refuse it. */
     private void spread(String name, Spot at) {
         FragmentDefinition fragment = fragments.get(name);
 
         if (fragment != null && open.add(name)) {
-            selected(fragment.getSelectionSet(), at);
+            selected(fragment.getSelectionSet(), ${isSubgraph ? "at.among(fragment.getTypeCondition(), fields)" : "at"});
             open.remove(name);
         }
     }
@@ -1765,13 +2070,29 @@ final class GraphWalk {
      * <p>Below Query and Mutation no field takes an argument, so the same field under another name
      * can only be the same value again: one large value under a thousand names would be an answer a
      * thousand times its size from one record.
-     */
+${
+  isSubgraph
+    ? java`     * So a field has the names {@link #isMisnamed} lets it have, and is counted and refused under
+     * any other.
+`
+    : ""
+}     */
     private Spot field(Field field, Spot at) {
         String name = field.getName();
         String of = null;
 
-        renamed |= !at.isTop() && field.getAlias() != null;
-        if (at.within() == Within.QUERY && fields.lists().containsKey(name)) {
+${
+  isSubgraph
+    ? java`        renamed |= isMisnamed(field, at);
+        if (at.within() == Within.QUERY
+                && !fields.entities().isEmpty()
+                && name.equals(GraphEntities.FIELD)) {
+            return entities(field, at);
+        }
+`
+    : java`        renamed |= !at.isTop() && field.getAlias() != null;
+`
+}        if (at.within() == Within.QUERY && fields.lists().containsKey(name)) {
             int many = many(field);
 
             cost += at.each() * many;
@@ -1797,14 +2118,74 @@ final class GraphWalk {
             of = follow == null ? null : follow.type();
         }
         if (of == null) {
-            return at.below(Within.VALUE, null, 0, at.each());
+            return at.below(${isSubgraph ? "valueIn(at, name)" : "Within.VALUE"}, null, 0, at.each());
         }
         calls += at.each();
         asks |= asking.test(of);
         return at.below(Within.RECORD, of, 0, at.each());
     }
 
-    /** Whether a field of Query asks the schema about itself. */
+${
+  isSubgraph
+    ? java`    /**
+     * The records a gateway asks for. One read for each, whether or not it names a record there
+     * is. And one of the cost for each, here and not for what is asked of it: reading the list is
+     * work whatever is under the field, and under it there may be nothing. What is under it counts
+     * for one record at the least, so that fragments unfolding below no record at all are refused
+     * and not walked.
+     */
+    private Spot entities(Field field, Spot at) {
+        GraphRepresented.Listed listed = represented.of(field, defaults);
+
+        cost += at.each() * listed.many();
+        calls += at.each() * listed.many();
+        asks |= listed.counts().keySet().stream().anyMatch(asking);
+        return new Spot(
+                Within.ENTITIES,
+                null,
+                0,
+                listed.counts(),
+                at.level() + 1,
+                at.each() * Math.max(listed.many(), 1),
+                0,
+                at.names());
+    }
+
+    /** Which part of the schema a value is, and so what names its own fields may have. */
+    private Within valueIn(Spot at, String name) {
+        boolean isPart =
+                at.within() == Within.PART
+                        || (at.within() == Within.RECORD && !fields.isVersion(at.of(), name));
+
+        return isPart ? Within.PART : Within.VALUE;
+    }
+
+    /**
+     * Whether a field is asked for under a name it may not have. A gateway passes on the names its
+     * own caller gave, so a field of a record may have another name ({@link GraphNames}).
+     *
+     * <p>The fields of a page, of {@code _service}, and of a record whose type is not said yet keep
+     * their names, which no gateway has a reason to change. So does {@code _service}, a field of
+     * Query that takes no argument: under another name it is the whole schema again, to anybody who
+     * asks. One written with its own name for an alias is not renamed.
+     */
+    private boolean isMisnamed(Field field, Spot at) {
+        String name = field.getName();
+        boolean isRenamed = field.getAlias() != null && !field.getAlias().equals(name);
+
+        // No default: a new place in the schema has to say what names it takes.
+        return switch (at.within()) {
+            case QUERY, MUTATION -> isRenamed && name.equals(GraphEntities.SERVICE);
+            case RECORD ->
+                    at.names().isMisnamed(field, name.equals(fields.entities().get(at.of())));
+            case PART -> at.names().isMisnamed(field, false);
+            case PAGE, ENTITIES, VALUE -> isRenamed;
+        };
+    }
+
+`
+    : ""
+}    /** Whether a field of Query asks the schema about itself. */
     static boolean isInward(String name) {
         return name.equals("__schema") || name.equals("__type");
     }
@@ -1894,7 +2275,12 @@ import graphql.language.OperationDefinition;
 import graphql.language.StringValue;
 import graphql.language.Type;
 import graphql.language.TypeName;
-import graphql.language.Value;
+${
+  isSubgraph
+    ? java`import graphql.language.UnionTypeDefinition;
+`
+    : ""
+}import graphql.language.Value;
 import graphql.parser.InvalidSyntaxException;
 import graphql.parser.Parser;
 import graphql.parser.ParserEnvironment;
@@ -1960,7 +2346,7 @@ final class GraphCheck {
 
     private final GraphQLSchema schema;
 
-    GraphCheck(String text) {
+    GraphCheck(String text${isSubgraph ? java`, GraphEntities entities` : ""}) {
         TypeDefinitionRegistry types = new SchemaParser().parse(text);
         RuntimeWiring.Builder wiring = RuntimeWiring.newRuntimeWiring();
 
@@ -1973,9 +2359,27 @@ final class GraphCheck {
                                 wiring.scalar(
                                         GraphQLScalarType.newScalar()
                                                 .name(name)
-                                                .coercing(new Written())
+                                                .coercing(${
+                                                  isSubgraph
+                                                    ? java`
+                                                        name.equals(GraphEntities.SCALAR)
+                                                                ? entities
+                                                                : new Written()`
+                                                    : "new Written()"
+                                                })
                                                 .build()));
-        this.schema = new SchemaGenerator().makeExecutableSchema(types, wiring.build());
+${
+  isSubgraph
+    ? java`        // The library has to be told how a record of several types is told from another, and is
+        // never asked here to tell one: what answers a query is GraphRun.
+        types.getTypes(UnionTypeDefinition.class)
+                .forEach(
+                        union ->
+                                wiring.type(
+                                        union.getName(), each -> each.typeResolver(asked -> null)));
+`
+    : ""
+}        this.schema = new SchemaGenerator().makeExecutableSchema(types, wiring.build());
     }
 
     /** What holds a scalar of the schema's own to being text. */
@@ -3017,7 +3421,17 @@ final class GraphValues {
         if (held == Scalars.GraphQLBoolean) {
             return value instanceof Boolean ? value : NONE;
         }
-        if (value instanceof Double number) {
+${
+  isSubgraph
+    ? java`
+        GraphEntities entities = GraphEntities.of(held);
+
+        if (entities != null) {
+            return orNone(entities.represented(value));
+        }
+`
+    : ""
+}        if (value instanceof Double number) {
             boolean isAnother = isExact && held == Scalars.GraphQLID && isRounded(number);
 
             return number.isInfinite() || isAnother
@@ -3057,7 +3471,17 @@ final class GraphValues {
         if (type == Scalars.GraphQLBoolean) {
             return value instanceof BooleanValue said ? said.isValue() : NONE;
         }
-        if (value instanceof IntValue number) {
+${
+  isSubgraph
+    ? java`
+        GraphEntities entities = GraphEntities.of(type);
+
+        if (entities != null) {
+            return orNone(entities.represented(GraphEntities.inDocument(value, text::said)));
+        }
+`
+    : ""
+}        if (value instanceof IntValue number) {
             // A key is the digits as they are written, however many there are.
             return number(type, number.getValue().doubleValue(), text.said(number));
         }
@@ -3067,7 +3491,16 @@ final class GraphValues {
         return value instanceof StringValue said && !isNumber(type) ? said.getValue() : NONE;
     }
 
-    private static boolean isNumber(GraphQLType type) {
+${
+  isSubgraph
+    ? java`    /** A representation, or that the value is none. */
+    private static Object orNone(GraphEntities.Named named) {
+        return named == null ? NONE : named;
+    }
+
+`
+    : ""
+}    private static boolean isNumber(GraphQLType type) {
         return type == Scalars.GraphQLInt || type == Scalars.GraphQLFloat;
     }
 
@@ -3119,7 +3552,13 @@ import graphql.language.Node;
 import graphql.language.OperationDefinition;
 import graphql.language.Selection;
 import graphql.language.SelectionSet;
-import graphql.schema.GraphQLEnumType;
+${
+  isSubgraph
+    ? java`import graphql.language.TypeName;
+import graphql.schema.GraphQLCompositeType;
+`
+    : ""
+}import graphql.schema.GraphQLEnumType;
 import graphql.schema.GraphQLFieldDefinition;
 import graphql.schema.GraphQLInputObjectType;
 import graphql.schema.GraphQLList;
@@ -3127,7 +3566,12 @@ import graphql.schema.GraphQLNonNull;
 import graphql.schema.GraphQLObjectType;
 import graphql.schema.GraphQLType;
 import graphql.schema.GraphQLTypeUtil;
-
+${
+  isSubgraph
+    ? java`import graphql.schema.GraphQLUnionType;
+`
+    : ""
+}
 /**
  * One query or mutation, run: a field that answers a record or a page, and one that writes, asks
  * the handler its own route asks.
@@ -3230,9 +3674,17 @@ final class GraphRun {
      * element for each thing that was stored in it, which no limit of a query counts. Found again
      * for each, a selection of hundreds of fields over a list of thousands was tens of millions of
      * steps for one request of a few thousand characters.
+${
+  isSubgraph
+    ? java`     * By the type of the record as well: what a gateway asks for at one place is of several.
      */
+    private final Map<List<Field>, Map<GraphQLObjectType, Map<String, List<Field>>>> insides =
+            new IdentityHashMap<>();
+`
+    : java`     */
     private final Map<List<Field>, Map<String, List<Field>>> insides = new IdentityHashMap<>();
-
+`
+}
     /**
      * @param variables what each variable of the operation holds, as it is declared
      * @param by who sent the query, which each handler is handed: what they may is its to say
@@ -3281,24 +3733,67 @@ final class GraphRun {
         read(operation.getSelectionSet(), graph.rootOf(operation), new HashSet<>());
     }
 
-    private void read(SelectionSet set, GraphQLObjectType within, Set<String> through) {
-        for (Selection<?> selection : selections(set)) {
+${
+  isSubgraph
+    ? java`    private void read(SelectionSet set, GraphQLCompositeType within, Set<String> through) {
+`
+    : java`    private void read(SelectionSet set, GraphQLObjectType within, Set<String> through) {
+`
+}        for (Selection<?> selection : selections(set)) {
             if (!isIncluded((DirectivesContainer<?>) selection)) {
                 continue;
             }
             if (selection instanceof Field field) {
-                GraphQLFieldDefinition definition = within.getFieldDefinition(field.getName());
-
+${
+  isSubgraph
+    ? java`                GraphQLFieldDefinition definition =
+                        within instanceof GraphQLObjectType type
+                                ? type.getFieldDefinition(field.getName())
+                                : null;
+`
+    : java`                GraphQLFieldDefinition definition = within.getFieldDefinition(field.getName());
+`
+}
                 // One the type does not have is __typename, which takes nothing.
                 if (definition != null) {
                     arguments(definition, field);
                     if (GraphQLTypeUtil.unwrapAll(definition.getType())
-                            instanceof GraphQLObjectType inside) {
+                            instanceof ${isSubgraph ? "GraphQLCompositeType" : "GraphQLObjectType"} inside) {
                         read(field.getSelectionSet(), inside, through);
                     }
                 }
             } else if (selection instanceof InlineFragment fragment) {
-                // Of the type it stands in: the schema has no other that could be meant.
+${
+  isSubgraph
+    ? java`                read(
+                        fragment.getSelectionSet(),
+                        fragment.getTypeCondition() == null
+                                ? within
+                                : named(fragment.getTypeCondition()),
+                        through);
+            } else if (selection instanceof FragmentSpread spread
+                    && through.add(spread.getName())) {
+                FragmentDefinition fragment = fragments.get(spread.getName());
+
+                read(fragment.getSelectionSet(), named(fragment.getTypeCondition()), through);
+            }
+        }
+    }
+
+    /** The type a fragment is on: an object, or the records a gateway asks for, of several. */
+    private GraphQLCompositeType named(TypeName condition) {
+        return (GraphQLCompositeType) graph.schema().getType(condition.getName());
+    }
+
+    /** Whether a fragment on a type is asked of a record of another, or of the same. */
+    private boolean isOn(TypeName condition, GraphQLObjectType type) {
+        return condition == null
+                || condition.getName().equals(type.getName())
+                || (named(condition) instanceof GraphQLUnionType several
+                        && graph.schema().isPossibleType(several, type));
+    }
+`
+    : java`                // Of the type it stands in: the schema has no other that could be meant.
                 read(fragment.getSelectionSet(), within, through);
             } else if (selection instanceof FragmentSpread spread
                     && through.add(spread.getName())) {
@@ -3306,7 +3801,8 @@ final class GraphRun {
             }
         }
     }
-
+`
+}
     private static List<Selection<?>> selections(SelectionSet set) {
         List<Selection<?>> all = new ArrayList<>();
 
@@ -3354,7 +3850,7 @@ final class GraphRun {
                 object(
                         graph.rootOf(operation),
                         null,
-                        asked(List.of(operation.getSelectionSet())),
+                        asked(List.of(operation.getSelectionSet())${isSubgraph ? java`, graph.rootOf(operation)` : ""}),
                         List.of()));
         if (failed instanceof Error error) {
             throw error;
@@ -3382,11 +3878,16 @@ final class GraphRun {
     }
 
     /** What selections that are answered as one ask for, by what each field is answered as. */
-    private Map<String, List<Field>> asked(List<SelectionSet> sets) {
-        Map<String, List<Field>> asked = new LinkedHashMap<>();
+${
+  isSubgraph
+    ? java`    private Map<String, List<Field>> asked(List<SelectionSet> sets, GraphQLObjectType type) {
+`
+    : java`    private Map<String, List<Field>> asked(List<SelectionSet> sets) {
+`
+}        Map<String, List<Field>> asked = new LinkedHashMap<>();
         Set<String> through = new HashSet<>();
 
-        sets.forEach(set -> gather(set, asked, through));
+        sets.forEach(set -> gather(set, ${isSubgraph ? java`type, ` : ""}asked, through));
         return asked;
     }
 
@@ -3394,7 +3895,17 @@ final class GraphRun {
      * What the fields at one place ask for below them. The same for every record they are asked
      * of: it is of the document and the variables, and of nothing a record holds.
      */
-    private Map<String, List<Field>> inside(List<Field> fields) {
+${
+  isSubgraph
+    ? java`    private Map<String, List<Field>> inside(List<Field> fields, GraphQLObjectType type) {
+        return insides.computeIfAbsent(fields, each -> new IdentityHashMap<>())
+                .computeIfAbsent(
+                        type,
+                        each ->
+                                asked(fields.stream().map(Field::getSelectionSet).toList(), each));
+    }
+`
+    : java`    private Map<String, List<Field>> inside(List<Field> fields) {
         Map<String, List<Field>> found = insides.get(fields);
 
         if (found != null) {
@@ -3407,22 +3918,48 @@ final class GraphRun {
         insides.put(fields, asked);
         return asked;
     }
-
+`
+}
     /** The fields a selection asks for, by what each is answered as, in the order they come. */
-    private void gather(SelectionSet set, Map<String, List<Field>> asked, Set<String> through) {
-        for (Selection<?> selection : selections(set)) {
+${
+  isSubgraph
+    ? java`    private void gather(
+            SelectionSet set,
+            GraphQLObjectType type,
+            Map<String, List<Field>> asked,
+            Set<String> through) {
+`
+    : java`    private void gather(SelectionSet set, Map<String, List<Field>> asked, Set<String> through) {
+`
+}        for (Selection<?> selection : selections(set)) {
             if (!isIncluded((DirectivesContainer<?>) selection)) {
                 continue;
             }
             if (selection instanceof Field field) {
                 asked.computeIfAbsent(field.getResultKey(), name -> new ArrayList<>()).add(field);
-            } else if (selection instanceof InlineFragment fragment) {
+${
+  isSubgraph
+    ? java`            } else if (selection instanceof InlineFragment fragment) {
+                if (isOn(fragment.getTypeCondition(), type)) {
+                    gather(fragment.getSelectionSet(), type, asked, through);
+                }
+            } else if (selection instanceof FragmentSpread spread
+                    && through.add(spread.getName())) {
+                FragmentDefinition fragment = fragments.get(spread.getName());
+
+                if (isOn(fragment.getTypeCondition(), type)) {
+                    gather(fragment.getSelectionSet(), type, asked, through);
+                }
+            }
+`
+    : java`            } else if (selection instanceof InlineFragment fragment) {
                 gather(fragment.getSelectionSet(), asked, through);
             } else if (selection instanceof FragmentSpread spread
                     && through.add(spread.getName())) {
                 gather(fragments.get(spread.getName()).getSelectionSet(), asked, through);
             }
-        }
+`
+}        }
     }
 
     private Object field(GraphQLObjectType within, Map<?, ?> record, Spot spot) {
@@ -3468,14 +4005,46 @@ final class GraphRun {
 
     /** What a field of Query answers: a record, or a page. */
     private Object found(String name, Map<String, Object> given, Spot spot) {
-        String record = roots.records().get(name);
+${
+  isSubgraph
+    ? java`        if (name.equals(GraphEntities.SERVICE)) {
+            return Map.of("sdl", graph.sdl());
+        }
+        if (name.equals(GraphEntities.FIELD) && !roots.entities().isEmpty()) {
+            return entities((List<?>) given.get("representations"), spot);
+        }
+
+`
+    : ""
+}        String record = roots.records().get(name);
 
         return record == null
                 ? page(roots.lists().get(name), given, spot)
                 : one(record, (String) given.get("id"), spot);
     }
 
-    /** A value as its field answers it: each object in it with the fields that are asked of it. */
+${
+  isSubgraph
+    ? java`    /**
+     * The records a gateway asked for, in the order it did. Each is a read like any other, by the
+     * same handler and as the same caller, and one that is refused or is not there is nothing in
+     * its own place.
+     */
+    private List<Object> entities(List<?> represented, Spot spot) {
+        List<Object> found = new ArrayList<>();
+
+        for (Object each : represented) {
+            GraphEntities.Named named = (GraphEntities.Named) each;
+            Object record = one(named.type(), named.key(), spot.in(found.size()));
+
+            found.add(record == null ? null : new GraphEntities.Held(named.type(), record));
+        }
+        return found;
+    }
+
+`
+    : ""
+}    /** A value as its field answers it: each object in it with the fields that are asked of it. */
     private Object completed(GraphQLType type, Object value, Spot spot) {
         if (type instanceof GraphQLNonNull needed) {
             Object made = completed(needed.getWrappedType(), value, spot);
@@ -3497,10 +4066,21 @@ final class GraphRun {
                 }
                 return made;
             }
+${
+  isSubgraph
+    ? java`            if (value instanceof GraphEntities.Held held) {
+                return completed(
+                        graph.schema().getObjectType(held.type()), held.record(), spot);
+            }
             return type instanceof GraphQLObjectType object
+                    ? object(object, (Map<?, ?>) value, inside(spot.fields(), object), spot.path())
+                    : leaf(type, value);
+`
+    : java`            return type instanceof GraphQLObjectType object
                     ? object(object, (Map<?, ?>) value, inside(spot.fields()), spot.path())
                     : leaf(type, value);
-        } catch (Hollow hollow) {
+`
+}        } catch (Hollow hollow) {
             return null;
         }
     }
@@ -3820,7 +4400,14 @@ public class GraphRoutes {
 
     /** The schema, as a file of the jar: it is what a client is given, and what is served. */
     static final String SCHEMA = "/schema.graphqls";
-
+${
+  isSubgraph
+    ? java`
+    /** What the specification of a subgraph defines, which no client and no gateway is sent. */
+    static final String FEDERATION = "/federation.graphqls";
+`
+    : ""
+}
     private final Graph graph;
 
     /**
@@ -3831,17 +4418,36 @@ public class GraphRoutes {
      */
     @Autowired
     public GraphRoutes(List<Routes> routes, Intake intake) throws IOException {
-        this(new Graph(schema(), GraphServed.FIELDS, served(routes), intake));
-    }
+${
+  isSubgraph
+    ? java`        this(new Graph(schema(), federation(), GraphServed.FIELDS, served(routes), intake));
+`
+    : java`        this(new Graph(schema(), GraphServed.FIELDS, served(routes), intake));
+`
+}    }
 
     /** Over a graph that is made already: the tests of this class make one of the kit's notes. */
     GraphRoutes(Graph graph) {
         this.graph = graph;
     }
 
-    static String schema() throws IOException {
+${
+  isSubgraph
+    ? java`    static String schema() throws IOException {
+        return text(SCHEMA);
+    }
+
+    static String federation() throws IOException {
+        return text(FEDERATION);
+    }
+
+    private static String text(String name) throws IOException {
+        try (InputStream file = GraphRoutes.class.getResourceAsStream(name)) {
+`
+    : java`    static String schema() throws IOException {
         try (InputStream file = GraphRoutes.class.getResourceAsStream(SCHEMA)) {
-            return new String(file.readAllBytes(), StandardCharsets.UTF_8);
+`
+}            return new String(file.readAllBytes(), StandardCharsets.UTF_8);
         }
     }
 
@@ -3880,4 +4486,5 @@ public class GraphRoutes {
 }
 `,
   },
+  ...(isSubgraph ? SUBGRAPH_FILES : []),
 ];

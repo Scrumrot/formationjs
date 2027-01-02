@@ -1,5 +1,5 @@
 import type { GeneratedFile } from "@formationjs/core";
-import type { Grant } from "@formationjs/resource";
+import type { Grant, Resource } from "@formationjs/resource";
 import { exampleOf, rolesNamed } from "@formationjs/resource";
 import type { GraphSchema } from "@formationjs/server-kit";
 import { pointingFields } from "@formationjs/server-kit";
@@ -28,6 +28,10 @@ import { testFolderOf } from "./packages.js";
  * It is generated, and no file of a template, because what it asks is a
  * project's own resources, and because a project that turns GraphQL on in its
  * config is then held by it as one created with it is.
+ *
+ * Of a subgraph it asks what a gateway does besides: the schema, as nobody, and
+ * each record by its key, beside the route that reads the same one. A graph's has
+ * none of that.
  */
 
 const HEAD = java`
@@ -192,7 +196,7 @@ const ASKING = java`
      * @param isSeen whether everybody who may list them sees every one
      * @param creates what a create is answered for nobody, for somebody with no role, and for
      *     somebody with every one. 0 is whatever its route answers: the example points at a record
-     *     there is none of, or whose it may be is a rule about the record itself
+     *     there is none of, or whose it may be is a rule about the record itself%ENTITYTOLD%
      */
     private record Asked(
             String slug,
@@ -202,7 +206,7 @@ const ASKING = java`
             String key,
             String list,
             boolean isSeen,
-            List<Integer> creates) {
+            List<Integer> creates%ENTITYPART%) {
         @Override
         public String toString() {
             return slug;
@@ -329,6 +333,121 @@ const ASKING = java`
     }
 `;
 
+/** What a gateway asks of any subgraph, whatever its resources are. */
+const ASKED_BY_A_GATEWAY = java`
+    /** Whoever asks: a gateway has to have it before it has a caller. Under its own name alone. */
+    @Test
+    void answersItsSchemaToAnybody() throws Exception {
+        String sdl;
+
+        try (InputStream file = GraphqlTest.class.getResourceAsStream("/schema.graphqls")) {
+            sdl = new String(file.readAllBytes(), StandardCharsets.UTF_8);
+        }
+
+        HttpResponse<String> answer =
+                send("POST", GRAPHQL, NOBODY, asking("{ _service { sdl } }", Map.of()));
+
+        assertEquals(200, answer.statusCode());
+        assertEquals(
+                Map.of("data", Map.of("_service", Map.of("sdl", sdl))), Json.parse(answer.body()));
+        assertEquals(
+                422,
+                send("POST", GRAPHQL, NOBODY, asking("{ s: _service { sdl } }", Map.of()))
+                        .statusCode());
+        assertEquals(List.of(), recorded());
+    }
+`;
+
+/** What it asks of the records, in a project that has one GraphQL can make and read. */
+const ENTITIES = java`
+    private static List<Asked> entities() {
+        return asked().stream().filter(each -> !each.entity().isEmpty()).toList();
+    }
+
+    /** The representations of a request, as a gateway sends them. */
+    private static String represented(Asked asked, Object key, int times) {
+        return asking(
+                "query ($r: [_Any!]!) { _entities(representations: $r) { __typename ... on "
+                        + asked.entity()
+                        + " { "
+                        + asked.key()
+                        + " } } }",
+                Map.of(
+                        "r",
+                        Collections.nCopies(
+                                times, Map.of("__typename", asked.entity(), asked.key(), key))));
+    }
+
+    /** One record by its key, for each caller, from a gateway and then by the route. */
+    @ParameterizedTest
+    @MethodSource("entities")
+    void answersAGatewayAsTheRouteDoes(Asked asked) throws Exception {
+        Object record = example(asked);
+        HttpResponse<String> made =
+                send("POST", "/" + asked.slug(), EVERYBODY, Json.text(record));
+        // Made here, or there already where its key is the sender's to choose. Where the example
+        // cannot be made at all it is one there is none of that is asked for.
+        Map<?, ?> there = (Map<?, ?>) (made.statusCode() == 201 ? Json.parse(made.body()) : record);
+        Object key = there.containsKey(asked.key()) ? there.get(asked.key()) : "none";
+        // A number as it is sent, and not as Java writes one.
+        String written = key instanceof String text ? text : Json.text(key);
+        String address =
+                "/"
+                        + asked.slug()
+                        + "/"
+                        + URLEncoder.encode(written, StandardCharsets.UTF_8).replace("+", "%20");
+
+        for (String caller : List.of(NOBODY, SOMEBODY, EVERYBODY)) {
+            String who = caller.equals(NOBODY) ? "nobody" : caller;
+
+            recorded();
+
+            HttpResponse<String> route = send("GET", address, caller, null);
+            List<Map<String, Object>> routes = recorded();
+            HttpResponse<String> answer =
+                    send("POST", GRAPHQL, caller, represented(asked, key, 1));
+            Map<?, ?> data = (Map<?, ?>) ((Map<?, ?>) Json.parse(answer.body())).get("data");
+            Object found = ((List<?>) data.get("_entities")).get(0);
+
+            assertEquals(routes, recorded(), who);
+            assertEquals(challenge(route), challenge(answer), who);
+            if (route.statusCode() == 200) {
+                assertEquals(
+                        Map.of(
+                                "__typename",
+                                asked.entity(),
+                                asked.key(),
+                                ((Map<?, ?>) Json.parse(route.body())).get(asked.key())),
+                        found,
+                        who);
+            } else {
+                assertNull(found, who);
+            }
+            // One that is not there and one that is another's are told apart by neither.
+            assertEquals(
+                    List.of(200, 404).contains(route.statusCode())
+                            ? null
+                            : Json.parse(route.body()),
+                    refusal(answer),
+                    who);
+        }
+    }
+
+    /** Counted before anything is read, whoever asks. */
+    @ParameterizedTest
+    @MethodSource("entities")
+    void readsNoneOfMoreRecordsThanARequestMayName(Asked asked) throws Exception {
+        recorded();
+
+        HttpResponse<String> answer =
+                send("POST", GRAPHQL, EVERYBODY, represented(asked, "none", 202));
+
+        assertEquals(422, answer.statusCode());
+        assertTrue(answer.body().contains("Asks for more than 201 reads"), answer.body());
+        recorded().forEach(entry -> assertEquals(422, entry.get("status")));
+    }
+`;
+
 const FOOT = java`
     private static String asking(String query, Map<String, Object> variables) {
         return Json.text(Map.of("query", query, "variables", variables));
@@ -392,6 +511,7 @@ const IMPORTS: readonly (readonly string[])[] = [
     "java.io.InputStreamReader",
     "java.net.Socket",
     "java.net.URI",
+    "java.net.URLEncoder",
     "java.net.http.HttpClient",
     "java.net.http.HttpRequest",
     "java.net.http.HttpRequest.BodyPublishers",
@@ -400,6 +520,7 @@ const IMPORTS: readonly (readonly string[])[] = [
     "java.nio.charset.StandardCharsets",
     "java.time.Duration",
     "java.util.ArrayList",
+    "java.util.Collections",
     "java.util.List",
     "java.util.Map",
     "java.util.concurrent.CopyOnWriteArrayList",
@@ -447,6 +568,11 @@ const createsOf = (served: SpringGraphServed): readonly number[] => {
   return refusedBy(grant).map((status) => status ?? made);
 };
 
+const isOf =
+  ({ name }: Resource) =>
+  (entity: Readonly<{ resource: string }>): boolean =>
+    entity.resource === name;
+
 /**
  * The resources a record can be made of over GraphQL and counted, by an
  * example the schema gives. One whose input leaves anything out is not among
@@ -454,7 +580,7 @@ const createsOf = (served: SpringGraphServed): readonly number[] => {
  * the field it has no word for. What it was left out for has been said.
  */
 const askedOf = (
-  { query, mutation, omissions }: GraphSchema,
+  { query, mutation, omissions, subgraph }: GraphSchema,
   served: readonly SpringGraphServed[],
 ): readonly string[] =>
   served.flatMap((one) => {
@@ -490,6 +616,10 @@ const askedOf = (
             ].map(javaString),
             String(records === undefined),
             `List.of(${createsOf(one).join(", ")})`,
+            // The type a gateway asks for one by, where there is a route that reads one.
+            ...(subgraph === undefined
+              ? []
+              : [javaString(subgraph.entities.some(isOf(resource)) ? resource.name : "")]),
           ]
             .map((argument) => `\n                        ${argument}`)
             .join(","),
@@ -506,16 +636,28 @@ export const mountTest = (
   const roles = [
     ...new Set(served.flatMap((one) => rolesNamed(guardOf(one)?.access ?? {}))),
   ].sort();
+  const isSubgraph = schema.subgraph !== undefined;
+  // The type is the last thing said of each, and is nothing where no route reads one.
+  const hasEntities = isSubgraph && asked.some((each) => !each.endsWith('""'));
   const gaps: Readonly<Record<string, string>> = {
+    "%ENTITYTOLD%": isSubgraph
+      ? "\n     * @param entity the type a gateway asks for one by, or nothing where no route reads one"
+      : "",
+    "%ENTITYPART%": isSubgraph ? ",\n            String entity" : "",
     "%ROLES%":
       roles.map((role) => `\n        ${javaString(role)}`).join(",") +
       (roles.length === 0 ? "" : "\n    "),
     "%ASKED%": asked.map((each) => `\n                new Asked(${each})`).join(","),
   };
-  const body = `${HEAD}${asked.length === 0 ? "" : ASKING}${FOOT}`.replace(
-    /%[A-Z]+%/g,
-    (gap) => gaps[gap] ?? gap,
-  );
+  const body = [
+    HEAD,
+    isSubgraph ? ASKED_BY_A_GATEWAY : "",
+    asked.length === 0 ? "" : ASKING,
+    hasEntities ? ENTITIES : "",
+    FOOT,
+  ]
+    .join("")
+    .replace(/%[A-Z]+%/g, (gap) => gaps[gap] ?? gap);
   const imports = [
     used(STATIC_IMPORTS, body, "static "),
     ...IMPORTS.map((names) => used(names, body, "")),

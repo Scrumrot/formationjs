@@ -150,9 +150,6 @@ describe("syncing a project", () => {
       // A word that is known and is not built beside the framework there is: at
       // the key that asks for it, and not at the framework's.
       expect(await at({ api: "express", mcp: "tools" })).toEqual(["server.mcp"]);
-      expect(await at({ api: "spring", db: "postgres", graphql: "subgraph" })).toEqual([
-        "server.graphql",
-      ]);
     }));
 
   it("says what needs routes at its own key, in a project that has none", () =>

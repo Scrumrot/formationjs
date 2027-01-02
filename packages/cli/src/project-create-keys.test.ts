@@ -6,7 +6,7 @@ import { GRAPH_CRATES } from "@formationjs/api-axum";
 import { GRAPHQL_LOCKED } from "@formationjs/api-spring";
 import type { ProjectConfig } from "@formationjs/project";
 import { serializeTemplate, templateIds, templates } from "@formationjs/project";
-import type { ApiFrameworkId } from "@formationjs/registry";
+import type { ApiFrameworkId, ServerLanguage } from "@formationjs/registry";
 import {
   apiFrameworkIds,
   apiFrameworks,
@@ -32,6 +32,13 @@ import { executeUpgrade } from "./upgrade.js";
 
 const CACHE = "tanstack-query";
 const [QUERY] = DATA_NEEDS[CACHE];
+
+/** Where the schema a service answers is written, by the language the service is in. */
+const SCHEMA_AT: Readonly<Record<ServerLanguage, string>> = {
+  typescript: "src/graphql/schema.ts",
+  rust: "src/app/graphql/schema.rs",
+  java: "src/main/resources/schema.graphqls",
+};
 
 type Listed = Readonly<{
   dependencies?: Readonly<Record<string, string>>;
@@ -227,11 +234,21 @@ describe("create --graphql", () => {
   const oneOf = (ids: readonly string[]): string =>
     ids.length < 2 ? ids.join("") : `${ids.slice(0, -1).join(", ")} or ${ids.at(-1) ?? ""}`;
 
-  it("has an API a graph is built beside to be tried on, and one a subgraph is not", () => {
-    expect(OFFERED.some(({ api }) => built(api))).toBe(true);
-    expect(OFFERED.some(({ api }) => !graphs.subgraph.frameworks.some((id) => id === api))).toBe(
-      true,
-    );
+  // Both are built beside every framework there is a template for, so neither
+  // refusal below has a framework to be seen on today. They stay for the day a
+  // framework is added that a graph is not built beside yet.
+  it("has an API in every language to be tried on, for a graph and for a subgraph", () => {
+    const languagesOf = (frameworks: readonly string[]): readonly string[] =>
+      [
+        ...new Set(
+          OFFERED.filter(({ api }) => frameworks.some((id) => id === api)).map(
+            ({ api }) => apiFrameworks[api as ApiFrameworkId].language,
+          ),
+        ),
+      ].sort();
+
+    expect(languagesOf(graphs.graph.frameworks)).toEqual(["java", "rust", "typescript"]);
+    expect(languagesOf(graphs.subgraph.frameworks)).toEqual(["java", "rust", "typescript"]);
   });
 
   // By the registry, whatever it lists: a framework a graph comes to be built
@@ -359,9 +376,18 @@ describe("create --graphql", () => {
           (await json<ProjectConfig>(join(root, "formation.config.json"))).server.graphql,
         ).toBe("subgraph");
 
-        const inRust = apiFrameworks[api as ApiFrameworkId].language === "rust";
+        // What answers is listed where the language lists what it builds with: a
+        // library in the build and its lock file, two crates, or the one package.
+        const { language } = apiFrameworks[api as ApiFrameworkId];
 
-        if (inRust) {
+        if (language === "java") {
+          expect(await readFile(join(root, "build.gradle"), "utf8")).toContain(
+            "\n    implementation 'com.graphql-java:graphql-java'\n",
+          );
+          expect((await readFile(join(root, "gradle.lockfile"), "utf8")).split("\n")).toEqual(
+            expect.arrayContaining([...GRAPHQL_LOCKED]),
+          );
+        } else if (language === "rust") {
           const manifest = await readFile(join(root, "Cargo.toml"), "utf8");
 
           GRAPH_CRATES.forEach(({ name, range }) => {
@@ -372,12 +398,9 @@ describe("create --graphql", () => {
             [GRAPH_DEPENDENCY.name]: GRAPH_DEPENDENCY.range,
           });
         }
-        expect(
-          await readFile(
-            join(root, inRust ? "src/app/graphql/schema.rs" : "src/graphql/schema.ts"),
-            "utf8",
-          ),
-        ).toMatch(/specs\.apollo\.dev\/federation\/v2\.3.*@key\(fields: /s);
+        expect(await readFile(join(root, SCHEMA_AT[language]), "utf8")).toMatch(
+          /specs\.apollo\.dev\/federation\/v2\.3.*@key\(fields: /s,
+        );
 
         const synced = await executeSync(run, root);
 
