@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
-import { failureNoted, stepBegun, stepEnded, summarised } from "./job-summary.mjs";
+import { annotationOf, failureNoted, stepBegun, stepEnded, summarised } from "./job-summary.mjs";
 
 // What a journey leaves on a job's summary page, which is all there is to read
 // when the job's log is lost. The page is a file here, as it is on a runner.
@@ -82,5 +82,43 @@ describe("a journey's steps on the job's summary page", () => {
     expect(() => summarised("- a step", "")).not.toThrow();
     // A folder is no file to add to: the journey goes on as if nothing was asked.
     expect(() => summarised("- a step", folder)).not.toThrow();
+  });
+});
+
+// A third record, for when the page is lost with the log, which has happened: a
+// workflow command, which the runner reads off the output as it is printed and
+// keeps with the job. It is one line, so what it says is written to fit one.
+describe("a failure as an annotation of the job", () => {
+  it("is one line that names the step and ends with the end of what was said", () => {
+    const line = annotationOf(
+      "builds the image",
+      "first line\nerror: the last line says why",
+      "/dev/root 72G 70G 2.0G 98% /",
+    );
+
+    expect(line.split("\n")).toHaveLength(1);
+    expect(line.startsWith("::error title=FAILED builds the image::")).toBe(true);
+    expect(line).toContain("first line%0Aerror: the last line says why");
+    // Before the words, and with its percent sign as the runner reads one back.
+    expect(line).toContain("::Disk: /dev/root 72G 70G 2.0G 98%25 /%0Afirst line");
+  });
+
+  it("writes what would end the command, or a property of it, as the runner reads it back", () => {
+    const line = annotationOf("a step: one, two", "100% done\r\nnext", "");
+
+    // In the title a colon or a comma would end it.
+    expect(line.startsWith("::error title=FAILED a step%3A one%2C two::")).toBe(true);
+    expect(line).toContain("100%25 done%0D%0Anext");
+    // Nothing is said of a disk that could not be asked.
+    expect(line).not.toContain("Disk:");
+  });
+
+  it("keeps the end where what was said is long, and stays short enough to be kept whole", () => {
+    const words = `${"a build\x27s first lines\n".repeat(5_000)}error: the last line says why`;
+    const line = annotationOf("builds the image", words, "");
+
+    expect(line.length).toBeLessThan(4_000);
+    expect(line.endsWith("error: the last line says why")).toBe(true);
+    expect(line).not.toContain("first lines%0Aa build\x27s first lines".repeat(100));
   });
 });
