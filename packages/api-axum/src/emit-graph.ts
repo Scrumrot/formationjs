@@ -11,6 +11,7 @@ import {
   GRAPH_SCHEMA_MODULE,
   MAX_BODY_BYTES,
   MAX_LIMIT,
+  graphFederationText,
   graphSchemaOf,
   graphSchemaText,
 } from "@formationjs/server-kit";
@@ -54,6 +55,12 @@ import { rustString } from "./rust.js";
  * A list that can be followed is a list here like any other. Nothing is
  * followed over GraphQL, in this service or in the TypeScript one.
  *
+ * As a federated subgraph (`subgraph`) it is the same graph with what a
+ * gateway asks beside it: its schema as text (`_service`), and records by their
+ * keys (`_entities`), each of which is a read by the record's own handler. It
+ * needs no crate more. A graph that is none comes out as it did before there
+ * were any.
+ *
  * What the TypeScript graph does and no Rust service does is refused below by
  * name, and not left out in silence. A resource whose module has writes the
  * graph is not to offer is handed over with fewer operations: `graphSchemaOf`
@@ -94,6 +101,8 @@ export type AxumGraphInput = Readonly<{
   audit?: AuditSource;
   /** How the route says why it answered 500, as `emitAxumResource` takes it. */
   logs?: AxumLogs;
+  /** Whether it is a federated subgraph, for a gateway to join to others. */
+  subgraph?: boolean;
 }>;
 
 /** How a project's own tests ask for one resource over GraphQL, as documents to send. */
@@ -218,15 +227,32 @@ const schemaSource = (schema: GraphSchema): string => {
 
   return [
     "/// The schema: every type, field and argument a request to `/graphql` can",
-    "/// name. The service answers by it, and does not answer questions about it.",
+    ...(schema.subgraph === undefined
+      ? ["/// name. The service answers by it, and does not answer questions about it."]
+      : [
+          "/// name. The service answers by it and by `FEDERATION_TEXT`, and answers a gateway",
+          "/// this text alone (`_service`).",
+          "///",
+          "/// It is written as a subgraph of Apollo Federation 2. A type with `@key` is an",
+          "/// entity: a gateway may ask a record of it by that field alone.",
+        ]),
     `pub const SCHEMA_TEXT: &str = r${hashes}"${text}"${hashes};`,
     "",
+    ...(schema.subgraph === undefined
+      ? []
+      : [
+          "/// What the specification of a subgraph defines, and the fields of `Query` a",
+          "/// gateway asks. Read after `SCHEMA_TEXT` to build the schema that runs, and not",
+          "/// sent to a gateway, which has these definitions of its own.",
+          `pub const FEDERATION_TEXT: &str = r#"${graphFederationText(schema)}"#;`,
+          "",
+        ]),
   ].join("\n");
 };
 
 const grouped = (value: number): string => value.toLocaleString("en-US").replaceAll(",", "_");
 
-const limitsOf = ({ writes, addressed }: GraphHandling): readonly string[] => [
+const limitsOf = ({ writes, addressed, subgraph, joins }: GraphHandling): readonly string[] => [
   "/// The most bytes of a body that are read, as for a body the routes take.",
   `pub const MAX_BODY_BYTES: usize = ${grouped(MAX_BODY_BYTES)};`,
   "",
@@ -241,6 +267,14 @@ const limitsOf = ({ writes, addressed }: GraphHandling): readonly string[] => [
   "/// The reads a query may come to: one for each field of `Query`, and one for",
   "/// each field that answers the record another points at. Under a list that is one",
   "/// for each record of the page.",
+  ...(joins
+    ? [
+        "///",
+        "/// A record a gateway asks for by its key (`_entities`) is one, and what is asked of",
+        "/// it counts towards `MAX_COST` once for each such record. They are counted as they",
+        "/// were sent, in the variables too, before any is looked for.",
+      ]
+    : []),
   `pub const MAX_CALLS: usize = ${grouped(GRAPH_LIMITS.calls)};`,
   "/// How many of those may be for a list. A record is read by its key, which a",
   "/// database answers from an index. A list is a page and a count of every record it",
@@ -273,6 +307,14 @@ const limitsOf = ({ writes, addressed }: GraphHandling): readonly string[] => [
         "/// The characters of the version a write is held to (`ifMatch`). A version is 18.",
         "/// One over this is not read, and names no version (`matched`).",
         `pub const MAX_MATCH: usize = ${grouped(GRAPH_LIMITS.match)};`,
+      ]
+    : []),
+  ...(subgraph
+    ? [
+        "/// The characters of a name a request gives a field of a record. It is written in",
+        "/// the answer once for every record it is asked of, so one as long as a document has",
+        "/// room for would be an answer of little else.",
+        `pub const MAX_NAME: usize = ${grouped(GRAPH_LIMITS.name)};`,
       ]
     : []),
   "",
@@ -503,7 +545,7 @@ const graphSource = (
   handling: GraphHandling,
   from: string | undefined,
 ): string => {
-  const { identifies, keeps, keepsReads, versioned } = handling;
+  const { identifies, keeps, keepsReads, versioned, subgraph, joins } = handling;
   const bounds = served.map(
     ({ parameter, module, repository }) => `${parameter}: ${module}::repository::${repository},`,
   );
@@ -531,6 +573,23 @@ const graphSource = (
           "//! A field that answers a record or a page, and one that writes, asks the handler",
           "//! its own route asks.",
         ]),
+    ...(subgraph
+      ? [
+          "//!",
+          "//! It is a subgraph: a gateway joins its schema to those of other services, and asks",
+          "//! it on their callers' behalf. So it answers a gateway its schema, to compose",
+          ...(joins
+            ? [
+                "//! (`_service`), and the records another service's answer holds the keys of",
+                "//! (`_entities`). Each of those is a read of that record, asked of the handler its",
+                "//! route asks, as whoever is calling.",
+              ]
+            : [
+                "//! (`_service`). It has no record to be asked for by its key: no resource of it has",
+                "//! both a `read` and a key the schema can say.",
+              ]),
+        ]
+      : []),
     "",
     // The app's names among the module's own. The list ends with a blank line.
     ...graphImports(handling).slice(0, -1),
@@ -611,6 +670,17 @@ const graphSource = (
     ...roots("list"),
     "];",
     "",
+    ...(schema.subgraph === undefined || !joins
+      ? []
+      : [
+          "/// The types a gateway may ask a record of by its key, and the field the key is in.",
+          "const ENTITIES: &[(&str, &str)] = &[",
+          ...schema.subgraph.entities.map(
+            ({ resource, key }) => `(${rustString(resource)}, ${rustString(key)}),`,
+          ),
+          "];",
+          "",
+        ]),
     ...(schema.mutation.length === 0
       ? []
       : [
@@ -964,7 +1034,7 @@ const askedOf = (
 
 /** What this graph has to do beside answering, from what its schema offers. */
 const handlingOf = (
-  { mutation, versions }: GraphSchema,
+  { mutation, versions, subgraph }: GraphSchema,
   served: readonly AxumGraphServed[],
   audited: Audited | undefined,
 ): GraphHandling => {
@@ -979,6 +1049,8 @@ const handlingOf = (
     takesInput: asked.some(({ takesInput }) => takesInput),
     deletes: mutation.some(({ operation }) => operation === "remove"),
     versioned: versions.map(({ type }) => type),
+    subgraph: subgraph !== undefined,
+    joins: (subgraph?.entities ?? []).length > 0,
   };
 };
 
@@ -987,6 +1059,7 @@ export const emitAxumGraph = ({
   audited,
   audit,
   logs = DEFAULT_AXUM_LOGS,
+  subgraph = false,
 }: AxumGraphInput): AxumGraphOutput => {
   // No resource at all is the schema's to refuse, in the words a TypeScript
   // project hears (`graphql/nothing-to-ask`).
@@ -994,7 +1067,10 @@ export const emitAxumGraph = ({
 
   if (refusals.length > 0) return { folder: GRAPH_FOLDER, files: [], diagnostics: refusals };
 
-  const schema = graphSchemaOf(served.map(({ resource }) => resource));
+  const schema = graphSchemaOf(
+    served.map(({ resource }) => resource),
+    { subgraph },
+  );
 
   if (schema.kind === "failed") {
     return { folder: GRAPH_FOLDER, files: [], diagnostics: schema.diagnostics };

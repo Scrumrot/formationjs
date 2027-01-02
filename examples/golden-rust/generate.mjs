@@ -158,7 +158,13 @@ execFileSync(process.execPath, [cli, "sync", "--force"], {
 // somebody else, a product, whose key its client chooses, and an oddity, which
 // anyone may write. The same project with its routes in TypeScript is typescript/guarded,
 // from the same schemas and the same rules.
-["./guarded", "./typescript/guarded"].forEach((project) =>
+//
+// And the linked project's four resources again, under the guarded project's
+// rules and with reads on record, as a federated subgraph (joined/). It is made by
+// sync alone, its graph with the rest, so what the CLI writes of a Rust subgraph is
+// what the spec asks (spec/subgraph.test.ts). Its twin in TypeScript is
+// examples/golden-api/joined/hono: the same schemas and the same rules.
+["./guarded", "./typescript/guarded", "./joined"].forEach((project) =>
   execFileSync(process.execPath, [cli, "sync", "--force"], {
     stdio: "inherit",
     cwd: fileURLToPath(new URL(project, import.meta.url)),
@@ -199,9 +205,10 @@ own.forEach((args) =>
 // two operations, and `graphSchemaOf` then makes a schema with no `Mutation`.
 // So the module a graph with nothing to write has is held here too.
 //
-// The emitters are called here and not through the CLI. The registry refuses
-// "graphql" beside axum by name until what is written for it has been reviewed.
+// The emitters are called here and not through the CLI: these three were made before it
+// wrote a graph beside axum, and the second is over resources that are no one project.
 // What the CLI adds to a file is added here, in its words.
+// A graph the CLI wrote is in joined/.
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 

@@ -22,6 +22,7 @@
     "@formationjs/ingest-json-schema": "workspace:*",
     "@formationjs/resource": "workspace:*",
     "@formationjs/server-kit": "workspace:*",
+    "@theguild/federation-composition": "^0.30.0",
     "@types/node": "^22.20.7",
     "@types/pg": "^8.23.1",
     "pg": "^8.23.1",

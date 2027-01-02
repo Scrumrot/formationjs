@@ -358,12 +358,26 @@ describe("create --graphql", () => {
         expect(
           (await json<ProjectConfig>(join(root, "formation.config.json"))).server.graphql,
         ).toBe("subgraph");
-        expect((await json<Listed>(join(root, "package.json"))).dependencies).toMatchObject({
-          [GRAPH_DEPENDENCY.name]: GRAPH_DEPENDENCY.range,
-        });
-        expect(await readFile(join(root, "src/graphql/schema.ts"), "utf8")).toMatch(
-          /specs\.apollo\.dev\/federation\/v2\.3.*@key\(fields: /s,
-        );
+
+        const inRust = apiFrameworks[api as ApiFrameworkId].language === "rust";
+
+        if (inRust) {
+          const manifest = await readFile(join(root, "Cargo.toml"), "utf8");
+
+          GRAPH_CRATES.forEach(({ name, range }) => {
+            expect(manifest).toContain(`\n${name} = "${range}"\n`);
+          });
+        } else {
+          expect((await json<Listed>(join(root, "package.json"))).dependencies).toMatchObject({
+            [GRAPH_DEPENDENCY.name]: GRAPH_DEPENDENCY.range,
+          });
+        }
+        expect(
+          await readFile(
+            join(root, inRust ? "src/app/graphql/schema.rs" : "src/graphql/schema.ts"),
+            "utf8",
+          ),
+        ).toMatch(/specs\.apollo\.dev\/federation\/v2\.3.*@key\(fields: /s);
 
         const synced = await executeSync(run, root);
 

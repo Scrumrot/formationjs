@@ -2577,6 +2577,16 @@ time is asked again once the caller is known: a mutation whose caller is identif
 after the time is up is not made, and is on record as the `408` its caller was answered,
 as for a route.
 
+With `"graphql": "subgraph"` it is that and a subgraph of Apollo Federation 2, which a gateway
+joins to other services. It uses the same two crates. Besides what a graph answers, it
+answers its own schema (`_service { sdl }`), to anybody, and records by their keys
+(`_entities(representations: ...)`). Each of those is a read by the handler its route asks,
+with the same access rule, and counts as one of the 201 reads a request may make: set the
+gateway's batches to that. A field of a record may have one alias, of 64 characters at most.
+A key that is a whole number past 2^53 has to be sent as text. Let only the gateway reach
+it, and have the gateway pass on who is calling, since the service decides for itself who
+may read what.
+
 ## Who is calling
 
 Every request carries a token an identity provider signed, and the service checks it:

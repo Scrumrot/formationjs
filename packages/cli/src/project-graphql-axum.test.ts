@@ -331,6 +331,70 @@ describe("a Rust project that answers GraphQL", () => {
     }));
 });
 
+// What a gateway asks besides, and what of it only the schema can refuse: both are
+// the server kit's to say, so what is asked here is that a Rust project hears it.
+describe("a Rust project that is a subgraph", () => {
+  const joined =
+    (resource: Json = {}): Said =>
+    (given) => {
+      const config = graphed({}, resource)(given) as Config;
+
+      return { ...config, server: { ...config.server, graphql: "subgraph" } };
+    };
+
+  it("has the modules of a graph, and only the schema and what answers say more", () =>
+    inService({ graphql: "graph" }, async ({ root, created, saying }) => {
+      const manifest = await readFile(join(root, "Cargo.toml"), "utf8");
+      const ran = await saying(joined(), false);
+
+      expect(errors(ran)).toEqual([]);
+      expect(changed(ran)).toEqual([GRAPH, "src/app/graphql/schema.rs"]);
+      expect(contentOf(ran, "src/app/graphql/schema.rs")).toContain(
+        'type Task @key(fields: "id") {',
+      );
+      expect(contentOf(ran, GRAPH)).toContain("_entities");
+      expect(contentOf(created, GRAPH)).not.toMatch(/_entities|_service|representation/i);
+      // The same crates, in the same words.
+      expect(await readFile(join(root, "Cargo.toml"), "utf8")).toBe(manifest);
+    }));
+
+  it("is refused where two things of its schema would have one name", () =>
+    inService({}, async ({ saying }) => {
+      const refused = await saying((given) => {
+        const config = joined()(given) as Config;
+
+        // The list of "Task" and one record of "Tasks" are both asked for as "tasks".
+        return {
+          ...config,
+          resources: config.resources.flatMap((task) => [
+            task,
+            { ...task, name: "Tasks", plural: "TaskRows" },
+          ]),
+        };
+      });
+
+      expect(errors(refused).map(({ code }) => code)).toEqual(["graphql/name-taken"]);
+      expect(changed(refused)).toEqual([]);
+    }));
+
+  it("says so where a key is no name a gateway could ask by", () =>
+    inService({}, async ({ saying, schema }) => {
+      await schema((given) => ({
+        ...given,
+        properties: { ...(given["properties"] as Json), "a-b": { type: "string" } },
+        required: [...(given["required"] as readonly string[]), "a-b"],
+      }));
+
+      const ran = await saying(joined({ key: "a-b", operations: ["read"] }));
+      const said = ran.diagnostics.filter(({ code }) => code === "graphql/entity-unkeyed");
+
+      expect(errors(ran)).toEqual([]);
+      expect(said.map(({ message }) => message)).toEqual([
+        expect.stringContaining('its key is "a-b"'),
+      ]);
+    }));
+});
+
 describe("the crates of a Cargo.toml", () => {
   it("finds one wherever Cargo reads it for the crate itself, and nowhere else", () => {
     const listed = [

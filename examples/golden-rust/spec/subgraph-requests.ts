@@ -7,10 +7,10 @@ import type { Request } from "./graphql-requests";
 // linked one's four resources under the rules of the guarded one, with reads on
 // record: `examples/golden-api/joined`, which `src/subgraph.test.ts` there asks.
 //
-// No Rust service and no Java one is a subgraph yet. The list is here, beside
-// the ones the Rust service is held to, so that each is sent the same when it is.
-// The body is written out, which `graphql-requests.ts` does not do: a service in
-// another language can be held to it with no TypeScript one beside it.
+// The Rust service is sent the same (`subgraph.test.ts`, beside this). No Java one
+// is a subgraph yet. The body is written out, which `graphql-requests.ts` does not
+// do: a service in another language can be held to it with no TypeScript one beside
+// it.
 //
 // The records are the ones `staffed` makes (`graphql-asking.ts`), and `<core>`
 // and the like stand for their keys.
@@ -317,6 +317,14 @@ export const COUNTED: readonly SubgraphRequest[] = [
     "query",
     "Asks for more than 10000 fields in all, counting each for every record it is asked of",
   ),
+  // Over by what the representations count by themselves, one each: the field, and for
+  // each record its fragment and the 48 fields in it, come to 9,850.
+  refused(
+    "as many fields, counting each representation as one",
+    routed(`... on Badge { ${"code ".repeat(48)}}`, repeated(MAX_CALLS, badge("B-1"))),
+    "query",
+    "Asks for more than 10000 fields in all, counting each for every record it is asked of",
+  ),
   refused(
     "the schema about itself",
     { query: "{ _service { sdl } __schema { queryType { name } } }" },
@@ -519,6 +527,13 @@ export const MISNAMED: readonly SubgraphRequest[] = [
     [1, 56],
   ),
   misnamed("a name longer than one may be", { query: ofBob(`${long(MAX_NAME + 1)}: name`) }),
+  // A key may have two names. Each is held to the length, the second as the first.
+  misnamed("a second name for the key that is longer than one may be", {
+    query: ofBob(`a: id ${long(MAX_NAME + 1)}: id`),
+  }),
+  misnamed("a first name for the key that is longer than one may be", {
+    query: ofBob(`${long(MAX_NAME + 1)}: id a: id`),
+  }),
   misnamed("how many a page is of", { query: "{ badges { many: total } }" }),
   misnamed("the records of a page", { query: "{ badges { all: items { code } } }" }),
   misnamed("the type of a record, asked of no type", routed("kind: __typename", [badge("B-1")])),
@@ -588,3 +603,108 @@ export const onRecord = (statuses: readonly number[]): readonly Entry[] =>
     { resource: "members", operation: "read", key: "<ada>" },
     { resource: "teams", operation: "read", key: NOT_THERE },
   ].map((entry, at) => ({ ...entry, status: statuses[at] }));
+
+const fields = Array.from(
+  { length: 150 },
+  (_, at) => `e${at}: _entities(representations: $r) { __typename }`,
+).join(" ");
+const wide = Object.fromEntries(Array.from({ length: 7_000 }, (_, at) => [`k${at}`, 1]));
+
+/**
+ * What is refused at once, however its representations and the fields that take
+ * them are multiplied: each is as much work as a document and a body have room to
+ * ask for, in a way of its own.
+ */
+export const MULTIPLIED: readonly unknown[] = [
+  // As many of them as a body has room for, handed to every field.
+  {
+    query: `query ($r: [_Any!]!) { ${fields} }`,
+    variables: { r: Array(40_000).fill(1) },
+  },
+  // One with as many names as a body has room for, named as often as a document can.
+  {
+    query: `query ($a: _Any!) { _entities(representations: [${"$a ".repeat(2_500)}]) { __typename } }`,
+    variables: { a: { __typename: "Badge", code: "B-1", ...wide } },
+  },
+  // The same with a key as long as a body has room for: what is put on record of a
+  // key is cut from it, and is not to be cut once for each time it is named.
+  {
+    query: `query ($a: _Any!) { _entities(representations: [${"$a ".repeat(2_500)}]) { __typename } }`,
+    variables: { a: { __typename: "Badge", code: "\u20ac".repeat(31_000) } },
+  },
+  // A selection on what every one of them is, unfolding, with none of them there:
+  // a selection counts for one record where there are none.
+  {
+    query: `query ($r: [_Any!]!) { _entities(representations: $r) { ...F0 } } ${Array.from({ length: 24 }, (_, at) => `fragment F${at} on _Entity { ...F${at + 1} ...F${at + 1} }`).join(" ")} fragment F24 on _Entity { __typename }`,
+    variables: { r: [] },
+  },
+  // A selection on types none of them is of, unfolding.
+  {
+    query: `query ($r: [_Any!]!) { _entities(representations: $r) { ...F0 } } ${Array.from({ length: 24 }, (_, at) => `fragment F${at} on Team { ...F${at + 1} ...F${at + 1} }`).join(" ")} fragment F24 on Team { id }`,
+    variables: { r: [] },
+  },
+  // Records inside one another, four to each and ten deep, every one a place of its
+  // own in the answer: what the walk keeps the names of is made for each visit.
+  {
+    query: `{ team(id: "x") { ...F0 } } ${Array.from({ length: 10 }, (_, at) => `fragment F${at} on Team { ${Array.from({ length: 4 }, (_, one) => `n${one}: x${one} { ...F${at + 1} }`).join(" ")} }`).join(" ")} fragment F10 on Team { id }`,
+  },
+  // One record asked for thirteen hundred fields, eight times over: what it keeps of
+  // them is looked in at every visit, and would be this as well if it were copied.
+  {
+    query: `{ team(id: "x") { ${"...A ".repeat(8)}} } fragment A on Team { ${Array.from({ length: 1_300 }, (_, at) => `x${at.toString(36)}`).join(" ")} }`,
+  },
+  // One field of one record under seven hundred names, which is refused for that.
+  {
+    query: `{ team(id: "x") { ${Array.from({ length: 700 }, (_, at) => `a${at}: name`).join(" ")} } }`,
+  },
+  // Fields of one name nested in themselves, under another name, which is what
+  // takes the library longest to hold to the schema.
+  { query: `{ team(id: "x") { ${"a:b{a:b{a:b{a:b}}} ".repeat(440)} } }` },
+  // A list written in the document, which is read where it stands, under a field
+  // with nothing asked of it, in a fragment that is spread thousands of times. Its
+  // representations have to count as they are read: nothing below them does.
+  {
+    query: `{ ...D } fragment A on Query { _entities(representations: [${"{}".repeat(3_800)}]) } ${["B", "C", "D"].map((name, at) => `fragment ${name} on Query { ${`...${"ABC"[at]} `.repeat(17)}}`).join(" ")}`,
+  },
+];
+
+/** A value as large as a body may hold, which a document has room to ask for a thousand times over. */
+export const LARGE = "L".repeat(90_000);
+
+const room = 7_700;
+const aliases = (from: number, to: number): string =>
+  Array.from({ length: to - from }, (_, at) => `n${from + at}:name`).join(" ");
+/** How many names that is, with room to spare. */
+export const MANY = Math.floor(room / aliases(1_000, 1_001).length / 1.2);
+
+/** One field of one record under as many names as a document has room for, in each way it can be asked for again. */
+export const aliased = (id: string, ada: string): readonly unknown[] => {
+  const all = aliases(0, MANY);
+  const half = Math.floor(MANY / 2);
+  const team = [{ __typename: "Team", id }];
+
+  return [
+    { query: `{ team(id: "${id}") { ${all} } }` },
+    {
+      query: `{ team(id: "${id}") { ...A ...B } } fragment A on Team { ${aliases(0, half)} } fragment B on Team { ${aliases(half, MANY)} }`,
+    },
+    {
+      query: `{ team(id: "${id}") { ${Array.from({ length: 300 }, (_, at) => `...{n${at}:name}`).join(" ")} } }`,
+    },
+    // One field of each: no selection has the same field twice, and the record has.
+    {
+      query: `{ member(id: "${ada}") { ${Array.from({ length: 180 }, (_, at) => `team { n${at}: name }`).join(" ")} } }`,
+    },
+    { query: `{ member(id: "${ada}") { team { ${all} } } }` },
+    { query: `{ teams { items { ${all} } } }` },
+    routed(`... on Team { ${all} }`, team),
+    routed(Array.from({ length: 200 }, (_, at) => `... on Team { n${at}: name }`).join(" "), team),
+    // As many records of one key, which is one record read once.
+    routed("... on Team { a: name b: name }", repeated(200, { __typename: "Team", id })),
+  ];
+};
+
+/** A page of records in each of ten lists, one field of each record under this name. */
+export const pageUnder = (name: string): unknown => ({
+  query: `{ ${Array.from({ length: 10 }, (_, at) => `l${at}: badges(limit: 200) { ...P }`).join(" ")} } fragment P on BadgePage { items { ${name}: code } }`,
+});

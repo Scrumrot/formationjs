@@ -118,6 +118,7 @@ const GENERATED = {
     "examples/golden-rust/linked",
     "examples/golden-rust/followed",
     "examples/golden-rust/guarded",
+    "examples/golden-rust/joined",
     "examples/golden-rust/typescript",
     "examples/golden-rust/web",
     // Written by that example's generate and kept in the forms example,

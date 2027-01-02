@@ -71,7 +71,7 @@ describe("resolving the server half of a stack", () => {
       server: { api: "spring", database: "postgres", graphql: "graph" },
     });
     expect(messages({ api: "spring", database: "postgres", graphql: "subgraph" }).join()).toMatch(
-      /graphql "subgraph" is built beside --api hono, express or fastify,.*Beside --api spring it is on the roadmap/,
+      /graphql "subgraph" is built beside --api hono, express, fastify or axum,.*Beside --api spring it is on the roadmap/,
     );
     expect(messages({ api: "spring", database: "postgres", mcp: "tools" }).join()).toMatch(
       /mcp "tools" is built beside --api .*Beside --api spring it is on the roadmap/,
@@ -191,24 +191,17 @@ describe("resolving the server half of a stack", () => {
     expect(messages({ database: "postgres", graphql: "graph" })).toEqual([
       'graphql "graph" is served beside a service\'s routes, through the handlers they ask, so it needs --api hono, express, fastify, axum or spring beside it.',
     ]);
-    // As a subgraph it is built beside the three that run TypeScript, and is
-    // refused by name beside the other two, where a graph is built and this is
-    // not. The words say where it is, so the way on is in the message.
-    (["hono", "express", "fastify"] as const).forEach((api) => {
+    // As a subgraph it is built beside the same four, and refused by name beside
+    // the one a graph is refused beside.
+    (["hono", "express", "fastify", "axum"] as const).forEach((api) => {
       expect(resolveServer({ api, database: "postgres", graphql: "subgraph" })).toEqual({
         kind: "valid",
         server: { api, database: "postgres", graphql: "subgraph" },
       });
     });
-    expect(
-      (["axum", "spring"] as const).map((api) =>
-        messages({ api, database: "postgres", graphql: "subgraph" }),
-      ),
-    ).toEqual(
-      ["axum", "spring"].map((api) => [
-        `graphql "subgraph" is built beside --api hono, express or fastify, where it answers queries and mutations. Beside --api ${api} it is on the roadmap but not implemented yet.`,
-      ]),
-    );
+    expect(messages({ api: "spring", database: "postgres", graphql: "subgraph" })).toEqual([
+      'graphql "subgraph" is built beside --api hono, express, fastify or axum, where it answers queries and mutations. Beside --api spring it is on the roadmap but not implemented yet.',
+    ]);
     expect(messages({ api: "hono", graphql: "/graphql" })).toEqual([
       'Unknown graphql "/graphql". Known: none, graph, subgraph.',
     ]);
@@ -223,7 +216,7 @@ describe("resolving the server half of a stack", () => {
     expect(graphIds.map((id) => [id, graphs[id].status, graphs[id].frameworks])).toEqual([
       ["none", "available", []],
       ["graph", "available", ["hono", "express", "fastify", "axum", "spring"]],
-      ["subgraph", "available", ["hono", "express", "fastify"]],
+      ["subgraph", "available", ["hono", "express", "fastify", "axum"]],
     ]);
   });
 
@@ -292,7 +285,9 @@ describe("resolving the server half of a stack", () => {
       about({ mcp: "a", graphql: "b", auth: "c", client: "d", database: "e", api: "f" }),
     ).toEqual(["api", "database", "client", "auth", "graphql", "mcp"]);
     expect(about({ api: "hono", database: "mysql" })).toEqual(["database"]);
-    expect(about({ api: "axum", graphql: "subgraph" })).toEqual(["graphql"]);
+    expect(about({ api: "spring", database: "postgres", graphql: "subgraph" })).toEqual([
+      "graphql",
+    ]);
     expect(about({ api: "express", mcp: "tools" })).toEqual(["mcp"]);
     expect(about({ database: "postgres", client: "fetch" })).toEqual(["client"]);
     expect(about({ database: "postgres", auth: "oidc" })).toEqual(["auth"]);

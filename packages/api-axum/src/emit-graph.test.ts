@@ -1,7 +1,12 @@
 import type { FieldNode, FieldShape } from "@formationjs/core";
 import type { Access, Resource, ResourceOptions } from "@formationjs/resource";
 import { EVERY_RECORD, resourceFromForm, targetFromForm } from "@formationjs/resource";
-import { GRAPH_LIMITS, graphSchemaOf, graphSchemaText } from "@formationjs/server-kit";
+import {
+  GRAPH_LIMITS,
+  graphFederationText,
+  graphSchemaOf,
+  graphSchemaText,
+} from "@formationjs/server-kit";
 import { describe, expect, it } from "vitest";
 
 import type { AxumGraphInput, AxumGraphOutput, AxumGraphServed } from "./index.js";
@@ -11,7 +16,8 @@ import { emitAxumGraph, emitAxumResource } from "./index.js";
 // written service answers is held to the TypeScript one's answers where there
 // is a Rust compiler to build it: `examples/golden-rust/spec/graphql.test.ts`,
 // `graphql-callers.test.ts` beside it for who is calling and the record, and
-// `graphql-writes.test.ts` for what is stored.
+// `graphql-writes.test.ts` for what is stored. What a subgraph answers is asked by
+// `subgraph.test.ts`.
 
 const field = (
   name: string,
@@ -367,6 +373,107 @@ describe("what a mutation asks", () => {
 
     expect(graph).toContain('("createTeam", {');
     expect(graph).not.toMatch(/replaceTeam|reviseTeam|deleteTeam|MAX_MATCH|if_match/);
+  });
+});
+
+describe("a subgraph", () => {
+  const LISTED: ResourceOptions = { operations: ["list"] };
+  const KEPT: Partial<AxumGraphInput> = { ...RECORD, audited: "reads-and-writes" };
+  const source = (output: AxumGraphOutput): string => {
+    expect(output.diagnostics).toEqual([]);
+
+    return file(output, "graph.rs");
+  };
+  /** Every word only a subgraph has, in the schema or in what answers. */
+  const ONLY =
+    /_entities|_service|_Any|_Entity|FEDERATION|ENTITIES|MAX_NAME|represent|gateway|@key/i;
+
+  it("holds the schema the TypeScript one has, and apart from it what the specification adds", () => {
+    const entries = [written(TEAM), MEMBER];
+    const outcome = graphSchemaOf(resourcesOf(entries), { subgraph: true });
+
+    if (outcome.kind === "failed") throw new Error("the schema did not derive");
+
+    const schema = file(emit(entries, { ...RECORD, subgraph: true }), "schema.rs");
+
+    expect(graphSchemaText(outcome.value)).toContain('type Team @key(fields: "id") {');
+    expect(schema).toContain(graphSchemaText(outcome.value));
+    expect(graphFederationText(outcome.value)).toContain("union _Entity = Team | Member");
+    expect(schema).toContain(graphFederationText(outcome.value));
+  });
+
+  // What the committed graphs are held to byte for byte by the run that writes the
+  // examples again. Here it is every shape of one: nothing of a subgraph is in it.
+  it("is asked for by name: a graph is what it was, whatever it is of", () => {
+    const shapes: readonly (readonly [readonly Entry[], Partial<AxumGraphInput>])[] = [
+      [[TEAM], {}],
+      [[TEAM, MEMBER], KEPT],
+      [[written(TEAM), written(MEMBER)], RECORD],
+      [[written(TEAM), written(MEMBER)], KEPT],
+      [[{ ...TEAM, options: LISTED }], {}],
+    ];
+
+    shapes.forEach(([entries, more]) => {
+      const graph = emit(entries, more);
+      const joined = emit(entries, { ...more, subgraph: true });
+
+      expect(graph.files).toHaveLength(4);
+      expect(emit(entries, { ...more, subgraph: false })).toEqual(graph);
+      graph.files.forEach(({ content }) => expect(content).not.toMatch(ONLY));
+      // And the other two files know nothing of it.
+      expect(joined.files.map(({ path }) => path)).toEqual(graph.files.map(({ path }) => path));
+      ["mod.rs", "routes.rs"].forEach((path) => expect(file(joined, path)).toBe(file(graph, path)));
+      expect(file(joined, "graph.rs")).toMatch(ONLY);
+    });
+  });
+
+  it("is asked for the record of each type that is read by its key, and for no other", () => {
+    const graph = source(
+      emit([TEAM, { ...MEMBER, options: LISTED }, { ...MEMBER, name: "Guest" }], {
+        subgraph: true,
+      }),
+    );
+
+    expect(graph).toContain(
+      'const ENTITIES: &[(&str, &str)] = &[\n("Team", "id"),\n("Guest", "id"),\n];',
+    );
+    // By the field's own way to a handler, and by no other.
+    expect(graph.match(/handlers::read\(/g)).toHaveLength(2);
+  });
+
+  // Where reads are on record, what a request names is gone through for that, and who
+  // is calling is asked where any of it asks. Where they are not, this is all there is.
+  it("has who is calling asked for a record that asks, in a project that keeps no reads too", () => {
+    const over = (more: Partial<AxumGraphInput>): string =>
+      source(
+        emitAxumGraph({
+          served: servedOf([TEAM, MEMBER]).map((one) =>
+            one.resource.name === "Team" ? { ...one, ...signedIn("crate::app") } : one,
+          ),
+          subgraph: true,
+          ...more,
+        }),
+      );
+
+    [over({}), over(KEPT)].forEach((graph) => {
+      expect(graph).toContain("asks: counts.keys().any(|of| guarded(of)),");
+      expect(graph).toContain("self.sum.asks |= self.lists[list].asks;");
+      expect(graph).toContain("handlers::read(&by.caller, &*repository, &key).await");
+    });
+    expect(source(emit([TEAM], { subgraph: true }))).not.toMatch(/guarded|asks \|=/);
+  });
+
+  it("holds a name to the length the TypeScript service does", () => {
+    expect(source(emit([TEAM], { subgraph: true }))).toContain(
+      `pub const MAX_NAME: usize = ${GRAPH_LIMITS.name};`,
+    );
+  });
+
+  it("with nothing that is read by a key answers its schema, and has no record to be asked for", () => {
+    const graph = source(emit([{ ...TEAM, options: LISTED }], { ...KEPT, subgraph: true }));
+
+    expect(graph).toContain("_service");
+    expect(graph).not.toMatch(/_entities|_Any|ENTITIES|representation/i);
   });
 });
 

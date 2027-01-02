@@ -3196,6 +3196,9 @@ const graphOf = (
  * A module of a crate has to be declared by another. `src/lib.rs` is the
  * project's own file, which no sync writes, so the app module declares it, and
  * a child of `src/app.rs` is in `src/app/`.
+ *
+ * A subgraph is the same modules with what a gateway asks besides, as it is of a
+ * TypeScript project.
  */
 const axumGraphOf = (
   config: ProjectConfig,
@@ -3211,6 +3214,7 @@ const axumGraphOf = (
   );
   const { audit, audited, logs } = written[0] ?? {};
   const { files, folder, mount, diagnostics } = emitAxumGraph({
+    subgraph: config.server.graphql === "subgraph",
     served: written.map(({ resource, module, access, records }) => ({
       resource,
       module,

@@ -133,8 +133,8 @@ const MIGRATION = fileURLToPath(
   new URL("../guarded/migrations/0001_create_tables.sql", import.meta.url),
 );
 
-/** The TypeScript service over PostgreSQL, in a schema of its own that goes when the case does. */
-export const inTheirPostgres = async (url: string, graph?: MakeGraph): Promise<Service> => {
+/** What a TypeScript service asks PostgreSQL through: a schema of its own, with the tables a migration makes, that goes when the case does. */
+export const inTheirSchema = async (url: string, migration: string): Promise<Pool> => {
   const schema = `golden_rust_callers_${process.pid}_${Date.now()}`;
   const client = new Client({ connectionString: url });
   const pool = new Pool({ connectionString: url, max: 4, options: `-c search_path=${schema}` });
@@ -146,12 +146,19 @@ export const inTheirPostgres = async (url: string, graph?: MakeGraph): Promise<S
     await client.query(`drop schema if exists "${schema}" cascade`);
     await client.end();
   });
-  await pool.query(readFileSync(MIGRATION, "utf8"));
+  await pool.query(readFileSync(migration, "utf8"));
 
-  return servedBy(postgresRepositories(pool), graph);
+  return pool;
 };
 
-const inRust = async (environment: Readonly<Record<string, string>> = {}): Promise<Service> => {
+/** The TypeScript service over PostgreSQL. */
+export const inTheirPostgres = async (url: string, graph?: MakeGraph): Promise<Service> =>
+  servedBy(postgresRepositories(await inTheirSchema(url, MIGRATION)), graph);
+
+/** The Rust service, which serves the guarded project unless `environment` says another. */
+export const inRust = async (
+  environment: Readonly<Record<string, string>> = {},
+): Promise<Service> => {
   const { ask, printed } = await rustServiceHeard({
     GOLDEN_APP: "graphql-guarded",
     ...environment,
@@ -187,6 +194,15 @@ const inRust = async (environment: Readonly<Record<string, string>> = {}): Promi
 
 const schemas: string[] = [];
 
+/** What tells a Rust service to keep its records in PostgreSQL: in a schema of its own, that goes when the file is done. */
+export const inItsOwnSchema = (url: string): Readonly<Record<string, string>> => {
+  const schema = `golden_rust_callers_${process.pid}_rust_${schemas.length + 1}`;
+
+  schemas.push(schema);
+
+  return { GOLDEN_DATABASE_URL: url, GOLDEN_SCHEMA: schema };
+};
+
 /** Both services over one kind of storage, each with nothing in it. */
 export type Both = readonly [
   name: string,
@@ -195,16 +211,7 @@ export type Both = readonly [
 
 const overPostgres = (url: string): Both => [
   "in Postgres",
-  async () => {
-    const schema = `golden_rust_callers_${process.pid}_rust_${schemas.length + 1}`;
-
-    schemas.push(schema);
-
-    return [
-      await inTheirPostgres(url),
-      await inRust({ GOLDEN_DATABASE_URL: url, GOLDEN_SCHEMA: schema }),
-    ];
-  },
+  async () => [await inTheirPostgres(url), await inRust(inItsOwnSchema(url))],
 ];
 
 export const storages: readonly Both[] = [

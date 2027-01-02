@@ -1,6 +1,6 @@
 {
   "configures-itself.mdx": {
-    "packages/cli/src/config-schema.ts": "4c389cbb315e4d99"
+    "packages/cli/src/config-schema.ts": "17ab963cbb52ba4f"
   },
   "getting-started.mdx": {
     "README.md#Use it": "4e775c66c1b6e46b",
@@ -60,7 +60,7 @@
     "packages/project/templates/service/base/README.md#What is not here": "4d639d2e849405c4",
     "packages/project/templates/service/base/README.md#Where it listens, and for how long": "64bfa585e6b793d3",
     "packages/project/templates/service/base/README.md#What it is made of": "8e282fe9f3540773",
-    "laws/README.md#What is held": "396420c6a905a0fd"
+    "laws/README.md#What is held": "d1ea93901bd160a1"
   },
   "guides/who-changed-what.md": {
     "packages/project/templates/fullstack/base/README.md#Who changed what": "4faf75b5216619ce",
@@ -71,10 +71,10 @@
   "index.mdx": {},
   "reference/commands.md": {},
   "reference/configuration.md": {
-    "skills/formation/reference/config.md#The config file": "77f3f3ddee4d683e"
+    "skills/formation/reference/config.md#The config file": "91fc9429042855c9"
   },
   "reference/glossary.md": {
-    "skills/formation/reference/config.md#The config file": "77f3f3ddee4d683e"
+    "skills/formation/reference/config.md#The config file": "91fc9429042855c9"
   },
   "reference/stacks.md": {},
   "reference/templates.md": {

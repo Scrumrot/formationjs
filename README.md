@@ -315,8 +315,8 @@ key by hand, and writes those files in the same run. `--mcp` has no package to l
 nothing is left to add by hand: the
 project's next `formation sync` writes nothing and asks for no package. Eight projects
 made this way are kept in this repository, and formation's own checks compile each and
-run its tests. Three of them answer GraphQL from Rust: `examples/golden-app-axum-oidc`,
-`examples/golden-app-axum-fullstack` and `examples/golden-app-axum-single`. Three are
+run its tests. Three of them answer GraphQL from Rust: `examples/golden-app-axum-oidc` (as a
+subgraph), `examples/golden-app-axum-fullstack` and `examples/golden-app-axum-single`. Three are
 `service` with `--graphql graph`, one to a framework:
 `examples/golden-app-oidc` on Hono with `--auth oidc`, `examples/golden-app-express`
 and `examples/golden-app-fastify`. The one on Hono has `--mcp tools` as well.
@@ -2893,7 +2893,7 @@ Not built: a list that is followed (subscriptions), and Java (Spring Boot).
 
 #### A federated subgraph
 
-From 0.9.0 a project on Hono, Express or Fastify can be a subgraph of Apollo Federation 2:
+From 0.9.0 a project on Hono, Express, Fastify or Axum can be a subgraph of Apollo Federation 2:
 one of several services whose schemas a gateway joins into one. Say `"subgraph"` where the
 project would say `"graph"`, or create it so:
 
@@ -2911,7 +2911,8 @@ same handlers, and three things besides:
   (`graphql/entity-unkeyed`).
 - **`_service { sdl }`** answers the schema's text, which is what a gateway's schema is
   composed from. It is answered to anybody, in a project that identifies its callers too,
-  and it is the text in `src/graphql/schema.ts`. `__schema` and `__type` stay refused.
+  and it is the text in `src/graphql/schema.ts` (`src/app/graphql/schema.rs` in Rust).
+  `__schema` and `__type` stay refused.
 - **`_entities(representations: ...)`** answers the record each representation names, in the
   order they were sent. Each is a read by the resource's own handler: the access rules, the
   record rules and the entry on record are the ones of its route. A record that is not
@@ -2928,6 +2929,9 @@ batches to that.
 A representation is its `__typename` and its key, and nothing else. Anything else refuses
 the whole request with a 422 before any record is read, and says where and not what: the
 gateway has composed a schema this service does not have.
+
+A key that is a whole number past 2^53 is refused the same way, since it may be read as
+another record's. Send it as text.
 
 A subgraph is meant to be reached by its gateway, and not by browsers. Keep it on a network
 only the gateway is on, and have the gateway pass on who is calling (the `Authorization`
@@ -2962,12 +2966,23 @@ What to know before joining one:
   `@requires`, `@provides`, `@override`, a key of several fields, or a field that points at
   an entity of another service.
 - No gateway is written. One is run in formation's own tests: `@graphql-tools/federation`
-  6.0, over two generated services and one written by hand, composed with
+  6.0, over two generated services in TypeScript and one written by hand, composed with
   `@theguild/federation-composition`. It asks for records by their keys, as each kind of
   caller, and what it sends the service is held beside what it answers. Apollo's gateway and
-  router were not run.
+  router were not run, and no gateway was run over a service in Rust. That one is asked the
+  requests a gateway sends, and its schema is composed the same way.
 
-It is refused beside Axum and Spring, where it is not built yet.
+In Rust it answers the same requests with the same answers, and puts the same on record, but
+for these:
+
+- A representation nested more than 128 deep is a body that is not JSON (400). In TypeScript
+  it is a 422.
+- Every operation of a document is held to the limits and to the rule about aliases, and not
+  only the one that is run.
+- Where a query does not fit the schema, the place the message gives may be another.
+- Records are read one after another, and not side by side.
+
+It is refused beside Spring, where it is not built yet.
 
 #### GraphQL from a service in Rust
 
@@ -2990,6 +3005,9 @@ cargo add apollo-compiler@1.34.0 apollo-parser@0.8.8
 - **The modules** (`graph.rs`, `routes.rs`, `schema.rs` and `mod.rs`) are in
   `src/app/graphql/`, and `src/app.rs` declares them. `src/lib.rs` is the project's own
   file and has nothing to add.
+- **As a subgraph** (`"graphql": "subgraph"`, or `--graphql subgraph`) it is the same four
+  modules and the same two crates
+  ([A federated subgraph](#a-federated-subgraph)).
 - **What they are handed** is what the routes are handed: the same repositories, the same
   audit sink and the same way of identifying a caller. The path is mounted inside the app's
   router, so the request timeout and the filter that refuses a write from another site

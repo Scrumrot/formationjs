@@ -26,6 +26,9 @@ import { CLIPPY, complaintsOf, declaring, scratchCrate, SLOW } from "./crate";
 // version, and one that only deletes no input. The committed graphs make every
 // write there is, or none.
 //
+// And a subgraph is each of those with two fields more, or with one where no
+// resource is read by its key.
+//
 // In the 2021 edition, as the other scratch crates are: the committed ones are
 // compiled in the 2024 one, and a graph may be written into either.
 
@@ -53,7 +56,9 @@ type Project = readonly [
   module: string,
   asks: boolean,
   audited: Kept,
-  writes?: readonly Operation[],
+  writes?: readonly Operation[] | undefined,
+  /** As a subgraph: of these resources, or of them with none that is read by its key. */
+  subgraph?: "of all" | "of lists",
 ];
 
 const PROJECTS: readonly Project[] = [
@@ -67,14 +72,25 @@ const PROJECTS: readonly Project[] = [
   ["creates_kept", true, "reads-and-writes", ["create"]],
   ["deletes_kept", false, "reads-and-writes", ["delete"]],
   ["every_write", true, "writes", ["create", "update", "delete"]],
+  ["joined_neither", false, "writes", undefined, "of all"],
+  ["joined_who_alone", true, "writes", undefined, "of all"],
+  ["joined_record_alone", false, "reads-and-writes", undefined, "of all"],
+  ["joined_both", true, "reads-and-writes", undefined, "of all"],
+  ["joined_writes", false, "writes", ["create", "update", "delete"], "of all"],
+  ["joined_writes_kept", true, "reads-and-writes", ["create", "update", "delete"], "of all"],
+  ["listed_neither", false, "writes", undefined, "of lists"],
+  ["listed_both", true, "reads-and-writes", undefined, "of lists"],
+  ["listed_deletes", true, "writes", ["delete"], "of lists"],
 ];
 
 /** What each resource of a project can be asked, and the last can only be written. */
-const entriesOf = (writes: readonly Operation[] = []): readonly Entry[] =>
+const entriesOf = ([, , , writes = [], subgraph]: Project): readonly Entry[] =>
   ENTRIES.map((entry, at) => ({
     ...entry,
     operations:
-      writes.length > 0 && at === ENTRIES.length - 1 ? writes : [...entry.operations, ...writes],
+      writes.length > 0 && at === ENTRIES.length - 1
+        ? writes
+        : [...(subgraph === "of lists" ? (["list"] as const) : entry.operations), ...writes],
   }));
 
 const valueOf = <T>(
@@ -108,9 +124,10 @@ const accessOf = ({ read, operations }: Entry): Access => {
   return resolved.access;
 };
 
-const graphOf = ([module, asks, audited, writes]: Project): AxumGraphInput => {
+const graphOf = (project: Project): AxumGraphInput => {
+  const [module, asks, audited, , subgraph] = project;
   const from = `crate::${module}::app`;
-  const entries = entriesOf(writes);
+  const entries = entriesOf(project);
 
   return {
     served: resourcesOf(entries).map((resource, at) => ({
@@ -122,29 +139,32 @@ const graphOf = ([module, asks, audited, writes]: Project): AxumGraphInput => {
     })),
     audited,
     audit: { from },
+    subgraph: subgraph !== undefined,
   };
 };
 
-const configOf = ([module, asks, audited, writes]: Project): Parameters<
-  typeof generateProject
->[0] => ({
-  server: {
-    api: "axum",
-    db: "postgres",
-    out: `src/${module}/resources`,
-    app: `src/${module}/app.rs`,
-    audit: audited,
-    ...(asks ? { auth: "oidc" as const } : {}),
-  },
-  resources: entriesOf(writes).map(({ schema, key, operations, read }) => ({
-    schema: here(schema),
-    operations: [...operations],
-    ...(key === undefined ? {} : { key }),
-    ...(asks
-      ? { access: { read: typeof read === "string" ? read : [...read], write: "signed-in" } }
-      : {}),
-  })),
-});
+const configOf = (project: Project): Parameters<typeof generateProject>[0] => {
+  const [module, asks, audited] = project;
+
+  return {
+    server: {
+      api: "axum",
+      db: "postgres",
+      out: `src/${module}/resources`,
+      app: `src/${module}/app.rs`,
+      audit: audited,
+      ...(asks ? { auth: "oidc" as const } : {}),
+    },
+    resources: entriesOf(project).map(({ schema, key, operations, read }) => ({
+      schema: here(schema),
+      operations: [...operations],
+      ...(key === undefined ? {} : { key }),
+      ...(asks
+        ? { access: { read: typeof read === "string" ? read : [...read], write: "signed-in" } }
+        : {}),
+    })),
+  };
+};
 
 describe("every way of writing a graph, in Rust", () => {
   it(
@@ -153,7 +173,7 @@ describe("every way of writing a graph, in Rust", () => {
       const crate = await scratchCrate("graphs");
       const written = await Promise.all(
         PROJECTS.map(async (one): Promise<readonly SourceFile[]> => {
-          const [module, asks, audited, writes] = one;
+          const [module, asks, audited, writes, subgraph] = one;
           const project = await generateProject(configOf(one), crate.root);
           const graph = emitAxumGraph(graphOf(one));
 
@@ -170,6 +190,11 @@ describe("every way of writing a graph, in Rust", () => {
             module,
             asks,
             audited === "reads-and-writes" || writes !== undefined,
+          ]);
+          expect([module, source.includes('"_service"'), source.includes('"_entities"')]).toEqual([
+            module,
+            subgraph !== undefined,
+            subgraph === "of all",
           ]);
 
           return [

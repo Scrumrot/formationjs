@@ -8,7 +8,7 @@
     "migrations": "migrations",
     "openapi": "/openapi.json",
     "logs": "tracing",
-    "graphql": "graph",
+    "graphql": "subgraph",
     "audit": "reads-and-writes"
   },
   "resources": [

@@ -395,7 +395,7 @@ describe("a project that answers GraphQL", () => {
 
       expect(ran.ok).toBe(false);
       expect(errors(ran).map((diagnostic) => diagnostic.message)).toEqual([
-        'graphql "subgraph" is built beside "api" hono, express or fastify, where it answers queries and mutations. Beside "api" spring it is on the roadmap but not implemented yet.',
+        'graphql "subgraph" is built beside "api" hono, express, fastify or axum, where it answers queries and mutations. Beside "api" spring it is on the roadmap but not implemented yet.',
       ]);
     }));
 });
