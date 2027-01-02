@@ -19,13 +19,15 @@ import { ingestSchema } from "./ingest.js";
 
 // Schemas from a dump of a database that exists.
 //
-// The two fixtures are real pg_dump output, made by Postgres 18.7's pg_dump
+// The fixtures are real pg_dump output, made by Postgres 18.7's pg_dump
 // from a database of its own each, and committed as it printed them:
 //
 //   golden.sql    formation's own tables: every examples/golden-api
 //                 src/generated/*/table.sql, loaded into one database
 //   handmade.sql  handmade.source.sql, a database written the way a person's
 //                 is written and not the way formation writes one
+//   uniques.sql   uniques.source.sql, every way Postgres states that no two
+//                 rows share a value: dump-uniques.test.ts reads it
 //
 // To make either again: create an empty database in a Postgres 18, load the
 // SQL with psql, and run `pg_dump --schema-only -U postgres <database>`.
@@ -310,7 +312,13 @@ describe("a database written the way a person writes one", () => {
         quantity: { type: "integer", exclusiveMinimum: 0, maximum: 1000 },
         // `check (priority in (...))`, printed as `= ANY (ARRAY[...])`.
         priority: { type: "string", enum: ["low", "normal", "high"], default: "normal" },
-        code: { type: ["string", "null"], maxLength: 8, pattern: "^[A-Z]+$" },
+        // `unique (customer_id, code)`, on the last of the two.
+        code: {
+          type: ["string", "null"],
+          maxLength: 8,
+          pattern: "^[A-Z]+$",
+          "x-formation-unique": ["customerId"],
+        },
         weight: { type: ["number", "null"], exclusiveMinimum: 0.5 },
         // NOT NULL, filled by the database with CURRENT_DATE: a client may
         // leave it out, and the default is said and not written.
@@ -359,6 +367,20 @@ describe("a database written the way a person writes one", () => {
       "dump/delete-rule orders.customer_id",
       // It points at a column that is unique and not the key.
       "dump/reference-dropped shipments.country_name",
+    ]);
+  });
+
+  it("carries a unique constraint and a unique index, and says the index that holds only some rows", () => {
+    expect(schema("countries")?.document).toMatchObject({
+      properties: { name: { "x-formation-unique": true } },
+    });
+    expect(schema("inventory.bins")?.document).toMatchObject({
+      properties: { aisle: { "x-formation-unique": true } },
+    });
+    expect(said(run).filter((line) => line.includes("unique"))).toEqual([
+      "dump/unique-partial orders",
+      // A `text` column has no bound, and sync asks for one.
+      "dump/unique-unbounded countries.name",
     ]);
   });
 

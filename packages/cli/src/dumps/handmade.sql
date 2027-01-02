@@ -456,6 +456,14 @@ ALTER TABLE ONLY public.order_lines
 
 
 --
+-- Name: orders orders_customer_id_code_key; Type: CONSTRAINT; Schema: public; Owner: postgres
+--
+
+ALTER TABLE ONLY public.orders
+    ADD CONSTRAINT orders_customer_id_code_key UNIQUE (customer_id, code);
+
+
+--
 -- Name: orders orders_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
 --
 
@@ -488,10 +496,24 @@ ALTER TABLE ONLY public.statuses
 
 
 --
+-- Name: bins_aisle; Type: INDEX; Schema: inventory; Owner: postgres
+--
+
+CREATE UNIQUE INDEX bins_aisle ON inventory.bins USING btree (aisle DESC) INCLUDE (label);
+
+
+--
 -- Name: customers_email; Type: INDEX; Schema: public; Owner: postgres
 --
 
 CREATE INDEX customers_email ON public.customers USING btree (email);
+
+
+--
+-- Name: orders_open_on; Type: INDEX; Schema: public; Owner: postgres
+--
+
+CREATE UNIQUE INDEX orders_open_on ON public.orders USING btree (customer_id, placed_on) WHERE (shipped_at IS NULL);
 
 
 --
