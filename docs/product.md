@@ -2283,8 +2283,12 @@ UI kit (C#, Python, USWDS) is started until the list is done.
    from nobody took a third of a second to refuse. A default is read once now. Nothing had
    noticed a default that was not counted, and three tests do since. Seen and left: where a
    query does not fit the schema, the places a message gives may differ from TypeScript's.
-   Open, in TypeScript and not in this change: the same default with hundreds of names of its
-   own is read for each naming there too, half a second at the worst that was found.
+   The same was in TypeScript, and is closed in the change after this one: a default with
+   1,150 names of its own, named 4,624 times through fragments, took 1.8 seconds to refuse.
+   A default is read once per request there too, and the request is in the list all three
+   languages are sent (`MULTIPLIED`). Rust reads a written default where it is named, by
+   looking through its names: 140 ms for that request in a build that is not optimized, and
+   left so.
 
    Not built: a field that points at an entity of another
    service (a stub type with `resolvable: false`), `@shareable`, `@external`, `@requires`,

@@ -438,7 +438,7 @@ describe.skipIf(!isJoinedBuilt())("a request a subgraph on Java refuses whole", 
   });
 
   it("is sent every shape of the shared list", () => {
-    expect(MULTIPLIED).toHaveLength(10);
+    expect(MULTIPLIED).toHaveLength(11);
   });
 
   // The shapes are the ones the TypeScript and the Rust service are sent, and each

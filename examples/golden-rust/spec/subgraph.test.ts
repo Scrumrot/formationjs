@@ -509,7 +509,7 @@ describe.skipIf(!isBuilt())("a request a subgraph in Rust refuses whole", () => 
       return { status, took: performance.now() - started };
     });
 
-    expect(answers).toHaveLength(10);
+    expect(answers).toHaveLength(11);
     expect(answers.map(({ status }) => status)).toEqual(answers.map(() => 422));
     // Generous, and of a build that is not optimized: what is held is that none is
     // the seconds, or the gigabyte, it could be.

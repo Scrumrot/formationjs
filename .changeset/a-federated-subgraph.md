@@ -24,6 +24,8 @@ handlers, and what a gateway asks besides.
   key and `__typename` may have two names, since a gateway asks for both beside what its
   caller called them.
   An alias has at most 64 characters (`GRAPH_LIMITS.name`).
+- A representation written as the default of a variable is read once for a request, however
+  often the document names the variable.
 - A resource whose key is not a name GraphQL can say is no entity, which `sync` says
   (`graphql/entity-unkeyed`).
 
