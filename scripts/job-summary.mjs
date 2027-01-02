@@ -73,7 +73,11 @@ export const annotationOf = (step, words, disk) =>
  * is no `df` or it does not answer. Best effort, as the page is.
  */
 const diskLeft = () => {
-  const { status, stdout } = spawnSync("df", ["-h", "/"], { encoding: "utf8", timeout: 5_000 });
+  const { status, stdout } = spawnSync("df", ["-h", "/"], {
+    encoding: "utf8",
+    timeout: 5_000,
+    killSignal: "SIGKILL",
+  });
 
   return status === 0 ? (stdout.trim().split("\n").at(-1) ?? "").replace(/\s+/g, " ") : "";
 };
@@ -81,14 +85,20 @@ const diskLeft = () => {
 /**
  * What failed, with the end of what was said about it: the end is where a
  * command that ran too long, or a build that broke, says so. On a runner it
- * is an annotation of the job as well.
+ * is an annotation of the job as well, which a test of this says it is not:
+ * run on a runner, it would annotate its own job with failures that were none.
  */
-export const failureNoted = (step, words, page) => {
+export const failureNoted = (
+  step,
+  words,
+  page,
+  onRunner = process.env.GITHUB_ACTIONS === "true",
+) => {
   const said = String(words);
   const kept = said.length > MOST ? `(the last ${MOST} characters)\n${said.slice(-MOST)}` : said;
 
   // Four backticks: what a command printed may hold three.
   summarised(`\n**FAILED** ${step}\n\n\`\`\`\`text\n${kept}\n\`\`\`\`\n`, page);
 
-  if (process.env.GITHUB_ACTIONS === "true") console.log(annotationOf(step, said, diskLeft()));
+  if (onRunner) console.log(annotationOf(step, said, diskLeft()));
 };

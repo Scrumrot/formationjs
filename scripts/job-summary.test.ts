@@ -55,6 +55,7 @@ describe("a journey's steps on the job's summary page", () => {
       "builds the image",
       "It was still running after 900 seconds and was stopped.",
       page,
+      false,
     );
 
     const written = readFileSync(page, "utf8");
@@ -69,7 +70,7 @@ describe("a journey's steps on the job's summary page", () => {
     const page = pageOf("long.md");
     const words = `${"a build's first lines\n".repeat(5_000)}error: the last line says why`;
 
-    failureNoted("builds the image", words, page);
+    failureNoted("builds the image", words, page, false);
 
     const written = readFileSync(page, "utf8");
 
