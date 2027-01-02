@@ -2486,7 +2486,7 @@ spring-service` writes a Gradle project, and `formation sync` and `formation add
    `scripts/golden-app-java.mjs`: created, built offline, run in memory and on PostgreSQL,
    grown by a resource, a column and access rules, emptied, and broken on purpose.
    `examples/golden-app-spring-client-certificate` and `examples/golden-app-spring-oidc` are
-   the two that authenticate, held by the same script.
+   the two that authenticate, held by the same script. The second answers GraphQL too.
 
    Authentication is built (2026-12-31): `--auth client-certificate` and `--auth oidc`, and
    `/whoami` with each. The classes that find out who is calling are the project's own, beside
@@ -2516,8 +2516,8 @@ spring-service` writes a Gradle project, and `formation sync` and `formation add
    (`CrossSite`), held to the list of cases the other two languages have. The routes' rule about
    a body's type already refused such a write, and it is the second of the two here too.
 
-   GraphQL queries are built for the emitter and not for a project (2027-01-01):
-   `emitSpringGraph`, which `examples/golden-java` is made with. `POST /graphql` answers one
+   GraphQL is built (2027-01-01): `emitSpringGraph`, which `examples/golden-java` is made
+   with. `POST /graphql` answers one
    record by its key, a list as the routes give it, and the record a field points at, each
    through the resource's own handler and one after another. graphql-java (26.2, the version
    Spring Boot manages) parses a document and holds it to the schema. What is formation's is
@@ -2561,7 +2561,24 @@ spring-service` writes a Gradle project, and `formation sync` and `formation add
    half a surrogate pair, and a whole number over 2^53 sent as a variable for a key, which
    TypeScript rounded to another record's key. TypeScript does as Java in all three since,
    and `examples/golden-java/spec/graphql-writes.test.ts` holds the two to one outcome.
-   Left: a way to ask for GraphQL in a config.
+
+   A project can ask for it (2027-01-01): `formation create --graphql graph`, or `"graphql":
+"graph"` under `"server"` and a sync. The endpoint is a controller of the kit, so it is
+   behind the valve, the limits and the cross-site filter every route is behind, and is handed
+   the `Intake` (who is calling, and the audit record) the routes are. `GraphqlTest`, generated
+   into the project, starts the service and compares the two ways in.
+   `scripts/golden-app-java.mjs` asks the jar for the same and mounts the endpoint past each of
+   those on purpose, which that test has to notice.
+
+   graphql-java is in no project that did not ask for it. Gradle holds a build to its lock
+   file, which only a resolution over the network can write, so a created project's has to be
+   right from the start. The command line adds the library to `build.gradle` and its three lines
+   to `gradle.lockfile`, where that locks the Spring Boot the lines were resolved with. The
+   alternative, a second lock file for each `--auth` kept in the template, would be two more
+   files to write at every new version, and one of them stale says nothing until a build fails.
+   A test holds the three lines to what Gradle wrote for `examples/golden-java`, and the journey
+   has Gradle write the created project's lock files again and requires no change. A project
+   that is switched in its config is told both steps by `sync`, each until it is done.
 
    Reviewed on 2027-01-01 before it was pushed, for a record read by somebody who may not, and
    for a record of what was asked that is not true. Nothing of either was found. Made faster:
@@ -2609,7 +2626,7 @@ spring-service` writes a Gradle project, and `formation sync` and `formation add
    ten digits is answered 400 on Java, where TypeScript runs the query and refuses the field.
 
    Not built, and each refused by name with no file written: CSV, a followed list, state
-   moves, a field only the app can fill, GraphQL in a project, tools, a typed client, a web app in front
+   moves, a field only the app can fill, a federated GraphQL subgraph, tools, a typed client, a web app in front
    of a Java service, any database but PostgreSQL, and `formation adopt` and `formation
 resource` in Java. CSV has no key in a config: the emitter alone can be asked for it.
 

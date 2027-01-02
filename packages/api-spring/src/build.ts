@@ -116,16 +116,39 @@ const TOKEN_DEPENDENCIES = `
     implementation 'org.springframework.security:spring-security-oauth2-jose'
 `;
 
+/** The library that reads GraphQL, as a build asks for it: Spring Boot's list has the version. */
+export const GRAPHQL_LIBRARY = "com.graphql-java:graphql-java";
+
 /**
  * What reads a GraphQL document and holds it to a schema. The library alone, at
  * the version Boot manages. Boot's starter for it (Spring for GraphQL) would
  * serve an endpoint of its own beside the kit's, under none of the kit's limits.
  */
-const GRAPHQL_DEPENDENCIES = `
+export const GRAPHQL_DEPENDENCIES = `
     // Reads a GraphQL document and holds it to the schema. What a request may ask for, and how it is
     // answered, is the kit's (Graph), which uses nothing else of this.
-    implementation 'com.graphql-java:graphql-java'
+    implementation '${GRAPHQL_LIBRARY}'
 `;
+
+/**
+ * What that library is in a project's gradle.lockfile, in Gradle's own lines:
+ * itself and the two it brings, at the versions Spring Boot
+ * `SPRING_BOOT_VERSION` resolves them to.
+ *
+ * The one part of a lock file that is written here, for the command line to put
+ * into the one a new project is made with. They are not made up: Gradle wrote
+ * them into the lock file of `examples/golden-java`, a test holds these to that
+ * file, and the example is locked again by every run of `golden:java`. So a new
+ * Spring Boot that brings another version of one goes red there first.
+ */
+export const GRAPHQL_LOCKED: readonly string[] = [
+  `${GRAPHQL_LIBRARY}:26.2`,
+  "com.graphql-java:java-dataloader:6.0.0",
+  "org.reactivestreams:reactive-streams:1.0.4",
+].map(
+  (library) =>
+    `${library}=compileClasspath,productionRuntimeClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath`,
+);
 
 /**
  * Tests that need a database, and a gate that counts what they cover. Without

@@ -99,7 +99,17 @@ final class Graph {
         this.check = new GraphCheck(schema);
         this.fields = fields;
         this.intake = intake;
-        all.forEach(each -> handlers.put(each.name(), each));
+        // One set of handlers for a resource. A second would be asked in place of the first, and
+        // under its rules, which may be none.
+        all.forEach(
+                each -> {
+                    if (handlers.put(each.name(), each) != null) {
+                        throw new IllegalStateException(
+                                "The GraphQL schema has "
+                                        + each.name()
+                                        + ", and more than one set of routes serves it.");
+                    }
+                });
         fields.types()
                 .filter(type -> !handlers.containsKey(type))
                 .findFirst()

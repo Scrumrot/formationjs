@@ -35,6 +35,13 @@
 //   caller it should not, put into a copy, is noticed by the project's own test.
 // - A project created open starts asking: "auth" is set, and `formation sync`
 //   and `formation upgrade` write what was not there.
+// - Created to answer GraphQL as well (the one that checks tokens is), its jar
+//   is asked over GraphQL for what it was asked by a route: by nobody, by a
+//   caller without the role and by one with it, and what was stored and put on
+//   record is read again. Its lock files are what Gradle itself writes.
+// - A project created without GraphQL is given it: "graphql" is set, `formation
+//   sync` says what to add to the build and then to the lock files, and with
+//   both done it has the files of one that was created with it.
 //
 // What the Java service answers, request by request, is not asked here:
 // `examples/golden-java` holds that to the TypeScript service.
@@ -227,14 +234,18 @@ const CERTIFIED_NAME = "golden-app-spring-client-certificate";
 const TOKENED_NAME = "golden-app-spring-oidc";
 
 recreated(`examples/${CERTIFIED_NAME}`, CERTIFIED_NAME, ["--auth", "client-certificate"]);
-recreated(`examples/${TOKENED_NAME}`, TOKENED_NAME, ["--auth", "oidc"]);
+// With GraphQL beside its routes: the one with the most in its lock file, and with
+// callers that a rule can tell apart.
+recreated(`examples/${TOKENED_NAME}`, TOKENED_NAME, ["--auth", "oidc", "--graphql", "graph"]);
 
 // ---- The faults --------------------------------------------------------------
 
 /**
  * Each a mistake in what the project holds, and the test of its own that has to
  * notice. `inPostgres` is one only the tests that need a database can see.
- * `app` is the project it is put in, where that is not the first.
+ * `app` is the project it is put in, where that is not the first. `ruled` is
+ * one that only shows where a write asks for a role, which the project is given
+ * before the fault is put into it.
  */
 const FAULTS = [
   {
@@ -489,6 +500,118 @@ const FAULTS = [
     to: 'Stream.of("OIDC_ISSUER", "OIDC_JWKS_URL")',
     noticed: "SignInTest",
   },
+  // ---- GraphQL, mounted past something that every route goes through.
+  {
+    app: TOKENED_NAME,
+    what: "what is asked over GraphQL is not put on record",
+    path: `${MAIN}/kit/Graph.java`,
+    from: "Arrival arrival = records ? Intake.arrived(request) : null;",
+    to: "Arrival arrival = null;",
+    noticed: "GraphqlTest",
+  },
+  {
+    app: TOKENED_NAME,
+    ruled: true,
+    what: "GraphQL is mounted without the service's way to find out who is calling",
+    path: `${MAIN}/kit/GraphRoutes.java`,
+    from: "served(routes), intake));",
+    to: "served(routes), new Intake(headers -> Caller.NOBODY, entry -> {})));",
+    noticed: "GraphqlTest",
+  },
+  {
+    app: TOKENED_NAME,
+    what: "GraphQL is handed the handlers of every routes there are, a project's own with them",
+    path: `${MAIN}/kit/GraphRoutes.java`,
+    from: "                .filter(each -> GraphServed.ROUTES.stream().anyMatch(own -> own.isInstance(each)))\n",
+    to: "",
+    noticed: "GraphRoutesTest",
+  },
+  {
+    app: TOKENED_NAME,
+    what: "a second set of handlers for a resource takes the place of the first in GraphQL",
+    path: `${MAIN}/kit/Graph.java`,
+    from: "if (handlers.put(each.name(), each) != null) {",
+    to: "if (handlers.put(each.name(), each) != null && each.name().isEmpty()) {",
+    noticed: "GraphTest",
+  },
+  {
+    app: TOKENED_NAME,
+    ruled: true,
+    what: "a resource's rule is not asked of what comes over GraphQL",
+    path: `${MAIN}/kit/Intake.java`,
+    from: [
+      "        return made(",
+      "                resource,",
+      "                asked(resource, operation, key, by.arrival()),",
+      "                known(resource, by),",
+      "                made);",
+    ].join("\n"),
+    to: [
+      "        Answer answer = made.apply(by.caller());",
+      "",
+      "        put(asked(resource, operation, key, by.arrival()), known(resource, by), answer);",
+      "        return answer;",
+    ].join("\n"),
+    noticed: "GraphqlTest",
+  },
+  {
+    app: TOKENED_NAME,
+    what: "GraphQL is answered to a GET",
+    path: `${MAIN}/kit/GraphRoutes.java`,
+    from: [
+      "    @PostMapping",
+      "    ResponseEntity<byte[]> answer(HttpServletRequest request) {",
+      "        return graph.answer(request);",
+      "    }",
+      "",
+      "    /** Named one by one: an OPTIONS that no route names is answered by Spring, with the methods. */",
+      "    @RequestMapping(",
+      "            method = {",
+      "                RequestMethod.GET,",
+    ].join("\n"),
+    to: [
+      "    @RequestMapping(method = {RequestMethod.POST, RequestMethod.GET})",
+      "    ResponseEntity<byte[]> answer(HttpServletRequest request) {",
+      "        return graph.answer(request);",
+      "    }",
+      "",
+      "    @RequestMapping(",
+      "            method = {",
+    ].join("\n"),
+    noticed: "GraphqlTest",
+  },
+  {
+    app: TOKENED_NAME,
+    what: "GraphQL is mounted past what refuses a write from another site",
+    path: `${MAIN}/CrossSite.java`,
+    from: "if (!refuses(request)) {",
+    to: 'if (!refuses(request) || request.getRequestURI().equals("/graphql")) {',
+    noticed: "GraphqlTest",
+  },
+  {
+    app: TOKENED_NAME,
+    what: "GraphQL is found at an address that is not written as its own",
+    path: `${MAIN}/kit/KitConfiguration.java`,
+    from: "if (address.indexOf(';') >= 0 || !address.startsWith(app)) {",
+    to: "if (!address.startsWith(app)) {",
+    noticed: "GraphqlTest",
+  },
+  {
+    app: TOKENED_NAME,
+    what: "GraphQL reads a body of any length, called anything",
+    path: `${MAIN}/kit/Graph.java`,
+    from: "            return Bodies.read(request);\n",
+    to: [
+      "            return Json.parse(",
+      "                    new String(",
+      "                            request.getInputStream().readAllBytes(),",
+      "                            java.nio.charset.StandardCharsets.UTF_8));",
+      "        } catch (java.io.IOException unread) {",
+      "            throw new Refused(Answer.MALFORMED);",
+      "",
+    ].join("\n"),
+    noticed: "GraphqlTest",
+  },
 ];
 
 const failuresIn = (folder) => {
@@ -501,8 +624,22 @@ const failuresIn = (folder) => {
         .filter((name) => /<(?:failure|error)\b/.test(readFileSync(join(results, name), "utf8")));
 };
 
+/** A project whose every resource is for somebody signed in to read, and for a role to write. */
+const ruled = (folder) => {
+  configured(folder, (config) => ({
+    ...config,
+    resources: config.resources.map((entry) => ({
+      ...entry,
+      access: { read: "signed-in", write: ["maintainer"] },
+    })),
+  }));
+  formation(folder, "sync");
+};
+
 const planted = (fault, at) => {
   const copy = copied(`fault-${at}`, fault.app && join(root, "examples", fault.app));
+
+  if (fault.ruled === true) ruled(copy);
 
   swap(copy, fault.path, fault.from, fault.to);
 
@@ -1100,6 +1237,7 @@ const ASKING = [
   {
     auth: "oidc",
     name: TOKENED_NAME,
+    graphql: true,
     challenge: "Bearer",
     unset: ["OIDC_ISSUER", "OIDC_AUDIENCE", "OIDC_JWKS_URL"],
     withCallers: (body) =>
@@ -1166,7 +1304,64 @@ const recordedIn = (printed) =>
     .filter((line) => line.startsWith("{") && line.includes('"log":"audit"'))
     .map((line) => JSON.parse(line));
 
-for (const { auth, name, challenge, unset, withCallers } of ASKING) {
+/** The task of the routes' own requests, asked for over GraphQL, and what may be asked back of it. */
+const MUTATION = JSON.stringify({
+  query: "mutation ($input: TaskInput!) { made: createTask(input: $input) { id title } }",
+  variables: { input: JSON.parse(task.body) },
+});
+
+/**
+ * The service asked over GraphQL for what it was asked by a route, which is what
+ * it is held to: the refusals are the ones the routes gave, word for word.
+ */
+const askedOverGraph = async (service, { maintainer, another, routes }) => {
+  const over = (headers, body = MUTATION, method = "POST") =>
+    sent(service, "/graphql", { method, headers: { ...json, ...headers }, body });
+  const said = ({ json: answer }) => JSON.stringify(answer.errors?.[0]?.extensions);
+  const stored = async () =>
+    (await sent(service, "/tasks", { headers: maintainer.headers })).json.total;
+  const before = await stored();
+  const nobody = await over({});
+  const without = await over(another.headers);
+  const elsewhere = await over({ ...maintainer.headers, "sec-fetch-site": "cross-site" });
+  const asked = await over(maintainer.headers, MUTATION, "PUT");
+
+  held(nobody.status === 200, `over GraphQL nobody was answered ${nobody.status}`);
+  held(said(nobody) === JSON.stringify(routes.nobody.json), `nobody was told ${said(nobody)}`);
+  held(nobody.challenge === routes.nobody.challenge, `and to bring ${nobody.challenge}`);
+  held(said(without) === JSON.stringify(routes.refused.json), `without the role: ${said(without)}`);
+  held(
+    elsewhere.status === 403 &&
+      JSON.stringify(elsewhere.json) === JSON.stringify(routes.elsewhere.json),
+    `from another site GraphQL answered ${elsewhere.status} ${JSON.stringify(elsewhere.json)}`,
+  );
+  held(asked.status === 404, `GraphQL answered a PUT ${asked.status}`);
+  held((await stored()) === before, "a mutation that was refused was stored");
+
+  const { made } = (await over(maintainer.headers)).json.data;
+
+  held(made?.title === "Write the docs", `with the role it made ${JSON.stringify(made)}`);
+  held((await stored()) === before + 1, "what the mutation made is not in the routes' list");
+
+  const byRoute = (await sent(service, `/tasks/${made.id}`, { headers: another.headers })).json;
+  const query = JSON.stringify({
+    query: "query ($id: ID!) { task(id: $id) { id title } tasks { total } }",
+    variables: { id: made.id },
+  });
+  const read = (await over(another.headers, query)).json;
+
+  held(byRoute.title === made.title, `the route reads ${JSON.stringify(byRoute)}`);
+  held(
+    JSON.stringify(read.data) === JSON.stringify({ task: made, tasks: { total: before + 1 } }),
+    `GraphQL reads ${JSON.stringify(read)}`,
+  );
+  held(
+    ((await over({}, query)).json.data?.task ?? null) === null,
+    "nobody read a record over GraphQL",
+  );
+};
+
+for (const { auth, name, challenge, unset, withCallers, graphql = false } of ASKING) {
   const created = join(root, "examples", name);
 
   say(`--auth ${auth}: a sync of it changes nothing`);
@@ -1184,6 +1379,18 @@ for (const { auth, name, challenge, unset, withCallers } of ASKING) {
   // The build that may fetch: see the top of this file.
   built(created, ["check", "bootJar"], { online: auth === "oidc" });
 
+  if (graphql) {
+    say(`--auth ${auth} --graphql graph: its lock files are the ones Gradle writes`);
+    const locked = copied("locked", created);
+
+    built(locked, ["dependencies", "--write-locks"]);
+    ["gradle.lockfile", "buildscript-gradle.lockfile"].forEach((file) => {
+      if (reading(locked)(file) !== reading(created)(file)) {
+        fail(`Gradle writes another ${file} than the one the project is created with`);
+      }
+    });
+  }
+
   say(`--auth ${auth}: it does not start untold, and says which setting is missing`);
   {
     const untold = await ending({}, [], jarOf(created, name));
@@ -1197,14 +1404,7 @@ for (const { auth, name, challenge, unset, withCallers } of ASKING) {
   say(`--auth ${auth}: with a role asked for by a write, it is as sound`);
   const copy = copied(auth, created);
 
-  configured(copy, (config) => ({
-    ...config,
-    resources: config.resources.map((entry) => ({
-      ...entry,
-      access: { read: "signed-in", write: ["maintainer"] },
-    })),
-  }));
-  formation(copy, "sync");
+  ruled(copy);
   built(copy, ["check", "bootJar"], { database: databaseUrl });
 
   /** Asked as each of them, with the records in memory or in Postgres. */
@@ -1265,6 +1465,13 @@ for (const { auth, name, challenge, unset, withCallers } of ASKING) {
         const listed = (await list(maintainer.headers)).json;
 
         held(listed.items.length === 1, `the list is ${JSON.stringify(listed)}`);
+        if (graphql) {
+          await askedOverGraph(service, {
+            maintainer,
+            another,
+            routes: { nobody, refused, elsewhere },
+          });
+        }
         held(
           JSON.stringify(await whoAmI(maintainer.headers)) ===
             JSON.stringify({
@@ -1293,6 +1500,15 @@ for (const { auth, name, challenge, unset, withCallers } of ASKING) {
         ...Array.from({ length: nobodys }, () => ({ who: "anonymous", status: 401 })),
         { who: another.subject, status: 403 },
         { who: maintainer.subject, status: 201 },
+        // The same three over GraphQL. What was refused for where it came from, or
+        // asked by another method, reached no handler, by either way in.
+        ...(graphql
+          ? [
+              { who: "anonymous", status: 401 },
+              { who: another.subject, status: 403 },
+              { who: maintainer.subject, status: 201 },
+            ]
+          : []),
       ];
 
       held(
@@ -1324,8 +1540,8 @@ for (const { auth, name, challenge, unset, withCallers } of ASKING) {
       );
       await walked({ DATABASE_URL: url }, async () =>
         held(
-          (await query(`select 1 from "SCHEMA"."tasks"`)).rowCount === 1,
-          "not one row is there",
+          (await query(`select 1 from "SCHEMA"."tasks"`)).rowCount === (graphql ? 2 : 1),
+          "the rows are not the ones that were made",
         ),
       );
     });
@@ -1349,6 +1565,56 @@ say('a project created open starts asking: "auth" is set, then sync and upgrade'
   formation(copy, "upgrade");
 
   if (!existsSync(join(copy, MAIN, "SignIn.java"))) fail("nothing wrote SignIn.java");
+  built(copy, ["check"], { database: databaseUrl });
+}
+
+say('a project created without GraphQL is given it: "graphql" is set, and sync says what is next');
+{
+  const copy = copied("switched");
+  const like = join(scratch, "created-with-it");
+  const syncing = () =>
+    spawnSync(process.execPath, [cli, "sync"], {
+      cwd: copy,
+      env: { ...env, NO_COLOR: "1" },
+      encoding: "utf8",
+    });
+  const told = (what, words) => {
+    const { status, stdout, stderr } = syncing();
+    const said = `${stdout}${stderr}`.replace(/\s+/g, " ");
+
+    if (status !== 0) fail(`${what}, the sync ended with ${status}:\n${said}`);
+    words
+      .filter((word) => !said.includes(word))
+      .forEach((word) => fail(`${what}, it does not say ${word}:\n${said}`));
+
+    return said;
+  };
+  const LIBRARY = "com.graphql-java:graphql-java";
+  const LOCK = "./gradlew dependencies --write-locks";
+
+  configured(copy, (config) => ({ ...config, server: { ...config.server, graphql: "graph" } }));
+  told("with the library in no file", ["build.gradle", `implementation '${LIBRARY}'`, LOCK]);
+
+  const starter = "    implementation 'org.springframework.boot:spring-boot-starter-webmvc'\n";
+
+  swap(copy, "build.gradle", starter, `${starter}    implementation '${LIBRARY}'\n`);
+  told("with the library in the build alone", ["gradle.lockfile", LOCK]);
+  built(copy, ["dependencies", "--write-locks"]);
+  if (told("with both", []).includes(LIBRARY)) fail("with both, it still names the library");
+
+  formation(
+    scratch,
+    ...["create", like, "--template", "spring-service", "--graphql", "graph"],
+    ...["--name", NAME, "--java-package", PACKAGE],
+  );
+  const sources = readdirSync(join(like, "src"), { recursive: true })
+    .map((path) => join("src", String(path)))
+    .filter((path) => /\.\w+$/.test(path));
+
+  if (!sources.some((path) => path.endsWith("GraphqlTest.java"))) fail("there is no GraphqlTest");
+  ["gradle.lockfile", "buildscript-gradle.lockfile", ...sources]
+    .filter((path) => !existsSync(join(copy, path)) || reading(copy)(path) !== reading(like)(path))
+    .forEach((path) => fail(`${path} is not what one created with GraphQL has`));
   built(copy, ["check"], { database: databaseUrl });
 }
 

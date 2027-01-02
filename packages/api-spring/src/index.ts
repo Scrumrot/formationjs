@@ -16,6 +16,9 @@ export { APPLICATION, emitSpringApp } from "./app.js";
 export type { JavaRelease, SpringBuildInput, SpringBuildOutput } from "./build.js";
 export {
   DEFAULT_JAVA_RELEASE,
+  GRAPHQL_DEPENDENCIES,
+  GRAPHQL_LIBRARY,
+  GRAPHQL_LOCKED,
   JACOCO_VERSION,
   JAVA_RELEASES,
   SPRING_BOOT_VERSION,

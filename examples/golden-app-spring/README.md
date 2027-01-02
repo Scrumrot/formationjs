@@ -133,6 +133,32 @@ out and the build says so. Where `CI` is set, a build without it fails.
 The coverage report SonarQube reads is `build/reports/jacoco/test/jacocoTestReport.xml`, written
 by each `check`. Set `sonar.coverage.jacoco.xmlReportPaths` to it where the scanner is not told.
 
+## GraphQL
+
+With `"graphql": "graph"` under `"server"` in `formation.config.json` it answers GraphQL as
+well, at `POST /graphql`: queries and mutations over the same records, by the same handlers.
+`formation create --graphql graph` sets it. To add it here, set the key, run
+`npx @formationjs/cli sync`, and add the library it then names under `dependencies` in
+`build.gradle`, with no version:
+
+```groovy
+implementation 'com.graphql-java:graphql-java'
+```
+
+Then write the lock files again, which has to reach Maven Central:
+`./gradlew dependencies --write-locks`. Until both are done the service does not compile, and
+every sync says which is missing. The schema is `src/main/resources/schema.graphqls`, and what
+answers it is in the kit (`Graph`, and the classes named after it).
+
+Who may call, which records are theirs, what is put on record, the limit on a body, the time a
+body has to arrive and the refusal of a write from another site are what they are for a route.
+`GraphqlTest` holds that: it starts the service, asks it over GraphQL and by the routes, and
+compares the answers and the entries. A record that cannot be written is that field's error, with
+the route's own body under `extensions`, and the response itself is a `200`.
+
+The graph asks the generated routes of a resource and no others. A controller of your own for
+the same records, under rules of its own, is not reached through `/graphql`.
+
 ## Who is calling
 
 `"auth"` under `"server"` in `formation.config.json` says whether this service authenticates
@@ -420,6 +446,6 @@ overlay that goes with it) are not built for Java yet.
 ## What is not here yet
 
 Deployment files for AWS, a check of the libraries against known vulnerabilities, a time limit on a
-request, lists as CSV, lists that can be followed, states with moves, GraphQL, tools for an agent,
-and a web app. A config or a schema that asks for one of formation's own features is refused by
-name, and nothing is written.
+request, lists as CSV, lists that can be followed, states with moves, a federated GraphQL
+subgraph, tools for an agent, and a web app. A config or a schema that asks for one of formation's
+own features is refused by name, and nothing is written.

@@ -108,7 +108,8 @@ const rangesIn = (path, tables) => {
  * What a project is told to install by a run, and by no template: what a
  * project that answers GraphQL depends on, a package for a service in
  * TypeScript and two crates for one in Rust, which `sync` names with their
- * ranges in the line that says they are missing. They are in no manifest of a
+ * ranges in the line that says they are missing. (What one in Java depends on
+ * has no range, and is asked about by version: `graphLocked` below.) They are in no manifest of a
  * template, so each is read where the generator says it, and a generator that
  * no longer says it there stops this check: a floor that is not found is one
  * nobody is checking.
@@ -305,7 +306,8 @@ const mavenDefaults = [
  * The Java template carries the same two files to every project created from
  * it, and the wrapper with them. They are not read here: a test holds each to
  * the example's (packages/cli/src/project-java.test.ts), less the libraries of
- * the example's GraphQL, so what is asked of one is asked of both. A project
+ * the example's GraphQL, which a project that asks for it is given by the
+ * command line (`graphLocked`). So what is asked of one is asked of both. A project
  * that checks bearer tokens has libraries more, and a lock file of its own that
  * no example of the emitter's has: that one is read where the template keeps it.
  *
@@ -329,6 +331,32 @@ const mavenResolved = [
 
   return held;
 });
+
+/**
+ * The three libraries a project in Java is locked to when it is created to
+ * answer GraphQL. They are in no lock file of the template: the command line
+ * adds these lines to it. The example's lock file has them too, and a test holds
+ * the two to each other, but what a project is given is read where it is said.
+ */
+const graphLocked = (() => {
+  const path = join(root, "packages/api-spring/src/build.ts");
+  const text = readFileSync(path, "utf8");
+  const library = /GRAPHQL_LIBRARY = "([^"]+)"/.exec(text)?.[1];
+  const list = /GRAPHQL_LOCKED[^=]*= \[([^\]]*)\]/.exec(text)?.[1] ?? "";
+  const held = [
+    ...list
+      .replace("${GRAPHQL_LIBRARY}", library ?? "")
+      .matchAll(/["`]([^:"`]+:[^:"`]+):([^"`]+)["`]/g),
+  ].map(([, name, version]) => ({ ecosystem: "Maven", name, version, where: shown(path) }));
+
+  if (library === undefined || held.length !== 3) {
+    throw new Error(
+      `${shown(path)} no longer says the three libraries a Java project that answers GraphQL is locked to (GRAPHQL_LOCKED). Change this check to read them where they are now.`,
+    );
+  }
+
+  return held;
+})();
 
 /** A provider's releases are a Go module's, and that is what the advisories are filed under. */
 const providers = templates
@@ -356,6 +384,7 @@ const questions = [
       ...cargoResolved,
       ...mavenDefaults,
       ...mavenResolved,
+      ...graphLocked,
       ...providers,
     ].map((entry) => [`${entry.ecosystem} ${entry.name}@${entry.version}`, entry]),
   ).values(),
@@ -453,11 +482,12 @@ const report = [
   ...lines(cargoResolved, (entry) => `${entry.where} holds ${entry.name}@${entry.version}`),
   ...lines(mavenDefaults, (entry) => `${entry.where} pins ${entry.name}@${entry.version}`),
   ...lines(mavenResolved, (entry) => `${entry.where} holds ${entry.name}@${entry.version}`),
+  ...lines(graphLocked, (entry) => `${entry.where} pins ${entry.name}@${entry.version}`),
   ...lines(providers, (entry) => `${entry.where} pins ${entry.name}@${entry.version}`),
 ];
 
 console.log(
-  `Asked about ${floors.length} ranges in the templates, the published packages and examples/golden, ${npmResolved.length} packages, ${siteResolved.length} of the docs site's, ${cargoResolved.length} crates and ${mavenResolved.length} Maven packages in the lock files, ${mavenDefaults.length} Maven packages the Java target pins, and ${providers.length} Terraform providers.`,
+  `Asked about ${floors.length} ranges in the templates, the published packages and examples/golden, ${npmResolved.length} packages, ${siteResolved.length} of the docs site's, ${cargoResolved.length} crates and ${mavenResolved.length} Maven packages in the lock files, ${mavenDefaults.length + graphLocked.length} Maven packages the Java target pins, and ${providers.length} Terraform providers.`,
 );
 
 if (report.length > 0) {

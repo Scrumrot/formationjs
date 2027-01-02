@@ -419,7 +419,8 @@ yours is refused with it, since what your files say of your resources is not kno
 Two keys bring a package that no template has to list (from 0.8.0). `"data":
 "tanstack-query"` under `web` has the pages import `@tanstack/react-query`, and
 `"graphql": "graph"` (or `"subgraph"`) under `server` has the app import `graphql`, or use the crates
-`apollo-compiler` and `apollo-parser` where the API is written in Rust. Neither is an option
+`apollo-compiler` and `apollo-parser` where the API is written in Rust, or the library
+`com.graphql-java:graphql-java` where it is written in Java. Neither is an option
 of a template and neither has a layer. `formation create` takes them as `--data` and
 `--graphql`, for any template, and does three things in the one run: it writes the key
 into the config, it adds the package to the template's `package.json` as it writes that
@@ -428,6 +429,13 @@ names to a project that set the key by hand. For `--data` that is the `package.j
 nearest the module of pages, in the list React is in. For `--graphql` it is the root's
 `dependencies`, or of a service in Rust the `[dependencies]` of its `Cargo.toml` (from
 0.9.0). A package the template lists already is left at the template's range.
+
+Of a service in Java (from 0.9.0) two files are added to. `build.gradle` gets the library
+under its line for `spring-boot-starter-webmvc` (or for `spring-security-oauth2-jose`), with
+no version, so that line has to name none either. A `gradle.lockfile` gets the library and
+the two it brings, where it locks the Spring Boot this version of formation is written for. In
+one that locks another, nothing is added and the run says to write it again
+(`./gradlew dependencies --write-locks`). A template with no lock file needs none.
 
 So a template needs nothing for either, and should list neither package: a project
 created without the option would hold a package nothing imports. A template whose own

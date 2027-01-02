@@ -3,6 +3,7 @@ import {
   APPLICATION,
   MIGRATIONS_FOLDER,
   emitSpringApp,
+  emitSpringGraph,
   emitSpringKit,
   emitSpringOpenApi,
   folderClashes,
@@ -148,7 +149,8 @@ export const javaLayoutUnused = (resource: string, at: readonly string[]): Diagn
  * Everything a Java project's config says that a Java project cannot have, each at its key
  * and with what to do instead. Asked before a schema is read, so nothing is written beside a
  * refusal. The registry has refused what is a choice of stack already ("client", "auth",
- * "graphql", "mcp", any database but Postgres); this is what it does not know.
+ * "mcp", a "graphql" that is a subgraph, any database but Postgres); this is what it does
+ * not know.
  */
 export const javaProblems = (config: ProjectConfig): readonly Diagnostic[] => {
   const { out, app, migrations, logs, imports } = config.server;
@@ -220,7 +222,14 @@ export const javaProblems = (config: ProjectConfig): readonly Diagnostic[] => {
   ];
 };
 
-/** One resource of a Java project as it was generated, for the files that are about all of them. */
+/**
+ * One resource of a Java project as it was generated, for the files that are about all of them.
+ *
+ * It is what the resource's own classes were written from, handed on and not worked out again:
+ * `guard` has who may do what ("access") and which records are a caller's ("records"). What is
+ * put on record is not here. The resource's own class says it when the service runs, and GraphQL
+ * asks the handlers that read it there.
+ */
 export type JavaResource = Readonly<{ resource: Resource; guard?: Guard }>;
 
 /** Where Spring answers a request that failed before a route was found, unless it is told to elsewhere. */
@@ -253,7 +262,8 @@ const headed = (file: GeneratedFile): GeneratedFile =>
 
 /**
  * The files of a Java project that are about no one resource: the class it is started with,
- * the kit, the description, and the migrations as Liquibase reads them.
+ * the kit, the description, the migrations as Liquibase reads them, and what answers GraphQL
+ * where the config asks for it. Spring finds that one as it finds the routes, so nothing mounts it.
  *
  * `planned` is the next migration as the planner every language shares worked it out. What it
  * had to say has been said by whoever asked it, so only what is new is said here.
@@ -265,6 +275,8 @@ export const javaFiles = (
   planned: MigrationOutput | undefined,
   /** How a caller proves who they are, for the description, where the config says how that is. */
   securityScheme?: unknown,
+  /** Whether the project answers GraphQL beside its routes. */
+  graphql = false,
 ): Outcome<readonly JavaFile[]> => {
   const resources = mounted.map(({ resource }) => resource);
   // By slug, which is what the emitters look a resource's rules up by. One that
@@ -313,6 +325,22 @@ export const javaFiles = (
             key: ["server", "openapi"],
           },
         ]),
+    ...(graphql
+      ? [
+          {
+            ...emitSpringGraph({
+              basePackage,
+              served: mounted.map(({ resource, guard }) => ({
+                resource,
+                access: guard,
+                records: guard?.records,
+              })),
+            }),
+            what: "what answers GraphQL, its schema, or a test of them",
+            key: ["server", "graphql"],
+          },
+        ]
+      : []),
     ...(planned === undefined
       ? []
       : [

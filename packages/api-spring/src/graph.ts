@@ -9,6 +9,7 @@ import {
   keptOf,
 } from "@formationjs/server-kit";
 
+import { mountTest } from "./graph-mount.js";
 import { guardOf, unasked } from "./guarded.js";
 import { javaString } from "./java.js";
 import { GRAPH_FILES } from "./kit/graph.js";
@@ -25,6 +26,8 @@ import { packageRefusal } from "./packages.js";
  *     src/main/java/<base>/kit/GraphServed  which of its fields ask a handler, and whose
  *     src/main/java/<base>/kit/Graph...     what answers, which is the same in every project
  *     src/test/java/<base>/kit/Graph...     its tests, over the kit's own records
+ *     src/test/java/<base>/GraphqlTest      a test of the service that serves it, which asks
+ *                                           for the same over GraphQL and by the routes
  *
  * The build has to be told too (`graphql` of `emitSpringBuild`), since all of
  * it is written against a library no other project has.
@@ -32,8 +35,8 @@ import { packageRefusal } from "./packages.js";
  * It answers a query, and a mutation where a resource can be written.
  *
  * Who may do what, which records are a caller's, what a record may hold, which
- * version of one is written over and what is put on record are in none of these
- * files. The handlers a field asks say all of it when the service runs, so a
+ * version of one is written over and what is put on record are in none of the
+ * files that answer. (The test of the service is told who may create a record.) The handlers a field asks say all of it when the service runs, so a
  * rule changed there is changed here with nothing written again, and a graph
  * cannot hold to other rules than the routes beside it.
  *
@@ -170,9 +173,11 @@ const servedOf = (
       at,
     );
   // Only of those with a field: one the schema leaves out whole has no use for its own.
-  const imports = [...named]
-    .filter(([name]) => roots.some(({ resource }) => resource === name))
-    .map(([, { folder, routes }]) => `import ${basePackage}.${folder}.${routes};`);
+  const asked = [...named].filter(([name]) => roots.some(({ resource }) => resource === name));
+  const imports = asked.map(
+    ([, { folder, routes }]) => `import ${basePackage}.${folder}.${routes};`,
+  );
+  const classes = asked.map(([, { routes }]) => `${" ".repeat(20)}${routes}.class`).sort();
   const inside = " ".repeat(44);
   const follows = types.map(
     (type) =>
@@ -187,6 +192,7 @@ const servedOf = (
   return `package ${kit};
 
 import java.util.Map;
+import java.util.Set;
 
 ${[...(types.length === 0 ? [] : [`import ${kit}.GraphFields.Follow;`]), ...imports].sort().join("\n")}
 
@@ -206,19 +212,23 @@ final class GraphServed {
                     )},
                     ${entries(follows, at)});
 
+    /**
+     * The routes those are. The graph is handed their handlers and no others: routes a project
+     * adds for the same records, under rules of their own, are not asked by it.
+     */
+    static final Set<Class<? extends Routes>> ROUTES =
+            Set.of(
+${classes.join(",\n")});
+
     private GraphServed() {}
 }
 `;
 };
 
 export const emitSpringGraph = ({ basePackage, served }: SpringGraphInput): SpringGraphOutput => {
-  const refusals = [
-    ...packageRefusal(basePackage),
-    ...(served.length === 0
-      ? [refusal("There is no resource for GraphQL to answer for, and a schema needs one.")]
-      : []),
-    ...served.flatMap(refusalsOf),
-  ];
+  // No resource at all is the schema's to refuse, in the words every target has
+  // (`graphql/nothing-to-ask`).
+  const refusals = [...packageRefusal(basePackage), ...served.flatMap(refusalsOf)];
 
   if (refusals.length > 0) return { files: [], diagnostics: refusals };
 
@@ -242,6 +252,7 @@ export const emitSpringGraph = ({ basePackage, served }: SpringGraphInput): Spri
         path: at(name, test === true ? "test" : "main"),
         content: source.replaceAll("%KIT%", kit),
       })),
+      mountTest(basePackage, schema, served),
     ],
     diagnostics: schema.omissions.map(graphDiagnostic),
   };

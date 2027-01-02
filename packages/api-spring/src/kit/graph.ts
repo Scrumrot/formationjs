@@ -112,7 +112,17 @@ final class Graph {
         this.check = new GraphCheck(schema);
         this.fields = fields;
         this.intake = intake;
-        all.forEach(each -> handlers.put(each.name(), each));
+        // One set of handlers for a resource. A second would be asked in place of the first, and
+        // under its rules, which may be none.
+        all.forEach(
+                each -> {
+                    if (handlers.put(each.name(), each) != null) {
+                        throw new IllegalStateException(
+                                "The GraphQL schema has "
+                                        + each.name()
+                                        + ", and more than one set of routes serves it.");
+                    }
+                });
         fields.types()
                 .filter(type -> !handlers.containsKey(type))
                 .findFirst()
@@ -3788,6 +3798,7 @@ import java.util.List;
 
 import jakarta.servlet.http.HttpServletRequest;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -3812,18 +3823,40 @@ public class GraphRoutes {
 
     private final Graph graph;
 
+    /**
+     * Over the routes the schema was written from ({@link GraphServed}), and no others. A project
+     * may have routes of its own for the same records, under rules of their own. Spring hands
+     * every one of them here, and the graph is not to ask theirs: a field answered under a rule
+     * that is not its resource's is open to whoever that rule lets by.
+     */
+    @Autowired
     public GraphRoutes(List<Routes> routes, Intake intake) throws IOException {
+        this(new Graph(schema(), GraphServed.FIELDS, served(routes), intake));
+    }
+
+    /** Over a graph that is made already: the tests of this class make one of the kit's notes. */
+    GraphRoutes(Graph graph) {
+        this.graph = graph;
+    }
+
+    static String schema() throws IOException {
+        try (InputStream file = GraphRoutes.class.getResourceAsStream(SCHEMA)) {
+            return new String(file.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
+    /**
+     * By class. One made of those routes counts as them: Spring may hand a class it made around
+     * one, and a project may put its own in the place of one. Two that count for one resource
+     * stop the service as it starts ({@link Graph}).
+     */
+    private static List<Handlers<?, ?, ?>> served(List<Routes> routes) {
         List<Handlers<?, ?, ?>> handlers = new ArrayList<>();
 
-        routes.forEach(each -> handlers.add(each.handlers()));
-        try (InputStream file = GraphRoutes.class.getResourceAsStream(SCHEMA)) {
-            graph =
-                    new Graph(
-                            new String(file.readAllBytes(), StandardCharsets.UTF_8),
-                            GraphServed.FIELDS,
-                            handlers,
-                            intake);
-        }
+        routes.stream()
+                .filter(each -> GraphServed.ROUTES.stream().anyMatch(own -> own.isInstance(each)))
+                .forEach(each -> handlers.add(each.handlers()));
+        return handlers;
     }
 
     @PostMapping

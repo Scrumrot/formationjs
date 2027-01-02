@@ -34,14 +34,30 @@ export const isPackage = (name: string): boolean =>
 /** Whose packages are not a project's to put classes in: the JDK's, and what the service is built on. */
 const TAKEN: readonly string[] = [
   "com.sun",
+  "graphql",
   "jakarta",
   "java",
   "javax",
   "jdk",
   "liquibase",
+  "org.dataloader",
+  "org.reactivestreams",
   "org.springframework",
   "sun",
 ];
+
+/**
+ * Which of those are a library's. The one that answers GraphQL keeps its
+ * classes under `graphql`, with no name of an organisation before it, and a
+ * project of that name would have Spring look through all of them for its own.
+ */
+const LIBRARIES: ReadonlySet<string> = new Set([
+  "graphql",
+  "liquibase",
+  "org.dataloader",
+  "org.reactivestreams",
+  "org.springframework",
+]);
 
 /** Longer than any path a disk takes with a class at the end of it. */
 const LONGEST = 100;
@@ -65,7 +81,7 @@ export const packageProblem = (name: string): string | undefined => {
 
   return taken === undefined
     ? undefined
-    : `${shown} cannot be the project's Java package: "${taken}" is where the classes of ${taken === "liquibase" || taken === "org.springframework" ? "a library" : "Java itself"} are. Use one of your own, such as com.example.shop.`;
+    : `${shown} cannot be the project's Java package: "${taken}" is where the classes of ${LIBRARIES.has(taken) ? "a library" : "Java itself"} are. Use one of your own, such as com.example.shop.`;
 };
 
 /** Where the classes of a package are, from the project's root. */

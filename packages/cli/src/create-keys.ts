@@ -17,6 +17,17 @@ import { GRAPH_DEPENDENCY } from "@formationjs/server-kit";
 
 import { CARGO_MANIFEST, withCrates } from "./cargo.js";
 import { DATA_NEEDS, dataProblems } from "./data.js";
+import {
+  BUILD_SCRIPT,
+  GRAPH_LIBRARY,
+  GRADLE_LOCK,
+  WRITE_LOCKS,
+  leavesGraphVersionToTheList,
+  listsGraphLibrary,
+  lockWithGraphLibrary,
+  locksGraphLibrary,
+  withGraphLibrary,
+} from "./gradle.js";
 import { LIST_PAGE } from "./resource.js";
 
 /**
@@ -36,9 +47,11 @@ import { LIST_PAGE } from "./resource.js";
  *
  * The package is listed by the create, at the range the generated modules
  * are written against. That range is said in one place for each
- * (`DATA_NEEDS`, `GRAPH_DEPENDENCY`, and `GRAPH_CRATES` for a service in
- * Rust, which lists them in `Cargo.toml`), which is also where the warning of a
- * project that sets the key later reads it (`project/data-uninstalled`,
+ * (`DATA_NEEDS`, `GRAPH_DEPENDENCY`, `GRAPH_CRATES` for a service in Rust,
+ * which lists them in `Cargo.toml`, and for one in Java the library Spring
+ * Boot's own list has a version of, which `build.gradle` asks for and
+ * `gradle.lockfile` holds), which is also where the warning of a project that
+ * sets the key later reads it (`project/data-uninstalled`,
  * `graphql/package-missing`). `--mcp` has none: what answers an agent speaks
  * its protocol by hand, and imports nothing a project does not already have.
  */
@@ -446,7 +459,7 @@ type Need = Readonly<{
   /** The key that needs it, as a config says it, for a message. */
   key: string;
   code: "project/data-uninstalled" | "graphql/package-missing";
-  /** What it is listed in: npm's manifest, or Cargo's. */
+  /** What it is listed in: npm's manifest, Cargo's, or Gradle's build script. */
   among: string;
   /** The manifest's path from the project's root, or nothing where the template has none there. */
   manifest: string | undefined;
@@ -477,8 +490,7 @@ const nearestManifest = (
 
 /**
  * What answers GraphQL, as what a service in each language is built with. A
- * record over the languages, so that a new one has to say. Java has none: the
- * registry refuses the key beside it.
+ * record over the languages, so that a new one has to say.
  */
 const GRAPH_NEEDS: Readonly<
   Record<
@@ -488,7 +500,7 @@ const GRAPH_NEEDS: Readonly<
 > = {
   typescript: { packages: [GRAPH_DEPENDENCY], manifest: MANIFEST },
   rust: { packages: GRAPH_CRATES, manifest: CARGO_MANIFEST },
-  java: { packages: [], manifest: MANIFEST },
+  java: { packages: [GRAPH_LIBRARY], manifest: BUILD_SCRIPT },
 };
 
 /**
@@ -587,14 +599,73 @@ const listing = (text: string, needs: readonly Need[]): string | undefined => {
 };
 
 const cannotList = ({ among, key, manifest, name, range }: Need): string =>
-  among === CARGO_MANIFEST
-    ? `${key} is set, and what is generated for it uses the crate ${name}. The template has no ${CARGO_MANIFEST}${manifest === undefined ? "" : " with a [dependencies] table"} to list it in, so it is not listed: the project will not build until the crate is there. Add it with cargo add ${name}@${range}.`
-    : `${key} is set, and what is generated for it imports the package ${name}. The template has no ${MANIFEST} to list it in${manifest === undefined ? "" : ` (${manifest} is not a JSON object)`}, so it is not listed: the project will not build until the package is there. Add ${name}@${range} wherever the project keeps its packages.`;
+  among === BUILD_SCRIPT
+    ? `${key} is set, and what is generated for it uses the library ${name}. The template has no ${BUILD_SCRIPT}${manifest === undefined ? "" : " with a line of its own for Spring Boot's webmvc starter, under which it goes"}, so it is not listed: the project will not build until the library is there. Add it to what the service is built with (implementation '${name}', at the version Spring Boot's list has), and where the versions are locked write the lock files again: ${WRITE_LOCKS}`
+    : among === CARGO_MANIFEST
+      ? `${key} is set, and what is generated for it uses the crate ${name}. The template has no ${CARGO_MANIFEST}${manifest === undefined ? "" : " with a [dependencies] table"} to list it in, so it is not listed: the project will not build until the crate is there. Add it with cargo add ${name}@${range}.`
+      : `${key} is set, and what is generated for it imports the package ${name}. The template has no ${MANIFEST} to list it in${manifest === undefined ? "" : ` (${manifest} is not a JSON object)`}, so it is not listed: the project will not build until the package is there. Add ${name}@${range} wherever the project keeps its packages.`;
+
+/** A manifest with its own needs listed, by what kind of file it is. Nothing where it has no place for them. */
+const listedIn = (file: GeneratedFile, own: readonly Need[]): string | undefined => {
+  switch (posix.basename(file.path)) {
+    case CARGO_MANIFEST:
+      return withCrates(file.content, own, CRATES_SAID);
+    case BUILD_SCRIPT:
+      return withGraphLibrary(file.content);
+    // Every other is a package.json, which a package is listed in by its name.
+    default:
+      return listing(file.content, own);
+  }
+};
+
+/**
+ * The same files, with the lock file beside a build that asks for the library
+ * of GraphQL holding it too. Gradle builds with what the lock file says and
+ * nothing else, so a project whose two files differed would not build, and
+ * what would make them agree is a resolution over the network. A template of
+ * somebody's own with no lock file builds without, and has nothing to add.
+ */
+const withLocks = (
+  files: readonly GeneratedFile[],
+): Readonly<{ files: readonly GeneratedFile[]; diagnostics: readonly Diagnostic[] }> => {
+  const lock = files.find((file) => file.path === GRADLE_LOCK);
+  const build = files.find((file) => file.path === BUILD_SCRIPT);
+
+  if (lock === undefined || build === undefined || !listsGraphLibrary(build.content)) {
+    return { files, diagnostics: [] };
+  }
+
+  // The lines that are added are of the version Spring Boot's list names. A
+  // build that names one of its own is locked to that by its owner, or not yet.
+  const content = locksGraphLibrary(lock.content)
+    ? lock.content
+    : leavesGraphVersionToTheList(build.content)
+      ? lockWithGraphLibrary(lock.content)
+      : undefined;
+
+  return content === undefined
+    ? {
+        files,
+        diagnostics: [
+          {
+            severity: "warning",
+            code: "graphql/package-missing",
+            message: `"graphql" under "server" is set, and ${BUILD_SCRIPT} asks for the library ${GRAPH_LIBRARY.name}, which the template's ${GRADLE_LOCK} does not hold. The two are not the ones formation knows the library's lines for (a build that leaves its version to Spring Boot's list, locked with that list's versions), so nothing was added to the lock file: the project will not build until the lock files are written again: ${WRITE_LOCKS}`,
+            source: GRADLE_LOCK,
+          },
+        ],
+      }
+    : {
+        files: files.map((file) => (file === lock ? { ...file, content } : file)),
+        diagnostics: [],
+      };
+};
 
 /**
  * A template's files with every package the config's keys need listed in the
  * manifest that is to hold it, and what is said of a package no manifest
- * could be given.
+ * could be given. For a service in Java the lock file too: a build and what it
+ * is locked to are one thing in two files.
  *
  * `create`, `check-template` and `upgrade` all read a template through this,
  * so the manifest a project is created with is the one a later upgrade
@@ -607,12 +678,7 @@ export const withPackages = (
   const needs = needsOf(skeleton, config);
   const files = skeleton.map((file) => {
     const own = needs.filter((need) => need.manifest === file.path);
-    const content =
-      own.length === 0
-        ? undefined
-        : posix.basename(file.path) === CARGO_MANIFEST
-          ? withCrates(file.content, own, CRATES_SAID)
-          : listing(file.content, own);
+    const content = own.length === 0 ? undefined : listedIn(file, own);
 
     return content === undefined ? { file, unlisted: own } : { file: { ...file, content } };
   });
@@ -621,13 +687,22 @@ export const withPackages = (
     ...files.flatMap((entry) => entry.unlisted ?? []),
   ];
 
+  const plain = files.map((entry) => entry.file);
+  // Only where the key is set: a template may ask for the library for a use of its own.
+  const locked = needs.some((need) => need.among === BUILD_SCRIPT)
+    ? withLocks(plain)
+    : { files: plain, diagnostics: [] };
+
   return {
-    files: files.map((entry) => entry.file),
-    diagnostics: unlisted.map((need) => ({
-      severity: "warning",
-      code: need.code,
-      message: cannotList(need),
-    })),
+    files: locked.files,
+    diagnostics: [
+      ...unlisted.map((need) => ({
+        severity: "warning" as const,
+        code: need.code,
+        message: cannotList(need),
+      })),
+      ...locked.diagnostics,
+    ],
   };
 };
 
