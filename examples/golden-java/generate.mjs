@@ -35,6 +35,12 @@
 // first project's that changed. It has the first's wrapper (`gradlew -p joined`)
 // and a copy of its `Services`, written here.
 //
+// A third is in `notes/`: a subgraph as well, of types no other example's subgraph
+// has. The one in `joined/` has the types of the Rust one, and two services cannot
+// both answer a field behind one gateway. With this one there is a service in each
+// language to put behind one: `examples/golden-api/src/supergraph.test.ts`. Made as
+// the second is, from `NOTES` below.
+//
 // Written by hand, and never touched by this: `Services`, `ServicesTest` and
 // `TablesTest` in `src/*/java/golden/`, the wrapper Gradle wrote for itself
 // (`gradlew`, `gradlew.bat`, `gradle/wrapper/`), and the spec. Nor the lock
@@ -396,11 +402,10 @@ const writeAll = (folder, files) =>
     }),
   );
 
-// ---- The subgraph -----------------------------------------------------------------
+// ---- The subgraphs ----------------------------------------------------------------
 
 /** The TypeScript service it is held to, which says what it is made from. */
 const JOINED_TWIN = join(here, "../golden-api/joined/hono");
-const JOINED = join(here, "joined");
 
 /**
  * The schemas of that service as this generator reads them. Its members are
@@ -422,19 +427,44 @@ const copied = (path) => ({
   ),
 });
 
-const generateJoined = async () => {
-  const config = JSON.parse(readFileSync(join(JOINED_TWIN, "formation.config.json"), "utf8"));
-  const name = "golden-java-joined";
+/**
+ * What the third project is made from, as a `formation.config.json` would say it. No
+ * service in TypeScript is made from it, so it is not a file of one.
+ *
+ * Its schemas are two of `guarded/`, under rules chosen for what a gateway can be
+ * told: a note is for the callers it names and is not there for anybody else, which is
+ * null, and a shelf is refused to a caller without the role, which is an error.
+ */
+const NOTES = {
+  server: { audit: "reads-and-writes", graphql: "subgraph" },
+  resources: [
+    {
+      schema: "guarded/schemas/note.json",
+      access: { read: "signed-in", write: "signed-in" },
+      records: { read: "editors", write: "author" },
+    },
+    {
+      schema: "guarded/schemas/shelf.json",
+      key: "code",
+      plural: "Shelves",
+      access: { read: ["auditor"], write: "signed-in" },
+      records: { read: "all", write: "owner" },
+    },
+  ],
+};
+
+/** A subgraph in a folder of its own, as a whole project with its own build. */
+const generateSubgraph = async (folder, config) => {
+  const name = `golden-java-${folder}`;
   const resources = await resourcesOf(
     config.resources.map(({ schema, access: _, records: __, ...options }) => ({
-      schema: asRead(schema),
+      schema,
       ...options,
     })),
   );
   const rules = rulesOf(config, resources);
-  const accessOf = ({ slug }) => rules[slug].access;
   const guards = Object.fromEntries(
-    resources.map((resource) => [resource.slug, accessOf(resource)]),
+    Object.entries(rules).map(([slug, { access, records }]) => [slug, { ...access, records }]),
   );
   const files = [
     ...filesOf(
@@ -442,7 +472,16 @@ const generateJoined = async () => {
       emitSpringBuild({ name, basePackage: BASE, database: DATABASE, graphql: true }),
     ),
     ...filesOf("kit", emitSpringKit({ basePackage: BASE, database: DATABASE })),
-    ...filesOf("app", emitSpringApp({ basePackage: BASE, resources, guards })),
+    ...filesOf(
+      "app",
+      emitSpringApp({
+        basePackage: BASE,
+        resources,
+        guards: Object.fromEntries(
+          Object.entries(rules).map(([slug, { access }]) => [slug, access]),
+        ),
+      }),
+    ),
     ...resources.flatMap((resource) =>
       filesOf(
         resource.slug,
@@ -451,7 +490,7 @@ const generateJoined = async () => {
           schemaOrigin: "generated",
           basePackage: BASE,
           database: DATABASE,
-          access: accessOf(resource),
+          ...rules[resource.slug],
           audit: config.server.audit,
         }),
       ),
@@ -473,8 +512,7 @@ const generateJoined = async () => {
         basePackage: BASE,
         served: resources.map((resource) => ({
           resource,
-          access: accessOf(resource),
-          records: undefined,
+          ...rules[resource.slug],
         })),
         subgraph: config.server.graphql === "subgraph",
       }),
@@ -488,9 +526,18 @@ const generateJoined = async () => {
   ];
 
   // All of its sources are made, and so all are taken away first.
-  rmSync(join(JOINED, "src"), { recursive: true, force: true });
-  await writeAll(JOINED, files);
-  console.log(`golden-java/joined: ${files.length} files`);
+  rmSync(join(here, folder, "src"), { recursive: true, force: true });
+  await writeAll(join(here, folder), files);
+  console.log(`golden-java/${folder}: ${files.length} files`);
+};
+
+const generateJoined = async () => {
+  const config = JSON.parse(readFileSync(join(JOINED_TWIN, "formation.config.json"), "utf8"));
+
+  await generateSubgraph("joined", {
+    ...config,
+    resources: config.resources.map((entry) => ({ ...entry, schema: asRead(entry.schema) })),
+  });
 };
 
 const generate = async () => {
@@ -633,3 +680,4 @@ const generate = async () => {
 
 await generate();
 await generateJoined();
+await generateSubgraph("notes", NOTES);

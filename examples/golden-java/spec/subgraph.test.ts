@@ -43,7 +43,7 @@ import {
   UNREPRESENTED,
 } from "../../golden-rust/spec/subgraph-requests";
 import type { Entry, Heard } from "./service";
-import { dropSchemas, isJoinedBuilt, javaJoined, schemaIn } from "./service";
+import { dropSchemas, isJoinedBuilt, isNotesBuilt, javaJoined, schemaIn } from "./service";
 
 // A federated subgraph on Java (`joined/`): the running jar is sent what a gateway
 // sends, every request that is written down for every language
@@ -130,6 +130,7 @@ const GROUPS: readonly (readonly [string, readonly SubgraphRequest[]])[] = [
 
 it("is built, by `npm run check`", () => {
   expect(isJoinedBuilt()).toBe(true);
+  expect(isNotesBuilt()).toBe(true);
 });
 
 it("is locked to the versions the first project is, which are the ones that are looked up", () => {
@@ -138,6 +139,7 @@ it("is locked to the versions the first project is, which are the ones that are 
       readFileSync(new URL(`../${folder}${name}`, import.meta.url), "utf8");
 
     expect(locked("joined/")).toBe(locked(""));
+    expect(locked("notes/")).toBe(locked(""));
   });
 });
 

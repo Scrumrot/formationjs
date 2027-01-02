@@ -85,7 +85,7 @@ in every brief.
   After changing such a section, read the page against it and `--accept "<page>"`, or
   the Site workflow goes red
 - Everything CI runs, and whether the base images are current: `pnpm verify`
-  (fifteen steps, about an hour; one run at a time on a machine). Before a
+  (sixteen steps, about an hour; one run at a time on a machine). Before a
   push, run the fast ones, recreate the examples a template change touches
   (and typecheck the TypeScript ones: a full-stack example is also checked
   against the browser's types), run `pnpm golden:server` and
@@ -112,6 +112,9 @@ in every brief.
   did: the Rust and the Java program are both held to those cases. `pnpm golden:app:java`
   creates a Java project through the command line and walks it: run it where the
   `spring-service` template or the CLI's Java side changed
+- `pnpm golden:supergraph` builds a subgraph in Rust and one in Java and puts them
+  behind one gateway with one in TypeScript: run it where the GraphQL of any emitter
+  changed. Its spec is skipped in any other run, since those build neither program
 - A project created outside the repository needs a copy of `.prettierrc.json`
   in a folder above it
 

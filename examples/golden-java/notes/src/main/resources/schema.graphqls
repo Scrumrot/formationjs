@@ -1,0 +1,190 @@
+extend schema @link(url: "https://specs.apollo.dev/federation/v2.3", import: ["@key"])
+
+type Note @key(fields: "id") {
+  id: ID!
+  text: String!
+  editors: [String!]!
+  author: String!
+  "Which version of the note this is, as the routes send it in `ETag`. Sent back as `ifMatch`, it holds a write to the note as it was read here."
+  etag: String!
+}
+
+"A page of notes."
+type NotePage {
+  items: [Note!]!
+  "How many there are in all, so a caller can page."
+  total: Int!
+  "A cursor for the page after this one, to be sent back as `after`. There exactly when at least one more follows this page in the order the list is in. Never under a `sort` by `text` or `author`, which has no cursor: there a page says nothing of what follows it, and `total` says how far the list goes."
+  next: String
+}
+
+input NoteTextFilter {
+  "Exactly this value."
+  is: String
+  "Text that holds this, anywhere in it. The letters A to Z match in either case."
+  contains: String
+}
+
+"What a list of notes is narrowed to: the ones that hold all of what is given. A field given with nothing in it is refused, since it would narrow nothing."
+input NoteFilter {
+  text: NoteTextFilter
+}
+
+enum NoteSortField {
+  id
+  text
+  author
+}
+
+"What a list of notes is put in order of. Those that are equal in it come in the order of their keys, and one that holds nothing in it comes last either way."
+input NoteSort {
+  by: NoteSortField!
+  "The largest first. Left out, the smallest first."
+  descending: Boolean = false
+}
+
+"A whole note, as it is sent. What each field may hold is checked when it is written, as the routes check it."
+input NoteInput {
+  text: String!
+  editors: [String!]!
+}
+
+"What to change of a note. A field left out is kept, and one sent as null is blanked."
+input NoteChanges {
+  text: String
+  editors: [String!]
+}
+
+type Shelf @key(fields: "code") {
+  code: ID!
+  keepers: [String!]!
+  owner: String!
+  "Which version of the shelf this is, as the routes send it in `ETag`. Sent back as `ifMatch`, it holds a write to the shelf as it was read here."
+  etag: String!
+}
+
+"A page of shelves."
+type ShelfPage {
+  items: [Shelf!]!
+  "How many there are in all, so a caller can page."
+  total: Int!
+  "A cursor for the page after this one, to be sent back as `after`. There exactly when at least one more follows this page in the order the list is in. Never under a `sort` by `owner`, which has no cursor: there a page says nothing of what follows it, and `total` says how far the list goes."
+  next: String
+}
+
+input ShelfCodeFilter {
+  "Exactly this value."
+  is: ID
+  "Text that holds this, anywhere in it. The letters A to Z match in either case."
+  contains: String
+}
+
+"What a list of shelves is narrowed to: the ones that hold all of what is given. A field given with nothing in it is refused, since it would narrow nothing."
+input ShelfFilter {
+  code: ShelfCodeFilter
+}
+
+enum ShelfSortField {
+  code
+  owner
+}
+
+"What a list of shelves is put in order of. Those that are equal in it come in the order of their keys, and one that holds nothing in it comes last either way."
+input ShelfSort {
+  by: ShelfSortField!
+  "The largest first. Left out, the smallest first."
+  descending: Boolean = false
+}
+
+"A whole shelf, as it is sent. What each field may hold is checked when it is written, as the routes check it."
+input ShelfInput {
+  code: ID!
+  keepers: [String!]!
+}
+
+"What to change of a shelf. A field left out is kept, and one sent as null is blanked."
+input ShelfChanges {
+  code: ID
+  keepers: [String!]
+}
+
+type Query {
+  "One note, by its id. Null where there is none of that key, and where there is one that is not the caller's to read."
+  note(id: ID!): Note
+  "A page of the notes the caller may list."
+  notes(
+    "Which notes. Left out, all the caller may list."
+    filter: NoteFilter
+    "What to put them in order of. Left out, the list is in its own order. By `text` or `author` the list has no cursor, since a cursor holds the value and text with no maximum length, or one over 256 characters, would make it too long to send back: such a list is read on by `offset`."
+    sort: NoteSort
+    "How many to return: 50 where left out, and 200 at most."
+    limit: Int
+    "How many to skip. Not with `after`, which is another way to say where a page starts."
+    offset: Int
+    "Where to read on from: the `next` a page of this list answered, handed back as it came. Refused under a `sort` by `text` or `author`: no page in that order gives a cursor, and it is read on by `offset`."
+    after: String
+  ): NotePage
+  "One shelf, by its code. Null where there is none of that key, and where there is one that is not the caller's to read."
+  shelf(id: ID!): Shelf
+  "A page of the shelves the caller may list."
+  shelves(
+    "Which shelves. Left out, all the caller may list."
+    filter: ShelfFilter
+    "What to put them in order of. Left out, the list is in its own order. By `owner` the list has no cursor, since a cursor holds the value and text with no maximum length, or one over 256 characters, would make it too long to send back: such a list is read on by `offset`."
+    sort: ShelfSort
+    "How many to return: 50 where left out, and 200 at most."
+    limit: Int
+    "How many to skip. Not with `after`, which is another way to say where a page starts."
+    offset: Int
+    "Where to read on from: the `next` a page of this list answered, handed back as it came. Refused under a `sort` by `owner`: no page in that order gives a cursor, and it is read on by `offset`."
+    after: String
+  ): ShelfPage
+}
+
+"Each field is a write of its own, in a transaction of its own, and they are made one after another in the order they are asked for. A request with several is not atomic: one that is refused leaves the ones before it made, and the ones after it are made too. A request that fails (a status of 500) makes none after the one that failed, and those before it stand."
+type Mutation {
+  "Creates a note, and answers it as it was stored."
+  createNote(input: NoteInput!): Note
+  "Replaces a whole note, and answers it as it was stored. A field left out is blanked, or holds its default, and is not kept: `reviseNote` keeps what it is not sent. Null where there is no record of that key, and where there is one that is not the caller's to read. One that is theirs to read and not to change is an error."
+  replaceNote(
+    id: ID!
+    input: NoteInput!
+    "Writes only over the version this names, which is what a record's `etag` said when it was read. Where somebody has written to the record since, nothing is written and the error says `changed`. Left out or null, whatever is there is written over."
+    ifMatch: String
+  ): Note
+  "Replaces the fields it is sent and keeps the rest, and answers the note as it was stored. Null where there is no record of that key, and where there is one that is not the caller's to read. One that is theirs to read and not to change is an error."
+  reviseNote(
+    id: ID!
+    input: NoteChanges!
+    "Writes only over the version this names, which is what a record's `etag` said when it was read. Where somebody has written to the record since, nothing is written and the error says `changed`. Left out or null, whatever is there is written over."
+    ifMatch: String
+  ): Note
+  "Deletes a note, and answers true where it did. Null where there is no record of that key, and where there is one that is not the caller's to read. One that is theirs to read and not to delete is an error."
+  deleteNote(
+    id: ID!
+    "Writes only over the version this names, which is what a record's `etag` said when it was read. Where somebody has written to the record since, nothing is written and the error says `changed`. Left out or null, whatever is there is written over."
+    ifMatch: String
+  ): Boolean
+  "Creates a shelf, and answers it as it was stored."
+  createShelf(input: ShelfInput!): Shelf
+  "Replaces a whole shelf, and answers it as it was stored. A field left out is blanked, or holds its default, and is not kept: `reviseShelf` keeps what it is not sent. The record written is the one `id` names, whatever `code` the input holds. Null where there is no record of that key, and where there is one that is not the caller's to read. One that is theirs to read and not to change is an error."
+  replaceShelf(
+    id: ID!
+    input: ShelfInput!
+    "Writes only over the version this names, which is what a record's `etag` said when it was read. Where somebody has written to the record since, nothing is written and the error says `changed`. Left out or null, whatever is there is written over."
+    ifMatch: String
+  ): Shelf
+  "Replaces the fields it is sent and keeps the rest, and answers the shelf as it was stored. The record written is the one `id` names, whatever `code` the input holds. Null where there is no record of that key, and where there is one that is not the caller's to read. One that is theirs to read and not to change is an error."
+  reviseShelf(
+    id: ID!
+    input: ShelfChanges!
+    "Writes only over the version this names, which is what a record's `etag` said when it was read. Where somebody has written to the record since, nothing is written and the error says `changed`. Left out or null, whatever is there is written over."
+    ifMatch: String
+  ): Shelf
+  "Deletes a shelf, and answers true where it did. Null where there is no record of that key, and where there is one that is not the caller's to read. One that is theirs to read and not to delete is an error."
+  deleteShelf(
+    id: ID!
+    "Writes only over the version this names, which is what a record's `etag` said when it was read. Where somebody has written to the record since, nothing is written and the error says `changed`. Left out or null, whatever is there is written over."
+    ifMatch: String
+  ): Boolean
+}

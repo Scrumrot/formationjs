@@ -1,13 +1,13 @@
-import { createRequire } from "node:module";
-
 import { describe, expect, it } from "vitest";
 
 import type { Keys } from "../../golden-rust/spec/graphql-asking";
-import { JSON_TYPE, named } from "../../golden-rust/spec/graphql-asking";
+import { JSON_TYPE } from "../../golden-rust/spec/graphql-asking";
 import { BY_CALLER, onRecord, SAID } from "../../golden-rust/spec/subgraph-requests";
 import { createApp, memoryRepositories } from "../joined/hono/src/app";
 import type { AuditEntry, Identify } from "../joined/hono/src/app";
 import { MAX_CALLS } from "../joined/hono/src/graphql/graph";
+import type { Answered, Sent } from "./gateway";
+import { answering, entities, gatewayOver, minted, nothingAt, runnable, unkeyed } from "./gateway";
 import type { Headers, Service } from "./joined";
 import {
   as,
@@ -39,16 +39,8 @@ import {
 //
 // A gateway passes on who is calling in `Authorization` and nothing else, so the
 // services here tell their callers by that header.
-
-// The gateway and the service written by hand are both built with the copy of
-// `graphql` the gateway's library loads, which is not the copy the tests' own
-// imports are given: a schema made with one cannot be run with the other. Nothing
-// but text goes between them and the generated services, as between processes.
-const load = createRequire(import.meta.url);
-const { getStitchedSchemaFromSupergraphSdl } = load(
-  "@graphql-tools/federation",
-) as typeof import("@graphql-tools/federation");
-const { buildSchema, graphql } = load("graphql") as typeof import("graphql");
+//
+// How the gateway is run is in `gateway.ts`, for `supergraph.test.ts` too.
 
 // ---- Who is calling, as a gateway passes it on ------------------------------------------
 
@@ -75,7 +67,7 @@ const ROTA = `extend schema @link(url: "https://specs.apollo.dev/federation/v2.3
   type Query { rota: [Shift!]! }`;
 
 /** What it runs: that text without what only composing reads, and what a gateway asks besides. */
-const ROTA_RUN = buildSchema(`${ROTA.replace(/^.*\n/, "").replace(/ @key\([^)]*\)/g, "")}
+const ROTA_RUN = runnable(`${unkeyed(ROTA)}
   scalar _Any union _Entity = Team
   extend type Query { _entities(representations: [_Any!]!): [_Entity]! }`);
 
@@ -108,23 +100,11 @@ const rotaOf = (shifts: readonly Shift[]) => ({
 
 // ---- The gateway ---------------------------------------------------------------------------
 
-/** What a service was sent: its query on one line, its variables, and the status it answered. */
-type Sent = Readonly<{ to: string; query: string; variables?: unknown; status: number }>;
-
-type Answered = Readonly<{
-  data?: unknown;
-  errors?: readonly Readonly<{
-    message: string;
-    path?: readonly unknown[];
-    extensions?: unknown;
-  }>[];
-}>;
-
 type Gateway = Readonly<{
   keys: Keys;
   staff: Service;
   talking: Service;
-  sent: Sent[];
+  sent: readonly Sent[];
   /** What a caller is answered, with each key the service minted as what stands for it. */
   ask: (query: string, caller?: Headers) => Promise<Answered>;
   /** What the generated service put on record since it was last asked. */
@@ -142,8 +122,6 @@ const gateway = async (shifts: readonly Shift[] = []): Promise<Gateway> => {
   }, byBearer);
   const talking = await talks(byBearer);
   const keys = await filled(staff, bearer(BOTH));
-  const minted = (text: string): string =>
-    Object.entries(keys).reduce((said, [mark, key]) => said.replaceAll(mark, key), text);
   const result = composed({
     staff: await sdlOf(staff),
     talks: await sdlOf(talking),
@@ -152,49 +130,17 @@ const gateway = async (shifts: readonly Shift[] = []): Promise<Gateway> => {
 
   expect(codesOf(result)).toEqual([]);
 
-  const sent: Sent[] = [];
-  const root = rotaOf(JSON.parse(minted(JSON.stringify(shifts))) as readonly Shift[]);
-  const answeredBy = async (to: string, init: RequestInit): Promise<Response> => {
-    if (to === "staff") return staff.ask("/graphql", init);
-    if (to === "talks") return talking.ask("/graphql", init);
-
-    const { query, variables } = JSON.parse(String(init.body)) as Readonly<{
-      query: string;
-      variables?: Readonly<Record<string, unknown>>;
-    }>;
-
-    return Response.json(
-      await graphql({
-        schema: ROTA_RUN,
-        source: query,
-        rootValue: root,
-        variableValues: variables ?? {},
-      }),
-    );
-  };
-  const schema = getStitchedSchemaFromSupergraphSdl({
-    supergraphSdl: result.supergraphSdl ?? "",
-    httpExecutorOpts: ({ name }) => ({
-      headers: (request) => (request?.context as Headers | undefined) ?? {},
-      fetch: async (_url, init) => {
-        const to = name.toLowerCase();
-        const answer = await answeredBy(to, init as RequestInit);
-        const { query, variables } = JSON.parse(named(keys, String(init?.body))) as Readonly<{
-          query: string;
-          variables?: unknown;
-        }>;
-
-        sent.push({
-          to,
-          query: query.replace(/\s+/g, " ").trim(),
-          ...(variables === undefined ? {} : { variables }),
-          status: answer.status,
-        });
-
-        return answer;
-      },
-    }),
-  });
+  const rota = answering(
+    ROTA_RUN,
+    rotaOf(JSON.parse(minted(keys, JSON.stringify(shifts))) as readonly Shift[]),
+  );
+  const { sent, ask } = gatewayOver(result.supergraphSdl ?? "", keys, async (to, init) =>
+    to === "staff"
+      ? staff.ask("/graphql", init)
+      : to === "talks"
+        ? talking.ask("/graphql", init)
+        : rota(init),
+  );
 
   return {
     keys,
@@ -202,17 +148,9 @@ const gateway = async (shifts: readonly Shift[] = []): Promise<Gateway> => {
     talking,
     sent,
     ask: async (query, caller = BOTH) => {
-      sent.length = 0;
       staff.entries.length = 0;
 
-      return JSON.parse(
-        named(
-          keys,
-          JSON.stringify(
-            await graphql({ schema, source: minted(query), contextValue: bearer(caller) }),
-          ),
-        ),
-      ) as Answered;
+      return ask(query, bearer(caller));
     },
     recorded: () => onRecordOf(keys, staff.entries),
   };
@@ -232,21 +170,10 @@ const read = (resource: string, key: string, status = 200): unknown => ({
   status,
 });
 
-/** The query the library asks records by their keys with, around what it asks of them. */
-const entities = (selection: string): string =>
-  `query($representations:[_Any!]!){_entities(representations:$representations){${selection}}}`;
-
 const team = (id: string) => ({ __typename: "Team", id });
 const badge = (code: string) => ({ __typename: "Badge", code });
 const desk = (number: number) => ({ __typename: "Desk", number });
 const member = (id: string) => ({ __typename: "Member", id });
-
-/** What the library says where a record is null and its field may not be: its own words, and not the service's. */
-const nothingAt = (field: string, ...path: readonly (string | number)[]): unknown =>
-  expect.objectContaining({
-    message: `Cannot return null for non-nullable field ${field}.`,
-    path,
-  });
 
 // Two shifts of records there are, and one of records there are not.
 const WEEK: readonly Shift[] = [

@@ -12,6 +12,8 @@ examples/golden-java/build/
 examples/golden-java/.gradle/
 examples/golden-java/joined/build/
 examples/golden-java/joined/.gradle/
+examples/golden-java/notes/build/
+examples/golden-java/notes/.gradle/
 examples/golden-app-spring/build/
 examples/golden-app-spring/.gradle/
 examples/golden-app-spring-client-certificate/build/
@@ -23,6 +25,7 @@ examples/golden-app-spring-oidc/.gradle/
 # would write a character nobody can see as itself, where the emitter has its escape.
 examples/golden-java/src/main/resources/schema.graphqls
 examples/golden-java/joined/src/main/resources/*.graphqls
+examples/golden-java/notes/src/main/resources/*.graphqls
 examples/golden-app-spring-oidc/src/main/resources/schema.graphqls
 examples/golden-app-spring-client-certificate/src/main/resources/*.graphqls
 

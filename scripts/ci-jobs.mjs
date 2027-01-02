@@ -82,6 +82,14 @@ const RUST_EXAMPLES = ["rust", "rust-apps"];
 const JAVA_EXAMPLES = ["java"];
 
 /**
+ * The job that puts a generated subgraph in each language behind one gateway. It is
+ * apart from the three languages' own, since it needs what two of them install. So
+ * what reaches it is said by itself: the emitters, what its three services are, and
+ * the spec with what the spec reads.
+ */
+const SUPERGRAPH = ["supergraph"];
+
+/**
  * The jobs a project made from each template is checked by: the examples of
  * its language, and its journeys, one for each way of signing in it is
  * walked with.
@@ -133,7 +141,10 @@ const journeysOf = (templates) =>
   );
 
 /** Every job a pull request may do without. */
-export const JOBS = jobsOf([...TS_TEMPLATES, ...RUST_TEMPLATES, ...JAVA_TEMPLATES]);
+export const JOBS = [
+  ...jobsOf([...TS_TEMPLATES, ...RUST_TEMPLATES, ...JAVA_TEMPLATES]),
+  ...SUPERGRAPH,
+];
 
 /** The jobs that are never asked about: the last runs only weekly, and the others always. */
 export const NOT_CHOSEN = ["changes", "check", "goldens", "base-images"];
@@ -190,12 +201,20 @@ const RULES = [
   {
     why: "the Rust output, which no TypeScript project has",
     under: /^packages\/api-axum\//,
-    jobs: jobsOf(RUST_TEMPLATES),
+    jobs: [...jobsOf(RUST_TEMPLATES), ...SUPERGRAPH],
   },
   {
     why: "the Java output, which no project in another language has",
     under: /^packages\/api-spring\//,
-    jobs: jobsOf(JAVA_TEMPLATES),
+    jobs: [...jobsOf(JAVA_TEMPLATES), ...SUPERGRAPH],
+  },
+  {
+    // The project that is put behind the gateway, its build, and the harness that
+    // starts its jar. The rest of the example is in the rule after this one.
+    why: "the Java service behind the gateway of all three languages",
+    under:
+      /^examples\/golden-java\/(notes\/|gradle|spec\/service\.ts$|generate\.mjs$|callers\.mjs$|guarded\/schemas\/|src\/main\/java\/golden\/Services\.java$)/,
+    jobs: [...JAVA_EXAMPLES, ...SUPERGRAPH],
   },
   {
     // Above the rule for the other golden apps, which would take the Java one
@@ -212,10 +231,19 @@ const RULES = [
     // Java spec from loading. Two of its resources are made from schemas that are
     // kept there, and the rules it is asked under, with the tables the TypeScript
     // one keeps them in, are the guarded project's. The rest is Rust's alone.
+    //
+    // The spec of the supergraph starts the Rust service and fills it with some of
+    // the same files, and those import the others.
     why: "what the Rust service is made from and asked, which the Java one is too",
     under:
       /^examples\/golden-rust\/(spec\/(agreement|descriptions|graphql-(asking|callers|requests|services|write-requests|writes)|journeys|serving|subgraph-requests)\.ts$|guarded\/(formation\.config\.json$|migrations\/)|typescript\/|(linked\/)?schemas\/)/,
-    jobs: [...RUST_EXAMPLES, ...JAVA_EXAMPLES],
+    jobs: [...RUST_EXAMPLES, ...JAVA_EXAMPLES, ...SUPERGRAPH],
+  },
+  {
+    why: "the Rust service behind the gateway of all three languages",
+    under:
+      /^examples\/golden-rust\/(joined\/|src\/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|generate\.mjs$)/,
+    jobs: [...RUST_EXAMPLES, ...SUPERGRAPH],
   },
   {
     why: "an example of the Rust output: it is the generator that wrote it that reaches further",
@@ -234,6 +262,19 @@ const RULES = [
     why: "the showcase app: it is the generator that wrote half of it that reaches further",
     under: /^(showcase\/|scripts\/showcase(-kind|-check)?\.mjs$)/,
     jobs: TS_EXAMPLES,
+  },
+  {
+    // Above the rule for the rest of that example. `goldens` runs its specs, and is
+    // not told to run this one: it has neither of the programs the spec asks.
+    why: "the spec of the gateway over all three languages, and the TypeScript service behind it",
+    under:
+      /^examples\/golden-api\/(joined\/|package\.json$|vitest\.config\.ts$|src\/(supergraph\.test|gateway|joined|serving)\.ts$)/,
+    jobs: [...RUST_EXAMPLES, ...JAVA_EXAMPLES, ...SUPERGRAPH],
+  },
+  {
+    why: "what builds and runs the supergraph",
+    under: /^scripts\/golden-supergraph\.mjs$/,
+    jobs: SUPERGRAPH,
   },
   {
     // `goldens` regenerates and tests these. The Rust golden project reads

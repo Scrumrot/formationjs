@@ -187,6 +187,12 @@ answers, to the query and the representations each service was sent, and to what
 record: as each kind of caller, with names its caller gave, for keys that are not there, and
 for a fetch the service refuses.
 
+**And over one in each language** (`src/supergraph.test.ts`). The same gateway over a program
+in Rust (`examples/golden-rust/joined`), a jar (`examples/golden-java/notes`), `talks/` and a
+service written by hand that holds keys of the records of all three. The first two are built
+by other tools than this example has, so `pnpm golden:supergraph` builds them and runs it, and
+it is skipped in any other run.
+
 **A failure is a 500 whatever it carries** (`src/graphql-bindings.test.ts`). A repository, `identify` and
 the audit sink are each made to reject with an error that has a `status` of 403, a
 `statusCode` of 404, a status with headers to send, and the code of Fastify's own refusal

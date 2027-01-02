@@ -1,0 +1,72 @@
+{
+  "create": {
+    "text": "first text",
+    "editors": ["first editors"]
+  },
+  "replace": {
+    "text": "second text",
+    "editors": ["second editors"]
+  },
+  "refused": [
+    {
+      "field": "text",
+      "that": "left out"
+    },
+    {
+      "field": "text",
+      "that": "null",
+      "value": null
+    },
+    {
+      "field": "text",
+      "that": "not a text",
+      "value": 7
+    },
+    {
+      "field": "text",
+      "that": "shorter than 1",
+      "value": ""
+    },
+    {
+      "field": "editors",
+      "that": "left out"
+    },
+    {
+      "field": "editors",
+      "that": "null",
+      "value": null
+    },
+    {
+      "field": "editors",
+      "that": "not a list",
+      "value": "none of these"
+    },
+    {
+      "field": "editors",
+      "that": "more than 20",
+      "value": [
+        "first editors",
+        "first editors",
+        "first editors",
+        "first editors",
+        "first editors",
+        "first editors",
+        "first editors",
+        "first editors",
+        "first editors",
+        "first editors",
+        "first editors",
+        "first editors",
+        "first editors",
+        "first editors",
+        "first editors",
+        "first editors",
+        "first editors",
+        "first editors",
+        "first editors",
+        "first editors",
+        "first editors"
+      ]
+    }
+  ]
+}
