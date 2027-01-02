@@ -185,6 +185,21 @@ export const FIELD_CALLERS: readonly FieldCaller[] = ["creator"];
  */
 export type FieldMove = Readonly<{ from: string; to: string }>;
 
+/**
+ * What a field says of its value being no other record's
+ * (`x-formation-unique`).
+ *
+ * A schema writes `true`, for a value no two records share, or a list of other
+ * fields of the record, for a value no two records share that agree on all of
+ * those. Here both are the list, empty for `true`: a rule read from it cannot
+ * treat the two as different things. An empty list in the schema is not
+ * `true` spelled another way, and is refused where the schema is read.
+ *
+ * Carried as written. Whether the names are fields of the record at all is
+ * asked where a resource is read.
+ */
+export type FieldUnique = Readonly<{ within: readonly string[] }>;
+
 export type FieldNode = Readonly<{
   /**
    * Path as segments, never a joined string. `address.street` vs
@@ -281,6 +296,15 @@ export type FieldNode = Readonly<{
    * nothing follows is the same left out.
    */
   movesEmpty?: readonly string[];
+  /**
+   * No two records have the same value of this field, or none that agree on
+   * the fields listed (`x-formation-unique` in JSON Schema and OpenAPI, and
+   * the same key in a Zod `.meta()`). What it takes of the fields (each held in
+   * one column, at the top of the record) is decided where a resource is read.
+   * A form generated straight from the schema has nothing to ask: one record
+   * does not know the others.
+   */
+  unique?: FieldUnique;
   shape: FieldShape;
 }>;
 

@@ -1,0 +1,78 @@
+{
+  "server": {
+    "api": "fastify",
+    "auth": "oidc",
+    "out": "src",
+    "app": "src/app.ts",
+    "openapi": "/openapi.json"
+  },
+  "resources": [
+    {
+      "schema": "../schemas/course.json",
+      "access": {
+        "read": "signed-in",
+        "write": "signed-in"
+      },
+      "follow": true
+    },
+    {
+      "schema": "../schemas/section.json",
+      "access": {
+        "read": "signed-in",
+        "write": "signed-in"
+      }
+    },
+    {
+      "schema": "../schemas/locker.json",
+      "key": "number",
+      "access": {
+        "read": "signed-in",
+        "write": "signed-in"
+      }
+    },
+    {
+      "schema": "../schemas/folder.json",
+      "access": {
+        "read": "signed-in",
+        "write": "signed-in"
+      },
+      "records": {
+        "read": "owner",
+        "write": "owner"
+      }
+    },
+    {
+      "schema": "../schemas/paper.json",
+      "access": {
+        "read": "signed-in",
+        "write": "signed-in"
+      },
+      "records": {
+        "read": "folderId",
+        "write": "all"
+      }
+    },
+    {
+      "schema": "../schemas/club.json",
+      "access": {
+        "read": "signed-in",
+        "write": "signed-in"
+      },
+      "records": {
+        "read": "members",
+        "write": "members"
+      }
+    },
+    {
+      "schema": "../schemas/poster.json",
+      "access": {
+        "read": "signed-in",
+        "write": "signed-in"
+      },
+      "records": {
+        "read": "clubId",
+        "write": "maker"
+      }
+    }
+  ]
+}

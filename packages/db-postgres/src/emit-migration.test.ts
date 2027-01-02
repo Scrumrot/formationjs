@@ -15,7 +15,7 @@ import { emitTable, tableDefinition } from "./emit-table.js";
 // catalogs are compared, column by column and constraint by constraint.
 
 type Extra = Partial<
-  Pick<FieldNode, "optional" | "nullable" | "readOnly" | "defaultValue" | "references">
+  Pick<FieldNode, "optional" | "nullable" | "readOnly" | "defaultValue" | "references" | "unique">
 >;
 
 const field = (name: string, shape: FieldShape, extra: Extra = {}): FieldNode => ({
@@ -1852,5 +1852,320 @@ describe("one table held to another", () => {
       planMigration({ previous: spoiled, existing: ["0001_create_tables.sql"], tables: [] })
         .diagnostics[0]?.code,
     ).toBe("migration/snapshot-invalid");
+  });
+});
+
+describe("a unique constraint", () => {
+  const short: FieldShape = { kind: "string", max: { value: 80 } };
+  const order = (unique?: FieldNode["unique"], extra: readonly FieldNode[] = []): Version => ({
+    fields: [
+      field("team", short, { optional: true }),
+      field("name", short, unique === undefined ? {} : { unique }),
+      ...extra,
+    ],
+  });
+  const alone = { within: [] };
+  const row = (name: string, team = "null"): string =>
+    `insert into "orders" ("name", "team") values ('${name}', ${team});`;
+  const lines = (output: MigrationOutput | undefined): readonly string[] =>
+    liveSql(output)
+      .split("\n")
+      .filter((line) => line !== "");
+
+  it("is added after the table is created, named after its columns, and is in the snapshot", async () => {
+    const both = order(alone, [field("seat", whole, { unique: { within: ["team", "name"] } })]);
+    const [first] = plan([[both]]);
+    const { migrated, fresh } = await evolve([[both]]);
+
+    expect(migrated).toEqual(fresh);
+    expect(lines(first).filter((line) => line.startsWith("alter"))).toEqual([
+      'alter table "orders" add constraint "orders_name_key" unique ("name");',
+      'alter table "orders" add constraint "orders_team__name__seat_key" unique ("team", "name", "seat");',
+    ]);
+    // A table just made has no rows to stop it.
+    expect(sqlOf(first)).not.toContain("Stops where");
+    expect(migrated.constraints).toContainEqual({
+      on_table: "orders",
+      conname: "orders_name_key",
+      definition: "UNIQUE (name)",
+    });
+    expect(
+      (
+        JSON.parse(first?.snapshot?.content ?? "{}") as Readonly<{
+          tables: readonly Readonly<{ uniques?: unknown }>[];
+        }>
+      ).tables.map((table) => table.uniques),
+    ).toEqual([
+      [
+        { name: "orders_name_key", columns: ["name"] },
+        { name: "orders_team__name__seat_key", columns: ["team", "name", "seat"] },
+      ],
+    ]);
+  });
+
+  it("is cut to the sixty-three bytes of a name, and stays apart from another cut there", () => {
+    const long = "a_field_with_a_name_as_long_as_a_name_in_postgres_may_be_";
+    const names = tableOf({
+      fields: [
+        field(`${long}one`, short, { unique: alone }),
+        field(`${long}two`, short, { unique: alone }),
+      ],
+    }).uniques?.map(({ name }) => name);
+
+    expect(names).toHaveLength(2);
+    expect(new Set(names).size).toBe(2);
+    expect(names?.every((name) => Buffer.byteLength(name) <= 63)).toBe(true);
+  });
+
+  it("is not in the snapshot of a table without one, and a snapshot from before is read", () => {
+    const [first] = plan([[order()]]);
+    const second = planMigration({
+      previous: first?.snapshot?.content,
+      existing: directoryAfter(first === undefined ? [] : [first]),
+      tables: [tableOf(order(alone))],
+    });
+
+    expect(first?.snapshot?.content).not.toContain("uniques");
+    expect(second.diagnostics).toEqual([]);
+    expect(lines(second)).toEqual([
+      'alter table "orders" add constraint "orders_name_key" unique ("name");',
+    ]);
+  });
+
+  it("refuses a snapshot whose unique constraints are not unique constraints", () => {
+    const [first] = plan([[order(alone)]]);
+    const spoiled = (first?.snapshot?.content ?? "").replace(
+      /"columns": \[\s*"name"\s*\]/,
+      '"columns": "name"',
+    );
+
+    expect(spoiled).not.toBe(first?.snapshot?.content);
+    expect(
+      planMigration({
+        previous: spoiled,
+        existing: ["0001_create_orders.sql", "snapshot.json"],
+        tables: [tableOf(order(alone))],
+      }).diagnostics[0]?.code,
+    ).toBe("migration/snapshot-invalid");
+  });
+
+  it("is added to a table with rows, last, where no two have one value", async () => {
+    const steps = [
+      [order()],
+      [order({ within: ["team"] }, [field("note", text, { optional: true })])],
+    ];
+    const { migrated, fresh } = await evolve(steps, [
+      [row("Ada", "'x'"), row("ada", "'x'"), row("Ada", "'y'"), row("Ada"), row("Ada")].join("\n"),
+    ]);
+
+    expect(migrated).toEqual(fresh);
+    expect(lines(plan(steps)[1])).toEqual([
+      'alter table "orders" add column "note" text;',
+      'alter table "orders" add constraint "orders_team__name_key" unique ("team", "name");',
+    ]);
+  });
+
+  it("stops where two rows have one value, and the query in the file finds them and no others", async () => {
+    const steps = [[order()], [order({ within: ["team"] })]];
+    const rows = [
+      row("Ada", "'x'"),
+      row("Ada", "'x'"),
+      row("Bo", "'x'"),
+      row("Bo"),
+      row("Bo"),
+    ].join("\n");
+    const change = sqlOf(plan(steps)[1]);
+
+    expect(change).toContain(
+      [
+        "-- Stops where two rows of orders have the same team and name.",
+        "-- Such rows are ones the schema now says cannot be. To see them before this runs:",
+        '--   select "team", "name", count(*) from "orders"',
+        '--     where "team" is not null',
+        '--     group by "team", "name" having count(*) > 1;',
+      ].join("\n"),
+    );
+    await expect(evolve(steps, [rows])).rejects.toThrow(/orders_team__name_key/);
+
+    const query = change
+      .split("\n")
+      .filter((line) => line.startsWith("--   "))
+      .map((line) => line.slice("--   ".length))
+      .join("\n");
+    const database = new PGlite();
+
+    try {
+      await database.exec(sqlOf(plan(steps)[0]));
+      await database.exec(rows);
+      expect((await database.query(query)).rows).toEqual([{ team: "x", name: "Ada", count: 2 }]);
+    } finally {
+      await database.close();
+    }
+  });
+
+  describe("on a moment", () => {
+    const held = (unique?: FieldNode["unique"]): Version => ({
+      fields: [
+        field("room", short, { optional: true }),
+        field("at", instant, {
+          optional: true,
+          ...(unique === undefined ? {} : { unique }),
+        }),
+      ],
+    });
+    const at = (room: string, moment: string): string =>
+      `insert into "orders" ("room", "at") values ('${room}', '${moment}');`;
+    const steps = [[held()], [held({ within: ["room"] })]];
+
+    it("has the moments of a table with rows cut to the millisecond first, as every write cuts them", async () => {
+      const change = plan(steps)[1];
+
+      expect(lines(change)).toEqual([
+        `update "orders" set "at" = date_trunc('milliseconds', "at") where "at" <> date_trunc('milliseconds', "at");`,
+        'alter table "orders" add constraint "orders_room__at_key" unique ("room", "at");',
+      ]);
+      expect(sqlOf(change)).toContain(
+        [
+          "-- A record shows orders.at to the millisecond, and two are compared as they are",
+          "-- shown. A moment stored with more is cut to it here, as every write cuts it from now on,",
+          "-- or it would be held apart from one that reads the same.",
+        ].join("\n"),
+      );
+
+      const database = new PGlite();
+
+      try {
+        await database.exec(sqlOf(plan(steps)[0]));
+        await database.exec(
+          [
+            at("R1", "2030-01-01T09:00:00.000400Z"),
+            at("R1", "2030-01-01T09:00:01Z"),
+            'insert into "orders" ("room") values (null);',
+          ].join("\n"),
+        );
+        await database.exec(sqlOf(change));
+
+        // What a write of the same moment sends is now the same value.
+        await expect(database.exec(at("R1", "2030-01-01T09:00:00Z"))).rejects.toThrow(
+          /orders_room__at_key/,
+        );
+        expect(
+          (
+            await database.query(
+              `select extract(microseconds from "at")::int as "us" from "orders" order by "at"`,
+            )
+          ).rows,
+        ).toEqual([{ us: 0 }, { us: 1_000_000 }, { us: null }]);
+      } finally {
+        await database.close();
+      }
+    });
+
+    it("stops where two are one once cut, and the query in the file finds them", async () => {
+      const rows = [
+        at("R1", "2030-01-01T09:00:00.000400Z"),
+        at("R1", "2030-01-01T09:00:00Z"),
+        at("R2", "2030-01-01T09:00:00Z"),
+      ].join("\n");
+      const query = sqlOf(plan(steps)[1])
+        .split("\n")
+        .filter((line) => line.startsWith("--   "))
+        .map((line) => line.slice("--   ".length))
+        .join("\n");
+
+      await expect(evolve(steps, [rows])).rejects.toThrow(/orders_room__at_key/);
+
+      const database = new PGlite();
+
+      try {
+        await database.exec(sqlOf(plan(steps)[0]));
+        await database.exec(rows);
+        expect((await database.query(query)).rows).toEqual([
+          expect.objectContaining({ room: "R1", count: 2 }),
+        ]);
+      } finally {
+        await database.close();
+      }
+    });
+
+    it("cuts nothing in a table that is new, or for a constraint it already has", () => {
+      const again = [
+        [held({ within: ["room"] })],
+        [
+          {
+            fields: [...held({ within: ["room"] }).fields, field("note", text, { optional: true })],
+          },
+        ],
+      ];
+
+      expect(plan(again).map(liveSql).join("\n")).not.toContain("date_trunc");
+    });
+  });
+
+  it("is dropped first where the schema no longer says it, and changed by being dropped and added", async () => {
+    const gone = [[order(alone)], [order()]];
+    const widened = [[order(alone)], [order({ within: ["team"] })]];
+
+    expect(lines(plan(gone)[1])).toEqual([
+      'alter table "orders" drop constraint "orders_name_key";',
+    ]);
+    expect(lines(plan(widened)[1])).toEqual([
+      'alter table "orders" drop constraint "orders_name_key";',
+      'alter table "orders" add constraint "orders_team__name_key" unique ("team", "name");',
+    ]);
+    await Promise.all(
+      [gone, widened].map(async (steps) => {
+        const { migrated, fresh } = await evolve(steps, [row("Ada")]);
+
+        expect(migrated).toEqual(fresh);
+      }),
+    );
+  });
+
+  it("goes with a column it is on, and is not dropped a second time", async () => {
+    const steps = [[order({ within: ["team"] })], [{ fields: [field("name", short)] }]];
+    const { migrated, fresh } = await evolve(steps, [row("Ada", "'x'")]);
+
+    expect(migrated).toEqual(fresh);
+    expect(liveSql(plan(steps)[1])).not.toContain("drop constraint");
+  });
+
+  it("is let go of by the recipe for a rename, and added under the column's new name", async () => {
+    const renamed: Version = {
+      fields: [field("team", short, { optional: true }), field("title", short, { unique: alone })],
+    };
+    const [create, change] = plan([[order(alone)], [renamed]]);
+    const recipe = sqlOf(change)
+      .split("\n")
+      .filter((line) => line.startsWith("--   alter table "))
+      .map((line) => line.slice("--   ".length));
+
+    expect(recipe).toEqual([
+      'alter table "orders" rename column "name" to "title";',
+      'alter table "orders" drop constraint if exists "orders_name_key";',
+      'alter table "orders" rename constraint "orders_name_max_length" to "orders_title_max_length";',
+    ]);
+    expect(sqlOf(change)).toContain("-- A unique constraint is named after its columns too.");
+
+    const rest = liveSql(change)
+      .split("\n")
+      .filter((line) => !line.includes(" add column ") && !line.includes(" drop column "));
+    const migrated = new PGlite();
+    const fresh = new PGlite();
+
+    try {
+      await migrated.exec(sqlOf(create));
+      await migrated.exec(row("Ada"));
+      await migrated.exec([...recipe, ...rest].join("\n"));
+      await fresh.exec(emitTable(resourceOf(renamed)).content);
+
+      expect((await catalogOf(migrated)).constraints).toEqual((await catalogOf(fresh)).constraints);
+      expect((await migrated.query('select "title" from "orders"')).rows).toEqual([
+        { title: "Ada" },
+      ]);
+    } finally {
+      await migrated.close();
+      await fresh.close();
+    }
   });
 });

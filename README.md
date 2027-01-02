@@ -1621,12 +1621,13 @@ resource with a field of that name a rule could have meant; a write rule that go
 another record; a `"read"` that goes through to records that are everybody's, through two
 records, or to a resource whose own rule is refused; a rule over an operation open to
 `"anyone"`, and a create or an update open to `"anyone"` where a field a client writes
-points at hidden records; hidden records under a key a client chooses or a whole number
-that counts up, either of which would tell of them; and a resource that points at hidden
-records and states no `"records"` of its own (the sentence offers the field as `"read"`
-only where the field can be the rule; `"access"` is held after, once the rule is stated).
-`add` has no flag for `"records"`, so where it refuses a new entry for the want of them it
-gives the entry to write into the config by hand (from 0.8.1).
+points at hidden records; hidden records under a key a client chooses or a whole number that
+counts up, either of which would tell of them; a value that is unique across hidden records
+(`x-formation-unique`, below), which would tell of them too; and a resource that points at
+hidden records and states no `"records"` of its own (the sentence offers the field as
+`"read"` only where the field can be the rule; `"access"` is held after, once the rule is
+stated). `add` has no flag for `"records"`, so where it refuses a new entry for the want of
+them it gives the entry to write into the config by hand (from 0.8.1).
 
 It also refuses `"access"` that is wider than the hidden records it reaches. Whether a
 caller is given the record a field points at is asked of that record's `"records"`, never
@@ -1703,6 +1704,81 @@ What it does not do, so that nobody assumes it:
   A page of your own asks nothing unless you write it to.
 - **Rust is not there yet.** `"api": "axum"` refuses a project that states `"records"` or
   marks a field `x-formation-caller`, in a sentence, until the Rust output keeps them.
+
+A field can have a **unique constraint**: no two records of the resource have the same
+value in it, or the same value in it and in other fields together (from 0.9.0, with a
+TypeScript API). The keyword is `"x-formation-unique"`, on a top-level field:
+
+```json
+"slug": { "type": "string", "maxLength": 60, "x-formation-unique": true },
+"name": { "type": "string", "maxLength": 80, "x-formation-unique": ["teamId"] }
+```
+
+`true` is for a value no other record has. A list names other fields of the same record,
+and the constraint is then on all of them together with this one: two teams may each have
+a member called Ada, and one team may have one. In Zod it is the same key in `.meta()`.
+
+- **A value that is taken is a `422`** with one issue, at the field that carries the
+  keyword: `Is already taken: send another value`, or
+  `Is already taken for the same teamId: send another value`. So a create,
+  a `PUT` and a `PATCH` answer it, and a GraphQL mutation and an agent's tool, which ask
+  the same handler. The client answers `invalid`, and a form shows it beside the field. It
+  does not say which record has the value. A key that is taken is still a `409`.
+- **Values are compared as they are stored**, text letter for letter: `Ada` and `ada` are
+  two values. Where they should be one, hold the text to one case with a `pattern`. A
+  moment is stored to the millisecond, and compared to it.
+- **A record with no value takes no place.** Any number of records may leave the field out
+  or hold null in it, and so may any number that have nothing in one of the fields listed.
+  Empty text is a value.
+- **In PostgreSQL it is a constraint of the table**, `unique`, added by the migration
+  after the table is created and named after its columns (`members_team_id__name_key`).
+  Two writes at one moment cannot both store the value. Two that each take the value the
+  other gives up are a deadlock, of which PostgreSQL ends one: that one is tried again.
+  Added to a table that has rows, the migration stops where two of them share a value, and
+  the file holds the query that finds them. Where the constraint is on a moment, it first
+  cuts the moments in those rows to the millisecond. The in-memory repository keeps the same
+  rule.
+- **A file of records is not taken in.** A `text/csv` body to the create of such a
+  resource is a `415`, for now, and `sync` says so (`resource/import-left-out`). The list is
+  still answered as CSV.
+
+`sync` refuses the keyword, with `resource/unique-unusable` at the field: on the record's
+key, which is unique as it is; on a field, or within one, that is no single value in a
+column of its own (a list, an object, a field inside one); within a name that is no field of
+the record; on a password, since "taken" would tell somebody else's; on a moment the server
+stamps; and where two fields state one constraint, each within the other. A value that is
+neither `true` nor a list of other fields' names is `schema/keyword-unusable`. Text has to
+state a `maxLength` (`resource/unique-unbounded`): PostgreSQL holds the values in an index, and
+refuses an entry longer than about 2,700 bytes. At four bytes a character that is 650
+characters over all the text of one constraint, less what its other fields take, and the
+message says how many are left. Two fields of a project whose indexes would have one name, such
+as `ownersName` of a Team and `name` of a TeamsOwner, are refused as well.
+
+**Where not every record is every caller's to see**, a value unique across all of them is
+refused, with `project/records-unusable`. A caller who sends a value and is told it is taken
+has learned that there is a record with it, which is what `"records"` is there to keep from
+them. Make the value unique within the field that `"read"` goes by:
+
+```json
+"owner": { "type": "string", "readOnly": true, "x-formation-caller": "creator" },
+"name": { "type": "string", "maxLength": 80, "x-formation-unique": ["owner"] }
+```
+
+Each caller is then given all of the records with that value of the field, or none, so
+whoever is told a name is taken can read the record that has it. Two callers may each have
+a folder called Plans. Under a `"read"` that names a list of callers no value can be
+unique, since none can be unique within a list. `"read": "all"` is not held to this.
+
+`"records"` is not the whole question. `"access"` may let a caller create or update a record
+and read none, as a form to sign up with does. Such a caller learns from a `422` that there is
+a record with the value they sent, and a value that is free is stored by the attempt. That may
+be what is meant, so `sync` warns of it (`project/records-unusable`, at the resource's
+`access`) and writes the project. It says nothing where the constraint is also on the field the
+server signs with who created the record: the value is then the caller's own.
+
+Java and Rust are not there yet: `"api": "spring"` and `"api": "axum"` refuse a resource
+with the keyword by name, and write nothing of it. `src/app.ts` publishes the constraints as
+`uniques`, where some resource has one, and a project's own tests are made of them.
 
 A field can be a record's **state**, and its schema can say which of its words may follow
 which (from 0.8.0, with a TypeScript API). The keyword is `"x-formation-moves"`, on a
@@ -3024,8 +3100,9 @@ cargo add apollo-compiler@1.34.0 apollo-parser@0.8.8
   caller who is not identified is refused as the routes refuse them. In a project created
   before 0.9.0 they arrive with `formation upgrade`.
 - **What it does not build** is what its routes do not: rules about one record
-  (`"records"`), a state with moves (`x-formation-moves`), a field for who is calling
-  (`x-formation-caller`) and a field only the app can fill. Each is refused by name, and
+  (`"records"`), a state with moves (`x-formation-moves`), a unique constraint
+  (`x-formation-unique`), a field for who is calling (`x-formation-caller`) and a field only
+  the app can fill. Each is refused by name, and
   nothing is written.
 - **Who is calling is asked after the body is read**, since whether a request has to be
   asked is in the query it holds. A route asks first. So the graph asks whether the request's
@@ -3079,7 +3156,8 @@ Gradle would write them.
   that is. Where a query does not fit the schema, the place the message gives may be another,
   and records are read one after another, and not side by side.
 - **What it does not build** is what its routes do not: a state with moves
-  (`x-formation-moves`) and a field only the app can fill. Each is refused by name, and
+  (`x-formation-moves`), a unique constraint (`x-formation-unique`) and a field only the app
+  can fill. Each is refused by name, and
   nothing is written. Rules about one record (`"records"`) and a field for who is calling
   (`x-formation-caller`) hold as on the routes.
 
@@ -3330,7 +3408,8 @@ file, how many rows it holds and the total.
 
 A file is also taken in. `POST /orders` with a `Content-Type` of `text/csv` (in any case,
 with any parameters) is a file of records to create, and any other `Content-Type` is a
-create read as JSON, as it always was. It is taken only where the resource has a create,
+create read as JSON, as it always was. It is taken only where the resource has a create
+and no unique constraint (`x-formation-unique`, whose rows are not held to one yet: a `415`),
 and is asked who is calling first, as a create is. The file is UTF-8, with or without a
 byte order mark, read as RFC 4180: a row naming the columns, then a row for each record,
 rows ended by CR LF or LF, the last with or without one; a wholly empty line is skipped

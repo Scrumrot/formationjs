@@ -14,7 +14,10 @@ const field = (
   name: string,
   shape: FieldShape,
   extra: Partial<
-    Pick<FieldNode, "optional" | "nullable" | "readOnly" | "requiredInOutput" | "defaultValue">
+    Pick<
+      FieldNode,
+      "optional" | "nullable" | "readOnly" | "requiredInOutput" | "defaultValue" | "unique"
+    >
   > = {},
 ): FieldNode => ({ path: [name], label: name, optional: false, nullable: false, ...extra, shape });
 
@@ -1415,5 +1418,61 @@ describe("a revise in the repository", () => {
     expect(creating).not.toContain("const repository: OrderRepository = {");
     expect(creating).toContain("return {\n");
     expect(creating).toContain("const file = inputs.map((input) => made(input));");
+  });
+});
+
+describe("a resource with a unique constraint", () => {
+  const short: FieldShape = { kind: "string", max: { value: 80 } };
+  const unique = { unique: { within: [] } };
+  const warned = (output: ServerKitOutput) =>
+    output.diagnostics.map(({ severity, code }) => [severity, code]);
+
+  it("takes no file of records, which is said where it is generated", () => {
+    const output = emit([field("name", short, unique)]);
+
+    expect(warned(output)).toEqual([["warning", "resource/import-left-out"]]);
+    expect(output.diagnostics[0]?.message).toBe(
+      'A create of Order takes no file of records (text/csv). It has a unique constraint ("x-formation-unique" on "name"), and the rows of a file are not held to one yet. Its list is still answered as CSV, and each record sent as JSON is held to the constraint.',
+    );
+    expect(fileOf(output, "handlers.ts")).not.toContain("createAll");
+    expect(fileOf(output, "repository.ts")).not.toContain("createAll");
+    // Nothing is left out of one that has no create, and nothing said.
+    expect(
+      warned(emit([field("name", short, unique)], { operations: ["list", "read", "update"] })),
+    ).toEqual([]);
+  });
+
+  it("says nothing of one without, which is written as it was", () => {
+    const output = emit([field("name", short)]);
+    const holding = ({ files }: ServerKitOutput) =>
+      files
+        .filter(({ content }) => /UNIQUE|SHARED|spare:/.test(content))
+        .map(({ path }) => path)
+        .sort();
+
+    expect(warned(output)).toEqual([]);
+    expect(fileOf(output, "handlers.ts")).toContain("createAll");
+    expect(holding(output)).toEqual([]);
+    // What is looked for is there where there is a constraint.
+    expect(holding(emit([field("name", short, unique)]))).toEqual([
+      "example.ts",
+      "handlers.ts",
+      "repository.ts",
+    ]);
+  });
+
+  it("tells a field and what it is unique within, and nothing of the value or of the record", () => {
+    const handlers = fileOf(
+      emit([
+        field("team", short),
+        field("year", whole),
+        field("name", short, unique),
+        field("code", short, { unique: { within: ["team", "year"] } }),
+      ]),
+      "handlers.ts",
+    );
+
+    expect(handlers).toContain('"Is already taken: send another value"');
+    expect(handlers).toContain('"Is already taken for the same team and year: send another value"');
   });
 });

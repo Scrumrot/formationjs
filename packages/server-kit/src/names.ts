@@ -30,6 +30,8 @@ export type ServerNames = Readonly<{
   updateResultType: string;
   /** The fields that hold another record's key; only declared where a write can point at nothing. */
   referenceType: string;
+  /** The fields that say their value is no other record's (`Resource.uniques`). */
+  uniqueType: string;
   /** What points at a record, that it is not removed for; only declared where something can. */
   referrerType: string;
   /** The in-memory repository with what the app's other ones ask of it; only declared where they do. */
@@ -165,6 +167,7 @@ export const serverNames = (resource: Resource): ServerNames => {
     createResultType: `${name}CreateResult`,
     updateResultType: `${name}UpdateResult`,
     referenceType: `${name}Reference`,
+    uniqueType: `${name}Unique`,
     referrerType: `${name}Referrer`,
     memoryRepositoryType: `Memory${name}Repository`,
     changeType: `${name}Change`,

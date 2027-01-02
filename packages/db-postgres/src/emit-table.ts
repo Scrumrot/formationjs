@@ -1,7 +1,13 @@
 import type { Bound, Diagnostic, FieldNode, FieldShape } from "@formationjs/core";
 import { commentText, holdsUnseen, LINE_FEED, splitWords, unseenEscaped } from "@formationjs/core";
 import type { ManagedRole, Referrer, Resource, ResourceKey } from "@formationjs/resource";
-import { fieldName, isInstant, requiredInRecord, statedDefault } from "@formationjs/resource";
+import {
+  fieldName,
+  isInstant,
+  requiredInRecord,
+  statedDefault,
+  uniqueFields,
+} from "@formationjs/resource";
 
 /**
  * A resource's Postgres table, read off the same description its API validates
@@ -84,6 +90,13 @@ export type ForeignKey = Readonly<{
  */
 export type Index = Readonly<{ name: string; column: string }>;
 
+/**
+ * A unique constraint: no two rows have the same values in all of these
+ * columns. A row with a null in any of them is held apart from none, which is
+ * what Postgres does where nothing else is said (`nulls distinct`).
+ */
+export type UniqueConstraint = Readonly<{ name: string; columns: readonly string[] }>;
+
 export type TableDefinition = Readonly<{
   name: string;
   columns: readonly ColumnDefinition[];
@@ -94,12 +107,17 @@ export type TableDefinition = Readonly<{
   foreignKeys?: readonly ForeignKey[];
   /** The same: read with `indexesOf`. */
   indexes?: readonly Index[];
+  /** The same: read with `uniquesOf`. */
+  uniques?: readonly UniqueConstraint[];
 }>;
 
 export const foreignKeysOf = (table: TableDefinition): readonly ForeignKey[] =>
   table.foreignKeys ?? [];
 
 export const indexesOf = (table: TableDefinition): readonly Index[] => table.indexes ?? [];
+
+export const uniquesOf = (table: TableDefinition): readonly UniqueConstraint[] =>
+  table.uniques ?? [];
 
 type Scalar = Extract<FieldShape, { kind: "string" | "number" | "boolean" | "date" | "enum" }>;
 
@@ -1183,6 +1201,60 @@ const heldTo = (
 };
 
 /**
+ * This table's unique constraints, each with the field that states it: what a
+ * write that one of them refused is laid at.
+ *
+ * Named as Postgres itself would for one column (`orders_name_key`). For
+ * several, two underscores stand between the columns: a column's own name
+ * never has two together (`snake`), so the constraint on `team` and `name` and
+ * the one on a field `team_name` cannot be called the same.
+ */
+export const uniqueFieldConstraints = (
+  resource: Resource,
+): readonly Readonly<{ name: string; field: string; columns: readonly string[] }>[] => {
+  const table = tableName(resource);
+  const columns = draft(resource).map((entry) => entry.column);
+
+  return (resource.uniques ?? []).map((unique) => {
+    const on = uniqueFields(unique).flatMap((name) =>
+      columns.filter((column) => column.field === name).map((column) => column.name),
+    );
+
+    return { name: constraintName(table, on.join("__"), "key"), field: unique.field, columns: on };
+  });
+};
+
+/**
+ * What this table's fields put in the one place Postgres keeps every index of
+ * a schema, whichever table it is on: the index behind a unique constraint,
+ * and the one on a field that points. A name is the table's and the column's
+ * run together, so a field `ownersName` of `teams` and a field `name` of
+ * `teams_owners` have one between them, and the second statement to use it
+ * fails. Nothing here sees the other table, so it is for whatever puts the
+ * resources side by side to notice, as two tables of one name are.
+ *
+ * Not a check or a foreign key: those are named within their own table.
+ */
+export const indexNames = (
+  resource: Resource,
+): readonly Readonly<{ name: string; field: string }>[] => {
+  const table = tableName(resource);
+  const columns = draft(resource).map((entry) => entry.column);
+
+  return [
+    ...uniqueFieldConstraints(resource).map(({ name, field }) => ({ name, field })),
+    ...resource.references.flatMap((reference) =>
+      columns
+        .filter((column) => column.field === reference.field)
+        .map((column) => ({
+          name: constraintName(table, column.name, "idx"),
+          field: reference.field,
+        })),
+    ),
+  ];
+};
+
+/**
  * This table's foreign keys by name, with the field each is on: what a write
  * that one of them refused is laid at.
  */
@@ -1230,6 +1302,7 @@ export const pointingColumns = (
 /** The table as a database would hold it: what a migration compares. */
 export const tableDefinition = (resource: Resource): TableDefinition => {
   const held = heldTo(resource);
+  const uniques = uniqueFieldConstraints(resource).map(({ name, columns }) => ({ name, columns }));
 
   return {
     name: tableName(resource),
@@ -1237,6 +1310,7 @@ export const tableDefinition = (resource: Resource): TableDefinition => {
     // Left out where there are none, so that a table that points at nothing
     // is written into a snapshot as it always was.
     ...(held.foreignKeys.length === 0 ? {} : held),
+    ...(uniques.length === 0 ? {} : { uniques }),
   };
 };
 
@@ -1252,6 +1326,15 @@ export const tableDefinition = (resource: Resource): TableDefinition => {
  */
 export const foreignKeySql = (table: string, key: ForeignKey): string =>
   `alter table ${ident(table)} add constraint ${ident(key.name)} foreign key (${ident(key.column)}) references ${ident(key.table)} (${ident(key.key)}) on delete restrict;`;
+
+/**
+ * A unique constraint, added to a table that exists, as a foreign key is: one
+ * form for a table just created and for one that has rows. A constraint and
+ * not a unique index, so that an error names it and a migration drops it by
+ * that name.
+ */
+export const uniqueSql = (table: string, unique: UniqueConstraint): string =>
+  `alter table ${ident(table)} add constraint ${ident(unique.name)} unique (${unique.columns.map(ident).join(", ")});`;
 
 export const indexSql = (table: string, index: Index): string =>
   `create index ${ident(index.name)} on ${ident(table)} (${ident(index.column)});`;
@@ -1316,6 +1399,7 @@ export const emitTable = (resource: Resource): EmittedTable => {
 
   const table = tableDefinition(resource);
   const pointed = foreignKeysOf(table);
+  const uniques = uniquesOf(table);
 
   return {
     content: [
@@ -1333,6 +1417,14 @@ export const emitTable = (resource: Resource): EmittedTable => {
             "-- set up from the migrations they come after every table is created.",
             ...pointed.map((key) => foreignKeySql(table.name, key)),
             ...indexesOf(table).map((index) => indexSql(table.name, index)),
+            "",
+          ]),
+      ...(uniques.length === 0
+        ? []
+        : [
+            "-- What no two rows share. Text is compared letter for letter, and a row with a",
+            "-- null in one of the columns is held apart from no other.",
+            ...uniques.map((unique) => uniqueSql(table.name, unique)),
             "",
           ]),
     ].join("\n"),

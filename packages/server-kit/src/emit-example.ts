@@ -3,7 +3,7 @@ import type { ExampleBodies, Refused } from "@formationjs/resource";
 import type { ServerKitInput } from "./adapters.js";
 import type { ServerNames } from "./names.js";
 import { MODEL_MODULE, nounOf } from "./names.js";
-import { jsonText, article } from "@formationjs/core";
+import { jsonText, article, tsString } from "@formationjs/core";
 
 /**
  * The example module: two request bodies the resource's own validator accepts.
@@ -30,6 +30,7 @@ export const emitExample = (
   refused: readonly Refused[],
 ): string => {
   const noun = nounOf(input.resource);
+  const spare = Object.keys(bodies.spare ?? {});
 
   return [
     `import type { z } from "zod";`,
@@ -52,6 +53,17 @@ export const emitExample = (
     `export const ${names.example}: Readonly<{`,
     `  create: z.input<typeof ${names.inputSchema}>;`,
     `  replace: z.input<typeof ${names.inputSchema}>;`,
+    ...(bodies.spare === undefined
+      ? []
+      : [
+          "  /** Other values of each field no two records may share: a second record takes one. */",
+          "  spare: Readonly<{",
+          ...spare.map(
+            (name) =>
+              `    ${tsString(name)}: readonly z.input<typeof ${names.inputSchema}>[${tsString(name)}][];`,
+          ),
+          "  }>;",
+        ]),
     `}> = ${jsonText(bodies, 2)};`,
     "",
     "/**",

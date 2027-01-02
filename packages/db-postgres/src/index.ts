@@ -44,6 +44,7 @@ export type {
   Index,
   MappedColumn,
   TableDefinition,
+  UniqueConstraint,
 } from "./emit-table.js";
 export {
   TABLE_FILE,
@@ -60,6 +61,8 @@ export {
   foreignKeySql,
   foreignKeysOf,
   ident,
+  // What a field puts where two tables can meet: see the project's own checks.
+  indexNames,
   indexSql,
   indexesOf,
   mappedColumns,
@@ -67,6 +70,11 @@ export {
   snake,
   tableDefinition,
   tableName,
+  // What a unique constraint is called and the field it is of, for the same use as
+  // `foreignKeyFields`.
+  uniqueFieldConstraints,
+  uniqueSql,
+  uniquesOf,
 } from "./emit-table.js";
 
 export const postgresAdapter: DatabaseAdapter = ({ resource, server }) => {

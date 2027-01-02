@@ -2,6 +2,7 @@ import type { Resource } from "@formationjs/resource";
 import { narrowsList, supports } from "@formationjs/resource";
 
 import { issueType, refusesRequests } from "./emit-handlers.js";
+import { takesCsv } from "./emit-import.js";
 import type { PageRoutes } from "./emit-repository.js";
 import { filterType, pageType, sortType } from "./emit-repository.js";
 import type { ServerNames } from "./names.js";
@@ -33,7 +34,7 @@ export const typesExports = (resource: Resource, names: ServerNames): readonly s
   ...(narrowsList(resource) ? [names.filterType] : []),
   ...(supports(resource, "list") ? [names.sortType, names.pageType] : []),
   ...(refusesRequests(resource) ? [names.issueType] : []),
-  ...(supports(resource, "create") ? [names.rowIssueType] : []),
+  ...(takesCsv(resource) ? [names.rowIssueType] : []),
 ];
 
 /**

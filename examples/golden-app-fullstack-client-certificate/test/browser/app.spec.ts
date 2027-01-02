@@ -20,7 +20,7 @@ import { configured, detailsOf, underOf } from "./project";
 // where a schema says which words a record's state may go between.
 import * as published from "./published";
 import { examples, linked, listable, resources as mounted } from "./published";
-import { emptied, ready } from "./records";
+import { emptied, madeOnce, ready } from "./records";
 import { opens, test } from "./session";
 
 // Every resource that has a page, gone through as somebody at a browser would:
@@ -259,9 +259,9 @@ paged.forEach(({ page: { path, title, record }, example, stated }) => {
         left.startsWith(`${resource}.`) ? [left.slice(resource.length + 1)] : [],
       ),
     ];
-    // A record whose key is in its example can be made once, and again only
-    // when it has been removed.
-    const once = key in (example.bodies.create as Body) && !operations.includes("delete");
+    // A record whose key is in its example, or one with a value no other may have,
+    // can be made once, and again only when it has been removed.
+    const once = madeOnce(example) && !operations.includes("delete");
     const handed = handedAt(path);
     // A state is handed too, by the page itself, which knows the word a record
     // starts as: with nothing else handed the page has its New button.
@@ -498,7 +498,7 @@ paged.forEach(({ page: { path, title, record }, example, stated }) => {
 
           // Two records, each pointing at one of its own.
           const one = (await ready(service, example)).create;
-          const other = (await ready(service, example)).create;
+          const other = (await ready(service, example, [], 1)).create;
 
           test.skip(one[field] === other[field], "there is one record to point at, and no two");
 
@@ -606,7 +606,7 @@ paged.forEach(({ page: { path, title, record }, example, stated }) => {
         // Two, each pointing at a record of its own. The second is the one that must
         // not be seen on the page of the first's.
         const one = (await ready(service, its)).create;
-        const other = (await ready(service, its)).create;
+        const other = (await ready(service, its, [], 1)).create;
 
         test.skip(one[by] === other[by], "there is one record to point at, and no two");
 
@@ -730,13 +730,10 @@ paged.forEach(({ page: { path, title, record }, example, stated }) => {
       }
 
       test(`shows its ${list} under it as they come`, async ({ page, service }) => {
-        test.skip(
-          its.key in (its.bodies.create as Body),
-          "its example can be made once, and this takes more",
-        );
+        test.skip(madeOnce(its), "its example can be made once, and this takes more");
 
         const one = (await ready(service, its)).create;
-        const other = (await ready(service, its)).create;
+        const other = (await ready(service, its, [], 1)).create;
 
         test.skip(one[by] === other[by], "there is one record to point at, and no two");
 

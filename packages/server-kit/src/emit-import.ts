@@ -125,8 +125,17 @@ export const csvFields = (
         : [],
   }));
 
-/** Whether a resource takes a file of records: wherever it has a create. */
-export const takesCsv = (resource: Resource): boolean => supports(resource, "create");
+/**
+ * Whether a resource takes a file of records: wherever it has a create, and no
+ * two of its records have to differ by more than their key.
+ *
+ * A file of those is not taken in yet. Each row would have to be held against
+ * the records there are and against the rows before it, and told of by its
+ * row, and neither repository does that so far. Every row sent as JSON is held
+ * to it, so what is missing is the file and not the rule.
+ */
+export const takesCsv = (resource: Resource): boolean =>
+  supports(resource, "create") && (resource.uniques ?? []).length === 0;
 
 /** A backtick, for generated comments written in a raw template below. */
 const TICK = "`";

@@ -5,6 +5,7 @@ import { NAMED } from "./asking";
 import type { Body } from "./form";
 import { inTurn } from "./form";
 import type { ResourceExample } from "./published";
+import * as published from "./published";
 import { examples, linked, listable } from "./published";
 
 // What is in the service before a test opens a page: nothing, and then the
@@ -12,6 +13,39 @@ import { examples, linked, listable } from "./published";
 // since it is not what is being tested, and as somebody it knows where it asks.
 
 const everyExample: readonly ResourceExample[] = [...examples, ...linked];
+
+/** The other values an example gives of each field no two records may share ("x-formation-unique"), by the field. */
+const spareOf = (example: ResourceExample): Readonly<Record<string, readonly unknown[]>> =>
+  (example.bodies as Readonly<{ spare?: Readonly<Record<string, readonly unknown[]>> }>).spare ??
+  {};
+
+/**
+ * Whether an example can be made only once beside itself: it holds its own key, or
+ * its resource has a unique constraint. Another is made with values of its own
+ * (`nth`, in `ready`). The published module has a `uniques` only where a schema
+ * states one, so it is asked whether it does.
+ */
+export const madeOnce = (example: ResourceExample): boolean =>
+  example.key in (example.bodies.create as Body) ||
+  (
+    (published as Readonly<{ uniques?: readonly Readonly<{ resource: string }>[] }>).uniques ?? []
+  ).some(({ resource }) => resource === example.resource);
+
+/** What sets the nth record of an example apart from the ones before it. The first is as the example is. */
+const setApart = (example: ResourceExample, nth: number): Body =>
+  nth === 0
+    ? {}
+    : Object.fromEntries(
+        Object.entries(spareOf(example)).flatMap(([field, spare]) =>
+          field in (example.bodies.create as Body) && field !== example.key && nth <= spare.length
+            ? [[field, spare[nth - 1]]]
+            : [],
+        ),
+      );
+
+/** How many of an example can be made beside one another by its own values. */
+const countOf = (example: ResourceExample): number =>
+  1 + Math.max(0, ...Object.values(spareOf(example)).map(({ length }) => length));
 
 /**
  * Removes every record that can be removed, so that a test starts from an
@@ -59,12 +93,15 @@ const theirs = (body: Body, name: string): Body =>
  * bodies. One that points at nothing is as it was.
  *
  * `making` is what this is being made for. Two that each need the other first
- * have no first record, and that is said instead of gone round.
+ * have no first record, and that is said instead of gone round. `nth` is which of
+ * several records of the example this is, for a case that makes more than one: no
+ * two may share a value the schema says is unique.
  */
 export const ready = async (
   service: Service,
   example: ResourceExample,
   making: readonly string[] = [],
+  nth = 0,
 ): Promise<Readonly<{ create: Body; replace: Body }>> => {
   if (making.includes(example.resource)) {
     throw new Error(`${[...making, example.resource].join(" needs ")}: none of them can be first`);
@@ -82,7 +119,19 @@ export const ready = async (
     }
 
     const { create } = await ready(service, other, [...making, example.resource]);
-    const made = await service.ask("POST", need.of, create);
+    // One that points nowhere new and is there already is made with other values.
+    const made = await Array.from({ length: countOf(other) }, (_, at) => at).reduce<
+      Promise<Awaited<ReturnType<Service["ask"]>>>
+    >(
+      async (previous, at) => {
+        const answer = await previous;
+
+        return answer.status === 422 && countOf(other) > 1
+          ? service.ask("POST", need.of, { ...create, ...setApart(other, at + 1) })
+          : answer;
+      },
+      service.ask("POST", need.of, create),
+    );
 
     // One whose key is in its example is there already where two fields point
     // at it, and is the one both mean.
@@ -96,7 +145,11 @@ export const ready = async (
   }, Promise.resolve({}));
 
   return {
-    create: { ...theirs(example.bodies.create as Body, service.name), ...keys },
+    create: {
+      ...theirs(example.bodies.create as Body, service.name),
+      ...setApart(example, nth),
+      ...keys,
+    },
     replace: { ...theirs(example.bodies.replace as Body, service.name), ...keys },
   };
 };

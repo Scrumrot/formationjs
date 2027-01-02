@@ -309,8 +309,23 @@ const examples = (mounted: readonly Mounted[]): readonly string[] => [
   "key: string;",
   "/** What can be done to it. A resource need not have every operation. */",
   `operations: readonly ("list" | "read" | "create" | "update" | "delete")[];`,
-  "/** Two bodies its validator accepts: one to create a record, one to replace it with. */",
-  "bodies: Readonly<{ create: unknown; replace: unknown }>;",
+  ...(mounted.some((entry) => (entry.uniques ?? []).length > 0)
+    ? [
+        "/**",
+        " * Two bodies its validator accepts: one to create a record, one to replace it with.",
+        " * And where no two records may share a value (`uniques`), `spare`: other values of",
+        " * each such field, which a second record made from the same body takes one of.",
+        " */",
+        "bodies: Readonly<{",
+        "  create: unknown;",
+        "  replace: unknown;",
+        "  spare?: Readonly<Record<string, readonly unknown[]>>;",
+        "}>;",
+      ]
+    : [
+        "/** Two bodies its validator accepts: one to create a record, one to replace it with. */",
+        "bodies: Readonly<{ create: unknown; replace: unknown }>;",
+      ]),
   "/**",
   " * Changes to the body that creates one, each of which its validator refuses",
   " * for the one rule it names. With no `value`, the field is left out.",
@@ -407,7 +422,7 @@ const grantText = (grant: Grant): string =>
  * Lists all the way down, and no object keyed by a word. The words are a
  * schema author's, and one may be a name every object has.
  */
-const published = (mounted: readonly Mounted[]): readonly string[] => {
+const publishedMoves = (mounted: readonly Mounted[]): readonly string[] => {
   const moving = mounted.flatMap((entry) =>
     entry.moves === undefined ? [] : [{ slug: entry.slug, ...entry.moves }],
   );
@@ -456,6 +471,39 @@ const published = (mounted: readonly Mounted[]): readonly string[] => {
           "],",
           "},",
         ]),
+        "];",
+        "",
+      ];
+};
+
+/**
+ * The unique constraints of each resource that has any, published for the same
+ * readers and by the same rule: only where some resource has one.
+ */
+const publishedUnique = (mounted: readonly Mounted[]): readonly string[] => {
+  const stated = mounted.flatMap((entry) =>
+    (entry.uniques ?? []).map((unique) => ({ slug: entry.slug, ...unique })),
+  );
+
+  return stated.length === 0
+    ? []
+    : [
+        "/**",
+        " * The unique constraints, as the schemas say them under `x-formation-unique`:",
+        " * the field that says so, and every field its constraint is on (`on`, the field",
+        " * itself among them). No two records of the resource have the same value in all",
+        " * of `on`, and a write that would make two is a 422 at `field`. A record with",
+        " * nothing in one of them is held apart from no other.",
+        " */",
+        "export const uniques: readonly Readonly<{",
+        "  resource: (typeof resources)[number];",
+        "  field: string;",
+        "  on: readonly string[];",
+        "}>[] = [",
+        ...stated.map(
+          (unique) =>
+            `{ resource: ${tsString(unique.slug)}, field: ${tsString(unique.field)}, on: [${unique.on.map((name) => tsString(name)).join(", ")}] },`,
+        ),
         "];",
         "",
       ];
@@ -579,7 +627,8 @@ const identity = (mounted: readonly Mounted[], auth: string | undefined): readon
   }),
   "};",
   "",
-  ...published(mounted),
+  ...publishedMoves(mounted),
+  ...publishedUnique(mounted),
   // Wherever `createApp` reads its `identify`: for a guarded route, or to
   // answer who is calling.
   ...(auth !== undefined || mounted.some(guarded)

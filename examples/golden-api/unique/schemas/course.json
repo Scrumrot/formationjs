@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Course",
+  "description": "A course. No two have one title, and no two that have a code have one code.",
+  "type": "object",
+  "required": ["id", "title", "createdAt"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "format": "uuid",
+      "readOnly": true
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "x-formation-unique": true
+    },
+    "code": {
+      "type": ["string", "null"],
+      "maxLength": 12,
+      "x-formation-unique": true
+    },
+    "status": {
+      "type": "string",
+      "enum": ["draft", "open", "closed"],
+      "default": "draft",
+      "x-formation-moves": {
+        "draft": ["open"],
+        "open": ["closed"]
+      }
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time",
+      "readOnly": true
+    }
+  }
+}

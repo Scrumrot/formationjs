@@ -8,6 +8,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import type { Identify, ResourceExample } from "../src/app";
+import * as published from "../src/app";
 import { authentication, createApp, examples, memoryRepositories, roles } from "../src/app";
 import { listen } from "../src/listen";
 import { LOCAL } from "../src/settings";
@@ -85,7 +86,26 @@ const writable = pages.flatMap((page) => {
   return example === undefined ? [] : [{ page, example }];
 })[0];
 
-/** The first of those whose page has a page for one of its records, too. */
+/**
+ * The first whose page takes in a file. One whose resource has a unique
+ * constraint takes none: `src/app.ts` publishes those as `uniques`, and has no
+ * such name in a project without one, so the module is asked whether it has.
+ */
+const importable = pages.flatMap((page) => {
+  const example = examples.find(
+    (candidate) =>
+      `/${candidate.resource}` === page.path && candidate.operations.includes("create"),
+  );
+
+  return example === undefined ||
+    (
+      (published as Readonly<{ uniques?: readonly Readonly<{ resource: string }>[] }>).uniques ?? []
+    ).some(({ resource }) => resource === example.resource)
+    ? []
+    : [{ page, example }];
+})[0];
+
+/** The first page with an example to write whose resource has a page for one of its records, too. */
 const recorded = pages.flatMap((page) => {
   const example = examples.find(
     (candidate) =>
@@ -228,11 +248,11 @@ describe("the app", () => {
     },
   );
 
-  it.skipIf(writable === undefined)(
+  it.skipIf(importable === undefined)(
     "takes in a file of records through the page's own Import, and shows them in the list",
     async () => {
       const url = await served();
-      const { page, example } = writable ?? { page: undefined, example: undefined };
+      const { page, example } = importable ?? { page: undefined, example: undefined };
       const file = example === undefined ? "" : await fileOf(example);
 
       at(page?.path ?? "/");

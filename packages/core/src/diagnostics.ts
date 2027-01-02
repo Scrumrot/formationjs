@@ -88,6 +88,15 @@ export type DiagnosticCode =
   // be: it is not a closed set of text with a default, it is not a client's
   // to write, or a move names a word the field does not have.
   | "resource/moves-unusable"
+  // A field said to hold a value no other record has (`x-formation-unique`)
+  // that cannot be held to it: it or a field it names is not one column of
+  // the record, or is the key, or the same fields are said twice.
+  | "resource/unique-unusable"
+  // The text of a unique constraint may be longer than an entry of the index
+  // behind it can hold: it states no maximum length, or one too long.
+  | "resource/unique-unbounded"
+  // A resource with a unique constraint takes no file of records, for now.
+  | "resource/import-left-out"
   // The field a record is known by where another points at it, stated and
   // not one that can be shown as a line of text.
   | "resource/label-unusable"

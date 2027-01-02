@@ -9,7 +9,9 @@ import { resourceFromForm } from "./resource.js";
 const field = (
   name: string,
   shape: FieldShape,
-  extra: Partial<Pick<FieldNode, "optional" | "nullable" | "readOnly" | "examples">> = {},
+  extra: Partial<
+    Pick<FieldNode, "optional" | "nullable" | "readOnly" | "examples" | "unique">
+  > = {},
 ): FieldNode => ({
   path: [name],
   label: name,
@@ -1055,5 +1057,67 @@ describe("an example of a record whose state has moves", () => {
       create: { title: "A claim", status: "submitted" },
       replace: { title: "Another", status: "submitted" },
     });
+  });
+});
+
+describe("what a second record of a unique constraint takes", () => {
+  const alone = { unique: { within: [] } } as const;
+  const short: FieldShape = { kind: "string", max: { value: 12 } };
+
+  it("is other values of each field the constraint is on, no two alike and none in a body", () => {
+    const { create, replace, spare } = bodiesOf([
+      field("slug", short, alone),
+      field("seat", whole, { unique: { within: ["day"] } }),
+      field("day", { kind: "date", time: false, encoding: "iso-string" }),
+      field("note", text),
+    ]);
+
+    expect(Object.keys(spare ?? {})).toEqual(["slug", "seat", "day"]);
+    Object.entries(spare ?? {}).forEach(([name, values]) => {
+      expect(values.length, name).toBeGreaterThanOrEqual(6);
+      expect(new Set([...values, create[name], replace[name]]).size, name).toBe(values.length + 2);
+    });
+    // Within the field's own rules, cut to twelve.
+    expect(spare?.["slug"]?.slice(0, 2)).toEqual(["other 1 slug", "other 2 slug"]);
+  });
+
+  it("is what is left of a closed set, and is not there where nothing is", () => {
+    const set = (...values: readonly string[]): FieldShape => ({
+      kind: "enum",
+      options: values.map((value) => ({ value, label: value })),
+    });
+
+    expect(bodiesOf([field("colour", set("red", "green", "blue"), alone)]).spare).toEqual({
+      colour: ["blue"],
+    });
+    expect(bodiesOf([field("colour", set("red", "green"), alone)]).spare).toEqual({});
+    expect("spare" in bodiesOf([field("colour", set("red", "green"))])).toBe(false);
+  });
+
+  it("meets a pattern, and holds another of a key its client chooses", () => {
+    const code: FieldShape = {
+      kind: "string",
+      max: { value: 6 },
+      pattern: { value: "^[A-Z]{2}-[0-9]{3}$" },
+    };
+    const { spare } = bodiesOf([field("sku", whole), field("code", code, alone)], { key: "sku" });
+
+    expect(spare?.["code"]?.length).toBeGreaterThan(1);
+    expect(spare?.["code"]?.every((value) => /^[A-Z]{2}-[0-9]{3}$/.test(String(value)))).toBe(true);
+    expect(spare?.["sku"]?.length).toBeGreaterThan(1);
+  });
+
+  it("holds nothing the schema's own validator refuses", () => {
+    const exampled = exampleOf(resource([field("slug", short, alone)]), (body) =>
+      /[3-5]/.test(String((body as Readonly<Record<string, unknown>>)["slug"]))
+        ? [{ path: ["slug"], message: "no" }]
+        : undefined,
+    );
+
+    expect(exampled.kind === "made" ? exampled.bodies.spare?.["slug"]?.slice(0, 3) : []).toEqual([
+      "other 1 slug",
+      "other 2 slug",
+      "other 6 slug",
+    ]);
   });
 });

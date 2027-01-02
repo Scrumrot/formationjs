@@ -22,6 +22,7 @@ import {
   inComment,
   namesCaller,
   nounOf,
+  takesCsv,
   tells,
 } from "@formationjs/server-kit";
 import { tsString, article } from "@formationjs/core";
@@ -264,10 +265,10 @@ const exportsCsv = (input: ClientAdapterInput): boolean =>
 
 /**
  * Whether a create can be sent a file of records: formation's own routes take
- * one where they take a create. An API that is not its has said nothing of it.
+ * one wherever `takesCsv` says so. An API that is not its has said nothing of it.
  */
 const importsCsv = (input: ClientAdapterInput): boolean =>
-  supports(input.resource, "create") && isOurs(input);
+  takesCsv(input.resource) && isOurs(input);
 
 /**
  * Whether any reply carries a record or a page of them, and so whether the
@@ -1329,28 +1330,32 @@ const ownMethods = (input: ClientAdapterInput): Readonly<Record<Operation, reado
       "  ? unexpected(reply.response)",
       `  : { kind: "created", record, ...versionIn(reply.response) };`,
       "},",
-      "createFromCsv: async (csv) => {",
-      "const reply = await sendCsv(csv);",
-      "",
-      `if (reply.kind === "unreachable") return reply;`,
-      ...refusalReplies(server, "create"),
-      `if (reply.response.status === 413) return { kind: "too_large" };`,
-      "if (reply.response.status === 400) {",
-      "const row = await rowIn(reply.response);",
-      "",
-      `return row === UNDECODED ? unexpected(reply.response) : { kind: "malformed", row };`,
-      "}",
-      "if (reply.response.status === 422) {",
-      "const refused = await rowIssuesIn(reply.response);",
-      "",
-      `return refused === UNDECODED ? unexpected(reply.response) : { kind: "invalid", ...refused };`,
-      "}",
-      "if (reply.response.status !== 201) return unexpected(reply.response);",
-      "",
-      "const created = await createdIn(reply.response);",
-      "",
-      `return created === UNDECODED ? unexpected(reply.response) : { kind: "ok", created };`,
-      "},",
+      ...(importsCsv(input)
+        ? [
+            "createFromCsv: async (csv) => {",
+            "const reply = await sendCsv(csv);",
+            "",
+            `if (reply.kind === "unreachable") return reply;`,
+            ...refusalReplies(server, "create"),
+            `if (reply.response.status === 413) return { kind: "too_large" };`,
+            "if (reply.response.status === 400) {",
+            "const row = await rowIn(reply.response);",
+            "",
+            `return row === UNDECODED ? unexpected(reply.response) : { kind: "malformed", row };`,
+            "}",
+            "if (reply.response.status === 422) {",
+            "const refused = await rowIssuesIn(reply.response);",
+            "",
+            `return refused === UNDECODED ? unexpected(reply.response) : { kind: "invalid", ...refused };`,
+            "}",
+            "if (reply.response.status !== 201) return unexpected(reply.response);",
+            "",
+            "const created = await createdIn(reply.response);",
+            "",
+            `return created === UNDECODED ? unexpected(reply.response) : { kind: "ok", created };`,
+            "},",
+          ]
+        : []),
     ],
     update: [
       "update: async (id, body, version) => {",

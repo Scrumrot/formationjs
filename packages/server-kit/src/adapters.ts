@@ -461,6 +461,13 @@ export type Mounted = Readonly<{
    * before there were moves.
    */
   moves?: Moves & Readonly<{ may: MoveGrants }>;
+  /**
+   * Present where the resource has values no two of its records share
+   * (`Resource.uniques`): each field that says so, and every field its
+   * constraint is on. What the app publishes for a project's own tests to send
+   * a second record by. Left out for every other resource, as `moves` is.
+   */
+  uniques?: readonly Readonly<{ field: string; on: readonly string[] }>[];
   /** Present when a database adapter implemented the repository. */
   database?: Readonly<{ factory: string; clientType: string }>;
   /** Present when the repositories need a function only the app can write. */

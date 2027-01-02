@@ -6,6 +6,7 @@ import type {
   EnumOption,
   FieldCaller,
   FieldMove,
+  FieldUnique,
   FieldNode,
   FieldReference,
   FieldShape,
@@ -33,7 +34,7 @@ import {
 } from "@formationjs/core";
 
 import type { JsonRecord } from "./select.js";
-import { CALLER, MOVES, OWN_KEYWORDS, REFERENCES, keywordNames } from "./keyword-names.js";
+import { CALLER, MOVES, OWN_KEYWORDS, REFERENCES, UNIQUE, keywordNames } from "./keyword-names.js";
 import {
   isNullSchema,
   isRecord,
@@ -2934,6 +2935,60 @@ const movesOf = (
       };
 };
 
+/**
+ * What a field says of its value being no other record's.
+ *
+ * Read where `referenceOf` reads, and for its reason. What is checked here is
+ * what one schema can be wrong about alone: a value that is neither `true` nor
+ * a list of names, a list with nothing in it, a name twice, the field's own
+ * name. `false` is refused with the rest: it is not the default spelled out
+ * but a rule somebody took for a switch, and a keyword that says nothing is
+ * better left off. Whether each name is a field is asked where a resource is
+ * read, which is where the fields are known.
+ */
+const uniqueOf = (
+  name: string,
+  record: JsonRecord,
+  context: Context,
+): Readonly<{ unique?: FieldUnique; diagnostics: readonly Diagnostic[] }> => {
+  const said = own(record, UNIQUE);
+
+  if (said === undefined) return { diagnostics: [] };
+  if (said === true) return { unique: { within: [] }, diagnostics: [] };
+
+  const refused = (what: string) => ({
+    diagnostics: [
+      diagnose(
+        context,
+        "schema/keyword-unusable",
+        `"${UNIQUE}" is true, for a value no two records share, or a list of other fields of the record (["teamId"]), for a value no two records share that have the same value of each of those. Here ${what}.`,
+        "error",
+      ),
+    ],
+  });
+  const shown = JSON.stringify(said) ?? String(said);
+
+  if (
+    !Array.isArray(said) ||
+    !(said as readonly unknown[]).every((entry) => typeof entry === "string")
+  ) {
+    return refused(`it is ${legible(shown)}`);
+  }
+
+  const within = said as readonly string[];
+  const twice = [...new Set(within.filter((entry, at) => within.indexOf(entry) !== at))];
+
+  return within.length === 0
+    ? refused("the list is empty, which does not say whether the value is unique alone")
+    : twice.length > 0
+      ? refused(
+          `${twice.map((entry) => `"${legible(entry)}"`).join(", ")} ${twice.length === 1 ? "is" : "are"} listed twice`,
+        )
+      : within.includes(name)
+        ? refused("the list names the field itself, which is always one of those held together")
+        : { unique: { within }, diagnostics: [] };
+};
+
 const fieldOf = (
   name: string,
   schema: unknown,
@@ -2970,6 +3025,7 @@ const fieldOf = (
   const pointed = referenceOf(record, context);
   const filled = callerOf(record, context);
   const moved = movesOf(record, context);
+  const alone = uniqueOf(name, record, context);
 
   return {
     field: {
@@ -2989,6 +3045,7 @@ const fieldOf = (
       ...(filled.caller === undefined ? {} : { caller: filled.caller }),
       ...(moved.moves === undefined ? {} : { moves: moved.moves }),
       ...(moved.movesEmpty === undefined ? {} : { movesEmpty: moved.movesEmpty }),
+      ...(alone.unique === undefined ? {} : { unique: alone.unique }),
       shape: shaped.shape,
     },
     diagnostics: [
@@ -2996,6 +3053,7 @@ const fieldOf = (
       ...pointed.diagnostics,
       ...filled.diagnostics,
       ...moved.diagnostics,
+      ...alone.diagnostics,
     ],
   };
 };

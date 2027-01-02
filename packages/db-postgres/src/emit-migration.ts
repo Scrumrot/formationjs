@@ -3,7 +3,14 @@ import { jsonText } from "@formationjs/core";
 import type { MigrationInput, MigrationOutput } from "@formationjs/server-kit";
 import { MIGRATION_SNAPSHOT } from "@formationjs/server-kit";
 
-import type { Check, ColumnDefinition, ForeignKey, Index, TableDefinition } from "./emit-table.js";
+import type {
+  Check,
+  ColumnDefinition,
+  ForeignKey,
+  Index,
+  TableDefinition,
+  UniqueConstraint,
+} from "./emit-table.js";
 import {
   columnSql,
   createTableSql,
@@ -14,6 +21,8 @@ import {
   indexesOf,
   renamedIn,
   sameSql,
+  uniqueSql,
+  uniquesOf,
 } from "./emit-table.js";
 
 /**
@@ -98,6 +107,12 @@ const isForeignKey = (value: unknown): value is ForeignKey =>
 const isIndex = (value: unknown): value is Index =>
   isRecord(value) && typeof value["name"] === "string" && typeof value["column"] === "string";
 
+const isUnique = (value: unknown): value is UniqueConstraint =>
+  isRecord(value) &&
+  typeof value["name"] === "string" &&
+  Array.isArray(value["columns"]) &&
+  value["columns"].every((column) => typeof column === "string");
+
 /** A list a snapshot may leave out, which one written before there was such a list does. */
 const isListOrAbsent = (value: unknown, every: (entry: unknown) => boolean): boolean =>
   value === undefined || (Array.isArray(value) && value.every(every));
@@ -108,7 +123,8 @@ const isTable = (value: unknown): value is TableDefinition =>
   Array.isArray(value["columns"]) &&
   value["columns"].every(isColumn) &&
   isListOrAbsent(value["foreignKeys"], isForeignKey) &&
-  isListOrAbsent(value["indexes"], isIndex);
+  isListOrAbsent(value["indexes"], isIndex) &&
+  isListOrAbsent(value["uniques"], isUnique);
 
 /** A snapshot's text as a snapshot, or `undefined` for text that is not one. */
 const parseSnapshot = (text: string): Snapshot | undefined => {
@@ -838,6 +854,8 @@ const couldBe = (old: ColumnDefinition, renamed: ColumnDefinition): boolean =>
  * under its name whichever way the author goes (`held`), and with the old
  * ones renamed that statement would meet a name already taken. Left as they
  * were, the column was held twice, once by a key no later migration knew of.
+ * A unique constraint on the column is the same, and is dropped only where it
+ * is there: one on two columns that are both renamed is met twice.
  */
 const renameStatements = (
   before: TableDefinition,
@@ -865,6 +883,9 @@ const renameStatements = (
     ...indexesOf(before)
       .filter((index) => index.column === old.name)
       .map((index) => `drop index ${ident(index.name)};`),
+    ...uniquesOf(before)
+      .filter((unique) => unique.columns.includes(old.name))
+      .map((unique) => alter(table, `drop constraint if exists ${ident(unique.name)}`)),
     ...moved
       .filter((entry) => entry.check.name !== entry.was)
       .map((entry) =>
@@ -894,6 +915,9 @@ const renameNotes = (
       foreignKeysOf(before).some((key) => key.column === old.name) ||
       indexesOf(before).some((index) => index.column === old.name),
   );
+  const unique = candidates.some((old) =>
+    uniquesOf(before).some((constraint) => constraint.columns.includes(old.name)),
+  );
 
   return candidates.length === 0
     ? []
@@ -906,6 +930,12 @@ const renameNotes = (
           ? [
               "A key to another table and its index are named after the column as well. They are",
               "dropped, and the end of this file makes the new column's under its name.",
+            ]
+          : []),
+        ...(unique
+          ? [
+              "A unique constraint is named after its columns too. It is dropped, and where the",
+              "schema still states it the end of this file adds it under its new name.",
             ]
           : []),
         ...candidates.flatMap((old) => [
@@ -999,6 +1029,11 @@ const sameForeignKey = (left: ForeignKey, right: ForeignKey): boolean =>
 
 const sameIndex = (left: Index, right: Index): boolean =>
   left.name === right.name && left.column === right.column;
+
+const sameUnique = (left: UniqueConstraint, right: UniqueConstraint): boolean =>
+  left.name === right.name &&
+  left.columns.length === right.columns.length &&
+  left.columns.every((column, at) => column === right.columns[at]);
 
 /** The type a column of a table is held in, among some tables: nothing where they have no such column. */
 const typeIn = (
@@ -1095,6 +1130,76 @@ const released = (
         (index) => stays(index.column) && !indexesOf(after).some((kept) => sameIndex(kept, index)),
       )
       .map((index) => step(`drop index ${ident(index.name)};`)),
+    // One on a column that is dropped goes with the column, whatever else it is on.
+    ...uniquesOf(before)
+      .filter(
+        (unique) =>
+          unique.columns.every(stays) && !uniquesOf(after).some((kept) => sameUnique(kept, unique)),
+      )
+      .map((unique) => step(alter(before.name, `drop constraint ${ident(unique.name)}`))),
+  ];
+};
+
+/** A moment to the millisecond, which is all a record shows of one. */
+const cut = (column: string): string => `date_trunc('milliseconds', ${ident(column)})`;
+
+/** The columns of some constraints that hold a moment, each once. */
+const momentsIn = (
+  table: TableDefinition,
+  uniques: readonly UniqueConstraint[],
+): readonly string[] =>
+  table.columns
+    .filter((column) => column.type === "timestamptz")
+    .map((column) => column.name)
+    .filter((name) => uniques.some((unique) => unique.columns.includes(name)));
+
+/**
+ * The moments of a constraint that is added to a table with rows, cut to the
+ * millisecond before it is.
+ *
+ * A write cuts a moment a constraint is on (`stored`, in the repository), and a
+ * row from before holds the microseconds it was sent with. Left so, it is held
+ * apart from a write of the same moment, and the next write of any other field
+ * of it cuts it, and may then be refused for a value nobody changed.
+ */
+const cutMoments = (
+  table: TableDefinition,
+  uniques: readonly UniqueConstraint[],
+): readonly Step[] =>
+  momentsIn(table, uniques).map((name) =>
+    step(
+      `update ${ident(table.name)} set ${ident(name)} = ${cut(name)} where ${ident(name)} <> ${cut(name)};`,
+      [
+        `A record shows ${table.name}.${name} to the millisecond, and two are compared as they are`,
+        "shown. A moment stored with more is cut to it here, as every write cuts it from now on,",
+        "or it would be held apart from one that reads the same.",
+      ],
+    ),
+  );
+
+/**
+ * What stops a unique constraint on a table with rows, and the query that
+ * finds them. Which of two rows is to change is the author's to say, so nothing
+ * here changes either.
+ */
+const sharedRows = (table: TableDefinition, unique: UniqueConstraint): readonly string[] => {
+  // A moment as it is about to be held (`cutMoments`): two that differ only past
+  // the millisecond are one value by the time the constraint is added.
+  const columns = unique.columns
+    .map((name) => (momentsIn(table, [unique]).includes(name) ? cut(name) : ident(name)))
+    .join(", ");
+  const blanks = unique.columns.filter((name) =>
+    table.columns.some((column) => column.name === name && column.nullable),
+  );
+
+  return [
+    `Stops where two rows of ${table.name} have the same ${unique.columns.join(" and ")}.`,
+    "Such rows are ones the schema now says cannot be. To see them before this runs:",
+    `  select ${columns}, count(*) from ${ident(table.name)}`,
+    ...(blanks.length === 0
+      ? []
+      : [`    where ${blanks.map((name) => `${ident(name)} is not null`).join(" and ")}`]),
+    `    group by ${columns} having count(*) > 1;`,
   ];
 };
 
@@ -1108,11 +1213,27 @@ const held = (
   after: TableDefinition,
   tables: Tables,
 ): readonly Step[] => [
+  ...(before === undefined
+    ? []
+    : cutMoments(
+        after,
+        uniquesOf(after).filter(
+          (unique) => !uniquesOf(before).some((kept) => sameUnique(kept, unique)),
+        ),
+      )),
   ...indexesOf(after)
     .filter(
       (index) => before === undefined || !indexesOf(before).some((kept) => sameIndex(kept, index)),
     )
     .map((index) => step(indexSql(after.name, index))),
+  ...uniquesOf(after)
+    .filter(
+      (unique) =>
+        before === undefined || !uniquesOf(before).some((kept) => sameUnique(kept, unique)),
+    )
+    .map((unique) =>
+      step(uniqueSql(after.name, unique), before === undefined ? [] : sharedRows(after, unique)),
+    ),
   ...foreignKeysOf(after)
     .filter((key) => before === undefined || !keeps(before, key, after.name, tables))
     .map((key) =>
