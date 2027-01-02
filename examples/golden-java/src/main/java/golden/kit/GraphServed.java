@@ -3,6 +3,7 @@
 package golden.kit;
 
 import java.util.Map;
+import java.util.Set;
 
 import golden.badges.BadgeRoutes;
 import golden.books.BookRoutes;
@@ -333,6 +334,32 @@ final class GraphServed {
                                             Map.entry(
                                                     "message",
                                                     new Follow("messageId", "Message"))))));
+
+    /**
+     * The routes those are. The graph is handed their handlers and no others: routes a project
+     * adds for the same records, under rules of their own, are not asked by it.
+     */
+    static final Set<Class<? extends Routes>> ROUTES =
+            Set.of(
+                    BadgeRoutes.class,
+                    BookRoutes.class,
+                    DeskRoutes.class,
+                    DeviceRoutes.class,
+                    MemberRoutes.class,
+                    MessageRoutes.class,
+                    NoteRoutes.class,
+                    NoticeRoutes.class,
+                    OddityRoutes.class,
+                    OrderRoutes.class,
+                    ProductRoutes.class,
+                    ReactionRoutes.class,
+                    SeatRoutes.class,
+                    ShelfRoutes.class,
+                    TagRoutes.class,
+                    TeamRoutes.class,
+                    ThreadRoutes.class,
+                    TokenRoutes.class,
+                    VisitRoutes.class);
 
     private GraphServed() {}
 }

@@ -309,16 +309,18 @@ Three things a project can have from its first run are asked for by name (from 0
 Each writes its key into `formation.config.json` (`"data"` under `"web"`, `"graphql"`
 and `"mcp"` under `"server"`), lists the package the generated files import in the
 project's `package.json` (for `--graphql` on a service in Rust, two crates in its
-`Cargo.toml`), at the range `formation sync` names to a project that set the
+`Cargo.toml`, and on one in Java a library in its `build.gradle` and its lock file), at
+the range `formation sync` names to a project that set the
 key by hand, and writes those files in the same run. `--mcp` has no package to list. So
 nothing is left to add by hand: the
-project's next `formation sync` writes nothing and asks for no package. Seven projects
+project's next `formation sync` writes nothing and asks for no package. Eight projects
 made this way are kept in this repository, and formation's own checks compile each and
 run its tests. Three of them answer GraphQL from Rust: `examples/golden-app-axum-oidc`,
 `examples/golden-app-axum-fullstack` and `examples/golden-app-axum-single`. Three are
 `service` with `--graphql graph`, one to a framework:
 `examples/golden-app-oidc` on Hono with `--auth oidc`, `examples/golden-app-express`
 and `examples/golden-app-fastify`. The one on Hono has `--mcp tools` as well.
+One answers GraphQL from Java, `examples/golden-app-spring-oidc`.
 `examples/golden-app-fullstack-oidc` is `fullstack`
 on Hono with `--auth oidc` and `--data tanstack-query`. `none` is taken for each and is
 what leaving the option out means.
@@ -2016,6 +2018,9 @@ from. [`examples/golden-app-spring`](./examples/golden-app-spring) is its commit
 recreates it, builds it on Java 17, 21 and 25, runs it in memory and on a Postgres server, and
 puts faults into it that its own tests have to notice.
 
+`--graphql graph` has it answer GraphQL too, at `POST /graphql`
+([GraphQL from a service in Java](#graphql-from-a-service-in-java)).
+
 `--auth oidc` and `--auth client-certificate` create one that authenticates its callers, by a
 bearer token or by what a proxy says of a client certificate ([Who may call it](#who-may-call-it)).
 With `"auth"` left out of the config, the rules are asked of a bean of the project's own
@@ -2035,7 +2040,7 @@ to a cluster yet.
 
 It has less than the other templates so far. It has no Terraform and no overlay for AWS. It refuses
 by name, before a file is written, a web app or a typed client,
-GraphQL, tools, CSV, a followed list, a state with moves, a field only the app can fill, and any
+a federated subgraph, tools, CSV, a followed list, a state with moves, a field only the app can fill, and any
 database but Postgres. `formation adopt` and `formation resource` do not write Java.
 
 `rust-fullstack` is that crate with the app in front of it, and is put together the way
@@ -2543,10 +2548,11 @@ something only an apply there shows.
 
 ### GraphQL beside the routes
 
-A project whose API is Hono, Express or Fastify (from 0.8.0) or Axum (from 0.9.0) can answer
-GraphQL as well, at one more route. It is turned on in the config, in a project that lists
-the package. What a service in Rust lists, and where it differs, is at the end of this
-section ([GraphQL from a service in Rust](#graphql-from-a-service-in-rust)).
+A project whose API is Hono, Express or Fastify (from 0.8.0), Axum or Spring (from 0.9.0) can
+answer GraphQL as well, at one more route. It is turned on in the config, in a project that
+lists the package. What a service in Rust or in Java lists, and where it differs, is at the
+end of this section ([GraphQL from a service in Rust](#graphql-from-a-service-in-rust),
+[GraphQL from a service in Java](#graphql-from-a-service-in-java)).
 
 ```bash
 npm install graphql@^16.15.0
@@ -2559,9 +2565,9 @@ npm install graphql@^16.15.0
 `formation sync` then writes three modules in a `graphql` folder beside the app module
 (`schema.ts`, `graph.ts`, `routes.ts`), and the app mounts `POST /graphql` after its
 resources. `sync` never writes a `package.json`, so it says that the package is missing
-(`graphql/package-missing`) until it is listed. `"api"` may be `"hono"`, `"express"`,
-`"fastify"` or `"axum"`. No template sets the key yet, and it is refused beside Spring,
-where it is not built. Left out, or `"none"`, no GraphQL module is written. `"subgraph"` is
+(`graphql/package-missing`) until it is listed. `"api"` may be any of the
+five: `"hono"`, `"express"`, `"fastify"`, `"axum"` or `"spring"`. No template sets the key
+yet. Left out, or `"none"`, no GraphQL module is written. `"subgraph"` is
 the same for a service that a gateway joins to others
 ([A federated subgraph](#a-federated-subgraph)).
 
@@ -3001,6 +3007,48 @@ cargo add apollo-compiler@1.34.0 apollo-parser@0.8.8
   asked is in the query it holds. A route asks first. So the graph asks whether the request's
   time is up once more, when it knows the caller. One identified only after it is answered
   `408`, nothing is made, and the `408` is on record as theirs, as for a route.
+
+#### GraphQL from a service in Java
+
+From 0.9.0 a project on Spring answers the same schema, at `POST /graphql`, from Java classes.
+
+```bash
+formation create my-api --template spring-service --graphql graph
+```
+
+In a project that is there already, add `"graphql": "graph"` under `"server"` and run
+`formation sync`. Then add the library the classes use under `dependencies` in
+`build.gradle`, with no version, since Spring Boot's list has one:
+
+```groovy
+implementation 'com.graphql-java:graphql-java'
+```
+
+and write the lock files again, which needs the network:
+
+```bash
+./gradlew dependencies --write-locks
+```
+
+`sync` writes neither file, and says which of the two is left to do until both are done
+(`graphql/package-missing`). A project created with GraphQL has both, with the lock files as
+Gradle would write them.
+
+- **The classes** are in the kit, and the schema is `src/main/resources/schema.graphqls`, which
+  is also what you would hand a client. graphql-java reads a request and holds it to the
+  schema. Spring for GraphQL is not used: it would serve an endpoint of its own, under none of
+  the routes' limits.
+- **What it goes through** is what the routes go through: the same handlers, the same `Identify`
+  and `Audit`, the limit of 100 kB on a body, the time a body has to arrive, and the filter that
+  refuses a write from another site.
+- **The project's own test** (`GraphqlTest`) holds that, through the listener the service runs.
+  For each resource that has a create and a list, and whose whole input GraphQL can say, it
+  sends the same create over GraphQL and by the route, as nobody, as somebody with no role and
+  as somebody with every role, and compares the answers, what is stored and what is on record.
+- **What it does not build** is a federated subgraph, and what its routes do not: a state with
+  moves (`x-formation-moves`) and a field only the app can fill. Each is refused by name, and
+  nothing is written. Rules about one record (`"records"`) and a field for who is calling
+  (`x-formation-caller`) hold as on the routes.
 
 ### Tools for an agent beside the routes
 

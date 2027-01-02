@@ -20,6 +20,7 @@ examples/golden-app-spring-oidc/.gradle/
 # The GraphQL schema the Java service answers by, as the emitter writes it. Prettier
 # would write a character nobody can see as itself, where the emitter has its escape.
 examples/golden-java/src/main/resources/schema.graphqls
+examples/golden-app-spring-oidc/src/main/resources/schema.graphqls
 
 # shadcn/ui components, exactly as its CLI wrote them. Kept verbatim so a refresh is a
 # clean diff against upstream rather than against our formatting of it.

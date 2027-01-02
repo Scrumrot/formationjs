@@ -89,6 +89,11 @@ describe("a project's package", () => {
     "org",
     "com",
     "liquibase",
+    // Where the library that answers GraphQL keeps its classes, and what it brings.
+    "graphql",
+    "graphql.shop",
+    "org.dataloader",
+    "org.reactivestreams.shop",
     "a".repeat(101),
     // A folder of this name is one Windows cannot open, or check out.
     "aux",

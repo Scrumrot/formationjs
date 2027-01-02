@@ -66,8 +66,12 @@ describe("resolving the server half of a stack", () => {
         server: { api: "spring", database: "postgres", auth },
       });
     });
-    expect(messages({ api: "spring", database: "postgres", graphql: "graph" }).join()).toMatch(
-      /graphql "graph" is built beside --api hono, express, fastify or axum.*Beside --api spring it is on the roadmap/,
+    expect(resolveServer({ api: "spring", database: "postgres", graphql: "graph" })).toEqual({
+      kind: "valid",
+      server: { api: "spring", database: "postgres", graphql: "graph" },
+    });
+    expect(messages({ api: "spring", database: "postgres", graphql: "subgraph" }).join()).toMatch(
+      /graphql "subgraph" is built beside --api hono, express or fastify,.*Beside --api spring it is on the roadmap/,
     );
     expect(messages({ api: "spring", database: "postgres", mcp: "tools" }).join()).toMatch(
       /mcp "tools" is built beside --api .*Beside --api spring it is on the roadmap/,
@@ -168,34 +172,28 @@ describe("resolving the server half of a stack", () => {
     expect(resolveServer({ api: "axum", database: "postgres", graphql: "none" })).toEqual(
       resolveServer({ api: "axum", database: "postgres" }),
     );
-    // A graph is taken beside Hono, Express, Fastify and Axum, with any of the
-    // rest of a stack: it asks the handlers, which are the same whatever is
-    // beside them, through a binding each of the four has.
+    // A graph is taken beside every framework, with any of the rest of a stack:
+    // it asks the handlers, which are the same whatever is beside them, through
+    // a binding each of the five has. Spring is never without a database.
     (["hono", "express", "fastify", "axum"] as const).forEach((api) => {
       expect(resolveServer({ api, graphql: "graph" })).toEqual({
         kind: "valid",
         server: { api, graphql: "graph" },
       });
+    });
+    (["hono", "express", "fastify", "axum", "spring"] as const).forEach((api) => {
       expect(resolveServer({ api, database: "postgres", auth: "oidc", graphql: "graph" })).toEqual({
         kind: "valid",
         server: { api, database: "postgres", auth: "oidc", graphql: "graph" },
       });
     });
-    // Beside Spring it is refused, in words that say where it is built and what
-    // it does there, so the way on is in the message. Each of the four is a
-    // value of the one flag, so they are joined by "or".
-    expect(messages({ api: "spring", graphql: "graph" })).toEqual([
-      'graphql "graph" is built beside --api hono, express, fastify or axum, where it answers queries and mutations. Beside --api spring it is on the roadmap but not implemented yet.',
-    ]);
-    expect(messages({ api: "spring", database: "postgres", graphql: "graph" })).toEqual(
-      messages({ api: "spring", graphql: "graph" }),
-    );
-    // And with no service at all there are no handlers for it to ask.
+    // With no service at all there are no handlers for it to ask.
     expect(messages({ database: "postgres", graphql: "graph" })).toEqual([
-      'graphql "graph" is served beside a service\'s routes, through the handlers they ask, so it needs --api hono, express, fastify or axum beside it.',
+      'graphql "graph" is served beside a service\'s routes, through the handlers they ask, so it needs --api hono, express, fastify, axum or spring beside it.',
     ]);
     // As a subgraph it is built beside the three that run TypeScript, and is
-    // refused by name beside Axum, where a graph is built and this is not.
+    // refused by name beside the other two, where a graph is built and this is
+    // not. The words say where it is, so the way on is in the message.
     (["hono", "express", "fastify"] as const).forEach((api) => {
       expect(resolveServer({ api, database: "postgres", graphql: "subgraph" })).toEqual({
         kind: "valid",
@@ -203,7 +201,9 @@ describe("resolving the server half of a stack", () => {
       });
     });
     expect(
-      (["axum", "spring"] as const).map((api) => messages({ api, graphql: "subgraph" })),
+      (["axum", "spring"] as const).map((api) =>
+        messages({ api, database: "postgres", graphql: "subgraph" }),
+      ),
     ).toEqual(
       ["axum", "spring"].map((api) => [
         `graphql "subgraph" is built beside --api hono, express or fastify, where it answers queries and mutations. Beside --api ${api} it is on the roadmap but not implemented yet.`,
@@ -222,7 +222,7 @@ describe("resolving the server half of a stack", () => {
     expect(graphIds).toEqual(["none", "graph", "subgraph"]);
     expect(graphIds.map((id) => [id, graphs[id].status, graphs[id].frameworks])).toEqual([
       ["none", "available", []],
-      ["graph", "available", ["hono", "express", "fastify", "axum"]],
+      ["graph", "available", ["hono", "express", "fastify", "axum", "spring"]],
       ["subgraph", "available", ["hono", "express", "fastify"]],
     ]);
   });
@@ -252,7 +252,7 @@ describe("resolving the server half of a stack", () => {
       server: { api: "hono", database: "postgres", auth: "oidc", graphql: "graph", mcp: "tools" },
     });
     // Beside each of the others it is refused in the registry's words, as a
-    // graph is beside Spring: where it is built, what it does there, and that
+    // subgraph is beside Axum: where it is built, what it does there, and that
     // the rest is not built yet.
     expect(
       (["express", "fastify", "axum"] as const).map((api) => messages({ api, mcp: "tools" })),
@@ -292,7 +292,7 @@ describe("resolving the server half of a stack", () => {
       about({ mcp: "a", graphql: "b", auth: "c", client: "d", database: "e", api: "f" }),
     ).toEqual(["api", "database", "client", "auth", "graphql", "mcp"]);
     expect(about({ api: "hono", database: "mysql" })).toEqual(["database"]);
-    expect(about({ api: "spring", graphql: "graph" })).toEqual(["graphql"]);
+    expect(about({ api: "axum", graphql: "subgraph" })).toEqual(["graphql"]);
     expect(about({ api: "express", mcp: "tools" })).toEqual(["mcp"]);
     expect(about({ database: "postgres", client: "fetch" })).toEqual(["client"]);
     expect(about({ database: "postgres", auth: "oidc" })).toEqual(["auth"]);

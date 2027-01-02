@@ -88,8 +88,12 @@ describe("emitSpringGraph", () => {
     files
       .filter(({ path }) => path.endsWith(".java"))
       .forEach(({ path, content }) => {
-        expect(path).toMatch(/^src\/(main|test)\/java\/com\/example\/shop\/kit\/Graph\w*\.java$/);
-        expect(content, path).toContain("package com.example.shop.kit;\n");
+        expect(path).toMatch(
+          /^src\/(main|test)\/java\/com\/example\/shop\/(kit\/Graph\w*|GraphqlTest)\.java$/,
+        );
+        expect(content, path).toContain(
+          `package com.example.shop${path.includes("/kit/") ? ".kit" : ""};\n`,
+        );
         expect(content, path).not.toContain("%KIT%");
         expect(
           content.split("\n").filter((line) => line.length > 100),
@@ -137,6 +141,10 @@ describe("emitSpringGraph", () => {
 
     expect(entriesOf(served)).toEqual(due);
     expect(served).toContain("import com.example.shop.notes.NoteRoutes;\n");
+    // And says whose handlers the graph is to take: those routes', and no other class's.
+    expect(served).toContain(
+      "    static final Set<Class<? extends Routes>> ROUTES =\n            Set.of(\n                    NoteRoutes.class);\n",
+    );
     expect(schema.includes("type Mutation {")).toBe(
       due.some(([name]) => /^[a-z]+N/.test(name ?? "")),
     );
@@ -171,7 +179,7 @@ describe("emitSpringGraph", () => {
   });
 
   it.each<readonly [string, Partial<SpringGraphInput>, RegExp]>([
-    ["nothing to answer for", { served: [] }, /There is no resource for GraphQL to answer for/],
+    ["nothing to answer for", { served: [] }, /The GraphQL schema would have nothing to ask for/],
     [
       "a write by nobody, of records that are some callers'",
       {
@@ -220,6 +228,7 @@ describe("emitSpringGraph", () => {
   });
 
   // The handlers ask and refuse. A graph that said so too could say another thing.
+  // The test of the service is told who may create, and has nothing to ask of this.
   it("takes a resource under rules, and writes none of them", () => {
     const { files, diagnostics } = emit({
       served: [
@@ -232,7 +241,11 @@ describe("emitSpringGraph", () => {
     });
 
     expect(diagnostics).toEqual([]);
-    expect(files).toEqual(emit().files);
+    const answering = (written: SpringGraphOutput["files"]): SpringGraphOutput["files"] =>
+      written.filter(({ path }) => path.startsWith("src/main/"));
+
+    expect(answering(files).length).toBeGreaterThan(8);
+    expect(answering(files)).toEqual(answering(emit().files));
   });
 
   it("is not called without a word on who may read a resource, and whose its records are", () => {
@@ -244,6 +257,87 @@ describe("emitSpringGraph", () => {
     const unruled: SpringGraphServed = { resource: NOTE, records: undefined };
 
     expect([unsaid, unkept, unruled].map(({ resource }) => resource)).toEqual([NOTE, NOTE, NOTE]);
+  });
+});
+
+describe("the test of where it is mounted", () => {
+  const mount = (input: Partial<SpringGraphInput> = {}): string =>
+    contentOf(emit(input), "src/test/java/com/example/shop/GraphqlTest.java");
+  /** Each resource it asks for, as its arguments. */
+  const asked = (source: string): readonly string[] =>
+    [...source.matchAll(/new Asked\(([^;]*?\))\)/g)].map(([, given = ""]) =>
+      given.replace(/\s+/g, " ").trim(),
+    );
+  const WRITTEN = resourceOf("Note", { operations: ["list", "read", "create"] });
+
+  it("sends the example over GraphQL and by the route, for every resource that can be made and counted", () => {
+    const source = mount({
+      served: [open(WRITTEN), open(resourceOf("Order", { operations: ["list", "create"] }))],
+    });
+
+    expect(asked(source)).toEqual([
+      '"notes", "notes", "NoteInput", "createNote", "id", "notes", true, List.of(201, 201, 201)',
+      '"orders", "orders", "OrderInput", "createOrder", "id", "orders", true, List.of(201, 201, 201)',
+    ]);
+    expect(source).toContain("void answersAsTheRoutesDo(");
+  });
+
+  // By the grants the routes have: nobody, somebody, and somebody with every role.
+  it.each<readonly [string, SpringGraphServed["access"], string, string]>([
+    ["signed-in", { access: { create: { kind: "signed-in" } } }, "401, 201, 201", ""],
+    [
+      "for a role",
+      { access: { create: { kind: "roles", roles: ["clerk"] } } },
+      "401, 403, 201",
+      '"clerk"',
+    ],
+    ["said by nobody", { access: { read: { kind: "signed-in" } } }, "401, 403, 403", ""],
+  ])("says what a create %s is answered", (_, access, answers, role) => {
+    const source = mount({ served: [{ resource: WRITTEN, access, records: undefined }] });
+
+    expect(asked(source).join()).toContain(`true, List.of(${answers})`);
+    expect(/ROLES = \{([^}]*)\}/.exec(source)?.[1]?.trim()).toBe(role);
+  });
+
+  // Whose a record is, is a rule the route alone is asked about here.
+  it("leaves what a rule about the record decides to the route", () => {
+    const access = {
+      access: { read: { kind: "signed-in" }, create: { kind: "signed-in" } },
+    } as const;
+
+    expect(
+      asked(mount({ served: [{ resource: WRITTEN, access, records: THEIRS }] })).join(),
+    ).toContain("false, List.of(401, 0, 0)");
+  });
+
+  // The example points at a record there is none of, and the route says so.
+  it("leaves what a field that points at another record is answered to the route", () => {
+    const pointing: Resource = {
+      ...WRITTEN,
+      references: [{ field: "note", to: resourceOf("Order") }],
+    };
+
+    expect(asked(mount({ served: [open(pointing)] })).join()).toContain("true, List.of(0, 0, 0)");
+  });
+
+  it("asks the address alone where nothing can be made, and imports nothing it does not use", () => {
+    const source = mount();
+
+    expect(asked(source)).toEqual([]);
+    expect(source).not.toContain("record Asked(");
+    expect(source).toContain("void isRefusedToAnotherSiteAsAnyAddressIs(");
+    [source, mount({ served: [open(WRITTEN)] })].forEach((each) => {
+      const imported = [...each.matchAll(/^import (?:static )?[\w.]+\.(\w+);$/gm)].map(
+        ([, name = ""]) => name,
+      );
+
+      expect(imported.length).toBeGreaterThan(20);
+      expect(
+        imported.filter((name) => (each.match(new RegExp(`\\b${name}\\b`, "g")) ?? []).length < 2),
+      ).toEqual([]);
+      expect(each).not.toMatch(/%[A-Z]+%/);
+      expect(each.split("\n").filter((line) => line.length > 100)).toEqual([]);
+    });
   });
 });
 

@@ -1,7 +1,7 @@
 import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
-import { emitSpringBuild } from "@formationjs/api-spring";
+import { GRAPHQL_LOCKED, emitSpringBuild } from "@formationjs/api-spring";
 import { WRAPPER_JAR, builtIn } from "@formationjs/project";
 import { describe, expect, it } from "vitest";
 
@@ -243,7 +243,7 @@ describe("formation create --template spring-service", () => {
     [{ auth: "saml" }, "saml"],
     [{ ui: "mui" }, "--ui"],
     [{ tests: "browser" }, "--tests"],
-    [{ graphql: "graph" }, "hono, express, fastify or axum"],
+    [{ graphql: "subgraph" }, "hono, express or fastify"],
     [{ mcp: "tools" }, "beside --api hono"],
     [{ api: "hono" }, "service (hono, express, fastify)"],
     [{ template: "service", api: "spring" }, "create from spring-service"],
@@ -265,7 +265,7 @@ describe("what a Java project's config may say", () => {
     // Every resource then has to say who may ask it what.
     [{ auth: "oidc" }, '"access"'],
     [{ auth: "saml" }, "saml"],
-    [{ graphql: "graph" }, "graphql"],
+    [{ graphql: "subgraph" }, "graphql"],
     [{ mcp: "tools" }, "mcp"],
     [{ client: "fetch" }, "client"],
     [{ db: undefined }, 'add "db" postgres'],
@@ -872,8 +872,9 @@ describe("the template's own files", () => {
     );
   });
 
-  // The example answers GraphQL, which no created project can ask for yet. So
-  // its lock file holds that library and what it brings, and nothing else more.
+  // The example answers GraphQL. So its lock file holds that library and what it
+  // brings, and nothing else more. Those lines, as Gradle wrote them there, are
+  // the ones a project that asks for it is created with.
   it("gradle.lockfile is that one too, less the libraries of its GraphQL", async () => {
     const linesIn = async (path: string | URL): Promise<readonly string[]> =>
       (await readFile(path, "utf8")).split("\n");
@@ -888,6 +889,7 @@ describe("the template's own files", () => {
       "com.graphql-java:java-dataloader",
       "org.reactivestreams:reactive-streams",
     ]);
+    expect(GRAPHQL_LOCKED).toEqual(more);
     expect(created).toEqual(example.filter((line) => !more.includes(line)));
   });
 });

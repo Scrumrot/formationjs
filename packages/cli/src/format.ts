@@ -103,6 +103,11 @@ const formatFile = async (
 ): Promise<Formatted> => {
   // Prettier has no parser for Rust, and Rust has a formatter of its own.
   if (destination.endsWith(".rs")) return formatRustFile(file, destination, manifests);
+  // The schema a service in Java answers GraphQL by is written as it came. It is
+  // laid out as Prettier would lay it out already, and Prettier writes a
+  // description back with its escapes undone: a character nobody can see as
+  // itself, and a carriage return as one, which ends the text early.
+  if (destination.endsWith(".graphqls")) return { kind: "formatted", content: file.content };
 
   const misconfigured = (cause: unknown): Formatted => ({
     kind: "misconfigured",

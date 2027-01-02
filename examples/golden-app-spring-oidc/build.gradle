@@ -43,6 +43,10 @@ dependencies {
     // its filters. Who may do what is decided by the generated handlers, and by nothing else.
     implementation 'org.springframework.security:spring-security-oauth2-jose'
 
+    // Reads a GraphQL document and holds it to the schema. What a request may ask for, and how it is
+    // answered, is the kit's (Graph), which uses nothing else of this.
+    implementation 'com.graphql-java:graphql-java'
+
     // Records are kept in Postgres, through Spring's own JDBC client and the pool it brings.
     implementation 'org.springframework.boot:spring-boot-starter-jdbc'
     // Liquibase 5 is under FSL-1.1-ALv2, which is not an open-source licence: it may be used for

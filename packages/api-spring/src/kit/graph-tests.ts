@@ -1141,8 +1141,11 @@ class GraphPlacesTest {
     source: java`package %KIT%;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -1162,19 +1165,19 @@ import %KIT%.Notes.Note;
 class GraphRoutesTest {
     private static final Intake INTAKE = new Intake(headers -> Caller.NOBODY, entry -> {});
 
-    /** Routes of everything the schema is of, which answer with the kit's notes. */
-    private static List<Routes> routes() {
-        return GraphServed.FIELDS
+    /** Handlers of everything the schema is of, which answer with the kit's notes. */
+    private static List<Handlers<?, ?, ?>> handlers() {
+        List<Handlers<?, ?, ?>> all = new ArrayList<>();
+
+        GraphServed.FIELDS
                 .types()
                 .distinct()
-                .<Routes>map(
-                        type -> {
-                            Handlers<?, ?, ?> handlers =
-                                    new Handlers<>(named(type), new Notes.Memory(), INTAKE);
+                .forEach(type -> all.add(new Handlers<>(named(type), new Notes.Memory(), INTAKE)));
+        return all;
+    }
 
-                            return () -> handlers;
-                        })
-                .toList();
+    private static Graph graph(List<Handlers<?, ?, ?>> handlers) throws IOException {
+        return new Graph(GraphRoutes.schema(), GraphServed.FIELDS, handlers, INTAKE);
     }
 
     private static Resource<String, Note, Input> named(String type) {
@@ -1186,7 +1189,7 @@ class GraphRoutesTest {
     private static MockHttpServletResponse asked(HttpMethod method, String address)
             throws Exception {
         MockMvc service =
-                MockMvcBuilders.standaloneSetup(new GraphRoutes(routes(), INTAKE)).build();
+                MockMvcBuilders.standaloneSetup(new GraphRoutes(graph(handlers()))).build();
 
         return service.perform(
                         MockMvcRequestBuilders.request(method, address)
@@ -1216,11 +1219,24 @@ class GraphRoutesTest {
 
     @Test
     void doesNotStartWithoutTheRoutesOfAResource() {
-        List<Routes> all = routes();
+        List<Handlers<?, ?, ?>> all = handlers();
 
-        assertThrows(
-                IllegalStateException.class,
-                () -> new GraphRoutes(all.subList(1, all.size()), INTAKE));
+        assertThrows(IllegalStateException.class, () -> graph(all.subList(1, all.size())));
+    }
+
+    /**
+     * Routes that are not the ones the schema was written from are not asked, whatever they say
+     * they are of. Here every resource has routes and none has its own, so the graph is handed
+     * nothing and does not start: had it taken them, it would have, as the test above it shows.
+     */
+    @Test
+    void asksNoRoutesButTheOnesItsSchemaWasWrittenFrom() throws IOException {
+        List<Routes> others = new ArrayList<>();
+
+        handlers().forEach(each -> others.add(() -> each));
+        assertFalse(others.isEmpty());
+        graph(handlers());
+        assertThrows(IllegalStateException.class, () -> new GraphRoutes(others, INTAKE));
     }
 }
 `,
@@ -1644,6 +1660,20 @@ class GraphTest {
                                 GraphNotes.FIELDS,
                                 List.of(),
                                 new Intake(headers -> Caller.NOBODY, entry -> {})));
+    }
+
+    /** The second would be asked in place of the first, under whatever rules it has. */
+    @Test
+    void doesNotStartWithTwoSetsOfHandlersForOneResource() {
+        Intake intake = new Intake(headers -> Caller.NOBODY, entry -> {});
+        Handlers<?, ?, ?> one = new Handlers<>(Notes.NOTE, new Notes.Memory(), intake);
+        Handlers<?, ?, ?> other =
+                new Handlers<>(Notes.NOTE.guarded(Guard.OPEN), new Notes.Memory(), intake);
+
+        new Graph(GraphNotes.SCHEMA, GraphNotes.FIELDS, List.of(one), intake);
+        assertThrows(
+                IllegalStateException.class,
+                () -> new Graph(GraphNotes.SCHEMA, GraphNotes.FIELDS, List.of(one, other), intake));
     }
 }
 `,

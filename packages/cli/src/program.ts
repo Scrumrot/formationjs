@@ -277,7 +277,7 @@ export const buildProgram = (): Command => {
     )
     .option(
       "--graphql <id>",
-      'a second surface beside the routes, for an API a graph is built beside (none, graph, subgraph): queries and mutations answered at POST /graphql, as the schema of one service or, with subgraph, as one a federation gateway joins to others, written as "graphql" under "server" in the config, with its package listed in package.json, or its two crates in the Cargo.toml of a service in Rust. Left out, or none, the routes are the one surface',
+      'a second surface beside the routes, for an API a graph is built beside (none, graph, subgraph): queries and mutations answered at POST /graphql, as the schema of one service or, with subgraph, as one a federation gateway joins to others, written as "graphql" under "server" in the config, with its package listed in package.json, its two crates in the Cargo.toml of a service in Rust, or its library in the build.gradle and gradle.lockfile of one in Java. Left out, or none, the routes are the one surface',
     )
     .option(
       "--mcp <id>",

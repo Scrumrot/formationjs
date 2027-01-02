@@ -3,6 +3,7 @@ import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { GRAPH_CRATES } from "@formationjs/api-axum";
+import { GRAPHQL_LOCKED } from "@formationjs/api-spring";
 import type { ProjectConfig } from "@formationjs/project";
 import { serializeTemplate, templateIds, templates } from "@formationjs/project";
 import type { ApiFrameworkId } from "@formationjs/registry";
@@ -226,9 +227,11 @@ describe("create --graphql", () => {
   const oneOf = (ids: readonly string[]): string =>
     ids.length < 2 ? ids.join("") : `${ids.slice(0, -1).join(", ")} or ${ids.at(-1) ?? ""}`;
 
-  it("has an API a graph is built beside to be tried on, and one it is not", () => {
+  it("has an API a graph is built beside to be tried on, and one a subgraph is not", () => {
     expect(OFFERED.some(({ api }) => built(api))).toBe(true);
-    expect(OFFERED.some(({ api }) => !built(api))).toBe(true);
+    expect(OFFERED.some(({ api }) => !graphs.subgraph.frameworks.some((id) => id === api))).toBe(
+      true,
+    );
   });
 
   // By the registry, whatever it lists: a framework a graph comes to be built
@@ -263,7 +266,21 @@ describe("create --graphql", () => {
         expect(config.server.graphql).toBe("graph");
         expect(Object.keys(config.server).at(-1)).toBe("graphql");
 
-        if (apiFrameworks[api as ApiFrameworkId].language === "rust") {
+        if (apiFrameworks[api as ApiFrameworkId].language === "java") {
+          const lock = (await readFile(join(root, "gradle.lockfile"), "utf8")).split("\n");
+
+          expect(await readFile(join(root, "build.gradle"), "utf8")).toContain(
+            "\n    implementation 'com.graphql-java:graphql-java'\n",
+          );
+          expect(lock).toEqual(expect.arrayContaining([...GRAPHQL_LOCKED]));
+          expect(paths(created)).toEqual(
+            expect.arrayContaining([
+              "src/main/resources/schema.graphqls",
+              "src/main/java/app/kit/GraphRoutes.java",
+              "src/test/java/app/GraphqlTest.java",
+            ]),
+          );
+        } else if (apiFrameworks[api as ApiFrameworkId].language === "rust") {
           const manifest = await readFile(join(root, "Cargo.toml"), "utf8");
 
           GRAPH_CRATES.forEach(({ name, range }) => {

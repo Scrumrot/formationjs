@@ -172,6 +172,14 @@ import {
 import type { IngestedSchema } from "./ingest.js";
 import { ingestSchema, schemasInDocument } from "./ingest.js";
 import { underProblems } from "./layout.js";
+import {
+  BUILD_SCRIPT,
+  GRADLE_LOCK,
+  GRAPH_LIBRARY,
+  WRITE_LOCKS,
+  listsGraphLibrary,
+  locksGraphLibrary,
+} from "./gradle.js";
 import { withHeader } from "./header.js";
 import type { JavaResource } from "./java.js";
 import {
@@ -2527,7 +2535,10 @@ export const generateProject = async (
       : graphAnsweredTwice(
           config.server.openapi,
           entries.filter(
-            ({ resource }) => resource.mount !== undefined || resource.module !== undefined,
+            ({ resource }) =>
+              resource.mount !== undefined ||
+              resource.module !== undefined ||
+              resource.java !== undefined,
           ),
           language,
         )),
@@ -2549,9 +2560,11 @@ export const generateProject = async (
   // Both surfaces are told of each resource as it was read, so the resources
   // are read once for the two, and not at all for a project with neither.
   //
-  // A Rust module says what it was written from, and is not read again.
+  // A Rust module says what it was written from, and is not read again. Nor is
+  // a Java resource, whose GraphQL is written with the other files that are
+  // about all of them (`javaFiles`).
   const overRust = server.graphql !== undefined && language === "rust";
-  const overKit = server.graphql !== undefined && !overRust;
+  const overKit = server.graphql !== undefined && language === "typescript";
   const read =
     !overKit && server.mcp === undefined ? [] : await settled.value.readAs(config.resources);
   const graph = overKit ? graphOf(config, server.api, read, resources, audited) : undefined;
@@ -2676,6 +2689,7 @@ export const generateProject = async (
           ),
           planned,
           auth === undefined ? undefined : SECURITY_SCHEMES[auth],
+          server.graphql !== undefined,
         )
       : undefined;
 
@@ -2851,7 +2865,9 @@ export const generateProject = async (
       ? await graphUnlisted(root)
       : axumGraph?.kind === "ok"
         ? await cratesUnlisted(root)
-        : [];
+        : java !== undefined && server.graphql !== undefined
+          ? await libraryUnlisted(root)
+          : [];
   // One list for the project: every resource's form shares a button with
   // every other's, and a component named twice would be added twice.
   const copied = resources
@@ -2945,9 +2961,9 @@ const graphAnsweredTwice = (
     .map(({ index, resource }) =>
       invalidConfig(
         `"${resource.name}" would be served under ${GRAPH_PATH}, which is where a project that sets "graphql" answers its queries. ${
-          language === "rust"
-            ? "Two things at one path are a service that stops as it starts."
-            : "A resource is mounted first, so a query sent there would be taken for a record to create."
+          language === "typescript"
+            ? "A resource is mounted first, so a query sent there would be taken for a record to create."
+            : "Two things at one path are a service that stops as it starts."
         } Give the resource a different "plural", or set "graphql" to "none".`,
         ["resources", String(index), "plural"],
       ),
@@ -3245,6 +3261,44 @@ const cratesUnlisted = async (root: string): Promise<readonly Diagnostic[]> => {
           source: CARGO_MANIFEST,
         },
       ];
+};
+
+/**
+ * The same of a Java project, whose build is two files: `build.gradle`, which
+ * asks for the library, and the lock file beside it, which says what the build
+ * may use. Gradle refuses a library the second does not hold, and writing it
+ * takes a resolution over the network, which is why it is a command to run and
+ * nothing a sync does. So each is said on its own: the library with what follows
+ * it, and, once it is asked for, the lock file until that holds it too. A
+ * project with no lock file builds without one, and is told nothing of it.
+ *
+ * The line has no version. Spring Boot's list has one, as for every library
+ * beside it, and one written here would stay when that moved.
+ */
+const libraryUnlisted = async (root: string): Promise<readonly Diagnostic[]> => {
+  const build = await readText(join(root, BUILD_SCRIPT));
+
+  if (build.kind !== "text") return [];
+
+  const warned = (message: string, source: string): readonly Diagnostic[] => [
+    { severity: "warning", code: "graphql/package-missing", message, source },
+  ];
+
+  if (!listsGraphLibrary(build.text)) {
+    return warned(
+      `"graphql" is set, and what answers it uses the library ${GRAPH_LIBRARY.name}, which ${BUILD_SCRIPT} does not ask for: the project will not build until it does. Add a line under "dependencies", with no version, since Spring Boot's list has it: implementation '${GRAPH_LIBRARY.name}'. Then write the lock files again, which the build is held to: ${WRITE_LOCKS}`,
+      BUILD_SCRIPT,
+    );
+  }
+
+  const lock = await readText(join(root, GRADLE_LOCK));
+
+  return lock.kind !== "text" || locksGraphLibrary(lock.text)
+    ? []
+    : warned(
+        `"graphql" is set, and ${BUILD_SCRIPT} asks for the library ${GRAPH_LIBRARY.name}, which ${GRADLE_LOCK} does not hold: the project will not build until it does. Write the lock files again: ${WRITE_LOCKS}`,
+        GRADLE_LOCK,
+      );
 };
 
 /**

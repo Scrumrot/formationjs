@@ -167,16 +167,17 @@ export type Graph = Readonly<{
 export const graphs: Readonly<Record<GraphId, Graph>> = {
   none: { label: "None: the routes are the one surface", status: "available", frameworks: [] },
   // Reads, writes and the record a reference points at, beside the routes of
-  // each TypeScript framework and of Axum, where what answers is Rust. Not
-  // beside Spring's: nothing is written yet that answers from Java.
+  // every framework there is: what answers is TypeScript beside three of them,
+  // Rust beside Axum and Java beside Spring.
   graph: {
     label: "GraphQL: one schema for the service",
     status: "available",
-    frameworks: ["hono", "express", "fastify", "axum"],
+    frameworks: ["hono", "express", "fastify", "axum", "spring"],
   },
   // The same with what a gateway asks besides (Apollo Federation 2). Beside the
   // TypeScript frameworks first, where the graph went first: what answers from
-  // Rust has no `_entities` yet, so beside Axum it is refused by name.
+  // Rust and from Java has no `_entities` yet, so beside Axum and Spring it is
+  // refused by name.
   subgraph: {
     label: "GraphQL, as a subgraph a gateway joins to others",
     status: "available",

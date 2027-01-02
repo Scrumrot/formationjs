@@ -417,4 +417,18 @@ class GraphTest {
                                 List.of(),
                                 new Intake(headers -> Caller.NOBODY, entry -> {})));
     }
+
+    /** The second would be asked in place of the first, under whatever rules it has. */
+    @Test
+    void doesNotStartWithTwoSetsOfHandlersForOneResource() {
+        Intake intake = new Intake(headers -> Caller.NOBODY, entry -> {});
+        Handlers<?, ?, ?> one = new Handlers<>(Notes.NOTE, new Notes.Memory(), intake);
+        Handlers<?, ?, ?> other =
+                new Handlers<>(Notes.NOTE.guarded(Guard.OPEN), new Notes.Memory(), intake);
+
+        new Graph(GraphNotes.SCHEMA, GraphNotes.FIELDS, List.of(one), intake);
+        assertThrows(
+                IllegalStateException.class,
+                () -> new Graph(GraphNotes.SCHEMA, GraphNotes.FIELDS, List.of(one, other), intake));
+    }
 }
