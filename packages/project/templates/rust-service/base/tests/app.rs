@@ -5463,7 +5463,7 @@ async fn a_page_of_another_site_that_asks_first_is_given_no_leave_to_send_json()
 
 // ---- GraphQL ------------------------------------------------------------------
 //
-// A project that asks for GraphQL (`"graphql": "graph"` under `"server"` in
+// A project that asks for GraphQL (`"graphql": "graph"` or `"subgraph"` under `"server"` in
 // formation.config.json) answers queries and mutations at one more path, over
 // the handlers its routes ask. What these hold is the mounting: that the path
 // is behind what the routes are behind (who is calling, the record of what was
@@ -5544,7 +5544,8 @@ async fn it_answers_graphql_exactly_where_the_project_asks_for_it() {
         include_str!("../formation.config.json").trim_start_matches('\u{feff}'),
     )
     .expect("a formation.config.json that is JSON");
-    let wanted = config["server"]["graphql"] == "graph";
+    let asked = config["server"]["graphql"].as_str();
+    let wanted = matches!(asked, Some("graph" | "subgraph"));
     let answer = send(
         &served(),
         "POST",
@@ -5558,6 +5559,24 @@ async fn it_answers_graphql_exactly_where_the_project_asks_for_it() {
     if wanted {
         assert_eq!(answer.status, StatusCode::OK);
         assert_eq!(answer.body, json!({ "data": { "__typename": "Query" } }));
+
+        // What a gateway asks a subgraph, and a graph that is none has no field for.
+        let schema = send(
+            &served(),
+            "POST",
+            "/graphql",
+            Some(&json!({ "query": "{ _service { sdl } }" })),
+        )
+        .await;
+
+        assert_eq!(
+            schema.status,
+            if asked == Some("subgraph") {
+                StatusCode::OK
+            } else {
+                StatusCode::UNPROCESSABLE_ENTITY
+            }
+        );
     } else {
         assert_eq!(answer.status, StatusCode::NOT_FOUND);
         assert!(app::GRAPHQL_EXAMPLES.is_empty());

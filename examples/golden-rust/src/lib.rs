@@ -48,3 +48,9 @@ pub mod followed;
 // on record, with a graph that does both, in guarded/. In a file of its own for
 // the same reason.
 pub mod guarded;
+
+// And four of its resources once more, under the same rules and with reads on
+// record, as a federated subgraph, in joined/. All of it is `formation sync`'s, the
+// graph too.
+#[path = "../joined/src/joined/mod.rs"]
+pub mod joined;

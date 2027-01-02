@@ -7,11 +7,16 @@ import type { Said } from "../../golden-rust/spec/graphql-asking";
 import { inTurn, JSON_TYPE } from "../../golden-rust/spec/graphql-asking";
 import type { SubgraphRequest } from "../../golden-rust/spec/subgraph-requests";
 import {
+  aliased,
   ASKED_OF_ALL,
   BY_CALLER,
   COUNTED,
+  LARGE,
+  MANY,
   MISNAMED,
+  MULTIPLIED,
   onRecord,
+  pageUnder,
   RENAMED,
   repeated,
   REPRESENTED,
@@ -350,54 +355,10 @@ describe("a request that is refused whole", () => {
 
       return { status, took: performance.now() - started };
     };
-    const fields = Array.from(
-      { length: 150 },
-      (_, at) => `e${at}: _entities(representations: $r) { __typename }`,
-    ).join(" ");
-    const wide = Object.fromEntries(Array.from({ length: 7_000 }, (_, at) => [`k${at}`, 1]));
-    const answers = [
-      // As many of them as a body has room for, handed to every field.
-      await timed({
-        query: `query ($r: [_Any!]!) { ${fields} }`,
-        variables: { r: Array(40_000).fill(1) },
-      }),
-      // One with as many names as a body has room for, named as often as a document can.
-      await timed({
-        query: `query ($a: _Any!) { _entities(representations: [${"$a ".repeat(2_500)}]) { __typename } }`,
-        variables: { a: { __typename: "Badge", code: "B-1", ...wide } },
-      }),
-      // A selection on types none of them is of, unfolding.
-      await timed({
-        query: `query ($r: [_Any!]!) { _entities(representations: $r) { ...F0 } } ${Array.from({ length: 24 }, (_, at) => `fragment F${at} on Team { ...F${at + 1} ...F${at + 1} }`).join(" ")} fragment F24 on Team { id }`,
-        variables: { r: [] },
-      }),
-      // Records inside one another, four to each and ten deep, every one a place of its
-      // own in the answer: what the walk keeps the names of is made for each visit.
-      await timed({
-        query: `{ team(id: "x") { ...F0 } } ${Array.from({ length: 10 }, (_, at) => `fragment F${at} on Team { ${Array.from({ length: 4 }, (_, one) => `n${one}: x${one} { ...F${at + 1} }`).join(" ")} }`).join(" ")} fragment F10 on Team { id }`,
-      }),
-      // One record asked for thirteen hundred fields, eight times over: what it keeps of
-      // them is looked in at every visit, and would be this as well if it were copied.
-      await timed({
-        query: `{ team(id: "x") { ${"...A ".repeat(8)}} } fragment A on Team { ${Array.from({ length: 1_300 }, (_, at) => `x${at.toString(36)}`).join(" ")} }`,
-      }),
-      // One field of one record under seven hundred names, which is refused for that.
-      await timed({
-        query: `{ team(id: "x") { ${Array.from({ length: 700 }, (_, at) => `a${at}: name`).join(" ")} } }`,
-      }),
-      // Fields of one name nested in themselves, under another name, which is what
-      // takes the library longest to hold to the schema.
-      await timed({ query: `{ team(id: "x") { ${"a:b{a:b{a:b{a:b}}} ".repeat(440)} } }` }),
-      // A list written in the document, which is read where it stands, under a field
-      // with nothing asked of it, in a fragment that is spread thousands of times. Its
-      // representations have to count as they are read: nothing below them does.
-      await timed({
-        query: `{ ...D } fragment A on Query { _entities(representations: [${"{}".repeat(3_800)}]) } ${["B", "C", "D"].map((name, at) => `fragment ${name} on Query { ${`...${"ABC"[at]} `.repeat(17)}}`).join(" ")}`,
-      }),
-    ];
+    const answers = await inTurn(MULTIPLIED, timed);
 
     expect(answers.map(({ status }) => status)).toEqual(answers.map(() => 422));
-    expect(answers).toHaveLength(8);
+    expect(answers).toHaveLength(10);
     // Generous: what is held is that none is the seconds it could be.
     answers.forEach(({ took }) => expect(took).toBeLessThan(1_000));
   });
@@ -409,12 +370,6 @@ describe("a request that is refused whole", () => {
  * be asked for the same field again.
  */
 describe("one large value under as many names as a document has room for", () => {
-  const LARGE = "L".repeat(90_000);
-  const room = 7_700;
-  const aliases = (from: number, to: number): string =>
-    Array.from({ length: to - from }, (_, at) => `n${from + at}:name`).join(" ");
-  const MANY = Math.floor(room / aliases(1_000, 1_001).length / 1.2);
-
   it("is refused, and nothing of it is answered", async () => {
     const service = await inMemory();
     const answer = await service.ask("/teams", {
@@ -429,33 +384,9 @@ describe("one large value under as many names as a document has room for", () =>
       body: JSON.stringify({ name: "Ada", teamId: id, mentorId: null }),
     });
     const { id: ada } = (await member.json()) as Readonly<{ id: string }>;
-    const all = aliases(0, MANY);
-    const half = Math.floor(MANY / 2);
     const team = [{ __typename: "Team", id }];
-    const answers = await inTurn<unknown, Said>(
-      [
-        { query: `{ team(id: "${id}") { ${all} } }` },
-        {
-          query: `{ team(id: "${id}") { ...A ...B } } fragment A on Team { ${aliases(0, half)} } fragment B on Team { ${aliases(half, MANY)} }`,
-        },
-        {
-          query: `{ team(id: "${id}") { ${Array.from({ length: 300 }, (_, at) => `...{n${at}:name}`).join(" ")} } }`,
-        },
-        // One field of each: no selection has the same field twice, and the record has.
-        {
-          query: `{ member(id: "${ada}") { ${Array.from({ length: 180 }, (_, at) => `team { n${at}: name }`).join(" ")} } }`,
-        },
-        { query: `{ member(id: "${ada}") { team { ${all} } } }` },
-        { query: `{ teams { items { ${all} } } }` },
-        routed(`... on Team { ${all} }`, team),
-        routed(
-          Array.from({ length: 200 }, (_, at) => `... on Team { n${at}: name }`).join(" "),
-          team,
-        ),
-        // As many records of one key, which is one record read once.
-        routed("... on Team { a: name b: name }", repeated(200, { __typename: "Team", id })),
-      ],
-      (body) => asking(service, {}, body),
+    const answers = await inTurn<unknown, Said>(aliased(id, ada), (body) =>
+      asking(service, {}, body),
     );
 
     expect([answer.status, member.status]).toEqual([201, 201]);
@@ -479,11 +410,8 @@ describe("one large value under as many names as a document has room for", () =>
   it("is refused where it is the name that is large, and a page of names is no more than they come to", async () => {
     const service = await inMemory();
     const keys = await filled(service);
-    const page = (name: string): unknown => ({
-      query: `{ ${Array.from({ length: 10 }, (_, at) => `l${at}: badges(limit: 200) { ...P }`).join(" ")} } fragment P on BadgePage { items { ${name}: code } }`,
-    });
-    const refused = await asking(service, keys, page("n".repeat(7_000)));
-    const answered = await asking(service, keys, page("n".repeat(MAX_NAME)));
+    const refused = await asking(service, keys, pageUnder("n".repeat(7_000)));
+    const answered = await asking(service, keys, pageUnder("n".repeat(MAX_NAME)));
 
     expect(refused.status).toBe(422);
     expect(refused.body.length).toBeLessThan(1_000);

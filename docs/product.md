@@ -2189,8 +2189,8 @@ UI kit (C#, Python, USWDS) is started until the list is done.
    Not built for Rust: rules about one record (`records`), held moves
    (`x-formation-moves`), a field for who is calling and a field only the app can fill,
    which the Rust routes do not have either. Each is refused by name as a diagnostic of the
-   run, and nothing is written. Nor is the subgraph, which is built beside Hono, Express and
-   Fastify (below), or tools for an agent (`"mcp"`), which are built beside Hono alone.
+   run, and nothing is written. Nor are tools for an agent (`"mcp"`), which are built beside
+   Hono alone.
 
    Built, the first slice of the **federated subgraph** (Apollo Federation 2), beside Hono,
    Express and Fastify: `"graphql": "subgraph"`. A type whose resource has a `read` is an
@@ -2203,7 +2203,7 @@ UI kit (C#, Python, USWDS) is started until the list is done.
    before any record is read. `examples/golden-api/src/subgraph.test.ts` composes the schema
    with `@theguild/federation-composition`, a dev dependency of that example alone, and asks
    the three frameworks the list in `examples/golden-rust/spec/subgraph-requests.ts`, which
-   is there for Rust and Java to be held to. A project that says `"graph"` is written what
+   Rust is held to as well (below) and Java is to be. A project that says `"graph"` is written what
    it was.
 
    Built, the second slice: **a gateway asks it**. `examples/golden-api/src/gateway.test.ts`
@@ -2235,7 +2235,31 @@ UI kit (C#, Python, USWDS) is started until the list is done.
    one of 7,900 characters on 201 refused records is an answer of 1.6 MB. That is under what
    other answers may be, and is for a later limit in both.
 
-   Not built: the subgraph on Rust and Java, a field that points at an entity of another
+   Built, the third slice: **the subgraph on Rust** (Axum), on 2027-01-01. The same schema to
+   the character, and the same limits, rule about names, answers and entries.
+   `examples/golden-rust/joined` is made by `formation sync` from the schemas and the rules of
+   `examples/golden-api/joined`, and `spec/subgraph.test.ts` there sends the running service
+   the lists the TypeScript one is sent, in memory and in Postgres, and composes the schema it
+   answers, alone and with that of a TypeScript service. `tests/subgraph.rs` counts what no
+   answer shows: a record is read once however often it is named, and nothing is read for a
+   request that is refused. No crate was added, and a project that says `"graph"` is written
+   what it was, to the byte. Where the two differ is in the README and pinned in that spec.
+   No gateway was run over the Rust service.
+
+   Reviewed on 2027-01-01 before it was pushed, for a record read through `_entities` by
+   somebody its route refuses, for a panic on what a caller sends, and for work a request
+   under every limit can ask for. Nothing of the first two was found. Of the third, one: a
+   variable named as often as a document has room for had its key cut and copied for the
+   record once for each naming, before the request was refused, which was 0.3 s of a core for
+   one request from nobody at the key limit of that day. It is cut once. Two protections that
+   nothing noticed when they were removed have requests in the shared lists since: a selection
+   on `_Entity` that unfolds under no representation, and a second name for a key that is
+   longer than a name may be. Left, and small: the list a variable holds is read once for all
+   the fields that take it, which no test counts. And one request that `graphql` answers and
+   the Rust library refuses is pinned with the others: one name for `__typename` in a fragment
+   on one type and for a field of another kind in a fragment on another.
+
+   Not built: the subgraph on Java, a field that points at an entity of another
    service (a stub type with `resolvable: false`), `@shareable`, `@external`, `@requires`,
    `@provides`, `@override`, compound keys, and a gateway of ours. Open, and seen through the
    gateway that was run:

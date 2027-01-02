@@ -129,6 +129,14 @@ pnpm golden:rust
     is written, and what is not written after a failure. `tests/held.rs` asks that a
     mutation PostgreSQL ended is made again.
 
+11. **A subgraph answers a gateway as the TypeScript one does** (`spec/subgraph.test.ts`).
+    `joined/` is four of the resources under the rules of the guarded project, as a
+    federated subgraph, written by `formation sync` alone. The service that runs is sent
+    every request of `spec/subgraph-requests.ts`, and its answers and entries are held to
+    that list and to the service of `examples/golden-api/joined/hono`. Its schema is
+    composed as a gateway's is, alone and with the TypeScript service beside it. How often
+    a record is read, and when its entry is written, is asked in `tests/subgraph.rs`.
+
 ## The toolchain
 
 `rust-toolchain.toml` pins the Rust the output is built and formatted with. The generated

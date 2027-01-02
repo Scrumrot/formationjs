@@ -88,14 +88,21 @@
 //   each header the proxy writes is somebody, none is nobody, and two of one
 //   are nobody.
 //
-// Three of them answer GraphQL as well (`--graphql graph`), each asked through
+// Three of them answer GraphQL as well (`--graphql`), each asked through
 // the address it is reached at: the one that checks tokens, which keeps reads on
 // record; the one with an app in front, through what serves the app; and the one
 // container, under `/api`. In each a mutation stores what the routes then read,
 // under one entry on record, and the same mutation sent for a page of another
-// site is refused with nothing stored and nothing written. Five ways of mounting
+// site is refused with nothing stored and nothing written. Ways of mounting
 // it wrongly are then put into copies of the first, and each has to be noticed
 // twice: by the project's own tests, and by what this asks of the program.
+//
+// The first of the three is a federated subgraph (`--graphql subgraph`), and the
+// other two are not (`--graphql graph`). So that one is also asked what a gateway
+// asks, `_service` and `_entities`, as a caller who may read and as one who may not.
+// And what only a subgraph has is then broken in copies of it, each of which has to
+// be noticed by that. The project's own tests ask nothing of it: what answers is
+// generated, and `examples/golden-rust` holds it.
 //
 // With GOLDEN_FAULTS=plant in the environment, every one of those is put into a
 // copy and compiled, and nothing else is run, nor anything recreated: for a
@@ -244,6 +251,42 @@ const GRAPH_FAULTS = [
   },
 ];
 
+// What only a subgraph has, each thing of it taken out of what was generated. The
+// third adds nothing to the count for the records a gateway asks for by their keys,
+// and the last lets the whole schema be asked for under as many names as a document
+// has room for.
+const GRAPH = "src/app/graphql/graph.rs";
+const SUBGRAPH_FAULTS = [
+  {
+    what: "a record is asked for by its key, and nobody is asked who is calling",
+    path: GRAPH,
+    from: "        let asks = walk.sum.asks || ",
+    to: "        let asks = walk.lists.is_empty() && walk.sum.asks || walk.lists.is_empty() && ",
+    said: "a gateway's question for somebody who may read",
+  },
+  {
+    what: "a record is read by its key, and is on no record",
+    path: GRAPH,
+    from: "                        &audit,\n                        AuditOperation::Read,\n",
+    to: "                        &crate::app::Unrecorded,\n                        AuditOperation::Read,\n",
+    said: "read by their keys are on record as",
+  },
+  {
+    what: "the records a gateway asks for are not counted",
+    path: GRAPH,
+    from: "                    self.sum.calls += each * many;\n                    self.sum.asks |= self.lists[list].asks;\n",
+    to: "                    self.sum.asks |= self.lists[list].asks;\n",
+    said: "more records than a request may ask for",
+  },
+  {
+    what: "the schema is answered under another name",
+    path: GRAPH,
+    from: 'return under != name && name == "_service"',
+    to: 'return under != name && name == "_nothing"',
+    said: "under another name",
+  },
+];
+
 /** A copy of the project with one of them in it, wherever the text it changes is. */
 const graphPlanted = ({ what, path, from, to }, at) => {
   const copy = copied(`graph-fault-${at}`, tokenedProject);
@@ -260,8 +303,10 @@ const graphPlanted = ({ what, path, from, to }, at) => {
   return copy;
 };
 
+const TOKENED_FAULTS = [...GRAPH_FAULTS, ...SUBGRAPH_FAULTS];
+
 if (process.env.GOLDEN_FAULTS === "plant") {
-  GRAPH_FAULTS.forEach((fault, at) => {
+  TOKENED_FAULTS.forEach((fault, at) => {
     say(`planted: ${fault.what}`);
 
     const copy = graphPlanted(fault, at);
@@ -270,7 +315,7 @@ if (process.env.GOLDEN_FAULTS === "plant") {
     rmSync(copy, { recursive: true, force: true });
   });
   say(
-    `${GRAPH_FAULTS.length} faults can be planted, and each compiles. None was noticed, or asked about.`,
+    `${TOKENED_FAULTS.length} faults can be planted, and each compiles. None was noticed, or asked about.`,
   );
   process.exit(0);
 }
@@ -575,6 +620,90 @@ const graphWrongs = async ({ port, under = "", printed, somebody, asks, reads, t
       : [
           `a mutation still arriving when the time was up was answered "${half}", and ${afterHalf - afterNobody} were stored`,
         ]),
+  ];
+};
+
+// The most records one request may ask for by their keys, as the project's own module says it.
+const mostCalls = (cwd) =>
+  Number(/pub const MAX_CALLS: usize = (\d+);/.exec(readFileSync(join(cwd, GRAPH), "utf8"))?.[1]);
+
+/**
+ * Everything that is not so of a program that is a subgraph, in words, asked what a
+ * gateway asks: its schema, and a record of each of two keys, for a caller who may
+ * read them and for nobody. `cwd` is the project it was built from, and the rest is
+ * as `graphWrongs` takes it, of a program that asks who is calling and keeps reads
+ * on record.
+ */
+const subgraphWrongs = async ({ cwd, port, printed, somebody }) => {
+  const theirs = Object.entries(somebody).flat();
+  const unasked = ["content-type", "application/json"];
+  const asked = async (lines, body) => {
+    const had = entriesOf(printed).length;
+    const answer = await sentInLines(port, "POST", "/graphql", lines, JSON.stringify(body));
+
+    return { ...answer, entries: entriesOf(printed).slice(had) };
+  };
+  const byKey = (ids) => ({
+    query:
+      "query ($representations: [_Any!]!) { _entities(representations: $representations) { ... on Task { title } } }",
+    variables: { representations: ids.map((id) => ({ __typename: "Task", id })) },
+  });
+  const title = "Asked for by its key";
+  const made = await sentInLines(port, "POST", "/tasks", theirs, JSON.stringify({ title }));
+  const id = made.body.id;
+  const none = "00000000-0000-4000-8000-000000000000";
+
+  const service = await asked(unasked, { query: "{ _service { sdl } }" });
+  const renamed = await asked(unasked, { query: "{ a: _service { sdl } }" });
+  const may = await asked(theirs, byKey([id, none, id]));
+  const mayNot = await asked(unasked, byKey([id]));
+  const over = await asked(theirs, byKey(Array.from({ length: mostCalls(cwd) + 1 }, () => id)));
+  const sdl = service.body?.data?._service?.sdl;
+  const onRecord = (entries) =>
+    entries
+      .map(({ operation, key, status, caller }) => `${operation} ${key} ${status} ${caller?.kind}`)
+      .sort()
+      .join(", ");
+  const reads = [`read ${id} 200 identified`, `read ${none} 404 identified`].sort().join(", ");
+
+  return [
+    ...(typeof sdl === "string" &&
+    sdl.includes("https://specs.apollo.dev/federation/v2.3") &&
+    sdl.includes('type Task @key(fields: "id") {') &&
+    readFileSync(join(cwd, "src/app/graphql/schema.rs"), "utf8")
+      .replaceAll("\r\n", "\n")
+      .includes(sdl)
+      ? []
+      : [`its schema was answered ${service.status}: ${JSON.stringify(service.body)}`]),
+    ...(service.entries.length === 0
+      ? []
+      : [`its schema is on record as ${onRecord(service.entries)}`]),
+    ...(renamed.status === 422 && renamed.body?.data === undefined
+      ? []
+      : [`its schema under another name was answered ${renamed.status}`]),
+    ...(may.status === 200 &&
+    JSON.stringify(may.body) ===
+      JSON.stringify({ data: { _entities: [{ title }, null, { title }] } })
+      ? []
+      : [
+          `a gateway's question for somebody who may read was answered ${may.status}: ${JSON.stringify(may.body)}`,
+        ]),
+    ...(onRecord(may.entries) === reads
+      ? []
+      : [`two records read by their keys are on record as "${onRecord(may.entries)}"`]),
+    ...(mayNot.status === 200 &&
+    JSON.stringify(mayNot.body?.data) === JSON.stringify({ _entities: [null] }) &&
+    mayNot.body?.errors?.[0]?.extensions?.error === "unauthenticated"
+      ? []
+      : [
+          `a gateway's question for nobody was answered ${mayNot.status}: ${JSON.stringify(mayNot.body)}`,
+        ]),
+    ...(onRecord(mayNot.entries) === `read ${id} 401 anonymous`
+      ? []
+      : [`a record nobody may read is on record as "${onRecord(mayNot.entries)}"`]),
+    ...(over.status === 422 && over.body?.data === undefined
+      ? []
+      : [`a question for more records than a request may ask for was answered ${over.status}`]),
   ];
 };
 
@@ -1522,7 +1651,7 @@ say(
 const TOKENED_NAME = "golden-app-axum-oidc";
 
 if (process.env.GOLDEN_APP_AS_IT_IS === undefined) {
-  say(`formation create ${tokened} --template rust-service --auth oidc --graphql graph`);
+  say(`formation create ${tokened} --template rust-service --auth oidc --graphql subgraph`);
 
   readdirSync(tokenedProject, { withFileTypes: true })
     .filter((entry) => !KEPT.includes(entry.name))
@@ -1537,7 +1666,7 @@ if (process.env.GOLDEN_APP_AS_IT_IS === undefined) {
     "--auth",
     "oidc",
     "--graphql",
-    "graph",
+    "subgraph",
     "--name",
     TOKENED_NAME,
     "--force",
@@ -2193,13 +2322,13 @@ const tokenedGraph = async (cwd, program) => {
     fail(`it ended with ${service.code}: ${service.complained.join(" ")}`);
   }
 
-  const wrongs = await graphWrongs({
+  const asking = {
     port: service.port,
     printed: service.printed,
     somebody: bearing(provider.token()),
-    asks: true,
-    reads: true,
-  });
+  };
+  const mounted = await graphWrongs({ ...asking, asks: true, reads: true });
+  const wrongs = [...mounted, ...(await subgraphWrongs({ ...asking, cwd }))];
 
   await service.stop();
   await provider.close();
@@ -2211,7 +2340,7 @@ const inCopyOf = (copy, args, options = {}) =>
   spawnSync("cargo", args, { cwd: copy, encoding: "utf8", env: inCopy, ...options });
 
 say(
-  "checking tokens: GraphQL stores what the routes read, for who they let in, on the one record, and takes nothing for a page of another site",
+  "checking tokens: GraphQL stores what the routes read, for who they let in, on the one record, and takes nothing for a page of another site. And it answers a gateway its schema and its records, for whoever may read them",
 );
 {
   // Built again: a copy above has the same program's name in the same folder.
@@ -2222,7 +2351,7 @@ say(
   if (wrongs.length > 0) fail(wrongs.join("\n        "));
 }
 
-await GRAPH_FAULTS.reduce(async (earlier, fault, at) => {
+await TOKENED_FAULTS.reduce(async (earlier, fault, at) => {
   await earlier;
   say(`noticed: ${fault.what}`);
 
@@ -2232,18 +2361,26 @@ await GRAPH_FAULTS.reduce(async (earlier, fault, at) => {
   if (built.status !== 0) fail(`a copy with it in does not compile:\n${built.stderr}`);
 
   const wrongs = await tokenedGraph(copy, tokenedBinary);
-  const tested = inCopyOf(copy, ["test", "--test", "app", fault.noticed]);
 
   if (fault.said !== undefined && !wrongs.some((wrong) => wrong.includes(fault.said))) {
     fail(`nothing was found wrong with the program but: ${wrongs.join("; ") || "nothing"}`);
   }
-  if (tested.status === 0 || !tested.stdout.includes(`test ${fault.noticed} ... FAILED`)) {
-    fail(
-      `the project's own test did not fail (${fault.noticed}):\n${tested.stdout}\n${tested.stderr}`,
-    );
+  if (fault.noticed !== undefined) {
+    const tested = inCopyOf(copy, ["test", "--test", "app", fault.noticed]);
+
+    if (tested.status === 0 || !tested.stdout.includes(`test ${fault.noticed} ... FAILED`)) {
+      fail(
+        `the project's own test did not fail (${fault.noticed}):\n${tested.stdout}\n${tested.stderr}`,
+      );
+    }
   }
   console.log(
-    `   by ${fault.noticed}${fault.said === undefined ? "" : `, and of the program: ${wrongs[0]}`}`,
+    [
+      ...(fault.noticed === undefined ? [] : [`   by ${fault.noticed}`]),
+      ...(fault.said === undefined
+        ? []
+        : [`   of the program: ${wrongs.find((wrong) => wrong.includes(fault.said))}`]),
+    ].join("\n"),
   );
   rmSync(copy, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }, Promise.resolve());

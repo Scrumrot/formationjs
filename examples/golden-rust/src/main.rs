@@ -25,9 +25,13 @@
 // `POST /graphql` beside its routes: the linked project's records, with a rule
 // on each of them and what is read put on record, and three more to write.
 //
+// Told `GOLDEN_APP=joined`, it serves the project in joined/ as generated, which
+// is the linked project's records under the guarded one's rules, as a federated
+// subgraph.
+//
 // Told `GOLDEN_APP=followed`, it serves the project in followed/, whose lists
-// can be followed. That one and the guarded one ask who is calling, and here a
-// caller is whoever two headers say: see `ByHeader`.
+// can be followed. That one, the guarded one and the joined one ask who is
+// calling, and here a caller is whoever two headers say: see `ByHeader`.
 
 use std::net::SocketAddr;
 use std::str::FromStr;
@@ -41,6 +45,7 @@ use golden_rust::graphql::routes::graph_routes;
 use golden_rust::guarded::{
     app as guarded, graphql as guarded_graphql, resources as guarded_resources,
 };
+use golden_rust::joined::app as joined;
 use golden_rust::resources::{badges, desks, members, teams};
 use golden_rust::{
     app as linked, books, devices, oddities, orders, own_graphql, products, seats, tags, tokens,
@@ -293,8 +298,8 @@ const FOLLOWED: [&str; 1] = [include_str!(
 /// the spec has to be several people and a generated app does not say how.
 ///
 /// Each project has a `Caller` of its own, so it is said once for each. The
-/// guarded one cannot be told who `out-of-reach` is: what a service answers when
-/// whatever knows its callers is down is asked about too.
+/// guarded one and the joined one cannot be told who `out-of-reach` is: what a
+/// service answers when whatever knows its callers is down is asked about too.
 #[derive(Debug, Clone, Copy)]
 struct ByHeader;
 
@@ -339,6 +344,49 @@ impl guarded::Identify for ByHeader {
             }),
         }
     }
+}
+
+impl joined::Identify for ByHeader {
+    async fn identify(
+        &self,
+        header: &(dyn Fn(&str) -> Option<String> + Sync),
+    ) -> Result<joined::Caller, joined::IdentifyError> {
+        match header("x-golden-caller") {
+            None => Ok(joined::Caller::Anonymous),
+            Some(subject) if subject == "out-of-reach" => Err("nobody could be asked".into()),
+            Some(subject) => Ok(joined::Caller::Identified {
+                subject,
+                roles: header("x-golden-roles")
+                    .unwrap_or_default()
+                    .split(',')
+                    .filter(|role| !role.is_empty())
+                    .map(str::to_string)
+                    .collect(),
+                issuer: None,
+            }),
+        }
+    }
+}
+
+/// The joined project's tables, as its one migration makes them.
+const JOINED: [&str; 1] = [include_str!("../joined/migrations/0001_create_tables.sql")];
+
+/// The app the joined project generated, its GraphQL with it, over the storage
+/// this process was told of.
+async fn joined_app() -> Result<Router, Box<dyn std::error::Error>> {
+    Ok(
+        match (
+            std::env::var("GOLDEN_DATABASE_URL"),
+            std::env::var("GOLDEN_SCHEMA"),
+        ) {
+            (Ok(url), Ok(schema)) => joined::postgres_app_with(
+                database(&url, &schema, &JOINED).await?,
+                joined::ToOutput,
+                ByHeader,
+            ),
+            _ => joined::memory_app_with(joined::ToOutput, ByHeader),
+        },
+    )
 }
 
 /// The guarded project's tables, as its one migration makes them.
@@ -521,6 +569,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if std::env::var("GOLDEN_APP").as_deref() == Ok("graphql-guarded") {
         return serve(guarded_app().await?).await;
+    }
+
+    if std::env::var("GOLDEN_APP").as_deref() == Ok("joined") {
+        return serve(joined_app().await?).await;
     }
 
     if std::env::var("GOLDEN_APP").as_deref() == Ok("followed") {

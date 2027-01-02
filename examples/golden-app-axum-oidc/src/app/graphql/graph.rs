@@ -6,12 +6,19 @@
 //!
 //! A field that answers a record or a page, and one that writes, asks the handler
 //! its own route asks.
+//!
+//! It is a subgraph: a gateway joins its schema to those of other services, and asks
+//! it on their callers' behalf. So it answers a gateway its schema, to compose
+//! (`_service`), and the records another service's answer holds the keys of
+//! (`_entities`). Each of those is a read of that record, asked of the handler its
+//! route asks, as whoever is calling.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use apollo_compiler::ast::{self, Definition, OperationType};
 use apollo_compiler::diagnostic::ToCliReport;
@@ -28,7 +35,7 @@ use apollo_parser::{Lexer, SyntaxKind, TokenKind};
 use serde::Serialize;
 use serde_json::{Map, Number, Value, json};
 
-use super::schema::SCHEMA_TEXT;
+use super::schema::{FEDERATION_TEXT, SCHEMA_TEXT};
 use crate::app::{Arrived, Audit, AuditEntry, AuditError, AuditOperation, Caller};
 
 /// The most bytes of a body that are read, as for a body the routes take.
@@ -45,6 +52,10 @@ pub const MAX_DEPTH: usize = 12;
 /// The reads a query may come to: one for each field of `Query`, and one for
 /// each field that answers the record another points at. Under a list that is one
 /// for each record of the page.
+///
+/// A record a gateway asks for by its key (`_entities`) is one, and what is asked of
+/// it counts towards `MAX_COST` once for each such record. They are counted as they
+/// were sent, in the variables too, before any is looked for.
 pub const MAX_CALLS: usize = 201;
 /// How many of those may be for a list. A record is read by its key, which a
 /// database answers from an index. A list is a page and a count of every record it
@@ -71,6 +82,10 @@ pub const MAX_KEY: usize = 1_024;
 /// The characters of the version a write is held to (`ifMatch`). A version is 18.
 /// One over this is not read, and names no version (`matched`).
 pub const MAX_MATCH: usize = 1_024;
+/// The characters of a name a request gives a field of a record. It is written in
+/// the answer once for every record it is asked of, so one as long as a document has
+/// room for would be an answer of little else.
+pub const MAX_NAME: usize = 64;
 
 /// A page as the routes read `limit`: this many records where none is asked for,
 /// and this many at most. Here to count what a list costs before it is read.
@@ -531,6 +546,9 @@ const RECORDS: &[(&str, &str)] = &[("task", "Task")];
 /// The fields of `Query` that answer a page, and the type of the records in it.
 const LISTS: &[(&str, &str)] = &[("tasks", "Task")];
 
+/// The types a gateway may ask a record of by its key, and the field the key is in.
+const ENTITIES: &[(&str, &str)] = &[("Task", "id")];
+
 /// Every field of `Mutation` in the schema's order, with the handler it asks and the
 /// type of the record it is asked about.
 const WRITES: &[(&str, AuditOperation, &str)] = &[
@@ -634,6 +652,9 @@ struct Refusal {
     challenge: Option<&'static str>,
     /// Where each selection of the field starts in the document.
     offsets: Vec<usize>,
+    /// For a record a gateway asked for: the name its field is answered under, and
+    /// which of the field's records it is (`Pass::entity`).
+    entity: Option<(String, usize)>,
 }
 
 const UNFIT: &str = "Not answered: what is held here is not what the schema says this field holds.";
@@ -719,6 +740,7 @@ impl Pass<'_> {
                     offset_of(field.alias.as_ref().unwrap_or(&field.name).location())
                 })
                 .collect(),
+            entity: None,
         });
 
         FieldError {
@@ -726,15 +748,21 @@ impl Pass<'_> {
         }
     }
 
-    /// What a handler answered, as the field that asks it answers it: the object
-    /// of the field's own type.
+    /// What a handler answered, as the field that asks it answers it: a record as an
+    /// object of its own type, since a field a gateway asks may answer several, and a
+    /// page as one of the field's.
     fn asked<'a>(
         &'a self,
         wanted: Wanted,
         info: &'a ResolveInfo<'a>,
     ) -> Result<ResolvedValue<'a>, FieldError> {
+        let name = match &wanted {
+            Wanted::Record(of, _) => of,
+            Wanted::Page(..) => info.field_definition().ty.inner_named_type().as_str(),
+        };
+
         match self.read.get(&wanted) {
-            Some(answer) => self.answered(answer, sentence, info),
+            Some(answer) => self.answered(answer, name, sentence, info),
             None => {
                 let mut all = self.wanted.borrow_mut();
 
@@ -747,18 +775,19 @@ impl Pass<'_> {
         }
     }
 
-    /// The answer of a handler as a field's. `said` is what a refusal says, by its
-    /// status.
+    /// The answer of a handler as a field's. `name` is the type of what it found, and
+    /// `said` is what a refusal says, by its status.
     fn answered<'a>(
         &'a self,
         answer: &'a Answered,
+        name: &'a str,
         said: fn(u16) -> &'static str,
         info: &'a ResolveInfo<'a>,
     ) -> Result<ResolvedValue<'a>, FieldError> {
         match answer {
             Answered::Found(held, versions) => Ok(ResolvedValue::object(Place {
                 pass: self,
-                name: info.field_definition().ty.inner_named_type().as_str(),
+                name,
                 held: Some(held),
                 versions: Some(versions),
                 at: 0,
@@ -771,6 +800,62 @@ impl Pass<'_> {
                 challenge,
             } => Err(self.refused(info, said(*status), body.clone(), *challenge)),
         }
+    }
+
+    /// The records a gateway asks for, each a read of it in the order they were sent:
+    /// by the handler its own route asks, as whoever is calling, and put on record as
+    /// that read is. One that is named twice, or that another field of the query asks
+    /// for too, is read once.
+    fn entities<'a>(&'a self, info: &'a ResolveInfo<'a>) -> ResolvedValue<'a> {
+        let sent = match info.arguments().get("representations") {
+            Some(JsonValue::Array(all)) => all.as_slice(),
+            // One that is no list, in a variable's default: the library sees to that in what
+            // was sent, and not in one.
+            Some(one) => std::slice::from_ref(one),
+            None => &[],
+        };
+        let under = info
+            .field_selections()
+            .first()
+            .map(|field| field.response_key().to_string())
+            .unwrap_or_default();
+
+        ResolvedValue::list(
+            sent.iter()
+                .enumerate()
+                .map(move |(at, one)| self.entity(&under, at, one, info)),
+        )
+    }
+
+    /// One of them: the record, or null where there is none and where it is not the
+    /// caller's to read. What the caller is told of a refusal is an error at its own
+    /// place in the list, and the others are answered.
+    ///
+    /// The library takes an error of one of a list for an error of the whole list. So a
+    /// refused one is handed to it as a value that is no record, which it answers with
+    /// null and an error at that one's place, and the refusal is found again by the
+    /// place (`refusal_of`).
+    fn entity<'a>(
+        &'a self,
+        under: &str,
+        at: usize,
+        sent: &JsonValue,
+        info: &'a ResolveInfo<'a>,
+    ) -> ResolvedValue<'a> {
+        let held = |name: &str| sent.get(name).and_then(JsonValue::as_str);
+        // None is anything else by now: one was refused with the request.
+        let Some(((of, _), key)) = held("__typename").and_then(entity).zip(held("key")) else {
+            return ResolvedValue::null();
+        };
+
+        self.asked(Wanted::Record(of, key.to_string()), info)
+            .unwrap_or_else(|_| {
+                if let Some(refusal) = self.refusals.borrow_mut().last_mut() {
+                    refusal.entity = Some((under.to_string(), at));
+                }
+
+                ResolvedValue::leaf(false)
+            })
     }
 
     /// A page, asked for with what a field is given. Its filter may hold what the
@@ -933,6 +1018,12 @@ fn query_of(given: &JsonMap, narrowing: Query) -> Query {
 }
 
 // ---- What a field answers ---------------------------------------------------------
+
+/// What a gateway is answered of this service: the schema as it was written, and
+/// nothing that was read after it. To whoever asks, since it is what a client is
+/// given too.
+static SERVICE: LazyLock<Value> = LazyLock::new(|| json!({ "sdl": SCHEMA_TEXT }));
+
 /// An object of an answer: the type it is of, and the page, the record or the value inside
 /// one that it is read from. `Query` and `Mutation` are read from none, and their fields ask the
 /// handlers.
@@ -1004,9 +1095,22 @@ impl ObjectValue for Place<'_> {
                 // `made` has let no status through that has no words here.
                 return self.pass.answered(
                     made,
+                    info.field_definition().ty.inner_named_type().as_str(),
                     |status| unwritten(status).unwrap_or("Not written."),
                     info,
                 );
+            }
+            if field == "_service" {
+                return Ok(ResolvedValue::object(Place {
+                    pass: self.pass,
+                    name: "_Service",
+                    held: Some(&SERVICE),
+                    versions: None,
+                    at: 0,
+                }));
+            }
+            if field == "_entities" {
+                return Ok(self.pass.entities(info));
             }
             if let Some(of) = root(LISTS, field) {
                 return self.pass.page(of, info);
@@ -1126,6 +1230,117 @@ fn sent_back(value: JsonValue) -> Value {
     }
 }
 
+// ---- The records a gateway asks for ----------------------------------------------
+
+/// The scalar a representation is of. The specification of a subgraph names it.
+const REPRESENTATION: &str = "_Any";
+
+/// A type a gateway may ask a record of by its key, and the field the key is in.
+fn entity(name: &str) -> Option<(&'static str, &'static str)> {
+    ENTITIES.iter().copied().find(|(of, _)| *of == name)
+}
+
+/// A record by its type and its key, as far as it could be read: nothing for a key
+/// that is no key.
+type Representation<'a> = (&'static str, Option<Cow<'a, str>>);
+
+/// What a representation that was sent names, or nothing where it names no type this
+/// service answers for. A key is read as an `ID` is: text, or a whole number that is
+/// read as itself and no other (`is_exact`), since the digits of any other are some
+/// other record's key. It looks at two names of whatever it is handed and no further,
+/// so it costs the same however much was sent.
+fn representation_of(sent: &Value) -> Option<Representation<'_>> {
+    let held = sent.as_object()?;
+    let (of, by) = entity(held.get("__typename")?.as_str()?)?;
+
+    Some((
+        of,
+        match held.get(by) {
+            Some(Value::String(key)) => Some(Cow::Borrowed(key.as_str())),
+            Some(Value::Number(key)) if is_whole(key) && is_exact(key) => {
+                Some(Cow::Owned(number_text(key)))
+            }
+            _ => None,
+        },
+    ))
+}
+
+/// The same of one that is written in the document. A variable inside one is not
+/// read, and so is no key. Of a name that is there twice the last is read, as in JSON.
+/// Such a document does not fit, and what it asked for is on record all the same.
+fn representation_in(written: &ast::Value) -> Option<Representation<'_>> {
+    let ast::Value::Object(fields) = written else {
+        return None;
+    };
+    let own = |name: &str| {
+        fields
+            .iter()
+            .rev()
+            .find(|(one, _)| one == name)
+            .map(|(_, value)| value.as_ref())
+    };
+    let Some(ast::Value::String(name)) = own("__typename") else {
+        return None;
+    };
+    let (of, by) = entity(name)?;
+
+    Some((
+        of,
+        match own(by) {
+            Some(ast::Value::String(key)) => Some(Cow::Borrowed(key.as_str())),
+            Some(ast::Value::Int(key)) => Some(Cow::Borrowed(key.as_str())),
+            _ => None,
+        },
+    ))
+}
+
+/// What a representation has to be for the request to be run: a type that is an
+/// entity, its key, and nothing more. `names` is how many names it has in all. One
+/// that is anything else refuses the whole request, before anything is asked for it:
+/// a gateway that sends one has composed a schema this service does not have, and
+/// every answer it put together from the rest would be a guess.
+///
+/// The key is handed on as a handler is asked by it (`keyed`), so one that is longer
+/// than a key may be is not copied for each time the request names it.
+fn named(
+    representation: Option<Representation<'_>>,
+    names: usize,
+) -> Option<(&'static str, String)> {
+    let (of, key) = representation.filter(|_| names == 2)?;
+
+    Some((of, keyed(&key?)))
+}
+
+/// A list of representations, as the walk counts it: how many there are, whether
+/// they can be read or not, and how many of each type.
+struct Represented<'a> {
+    many: usize,
+    counts: HashMap<&'static str, usize>,
+    /// Whether any is of a resource that asks who is calling.
+    asks: bool,
+    /// What each that could be read names.
+    named: Vec<Representation<'a>>,
+}
+
+impl<'a> Represented<'a> {
+    fn of(all: impl ExactSizeIterator<Item = Option<Representation<'a>>>) -> Self {
+        let many = all.len();
+        let named: Vec<Representation<'_>> = all.flatten().collect();
+        let mut counts = HashMap::new();
+
+        for (of, _) in &named {
+            *counts.entry(*of).or_insert(0) += 1;
+        }
+
+        Self {
+            many,
+            asks: counts.keys().any(|of| guarded(of)),
+            counts,
+            named,
+        }
+    }
+}
+
 // ---- What a query costs ---------------------------------------------------------
 
 /// What a walk of a document has found so far.
@@ -1160,24 +1375,32 @@ enum Within {
     /// A page of the records of a type, and how many it may have.
     Page(&'static str, usize),
     Record(&'static str),
-    /// A value inside a record, which has no field that asks a handler.
+    /// The records a gateway asked for, which are of several types: where the walk keeps
+    /// how many there are of each. What is asked of one is asked inside a fragment that
+    /// says of which.
+    Entities(usize),
+    /// A value inside a record. Its fields are the record's own, and may have another
+    /// name as a record's may.
+    Part,
+    /// Any other value: none of its fields asks a handler, or may have another name.
     Inside,
 }
 
 /// Where a walk is: in which part of the schema, how many fields deep, of how
 /// many records what it finds there is asked (one, or a page's worth below
-/// `items`), and inside how many fragments written where they stand since the
-/// last field.
+/// `items`), inside how many fragments written where they stand since the last
+/// field, and which place in the answer it is at (`Names`).
 #[derive(Clone, Copy)]
 struct Spot {
     within: Within,
     level: usize,
     each: usize,
     inline: usize,
+    names: usize,
 }
 
 /// Where the walk of an operation starts.
-fn top(operation: &ast::OperationDefinition) -> Spot {
+fn top(operation: &ast::OperationDefinition, names: usize) -> Spot {
     Spot {
         within: match operation.operation_type {
             OperationType::Mutation => Within::Mutation,
@@ -1186,7 +1409,24 @@ fn top(operation: &ast::OperationDefinition) -> Spot {
         level: 1,
         each: 1,
         inline: 0,
+        names,
     }
+}
+
+/// What one place in the answer has been asked for so far: the name each field is
+/// answered under, the second name of one that may have two, and the places below it,
+/// by the names they are under.
+///
+/// A place and not a selection. Fields of one name are merged into one record, from
+/// wherever in a document they are, so two selections that each give a field one
+/// name may together give it two. They find each other here. A visit costs a look in
+/// each of two tables, whatever they hold, and there are no more places than there
+/// are visits.
+#[derive(Default)]
+struct Names<'a> {
+    fields: HashMap<&'a str, &'a str>,
+    besides: HashMap<&'a str, &'a str>,
+    below: HashMap<&'a str, usize>,
 }
 
 type Fragments<'a> = HashMap<&'a str, &'a [ast::Selection]>;
@@ -1235,16 +1475,193 @@ fn handed(selection: &ast::Selection) -> usize {
 
 /// A walk of a document: its fragments by name, what the request gives its
 /// variables and what each is where nothing is given, the fragments the walk is
-/// inside, and what it has found.
+/// inside, the places in the answer it has been at (a `Spot` says which it is at by
+/// number), the lists of representations it has read, and what it has found.
 struct Walk<'a> {
     fragments: Fragments<'a>,
+    /// The type each fragment is on, by its name.
+    conditions: HashMap<&'a str, &'a str>,
     variables: &'a Map<String, Value>,
     defaults: HashMap<&'a str, &'a ast::Value>,
     open: Vec<&'a str>,
+    places: Vec<Names<'a>>,
+    lists: Vec<Represented<'a>>,
+    /// Which of them each variable holds: one is read once, however many fields are
+    /// handed it.
+    held: HashMap<&'a str, usize>,
     sum: Sum,
 }
 
 impl<'a> Walk<'a> {
+    /// A new place, that nothing has been asked of.
+    fn unnamed(&mut self) -> usize {
+        self.places.push(Names::default());
+
+        self.places.len() - 1
+    }
+
+    /// The place under another by its name: the one there is, or a new one that is there
+    /// from now on.
+    fn placed(&mut self, names: usize, under: &'a str) -> usize {
+        if let Some(place) = self.places[names].below.get(under) {
+            return *place;
+        }
+
+        let place = self.unnamed();
+
+        self.places[names].below.insert(under, place);
+        place
+    }
+
+    /// A representation written in the document, or the variable in its place: as it
+    /// was sent, or its default where it was not.
+    fn one(&self, given: &'a ast::Value) -> Option<Representation<'a>> {
+        let ast::Value::Variable(name) = given else {
+            return representation_in(given);
+        };
+
+        match self.variables.get(name.as_str()) {
+            Some(sent) => representation_of(sent),
+            // A default holds no variable, and is not looked at for one.
+            None => self
+                .defaults
+                .get(name.as_str())
+                .and_then(|default| representation_in(default)),
+        }
+    }
+
+    /// A list of them as the document gives it. One that is no list is a list of it, as
+    /// the language reads one.
+    fn written(&self, given: Option<&'a ast::Value>) -> Represented<'a> {
+        match given {
+            Some(ast::Value::List(all)) => Represented::of(all.iter().map(|one| self.one(one))),
+            one => Represented::of(std::iter::once(one.and_then(|one| self.one(one)))),
+        }
+    }
+
+    /// The representations a field is handed, as the document and the variables give
+    /// them, before either is checked: in a variable, which is how a gateway sends them,
+    /// in that variable's default, or in the document, where one of a list may be a
+    /// variable too. Which of `lists` they are.
+    fn represented(&mut self, field: &'a ast::Field) -> usize {
+        let given = field
+            .arguments
+            .iter()
+            .find(|argument| argument.name == "representations")
+            .map(|argument| argument.value.as_ref());
+        let variable = match given {
+            Some(ast::Value::Variable(name)) => Some(name.as_str()),
+            _ => None,
+        };
+
+        if let Some(list) = variable.and_then(|name| self.held.get(name)) {
+            return *list;
+        }
+
+        let list = match variable {
+            None => self.written(given),
+            Some(name) => match self.variables.get(name) {
+                Some(Value::Array(all)) => Represented::of(all.iter().map(representation_of)),
+                Some(one) => Represented::of(std::iter::once(representation_of(one))),
+                None => self.written(self.defaults.get(name).copied()),
+            },
+        };
+
+        self.lists.push(list);
+        if let Some(name) = variable {
+            self.held.insert(name, self.lists.len() - 1);
+        }
+
+        self.lists.len() - 1
+    }
+
+    /// Every record an operation names to `_entities`, each once, as its handler would be
+    /// asked for it: nothing for a key that could not be read. One variable may be named
+    /// as often as a document has room for, and each naming is the same text at the same
+    /// place: it is cut and copied for the record once, and not once for each.
+    fn named_by(
+        &mut self,
+        operation: &'a ast::OperationDefinition,
+    ) -> HashSet<(&'static str, Option<String>)> {
+        let lists: HashSet<usize> = at_the_top(&operation.selection_set, &self.fragments)
+            .into_iter()
+            .filter(|field| field.name == "_entities")
+            .map(|field| self.represented(field))
+            .collect();
+        let mut seen = HashSet::new();
+
+        lists
+            .into_iter()
+            .flat_map(|list| &self.lists[list].named)
+            .filter(|(of, key)| {
+                let text = key.as_deref().map(|key| (key.as_ptr(), key.len()));
+
+                seen.insert((*of, text))
+            })
+            .map(|(of, key)| (*of, key.as_deref().map(keyed)))
+            .collect()
+    }
+
+    /// Where a fragment stands, by the type it is on. Among the records a gateway asked
+    /// for, one on a type is asked of the records of that type and no others. It counts
+    /// for one where there are none, since a selection that added nothing to the count
+    /// would be walked for nothing. Each type is a place of its own, since no record is
+    /// of two. Anywhere else a record is of one type already, and a fragment changes
+    /// nothing about where it is.
+    fn among(&mut self, at: Spot, on: Option<&str>) -> Spot {
+        let (Within::Entities(list), Some((of, _))) = (at.within, on.and_then(entity)) else {
+            return at;
+        };
+
+        Spot {
+            within: Within::Record(of),
+            each: self.lists[list].counts.get(of).copied().unwrap_or(1),
+            names: self.placed(at.names, of),
+            ..at
+        }
+    }
+
+    /// Whether a field is asked for under a name it may not have.
+    ///
+    /// Below `Query` no field takes an argument, so the same field under a second name
+    /// can only be the same value again: one large value, asked for under a thousand
+    /// names, would be an answer a thousand times its size from one record. A gateway
+    /// passes on the names its own caller gave, so a field of a record may have another
+    /// name, and may have one: the first it is asked for under in a place is the one it
+    /// has there. Its length is held to `MAX_NAME`.
+    ///
+    /// A record's key and `__typename` may have two names: a gateway asks for both of
+    /// every record, beside whatever its caller called them. A third is refused. A field
+    /// written with its own name for an alias (`total: total`) is not renamed.
+    ///
+    /// The fields of a page, of `_service`, and of a record whose type is not said yet
+    /// keep their names, which no gateway has a reason to change. So does `_service`, a
+    /// field of `Query` that takes no argument: under another name it is the whole schema
+    /// again, to anybody who asks.
+    fn misnamed(&mut self, field: &'a ast::Field, at: Spot) -> bool {
+        let name = field.name.as_str();
+        let under = field.alias.as_ref().unwrap_or(&field.name).as_str();
+        // No arm for the rest: a new place in the schema has to say what names it takes.
+        let key = match at.within {
+            Within::Query | Within::Mutation => return under != name && name == "_service",
+            Within::Page(..) | Within::Entities(_) | Within::Inside => return under != name,
+            Within::Record(of) => entity(of).map(|(_, by)| by),
+            Within::Part => None,
+        };
+        // In the units JavaScript counts text in, as the limit is.
+        let long = under != name && under.encode_utf16().nth(MAX_NAME).is_some();
+        let names = &mut self.places[at.names];
+
+        if *names.fields.entry(name).or_insert(under) == under {
+            return long;
+        }
+        if name != "__typename" && key != Some(name) {
+            return true;
+        }
+
+        *names.besides.entry(name).or_insert(under) != under || long
+    }
+
     /// Counts a selection set. A fragment, spread or written where it stands,
     /// counts as a field does: one for each record it is asked of.
     fn selected(&mut self, set: &'a [ast::Selection], at: Spot) {
@@ -1273,6 +1690,11 @@ impl<'a> Walk<'a> {
             match selection {
                 ast::Selection::Field(field) => {
                     let (within, each) = self.field(field, at);
+                    let names = if field.selection_set.is_empty() {
+                        at.names
+                    } else {
+                        self.placed(at.names, field.alias.as_ref().unwrap_or(&field.name))
+                    };
 
                     self.selected(
                         &field.selection_set,
@@ -1281,6 +1703,7 @@ impl<'a> Walk<'a> {
                             level: at.level + 1,
                             each,
                             inline: 0,
+                            names,
                         },
                     );
                 }
@@ -1288,6 +1711,8 @@ impl<'a> Walk<'a> {
                     if at.inline >= MAX_DEPTH {
                         self.sum.nested = true;
                     } else {
+                        let at = self.among(at, fragment.type_condition.as_deref());
+
                         self.selected(
                             &fragment.selection_set,
                             Spot {
@@ -1303,6 +1728,9 @@ impl<'a> Walk<'a> {
                     let inside = self.open.contains(&name);
 
                     if let Some(set) = self.fragments.get(name).copied().filter(|_| !inside) {
+                        let on = self.conditions.get(name).copied();
+                        let at = self.among(at, on);
+
                         self.open.push(name);
                         self.selected(set, at);
                         self.open.pop();
@@ -1314,11 +1742,11 @@ impl<'a> Walk<'a> {
 
     /// What one field adds besides itself, and where in the schema what is under
     /// it is, and of how many records that is asked.
-    fn field(&mut self, field: &'a ast::Field, Spot { within, each, .. }: Spot) -> (Within, usize) {
+    fn field(&mut self, field: &'a ast::Field, at: Spot) -> (Within, usize) {
+        let Spot { within, each, .. } = at;
         let name = field.name.as_str();
 
-        self.sum.renamed |=
-            !matches!(within, Within::Query | Within::Mutation) && field.alias.is_some();
+        self.sum.renamed |= self.misnamed(field, at);
 
         let of = match within {
             Within::Mutation => {
@@ -1328,6 +1756,18 @@ impl<'a> Walk<'a> {
                 write.map(|(.., of)| *of)
             }
             Within::Query => {
+                if name == "_entities" {
+                    let list = self.represented(field);
+                    let many = self.lists[list].many;
+
+                    // One read for each, whether or not it names a record there is. And one of the
+                    // cost for each, here and not for what is asked of it: reading the list is work
+                    // whatever is under the field, and under it there may be nothing.
+                    self.sum.cost += each * many;
+                    self.sum.calls += each * many;
+                    self.sum.asks |= self.lists[list].asks;
+                    return (Within::Entities(list), each * many.max(1));
+                }
                 if let Some(of) = root(LISTS, name) {
                     let many = self.many(field);
 
@@ -1353,7 +1793,8 @@ impl<'a> Walk<'a> {
                 return (Within::Inside, each);
             }
             Within::Record(of) => follow(of, name).map(|(_, of)| of),
-            Within::Page(..) | Within::Inside => None,
+            // Outside a fragment that says which type, `__typename` is all an entity has.
+            Within::Page(..) | Within::Entities(_) | Within::Part | Within::Inside => None,
         };
 
         match of {
@@ -1362,6 +1803,7 @@ impl<'a> Walk<'a> {
                 self.sum.asks |= guarded(of);
                 (Within::Record(of), each)
             }
+            None if matches!(within, Within::Record(_) | Within::Part) => (Within::Part, each),
             None => (Within::Inside, each),
         }
     }
@@ -1411,10 +1853,9 @@ fn over_of(sum: &Sum) -> Option<String> {
             "Has more than {MAX_DEPTH} fragments written inside one another"
         ))
     } else if sum.renamed {
-        Some(
-"Asks for a field below Query or Mutation under another name, which only a field of theirs may be"
-.to_string(),
-)
+        Some(format!(
+            "Gives a field a name it may not have: _service, what it answers and the fields of a page keep their own, and a field of a record is asked for under one name alone, of at most {MAX_NAME} characters, or its key and __typename under two"
+        ))
     } else if sum.cost > MAX_COST {
         Some(format!(
             "Asks for more than {MAX_COST} fields in all, counting each for every record it is asked of"
@@ -1433,7 +1874,7 @@ fn over_of(sum: &Sum) -> Option<String> {
         ))
     } else if sum.calls > MAX_CALLS {
         Some(format!(
-            "Asks for more than {MAX_CALLS} reads, counting one for every record that points at another and one for every etag"
+            "Asks for more than {MAX_CALLS} reads, counting one for every record that points at another and one for every etag and one for every representation"
         ))
     } else {
         None
@@ -1445,7 +1886,7 @@ fn over_of(sum: &Sum) -> Option<String> {
 /// schema, whichever is run, and what that takes grows with what an operation
 /// unfolds to. So each is walked as the one that is run was, and the document is
 /// held to the limits that bound that work: how deep, how many fragments inside
-/// one another, a name of its own below `Query`, and the fields of all of them
+/// one another, a name a field may not have, and the fields of all of them
 /// together. Not to how many reads, lists or writes: none of these is made. And one
 /// that asks the schema about itself is refused where the document is held to
 /// the schema, in the words that has for it (`inward_at`).
@@ -1538,10 +1979,15 @@ fn key_of(field: &ast::Field, variables: &Map<String, Value>) -> Option<String> 
 /// fields, and never as many as its sender wrote. One that is about one record
 /// names it, where the request named one record of that resource to it and no
 /// other.
+///
+/// A record a gateway asks for (`_entities`) is a read of it like any other, and is
+/// put with the reads of its resource: `named` is each of those (`Walk::named_by`).
+/// One of a type this service does not answer for is a read of nothing.
 fn asked_of(
     operation: &ast::OperationDefinition,
     fragments: &Fragments<'_>,
     variables: &Map<String, Value>,
+    named: &HashSet<(&'static str, Option<String>)>,
 ) -> Vec<Asked> {
     let fields = at_the_top(&operation.selection_set, fragments);
     let roots = match operation.operation_type {
@@ -1557,16 +2003,23 @@ fn asked_of(
                 .copied()
                 .filter(|field| field.name == *name)
                 .collect();
+            let joined: Vec<&Option<String>> = named
+                .iter()
+                .filter(|(one, _)| *operation == AuditOperation::Read && one == of)
+                .map(|(_, key)| key)
+                .collect();
             let mut keys: Vec<Option<String>> = Vec::new();
 
-            if asked.is_empty() {
+            if asked.is_empty() && joined.is_empty() {
                 return None;
             }
             if !matches!(operation, AuditOperation::Create | AuditOperation::List) {
                 // Two that differ are as many as it takes for none to be named.
-                for field in asked {
-                    let key = key_of(field, variables);
-
+                for key in asked
+                    .into_iter()
+                    .map(|field| key_of(field, variables))
+                    .chain(joined.into_iter().cloned())
+                {
                     if keys.len() < 2 && !keys.contains(&key) {
                         keys.push(key);
                     }
@@ -2112,6 +2565,9 @@ fn texted_in(schema: &Schema, set: &mut [executable::Selection]) -> Result<(), O
 }
 
 /// One value of a document, and each inside it where it is an object or a list.
+///
+/// A representation is made what `Pass::entity` reads, whether it was written here or
+/// sent: its type, and its key as `key`. What is none is refused with the document.
 fn as_typed(
     schema: &Schema,
     ty: &ast::Type,
@@ -2129,6 +2585,26 @@ fn as_typed(
     let name = ty.inner_named_type().as_str();
     let at = value.location();
 
+    if name == REPRESENTATION {
+        let (of, key) = match value.as_ref() {
+            ast::Value::Variable(_) | ast::Value::Null => return Ok(()),
+            ast::Value::Object(fields) => named(representation_in(value), fields.len()),
+            _ => None,
+        }
+        .ok_or(offset_of(at))?;
+
+        *value.make_mut() = ast::Value::Object(vec![
+            (
+                Name::new_static_unchecked("__typename"),
+                Node::new(ast::Value::String(of.to_string())),
+            ),
+            (
+                Name::new_static_unchecked("key"),
+                Node::new(ast::Value::String(key)),
+            ),
+        ]);
+        return Ok(());
+    }
     if let Some(taken) = schema.get_input_object(name) {
         if let ast::Value::Object(fields) = value.make_mut() {
             for (field, inside) in fields {
@@ -2169,6 +2645,13 @@ fn as_sent(schema: &Schema, ty: &ast::Type, value: &Value) -> Option<JsonValue> 
             .map(|item| as_sent(schema, of, item))
             .collect::<Option<Vec<_>>>()
             .map(JsonValue::Array);
+    }
+
+    // Null is the library's to refuse, by what the variable is declared as.
+    if name == REPRESENTATION && !value.is_null() {
+        let (of, key) = named(representation_of(value), value.as_object()?.len())?;
+
+        return Some(JsonValue::from(json!({ "__typename": of, "key": key })));
     }
 
     match (name, value) {
@@ -2736,8 +3219,11 @@ impl Graph {
             // Built once, from the text a client is given, and held to the
             // rules for a schema. One that is not a schema ends the service as
             // it starts, and not at the first request.
-            schema: Schema::parse_and_validate(SCHEMA_TEXT, "schema.graphql")
-                .expect("the schema this service was generated with"),
+            schema: Schema::parse_and_validate(
+                format!("{SCHEMA_TEXT}\n{FEDERATION_TEXT}"),
+                "schema.graphql",
+            )
+            .expect("the schema this service was generated with"),
             handlers,
         }
     }
@@ -2966,6 +3452,16 @@ impl Graph {
                     _ => None,
                 })
                 .collect(),
+            conditions: document
+                .definitions
+                .iter()
+                .filter_map(|definition| match definition {
+                    Definition::FragmentDefinition(fragment) => {
+                        Some((fragment.name.as_str(), fragment.type_condition.as_str()))
+                    }
+                    _ => None,
+                })
+                .collect(),
             variables: &sent.variables,
             defaults: operation
                 .variables
@@ -2978,12 +3474,17 @@ impl Graph {
                 })
                 .collect(),
             open: Vec::new(),
+            places: Vec::new(),
+            lists: Vec::new(),
+            held: HashMap::new(),
             sum: Sum::default(),
         };
+        let names = walk.unnamed();
 
-        walk.selected(&operation.selection_set, top(operation));
+        walk.selected(&operation.selection_set, top(operation, names));
 
-        let asked = asked_of(operation, &walk.fragments, &sent.variables);
+        let named = walk.named_by(operation);
+        let asked = asked_of(operation, &walk.fragments, &sent.variables, &named);
         // Asked of what the request named as well: the walk stops at a limit, and a
         // request that is refused there is on record by whom all the same.
         let asks = walk.sum.asks || asked.iter().any(|one| guarded(one.of));
@@ -3015,7 +3516,12 @@ impl Graph {
                             ))
                         })
                         .collect();
-                    walk.selected(&beside.selection_set, top(beside));
+                    // A variable that was not sent is another operation's default.
+                    walk.held.clear();
+
+                    let names = walk.unnamed();
+
+                    walk.selected(&beside.selection_set, top(beside, names));
                 }
 
                 over_beside(&walk.sum)
@@ -3294,7 +3800,23 @@ fn both(failure: &GraphFailure, unrecorded: &AuditError) -> GraphFailure {
 }
 
 /// What was kept of a refusal the library was handed the place of.
+///
+/// Or of one of a record a gateway asked for, by where the error is: nothing else is
+/// in a list straight under a field of `Query` (`Pass::entity`).
 fn refusal_of<'a>(error: &GraphQLError, refusals: &'a [Refusal]) -> Option<&'a Refusal> {
+    if let [
+        ResponseDataPathSegment::Field(name),
+        ResponseDataPathSegment::ListIndex(at),
+    ] = &error.path[..]
+    {
+        return refusals.iter().find(|refusal| {
+            refusal
+                .entity
+                .as_ref()
+                .is_some_and(|(under, place)| under == name.as_str() && place == at)
+        });
+    }
+
     error
         .message
         .strip_prefix("resolver error: ")
