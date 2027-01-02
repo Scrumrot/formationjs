@@ -13,11 +13,13 @@ import type { Statement, Token } from "./dump-tokens.js";
  * of another dump, or of a statement that could not be read and was said.
  *
  * Read: `CREATE TABLE`, the constraints and the defaults `ALTER TABLE` adds,
- * `CREATE TYPE ... AS ENUM`, `CREATE DOMAIN`, `COMMENT ON TABLE` and
- * `COMMENT ON COLUMN`, and `ALTER SEQUENCE ... OWNED BY`, only as far as
- * knowing that a column is filled by the database. Everything else a dump
- * holds (views, functions, indexes, grants, extensions, triggers) is passed
- * over: none of it is a record's shape.
+ * `CREATE UNIQUE INDEX`, `CREATE TYPE ... AS ENUM`, `CREATE DOMAIN`,
+ * `COMMENT ON TABLE` and `COMMENT ON COLUMN`, `CREATE COLLATION`, only as far
+ * as whether it can call two different texts equal, and `ALTER SEQUENCE ...
+ * OWNED BY`, only as far as knowing that a column is filled by the database.
+ * Everything else a dump holds (views, functions, other indexes, grants,
+ * extensions, triggers) is passed over: none of it is a record's shape or a
+ * rule its records are held to.
  *
  * Nothing here throws on what a statement says. One that cannot be read is
  * a fact of its own (`unread`), with the table's name where that much could
@@ -80,9 +82,40 @@ export type ForeignKeyRead = Readonly<{
   text: string;
 }>;
 
+/** A collation as a statement names it: with no schema where it says none, which is how a built-in one is written by hand. */
+export type CollationName = Readonly<{ schema?: string; name: string }>;
+
+/**
+ * One thing a unique constraint or a unique index compares: a column, with
+ * the collation and the operator class an index may give it, a column a
+ * `WITHOUT OVERLAPS` compares by overlap and not by equality, or anything
+ * else, which is an expression.
+ */
+export type UniqueElement =
+  | Readonly<{ kind: "column"; name: string; collation?: CollationName; operators?: string }>
+  | Readonly<{ kind: "overlap"; name: string }>
+  | Readonly<{ kind: "expression"; text: string }>;
+
+/** Values no two rows share, by whichever of its three forms the dump states them. */
+export type UniqueRead = Readonly<{
+  /** What a message calls it. Postgres holds a constraint by an index too, but only one of them is what the person wrote. */
+  stated: "constraint" | "index";
+  elements: readonly UniqueElement[];
+  /** `NULLS NOT DISTINCT`: two rows with no value are two rows with the same one. */
+  nullsNotDistinct: boolean;
+  /** A partial index's condition, as written. */
+  where?: string;
+  /** `DEFERRABLE`: a transaction may have it asked at its end, and not at each write. */
+  deferrable: boolean;
+  /** As written, for a message. */
+  text: string;
+}>;
+
 export type ColumnRead = Readonly<{
   name: string;
   type: ColumnType;
+  /** The collation its text is compared by, where the dump states one. */
+  collation?: CollationName;
   notNull: boolean;
   default?: DefaultRead;
   /** `GENERATED ... AS IDENTITY`: the database numbers it. */
@@ -102,6 +135,8 @@ export type TableRead = Readonly<{
   /** The key's columns, where it has one. */
   primaryKey?: readonly string[];
   foreignKeys: readonly ForeignKeyRead[];
+  /** Every unique constraint and unique index, in the dump's order, one said twice among them twice. */
+  uniques: readonly UniqueRead[];
   comment?: string;
   /** `PARTITION BY`: its rows are held in other tables. */
   partitioned: boolean;
@@ -118,10 +153,14 @@ export type EnumRead = Readonly<{ name: QualifiedName; values: readonly string[]
 export type DomainRead = Readonly<{
   name: QualifiedName;
   type: ColumnType;
+  collation?: CollationName;
   notNull: boolean;
   /** What the domain holds a value to, each as written. */
   checks: readonly string[];
 }>;
+
+/** A collation the database made for itself, and whether it calls two different texts equal (`deterministic = false`). */
+export type CollationRead = Readonly<{ name: QualifiedName; deterministic: boolean }>;
 
 /** A statement that was not read, and why: the run says each one. */
 export type Unread = Readonly<{
@@ -134,6 +173,7 @@ export type DumpRead = Readonly<{
   tables: readonly TableRead[];
   enums: readonly EnumRead[];
   domains: readonly DomainRead[];
+  collations: readonly CollationRead[];
   unread: readonly Unread[];
 }>;
 
@@ -252,6 +292,10 @@ const SPACED = new Set([
   "values",
   "inherits",
   "unique",
+  "distinct",
+  "where",
+  "include",
+  "btree",
   "exclude",
   "and",
   "or",
@@ -673,19 +717,127 @@ const checkAt = (tokens: readonly Token[], at: number): CheckRead | undefined =>
     : { tokens: within, text: sqlText(tokens.slice(at, closing(tokens, at + 1) + 1)) };
 };
 
+/** A collation's name, from `at` on, and where what follows it starts. */
+const collationAt = (
+  tokens: readonly Token[],
+  at: number,
+): Readonly<{ collation?: CollationName; next: number }> => {
+  const named = dottedAt(tokens, at);
+  const name = named.parts[named.parts.length - 1];
+  const schema = named.parts[named.parts.length - 2];
+
+  return name === undefined
+    ? { next: named.next }
+    : {
+        collation: { ...(schema === undefined ? {} : { schema }), name },
+        next: named.next,
+      };
+};
+
+/** The words an index may write after a column that are its order and not an operator class. */
+const ORDER_WORDS = new Set(["asc", "desc", "nulls"]);
+
+/**
+ * One element of a unique constraint's or index's list. An index may follow
+ * a column with `COLLATE name`, an operator class and an order, in that
+ * order. The order is not kept: a unique index read backwards holds the same
+ * rows to the same rule.
+ */
+const uniqueElement = (tokens: readonly Token[]): UniqueElement => {
+  const name = nameOf(tokens[0]);
+  // A name and then a parenthesis or a dot is a call, `lower(email)`.
+  const plain = name !== undefined && !isSymbol(tokens[1], "(") && !isSymbol(tokens[1], ".");
+
+  if (!plain) return { kind: "expression", text: sqlText(tokens) };
+  if (wordsAt(tokens, 1, ["without", "overlaps"])) return { kind: "overlap", name };
+
+  const collated = isWord(tokens[1], "collate") ? collationAt(tokens, 2) : { next: 1 };
+  const operators = ORDER_WORDS.has(folded(tokens[collated.next]))
+    ? []
+    : dottedAt(tokens, collated.next).parts;
+
+  return {
+    kind: "column",
+    name,
+    ...(collated.collation === undefined ? {} : { collation: collated.collation }),
+    ...(operators.length === 0 ? {} : { operators: operators.join(".") }),
+  };
+};
+
+/** The list of a unique constraint or index, the parenthesis at `open`, or `undefined` where there is none that closes. */
+const uniqueElements = (
+  tokens: readonly Token[],
+  open: number,
+): readonly UniqueElement[] | undefined => {
+  const within = inside(tokens, open);
+
+  return within === undefined || within.length === 0
+    ? undefined
+    : splitAt(within, (tokens[open]?.depth ?? 0) + 1).map(uniqueElement);
+};
+
+/**
+ * Whether a constraint may be put off to the end of a transaction, from what
+ * follows its columns. `INITIALLY DEFERRED` alone says so too, and `NOT
+ * DEFERRABLE`, which is what leaving it out means, does not.
+ */
+const isDeferrable = (tokens: readonly Token[]): boolean =>
+  tokens.some(
+    (token, at) =>
+      (isWord(token, "deferrable") && !isWord(tokens[at - 1], "not")) ||
+      wordsAt(tokens, at, ["initially", "deferred"]),
+  );
+
+const nullsNotDistinctAt = (tokens: readonly Token[], at: number): boolean =>
+  wordsAt(tokens, at, ["nulls", "not", "distinct"]);
+
+/**
+ * `CREATE UNIQUE INDEX [name] ON [ONLY] table [USING btree] (...)`, with what
+ * may follow: `INCLUDE (...)`, whose columns are carried along and compared
+ * with nothing, `NULLS NOT DISTINCT`, storage settings, and the condition of
+ * a partial index. `undefined` where the table or the list cannot be read.
+ */
+const uniqueIndex = (
+  tokens: readonly Token[],
+): Readonly<{ table: QualifiedName; unique: UniqueRead }> | undefined => {
+  const on = tokens.findIndex((token) => isWord(token, "on") && token.depth === 0);
+  const named = dottedAt(tokens, isWord(tokens[on + 1], "only") ? on + 2 : on + 1);
+  const table = on === -1 ? undefined : qualified(named.parts);
+  const open = isWord(tokens[named.next], "using") ? named.next + 2 : named.next;
+  const elements = uniqueElements(tokens, open);
+
+  if (table === undefined || elements === undefined) return undefined;
+
+  const tail = tokens.slice(closing(tokens, open) + 1);
+  const whereAt = tail.findIndex((token) => isWord(token, "where") && token.depth === 0);
+
+  return {
+    table,
+    unique: {
+      stated: "index",
+      elements,
+      nullsNotDistinct: tail.some((token, at) => token.depth === 0 && nullsNotDistinctAt(tail, at)),
+      ...(whereAt === -1 ? {} : { where: sqlText(tail.slice(whereAt + 1)) }),
+      deferrable: false,
+      text: sqlText(tokens),
+    },
+  };
+};
+
 /**
  * A constraint of a table, as `CREATE TABLE` lists one among its columns or
  * `ALTER TABLE ... ADD` adds one: `[CONSTRAINT name] PRIMARY KEY (...)`,
  * `FOREIGN KEY (...) REFERENCES ...`, `CHECK (...)`, and `NOT NULL column`,
  * which Postgres 18 lets be written apart from the column and pg_dump
- * writes so for one not yet validated. A unique constraint, an exclusion
- * and anything else is no fact here.
+ * writes so for one not yet validated. `UNIQUE (...)` too. An exclusion and
+ * anything else is no fact here.
  */
 type TableConstraint =
   | Readonly<{ kind: "primary-key"; columns: readonly string[] }>
   | Readonly<{ kind: "not-null"; column: string }>
   | Readonly<{ kind: "foreign-key"; key: ForeignKeyRead }>
   | Readonly<{ kind: "check"; check: CheckRead }>
+  | Readonly<{ kind: "unique"; unique: UniqueRead }>
   | Readonly<{ kind: "other" }>
   | Readonly<{ kind: "unread"; why: string }>;
 
@@ -734,6 +886,27 @@ const tableConstraintOf = (tokens: readonly Token[]): TableConstraint => {
         }
       : { kind: "not-null", column };
   }
+  if (isWord(tokens[start], "unique")) {
+    const nulls = isWord(tokens[start + 1], "nulls");
+    const nullsNotDistinct = nullsNotDistinctAt(tokens, start + 1);
+    const open = start + (nullsNotDistinct ? 4 : nulls ? 3 : 1);
+    const elements = uniqueElements(tokens, open);
+
+    // No list is `UNIQUE USING INDEX name`, which takes up an index the file
+    // created before it: that statement is read, and says the same rule.
+    return elements === undefined
+      ? { kind: "other" }
+      : {
+          kind: "unique",
+          unique: {
+            stated: "constraint",
+            elements,
+            nullsNotDistinct,
+            deferrable: isDeferrable(tokens.slice(closing(tokens, open) + 1)),
+            text: sqlText(tokens),
+          },
+        };
+  }
 
   return { kind: "other" };
 };
@@ -746,6 +919,7 @@ type ColumnListed = Omit<ColumnRead, "sequenced" | "comment"> &
     checks: readonly CheckRead[];
     primaryKey: boolean;
     references?: ForeignKeyRead;
+    uniques: readonly UniqueRead[];
   }>;
 
 /** What one statement states. Each is gathered into its table by `readDump`. */
@@ -753,6 +927,7 @@ type Fact =
   | Readonly<{ kind: "table"; table: TableRead }>
   | Readonly<{ kind: "enum"; type: EnumRead }>
   | Readonly<{ kind: "domain"; domain: DomainRead }>
+  | Readonly<{ kind: "collation"; collation: CollationRead }>
   | Readonly<{ kind: "constraint"; table: QualifiedName; constraint: TableConstraint }>
   | Readonly<{ kind: "default"; table: QualifiedName; column: string; value: DefaultRead }>
   | Readonly<{ kind: "identity"; table: QualifiedName; column: string }>
@@ -760,6 +935,33 @@ type Fact =
   | Readonly<{ kind: "comment"; table: QualifiedName; column?: string; text: string }>
   | Readonly<{ kind: "attached"; parent: QualifiedName; child: QualifiedName }>
   | Readonly<{ kind: "unread"; unread: Unread }>;
+
+/** The words that say when a constraint is asked, each of which is a clause of its own after the one it is about. */
+const TIMING = new Set(["not", "deferrable", "initially"]);
+
+/**
+ * `UNIQUE` written on a column. When it is asked stands in the clauses after
+ * it, up to the first that says something else: after a `REFERENCES` the same
+ * words are the foreign key's.
+ */
+const uniquesOn = (column: string, clauses: readonly (readonly Token[])[]): readonly UniqueRead[] =>
+  clauses.flatMap((clause, at): readonly UniqueRead[] => {
+    if (!isWord(clause[0], "unique")) return [];
+
+    const after = clauses.slice(at + 1);
+    const end = after.findIndex((each) => !TIMING.has(folded(each[0])));
+    const timing = (end === -1 ? after : after.slice(0, end)).flat();
+
+    return [
+      {
+        stated: "constraint",
+        elements: [{ kind: "column", name: column }],
+        nullsNotDistinct: nullsNotDistinctAt(clause, 1),
+        deferrable: isDeferrable(timing),
+        text: sqlText(clause),
+      },
+    ];
+  });
 
 /** A column definition, `name type [constraints]`. `undefined` for one with no name or no type. */
 const columnOf = (tokens: readonly Token[]): ColumnListed | undefined => {
@@ -788,10 +990,13 @@ const columnOf = (tokens: readonly Token[]): ColumnListed | undefined => {
       : undefined;
   const references = said("references")[0];
   const foreign = references === undefined ? undefined : referencesAt(references, 0, [name]);
+  const collated = said("collate")[0];
+  const collation = collated === undefined ? undefined : collationAt(collated, 1).collation;
 
   return {
     name,
     type: typeOf(typeTokens),
+    ...(collation === undefined ? {} : { collation }),
     notNull: clauses.some((clause) => wordsAt(clause, 0, ["not", "null"])),
     ...(value === undefined ? {} : { default: value }),
     identity,
@@ -803,6 +1008,7 @@ const columnOf = (tokens: readonly Token[]): ColumnListed | undefined => {
     }),
     primaryKey: said("primary").some((clause) => wordsAt(clause, 0, ["primary", "key"])),
     ...(foreign === undefined ? {} : { references: foreign }),
+    uniques: uniquesOn(name, clauses),
   };
 };
 
@@ -945,6 +1151,7 @@ const createTable = (
         columns: columns.map((column) => ({
           name: column.name,
           type: column.type,
+          ...(column.collation === undefined ? {} : { collation: column.collation }),
           notNull: column.notNull || column.primaryKey || isSerial(column.type),
           ...(column.default === undefined ? {} : { default: column.default }),
           identity: column.identity,
@@ -956,6 +1163,7 @@ const createTable = (
         foreignKeys: columns.flatMap((column) =>
           column.references === undefined ? [] : [column.references],
         ),
+        uniques: columns.flatMap((column) => column.uniques),
         partitioned: tail.some(
           (token, at) => isWord(token, "partition") && isWord(tail[at + 1], "by"),
         ),
@@ -975,6 +1183,7 @@ const emptyTable = (name: QualifiedName): TableRead => ({
   columns: [],
   checks: [],
   foreignKeys: [],
+  uniques: [],
   partitioned: false,
   inherits: [],
   typed: false,
@@ -1058,6 +1267,8 @@ const createDomain = (tokens: readonly Token[]): readonly Fact[] => {
   const end = typeEnd(rest, 0, depth);
   const typeTokens = rest.slice(0, end);
   const clauses = clausesOf(rest.slice(end), depth);
+  const collated = clauses.find((clause) => isWord(clause[0], "collate"));
+  const collation = collated === undefined ? undefined : collationAt(collated, 1).collation;
 
   return name === undefined || typeTokens.length === 0
     ? []
@@ -1067,11 +1278,48 @@ const createDomain = (tokens: readonly Token[]): readonly Fact[] => {
           domain: {
             name,
             type: typeOf(typeTokens),
+            ...(collation === undefined ? {} : { collation }),
             notNull: clauses.some((clause) => wordsAt(clause, 0, ["not", "null"])),
             checks: clauses
               .filter((clause) => clause.some((token) => isWord(token, "check")))
               .map(sqlText),
           },
+        },
+      ];
+};
+
+/**
+ * `CREATE COLLATION name (provider = icu, deterministic = false, ...)`. Only
+ * one that says so can call two different texts equal: every collation
+ * Postgres comes with is deterministic, and so is one that says nothing.
+ */
+const createCollation = (tokens: readonly Token[]): readonly Fact[] => {
+  const named = dottedAt(tokens, wordsAt(tokens, 2, ["if", "not", "exists"]) ? 5 : 2);
+  const name = qualified(named.parts);
+  const options = inside(tokens, named.next) ?? [];
+  const at = options.findIndex((token) => isWord(token, "deterministic"));
+  const value = options[at + 2];
+  const loose =
+    at !== -1 &&
+    isSymbol(options[at + 1], "=") &&
+    (value?.kind === "word" || value?.kind === "string") &&
+    value.text.toLowerCase() === "false";
+
+  return name === undefined
+    ? []
+    : [{ kind: "collation", collation: { name, deterministic: !loose } }];
+};
+
+const createUniqueIndex = (tokens: readonly Token[]): readonly Fact[] => {
+  const read = uniqueIndex(tokens);
+
+  return read === undefined
+    ? []
+    : [
+        {
+          kind: "constraint",
+          table: read.table,
+          constraint: { kind: "unique", unique: read.unique },
         },
       ];
 };
@@ -1135,6 +1383,8 @@ const factsOf = (statement: Statement): readonly Fact[] => {
   if (wordsAt(tokens, 0, ["alter", "table"])) return alterTable(tokens);
   if (wordsAt(tokens, 0, ["create", "type"])) return createType(tokens);
   if (wordsAt(tokens, 0, ["create", "domain"])) return createDomain(tokens);
+  if (wordsAt(tokens, 0, ["create", "collation"])) return createCollation(tokens);
+  if (wordsAt(tokens, 0, ["create", "unique", "index"])) return createUniqueIndex(tokens);
   if (wordsAt(tokens, 0, ["comment", "on"])) return commentOn(tokens);
   if (wordsAt(tokens, 0, ["alter", "sequence"])) return sequenceOwned(tokens);
 
@@ -1175,7 +1425,9 @@ const withFact = (table: TableRead, fact: Fact): TableRead => {
             ? { ...table, foreignKeys: [...table.foreignKeys, constraint.key] }
             : constraint.kind === "check"
               ? { ...table, checks: [...table.checks, constraint.check] }
-              : table;
+              : constraint.kind === "unique"
+                ? { ...table, uniques: [...table.uniques, constraint.unique] }
+                : table;
     }
     case "default":
       return column(fact.column, (each) => ({ ...each, default: fact.value }));
@@ -1229,6 +1481,7 @@ export const readDump = (statements: readonly Statement[]): DumpRead => {
     }),
     enums: facts.flatMap((fact) => (fact.kind === "enum" ? [fact.type] : [])),
     domains: facts.flatMap((fact) => (fact.kind === "domain" ? [fact.domain] : [])),
+    collations: facts.flatMap((fact) => (fact.kind === "collation" ? [fact.collation] : [])),
     unread: facts.flatMap((fact) => (fact.kind === "unread" ? [fact.unread] : [])),
   };
 };

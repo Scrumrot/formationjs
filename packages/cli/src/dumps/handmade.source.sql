@@ -125,3 +125,12 @@ create table inventory.bins (
 create view active_customers as select id, full_name from customers where is_active;
 
 create index customers_email on customers (email);
+
+-- A unique constraint and two unique indexes, beside the one written on
+-- countries.name: pg_dump writes a constraint as ALTER TABLE ... ADD, and an
+-- index as a statement of its own.
+alter table orders add unique (customer_id, code);
+
+create unique index bins_aisle on inventory.bins (aisle desc) include (label);
+
+create unique index orders_open_on on orders (customer_id, placed_on) where shipped_at is null;

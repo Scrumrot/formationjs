@@ -1,4 +1,4 @@
-import type { Diagnostic } from "@formationjs/core";
+import type { Diagnostic, FieldNode } from "@formationjs/core";
 import { legible, pascalCase } from "@formationjs/core";
 import { mappedColumns, tableName } from "@formationjs/db-postgres";
 import { fromJsonSchema } from "@formationjs/ingest-json-schema";
@@ -67,6 +67,30 @@ const refused = (
       ),
     );
 
+/** What formation says of a unique constraint on text it cannot index, whatever its values. */
+const UNBOUNDED = "resource/unique-unbounded";
+
+/**
+ * A unique constraint `add` would refuse until its text is bounded, said as
+ * what is left to write and not as a schema that is wrong: the constraint is
+ * the database's own, and the number is the one thing the dump does not have.
+ * The message that names it is formation's, so the two cannot come apart.
+ */
+const unbounded = (schema: SchemaWritten, diagnostic: Diagnostic): Diagnostic => {
+  const property = diagnostic.path?.[0];
+  // Own keys only, as every lookup by a name a file chose.
+  const column =
+    property !== undefined && Object.hasOwn(schema.columns, property)
+      ? schema.columns[property]
+      : undefined;
+
+  return said(
+    "dump/unique-unbounded",
+    `Its unique constraint is written, and formation add and formation sync refuse ${schema.file} until its text has a bound that fits. ${diagnostic.message} Check first that no row is longer.`,
+    [schema.table, ...(column === undefined ? [] : [column])],
+  );
+};
+
 /**
  * The plural a resource needs for formation's table to be this one: none
  * where its own plural already gives the name back, the table's own name
@@ -119,14 +143,21 @@ export const heldToFormation = (
   const held = planned.map((entry) => {
     const { schema, name, form } = entry;
     const plural = named(entry);
-    const resource =
+    const resourceOf = (fields: readonly FieldNode[]) =>
       form.kind === "ok"
-        ? resourceFromForm(form.value, {
-            key: schema.key,
-            ...(plural === undefined ? {} : { plural }),
-            others,
-          })
+        ? resourceFromForm(
+            { ...form.value, fields },
+            { key: schema.key, ...(plural === undefined ? {} : { plural }), others },
+          )
         : undefined;
+    const fields = form.kind === "ok" ? form.value.fields : [];
+    const whole = resourceOf(fields);
+    const open = (whole?.diagnostics ?? []).filter((each) => each.code === UNBOUNDED);
+    // Read again with no constraint where one only waits for a bound: what
+    // else formation makes of the schema, its columns' names among it, is
+    // not known from a reading it refused.
+    const resource =
+      open.length === 0 ? whole : resourceOf(fields.map(({ unique: _, ...field }) => field));
     const path = [schema.table];
     const naming: readonly Diagnostic[] =
       name === undefined
@@ -178,6 +209,7 @@ export const heldToFormation = (
     const diagnostics = [
       ...refused(schema, form.diagnostics),
       ...(resource === undefined ? [] : refused(schema, resource.diagnostics)),
+      ...open.map((diagnostic) => unbounded(schema, diagnostic)),
       ...naming,
       ...tabled,
       ...columns,

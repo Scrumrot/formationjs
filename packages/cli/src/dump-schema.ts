@@ -23,6 +23,7 @@ import type {
   QualifiedName,
   TableRead,
 } from "./dump-read.js";
+import { uniquesFor } from "./dump-uniques.js";
 
 /**
  * A JSON Schema for each table a dump describes, holding only what the dump
@@ -114,6 +115,14 @@ const SEVERITY: Readonly<Record<Extract<DiagnosticCode, `dump/${string}`>, Diagn
   "dump/name-changed": "warning",
   "dump/reference-dropped": "warning",
   "dump/delete-rule": "warning",
+  "dump/unique-nulls": "warning",
+  "dump/unique-partial": "warning",
+  "dump/unique-expression": "warning",
+  "dump/unique-compared": "warning",
+  "dump/unique-column": "warning",
+  "dump/unique-crowded": "warning",
+  "dump/unique-unbounded": "warning",
+  "dump/unique-deferred": "info",
   "dump/not-accepted": "warning",
   "dump/question-email": "info",
   "dump/question-url": "info",
@@ -692,6 +701,8 @@ type Property = Readonly<{
   schema: JsonRecord;
   required: boolean;
   mapped: Mapped;
+  /** Filled by the server with the moment of a write: read-only, and not the key. */
+  stamped: boolean;
   references?: string;
 }>;
 
@@ -1026,6 +1037,7 @@ const propertiesOf = (self: Chosen, dump: DumpRead, chosen: readonly Chosen[]): 
           schema,
           required,
           mapped,
+          stamped: stamp,
           ...(references === undefined ? {} : { references }),
         },
         diagnostics: [
@@ -1058,9 +1070,44 @@ const propertiesOf = (self: Chosen, dump: DumpRead, chosen: readonly Chosen[]): 
     },
   );
 
+  const properties = built.flatMap((each) => (each.property === undefined ? [] : [each.property]));
+  const uniques = uniquesFor(
+    table.uniques,
+    table.columns.map((column) => {
+      const property = properties.find((each) => each.column === column.name);
+      // A domain's values are compared as its base type's are, and by its
+      // collation where the column states none.
+      const domain = dump.domains.find((each) => names(column.type, each.name));
+      const collation = column.collation ?? domain?.collation;
+
+      return {
+        name: column.name,
+        ...(property === undefined ? {} : { property: property.property }),
+        notNull: column.notNull,
+        stamped: property?.stamped === true,
+        ...(collation === undefined ? {} : { collation }),
+        foldsCase: typeParts(domain?.type ?? column.type).name === "citext",
+      };
+    }),
+    self.key.name,
+    dump.collations,
+  );
+
   return {
-    properties: built.flatMap((each) => (each.property === undefined ? [] : [each.property])),
-    diagnostics: [...checks.diagnostics, ...built.flatMap((each) => each.diagnostics)],
+    properties: properties.map((each) => {
+      const unique = uniques.keywords.get(each.column);
+
+      return unique === undefined
+        ? each
+        : { ...each, schema: { ...each.schema, "x-formation-unique": unique } };
+    }),
+    diagnostics: [
+      ...checks.diagnostics,
+      ...built.flatMap((each) => each.diagnostics),
+      ...uniques.notes.map((note) =>
+        said(note.code, note.message, [shown, ...(note.column === undefined ? [] : [note.column])]),
+      ),
+    ],
   };
 };
 

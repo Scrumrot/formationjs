@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import { executeAdd, executeCreate } from "./project.js";
+import { executeAdd, executeCreate, executeSync } from "./project.js";
 import type { RunResult } from "./run.js";
 import { MOST_BYTES, executeSchemas } from "./schemas.js";
 
@@ -203,12 +203,38 @@ describe("what formation add makes of it", () => {
       return [...done, result];
     }, Promise.resolve([]));
 
+  /** Text given the bound a `dump/unique-unbounded` asks for, as the person it was said to would write it. */
+  const bounded = async (
+    path: string,
+    lengths: Readonly<Record<string, number>>,
+  ): Promise<void> => {
+    const document = JSON.parse(await readFile(path, "utf8")) as Readonly<{
+      properties: Readonly<Record<string, object>>;
+    }>;
+
+    await writeFile(
+      path,
+      JSON.stringify({
+        ...document,
+        properties: Object.fromEntries(
+          Object.entries(document.properties).map(([name, schema]) => [
+            name,
+            name in lengths ? { ...schema, maxLength: lengths[name] } : schema,
+          ]),
+        ),
+      }),
+    );
+  };
+
   it("adds every schema written, in the order it says, to a project, and refuses none", async () => {
     await inDirectory(async (directory) => {
       const root = await project(directory);
       const written = await executeSchemas(dump("handmade.sql"), options, root);
 
       expect(errors(written)).toEqual([]);
+      // The one thing the run asked for before it is added: the name is text
+      // with no bound, and no two countries share one.
+      await bounded(join(root, "schemas/country.json"), { name: 80 });
 
       const added = await addedAs(written.next ?? [], root);
 
@@ -226,6 +252,63 @@ describe("what formation add makes of it", () => {
       expect(await readFile(join(root, "src/resources/orders/table.sql"), "utf8")).toContain(
         'foreign key ("customer_id") references "customers" ("id")',
       );
+    });
+  }, 120_000);
+
+  // From a database to its schemas to a database: each rule the schemas carry
+  // is a constraint of the new tables on the same columns, and no other is.
+  it("gives the new tables each unique constraint it carried, and no other", async () => {
+    await inDirectory(async (directory) => {
+      const root = await project(directory);
+      const written = await executeSchemas(dump("uniques.sql"), options, root);
+
+      expect(errors(written)).toEqual([]);
+
+      // Sync refuses the one schema the run said it would, until it is bounded.
+      const article = "formation add schemas/article.json";
+
+      expect(written.next).toContain(article);
+      expect((await addedAs([article], root)).flatMap(errors)).toEqual([
+        expect.stringContaining("resource/unique-unbounded"),
+        expect.stringContaining("resource/unique-unbounded"),
+      ]);
+      await bounded(join(root, "schemas/article.json"), { slug: 80, heading: 600 });
+      expect((await addedAs(written.next ?? [], root)).flatMap(errors)).toEqual([]);
+
+      const again = await executeSync({ force: false, dryRun: false }, root);
+
+      expect(errors(again)).toEqual([]);
+
+      const migrations = join(root, "migrations");
+      const sql = (
+        await Promise.all(
+          (await readdir(migrations))
+            .filter((name) => name.endsWith(".sql"))
+            .map((name) => readFile(join(migrations, name), "utf8")),
+        )
+      ).join("\n");
+      // Each constraint as its table and its columns, in no order: which
+      // column comes first is the index's, and the rule is the same.
+      const constraints = [
+        ...sql.matchAll(/alter table "(\w+)" add constraint "\w+" unique \(([^)]+)\)/g),
+      ].map(([, table, columns]) =>
+        [table, ...(columns ?? "").replaceAll('"', "").split(", ").sort()].join(" "),
+      );
+
+      expect([...constraints].sort()).toEqual([
+        "articles heading locale",
+        "articles slug",
+        "members badge",
+        "members code",
+        "members email",
+        "members email seat",
+        "members locker",
+        "members name team_id",
+        "shifts room slot",
+        "shifts room slot starts_on",
+        "shifts room starts_on",
+        "teams slug",
+      ]);
     });
   }, 120_000);
 

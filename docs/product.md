@@ -1084,8 +1084,8 @@ the order they are worth doing:
   shapes. It reads to the end of any file in time that grows with it, and never fails on
   one; a file is at most 32 MiB and 1,000 tables. What is carried: types, NOT NULL, a
   default that is a value, a length, a bound, an `IN` list and a pattern from a check, enum
-  types, the key (and `--key` where it is not `id`), `COMMENT ON`, and a foreign key to
-  another table of the run. What a type does not say (a format, a meaning) is asked, by the
+  types, the key (and `--key` where it is not `id`), `COMMENT ON`, a unique constraint, and a
+  foreign key to another table of the run. What a type does not say (a format, a meaning) is asked, by the
   column's name. Everything else is said: each check, default and type that cannot be
   carried, each `ON DELETE` formation does not write, each name formation would store under
   another. A schema is written once and is its owner's: not in the manifest, never replaced
@@ -2769,8 +2769,11 @@ resource` in Java. CSV has no key in a config: the emitter alone can be asked fo
    PostgreSQL the value.
 
    Not built of it: the answer in Rust and in Java, which refuse the keyword by name; the
-   rows of a CSV file, so the create of such a resource takes none; text compared without
-   its case; and `formation schemas`, which reads a dump's `unique` constraints and passes them
+   rows of a CSV file, so the create of such a resource takes none; and text compared without
+   its case.
+
+   `formation schemas` carries the unique constraints and unique indexes of a dump, and says
+   each one that is another rule (`dump/unique-*`). An exclusion constraint is still passed
    over with nothing said.
 
    Not built at all: the exact decimal, where a number is still a float, and the choice on

@@ -485,6 +485,15 @@ others after them.
   (a length, a bound, an `IN` list, a pattern), enum types, the primary key, `COMMENT ON` as a
   description, and a foreign key to another table of the same run as
   `x-formation-references`. A key or a stamp the database fills is `readOnly`.
+- **A unique constraint is carried** (from 0.9.0), and so is a unique index that holds the same
+  rule: `"x-formation-unique": true` for one column, and for several the keyword on the last
+  of them that has none yet, naming the others. One that is another rule is not carried, and
+  a warning names it: `NULLS NOT DISTINCT` on a column that may be null, an index with a
+  `WHERE` or on an expression, a comparison that calls different values equal (`citext`, a
+  collation that is not deterministic), a column that is no field of the schema or that the
+  server stamps, and one whose columns each carry another already. `sync` asks for a
+  `maxLength` where the constraint is on a `text` column, and the run names the number first
+  (`dump/unique-unbounded`).
 - **Everything else is said, and not guessed:** a check, a default or a type that cannot be
   carried over, an `ON DELETE` other than formation's `restrict`, a name formation would
   store under another name. A column called `email`, `website`, `phone`, `password_hash` or
@@ -500,7 +509,7 @@ others after them.
   move the data across yourself.
 
 Plain SQL only (pg_dump's default format, not `-Fc`), up to 32 MiB and 1,000 tables. Views,
-functions, triggers and indexes are passed over.
+functions, triggers, exclusion constraints and the indexes that are not unique are passed over.
 
 #### A web side for an API that is somebody else's
 
