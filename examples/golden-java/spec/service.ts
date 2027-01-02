@@ -24,6 +24,13 @@ export const JOINED_JAR = fileURLToPath(
 
 export const isJoinedBuilt = (): boolean => existsSync(JOINED_JAR);
 
+/** And of the third, a subgraph of types of its own (`notes/`). */
+export const NOTES_JAR = fileURLToPath(
+  new URL("../notes/build/libs/golden-java-notes-0.0.1.jar", import.meta.url),
+);
+
+export const isNotesBuilt = (): boolean => existsSync(NOTES_JAR);
+
 /** The JDK the build ran on, which is the one `JAVA_HOME` names where it names one. */
 export const JAVA =
   process.env["JAVA_HOME"] === undefined ? "java" : join(process.env["JAVA_HOME"], "bin", "java");
@@ -245,6 +252,12 @@ export const javaRuled = (url?: string): Promise<Heard> => started(url, "ruled")
 
 /** The service of the second project, a subgraph, in memory or over a schema a case made. */
 export const javaJoined = (url?: string): Promise<Heard> => started(url, "start", JOINED_JAR);
+
+/**
+ * The service of the third project, in memory. What asks it is the gateway that is run over a
+ * service in each language (`golden-api/src/supergraph.test.ts`).
+ */
+export const javaNotes = (): Promise<Heard> => started(undefined, "start", NOTES_JAR);
 
 /**
  * A request in the very header lines given, over a connection of its own: see

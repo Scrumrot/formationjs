@@ -2970,8 +2970,12 @@ What to know before joining one:
   6.0, over two generated services in TypeScript and one written by hand, composed with
   `@theguild/federation-composition`. It asks for records by their keys, as each kind of
   caller, and what it sends the service is held beside what it answers. Apollo's gateway and
-  router were not run, and no gateway was run over a service in Rust. That one is asked the
-  requests a gateway sends, and its schema is composed the same way.
+  router were not run.
+- The subgraphs of one supergraph may be in different languages. The same gateway is run over
+  three generated services at once, one in Rust (Axum), one in Java (Spring) and one in
+  TypeScript (Hono), each with types of its own (`pnpm golden:supergraph`). One query is
+  answered from all three. Each is asked for its records by key, decides for itself what the
+  caller may read, and says a refusal in the same words.
 
 In Rust it answers the same requests with the same answers, and puts the same on record, but
 for these:
@@ -4843,6 +4847,7 @@ pnpm golden       # build, regenerate examples/golden, typecheck and run every t
 pnpm golden:rust  # the Rust target: regenerate, clippy, and compare with the TypeScript service (needs cargo)
 pnpm golden:java  # the Java target: regenerate, lock its dependencies, build and test with Gradle, and compare with the TypeScript service (needs JDK 17 or newer)
 pnpm golden:app:java  # the Java project template: recreate it, build and test it with Gradle offline, run the jar, and plant faults in it (after golden:java)
+pnpm golden:supergraph  # one gateway over a subgraph in Rust, one in Java and one in TypeScript (needs cargo and JDK 17 or newer)
 pnpm clean-room:java  # a created Java project from what would be published: its image, and compose with Postgres (needs Docker)
 pnpm golden:app:rust  # the Rust project template: recreate it, lint and test it, run the program, and its app in a browser (one step takes openssl, and is skipped without it)
 pnpm check:packages   # every tarball holds what its manifest's exports, bin and files promise
@@ -4857,7 +4862,7 @@ node packages/cli/dist/bin.js generate examples/golden/schemas/order.json \
 `pnpm verify` is what to run before a change is pushed: the build, the formatting check,
 the unit tests, the three checks and the golden suites, each after the one before, with
 a line for each at the end. `--only golden:server` runs one step, and `--no-rust` leaves
-out the two that need cargo. It holds a lock for as long as it runs, because two runs
+out the three that need cargo. It holds a lock for as long as it runs, because two runs
 in one checkout regenerate the same example projects and each then fails for what the
 other did. A second run is refused, and told which process it is waiting for. That
 includes the step of a run that was killed, which goes on without it.

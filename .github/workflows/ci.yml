@@ -493,6 +493,67 @@ jobs:
       - name: Java golden apps are up to date
         run: git diff --exit-code -- examples/golden-app-spring examples/golden-app-spring-client-certificate examples/golden-app-spring-oidc
 
+  # One supergraph over a generated subgraph in each language: a gateway that is
+  # run over the service in Rust, one in Java and one in TypeScript. Each language's
+  # own job holds its service by itself. This one needs the toolchains of two of
+  # them, which is why it is in neither.
+  #
+  # The script says what it builds. It tells the spec that it was asked for, so a
+  # program that is not built is a failure here and not a skipped test.
+  supergraph:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'supergraph')
+    runs-on: ubuntu-latest
+    # The spec is seconds. With nothing cached it compiles what the Rust project is
+    # built from first, as the job `rust` does, and fetches Gradle and its packages.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # As on the job `rust`, which says why it is installed by name. Nothing is
+      # linted or formatted here.
+      - name: Rust toolchain
+        run: |
+          channel="$(awk -F'"' '/^channel/ { print $2 }' examples/golden-rust/rust-toolchain.toml)"
+          rustup toolchain install "$channel" --profile minimal
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+
+      # Both read and never written, for the reason the job `rust-apps` says: what
+      # the jobs `rust` and `java` keep under these keys is more than is made here.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            examples/golden-rust/target
+          key: rust-${{ runner.os }}-${{ hashFiles('examples/golden-rust/rust-toolchain.toml', 'examples/golden-rust/Cargo.lock') }}
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: java-${{ runner.os }}-21-${{ hashFiles('examples/golden-java/gradle/wrapper/gradle-wrapper.properties', 'examples/golden-java/gradle.lockfile', 'examples/golden-java/buildscript-gradle.lockfile', 'packages/project/templates/spring-service/auth/oidc/gradle.lockfile') }}
+
+      - name: One supergraph over a service in each language
+        run: pnpm golden:supergraph
+        env:
+          CARGO_INCREMENTAL: "0"
+          GRADLE_OPTS: -Dorg.gradle.daemon=false
+
   # The Rust templates, each made into a project and gone through, beside the
   # job above and not after it. The two were one, and took 47 minutes of its
   # fifty on a slow runner. Nothing here reads what that one makes: these

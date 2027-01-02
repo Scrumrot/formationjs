@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "migrations": ["0001_create_tables.sql"],
+  "tables": [
+    {
+      "name": "notes",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "gen_random_uuid()",
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "text",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "notes_text_min_length",
+              "expression": "char_length(\"text\") >= 1"
+            }
+          ]
+        },
+        {
+          "name": "editors",
+          "type": "text[]",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "notes_editors_max_items",
+              "expression": "cardinality(\"editors\") <= 20"
+            }
+          ]
+        },
+        {
+          "name": "author",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ]
+    },
+    {
+      "name": "shelves",
+      "columns": [
+        {
+          "name": "code",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": true,
+          "identity": false,
+          "checks": [
+            {
+              "name": "shelves_code_min_length",
+              "expression": "char_length(\"code\") >= 1"
+            },
+            {
+              "name": "shelves_code_max_length",
+              "expression": "char_length(\"code\") <= 40"
+            }
+          ]
+        },
+        {
+          "name": "keepers",
+          "type": "text[]",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "shelves_keepers_max_items",
+              "expression": "cardinality(\"keepers\") <= 20"
+            }
+          ]
+        },
+        {
+          "name": "owner",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ]
+    }
+  ]
+}

@@ -42,6 +42,8 @@ const blocks: Readonly<Record<string, string>> = Object.fromEntries(
 const RUST = ["rust", "rust-apps"];
 /** The job of the Java golden project, and of the projects created in Java. */
 const JAVA = ["java"];
+/** The job that has a service in each language behind one gateway. */
+const SUPERGRAPH = ["supergraph"];
 const EXAMPLES = ["golden-apps", ...RUST, ...JAVA];
 const journeys = (id: string): readonly string[] =>
   (JOBS_OF as Readonly<Record<string, readonly string[]>>)[id]?.filter(
@@ -385,7 +387,7 @@ describe("what a change reaches", () => {
       sorted([...RUST, ...RUST_JOURNEYS]),
     );
     expect(sorted(jobsFor(["packages/api-axum/src/emit-audit.ts"]))).toEqual(
-      sorted([...RUST, ...RUST_JOURNEYS]),
+      sorted([...RUST, ...RUST_JOURNEYS, ...SUPERGRAPH]),
     );
     expect(
       sorted(jobsFor(["packages/project/templates/rust-fullstack-single/base/Dockerfile"])),
@@ -403,13 +405,15 @@ describe("what a change reaches", () => {
 
   it("is every whole app and no service alone, for the app they are all given", () => {
     expect(sorted(jobsFor(["packages/project/parts/web-app/base/src/main.tsx"]))).toEqual(
-      sorted(JOBS.filter((job) => ![...ALONE, ...JAVA].includes(job))),
+      sorted(JOBS.filter((job) => ![...ALONE, ...JAVA, ...SUPERGRAPH].includes(job))),
     );
   });
 
   it("is not the one container, for what serves the app from a container of its own", () => {
     expect(sorted(jobsFor(["packages/project/parts/web-front/base/src/front.ts"]))).toEqual(
-      sorted(JOBS.filter((job) => ![...ALONE, ...RUST_SINGLE, ...JAVA].includes(job))),
+      sorted(
+        JOBS.filter((job) => ![...ALONE, ...RUST_SINGLE, ...JAVA, ...SUPERGRAPH].includes(job)),
+      ),
     );
   });
 
@@ -452,12 +456,17 @@ describe("what a change reaches", () => {
       ...JAVA,
       ...JAVA_JOURNEYS,
     ]);
-    expect(jobsFor(["packages/api-spring/src/kit/web.ts"])).toEqual([...JAVA, ...JAVA_JOURNEYS]);
+    expect(jobsFor(["packages/api-spring/src/kit/web.ts"])).toEqual([
+      ...JAVA,
+      ...JAVA_JOURNEYS,
+      ...SUPERGRAPH,
+    ]);
     ["", "-client-certificate", "-oidc"].forEach((which) =>
       expect(jobsFor([`examples/golden-app-spring${which}/README.md`]), which).toEqual(JAVA),
     );
     expect(jobsFor(["scripts/golden-app-java.mjs"])).toEqual(JAVA);
-    expect(jobsFor(["examples/golden-java/gradle.lockfile"])).toEqual(JAVA);
+    expect(jobsFor(["examples/golden-java/gradle.lockfile"])).toEqual([...JAVA, ...SUPERGRAPH]);
+    expect(jobsFor(["examples/golden-java/spec/linked.test.ts"])).toEqual(JAVA);
   });
 
   // Read from the Java spec and not listed here, so that one more import of
@@ -481,7 +490,7 @@ describe("what a change reaches", () => {
     expect(new Set(direct).size).toBe(10);
     expect(further.length).toBeGreaterThan(2);
     [...direct, ...further].forEach((path) =>
-      expect(jobsFor([path]), path).toEqual([...RUST, ...JAVA]),
+      expect(jobsFor([path]), path).toEqual([...RUST, ...JAVA, ...SUPERGRAPH]),
     );
   });
 
@@ -497,10 +506,50 @@ describe("what a change reaches", () => {
 
     expect(read.length).toBe(4);
     [...read, "examples/golden-rust/guarded/migrations/0001_create_tables.sql"].forEach((path) =>
-      expect(jobsFor([path]), path).toEqual([...RUST, ...JAVA]),
+      expect(jobsFor([path]), path).toEqual([...RUST, ...JAVA, ...SUPERGRAPH]),
     );
     // What the emitter wrote from those rules is Rust's own.
     expect(jobsFor(["examples/golden-rust/guarded/src/main.rs"])).toEqual(RUST);
+  });
+
+  // The spec imports what starts each service, and reads the services themselves. Its
+  // imports are read from it, so that one more is one more path this asks about.
+  it("is the supergraph too, for the emitters, for each service behind it and for what its spec reads", () => {
+    const spec = "examples/golden-api/src/supergraph.test.ts";
+    const read = [
+      ...readFileSync(new URL(`../${spec}`, import.meta.url), "utf8").matchAll(/from "(\.[^"]+)"/g),
+    ].map(([, from]) => `${posix.join(posix.dirname(spec), from ?? "")}.ts`);
+
+    expect(read.length).toBeGreaterThan(5);
+    [
+      spec,
+      ...read,
+      "packages/api-axum/src/emit-graph.ts",
+      "packages/api-spring/src/graph.ts",
+      "packages/server-kit/src/emit-graph.ts",
+      "packages/api-hono/src/emit-graph-routes.ts",
+      "examples/golden-api/joined/talks/src/graphql/graph.ts",
+      "examples/golden-java/notes/src/main/java/golden/kit/GraphEntities.java",
+      "examples/golden-rust/joined/src/joined/app/graphql/graph.rs",
+      "examples/golden-rust/src/main.rs",
+      "scripts/golden-supergraph.mjs",
+    ].forEach((path) => expect(jobsFor([path]), path).toContain("supergraph"));
+    ["docs/product.md", "examples/golden-app-spring/README.md", "scripts/golden-app.mjs"].forEach(
+      (path) => expect(jobsFor([path]), path).not.toContain("supergraph"),
+    );
+  });
+
+  // With the variable unset the spec is skipped and the job is green for nothing.
+  it("the supergraph is run by the script that tells its spec it was asked for", () => {
+    const script = readFileSync(new URL("./golden-supergraph.mjs", import.meta.url), "utf8");
+    const spec = readFileSync(
+      new URL("../examples/golden-api/src/supergraph.test.ts", import.meta.url),
+      "utf8",
+    );
+
+    expect(blocks.supergraph).toContain("run: pnpm golden:supergraph\n");
+    expect(script).toContain('GOLDEN_SUPERGRAPH: "1"');
+    expect(spec).toContain('process.env["GOLDEN_SUPERGRAPH"]');
   });
 
   it("is every journey and no example, for what the journeys share", () => {
@@ -568,7 +617,7 @@ describe("what the workflow is told", () => {
 
     const left = summary.split("\n").find((line) => line.startsWith("Not run:")) ?? "";
 
-    expect(summary).toContain("5 of 22 jobs");
+    expect(summary).toContain("5 of 23 jobs");
     expect(left).toContain("`clean-room-fullstack-oidc`");
     expect(left).toContain("`golden-apps`");
     expect(left).not.toContain("`rust`");

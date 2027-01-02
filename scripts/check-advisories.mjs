@@ -311,6 +311,10 @@ const mavenDefaults = [
  * that checks bearer tokens has libraries more, and a lock file of its own that
  * no example of the emitter's has: that one is read where the template keeps it.
  *
+ * The example's other two projects (`joined/` and `notes/`) have lock files of their
+ * own, and those are not read either: its spec holds each to the same text
+ * (examples/golden-java/spec/subgraph.test.ts).
+ *
  * Both by name and not looked for: one that is not there is a build whose
  * versions nobody is checking, and has to fail.
  */

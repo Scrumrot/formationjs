@@ -1,0 +1,2063 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "golden-java-notes",
+    "version": "0.0.1"
+  },
+  "tags": [
+    {
+      "name": "notes"
+    },
+    {
+      "name": "shelves"
+    }
+  ],
+  "paths": {
+    "/notes": {
+      "get": {
+        "operationId": "listNotes",
+        "summary": "List notes",
+        "tags": ["notes"],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many to return. Out of range, it is brought back into range.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "How many to skip. Not with `after`, which is another way to say where a page starts.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Where to read on from: the `next` a page of this list answered, handed back as it came. The notes returned are the ones that follow that place in the order the list is in. Read this way to its end, a list shows once every one of the notes that was there when the reading began and is still there. One written meanwhile may be shown or not. With no `sort` the list is in the order of its keys, and a new one lands anywhere in it: to watch a list for new ones, read it again, and not on from a `next` that was kept. A cursor is good for the order it was made under (the same `sort`, or none), and is refused with `offset`. Refused under a `sort` by `text` or `author`: no page in that order gives a cursor, and it is read on by `offset`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "What to put the notes in order of: a field's name for the smallest first, and with a `-` before it for the largest first. Those that are equal in it come in the order of their keys, and one that holds nothing in it comes last either way. Left out, the list is in its own order. By `text` or `author` the list has no cursor, since a cursor holds the value and text with no maximum length, or one over 256 characters, would make it too long to send back: such a list is read on by `offset`.",
+            "schema": {
+              "type": "string",
+              "enum": ["id", "-id", "text", "-text", "author", "-author"]
+            }
+          },
+          {
+            "name": "text",
+            "in": "query",
+            "description": "Only the notes that hold exactly this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "text.contains",
+            "in": "query",
+            "description": "Only the notes whose `text` contains this text, anywhere in it. The letters A to Z match in either case, and nothing else is folded or normalised (an accented letter does not match its capital), and no character is a pattern. One that holds nothing there is left out, and empty text matches every one that holds some.",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "security": [
+          {
+            "caller": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of notes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotePage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The caller could not be identified: nothing was sent to say who it is, or what was sent does not hold.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "What to come back with.",
+                "schema": {
+                  "const": "Bearer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unauthenticated"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is identified, and is known by a name no record can be kept under (it is too long, or holds what storage cannot).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "forbidden"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The query was rejected: a parameter this list does not have, one given more than once, a value its field could not hold, an order it cannot be put in, or a cursor it cannot be read on from. Each issue names the parameter in `path`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "invalid"
+                    },
+                    "issues": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/NoteIssue"
+                      }
+                    }
+                  },
+                  "required": ["error", "issues"]
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createNote",
+        "summary": "Create a note",
+        "tags": ["notes"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoteInput"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "caller": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "The note, as stored.",
+            "headers": {
+              "Location": {
+                "description": "Where it now lives.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Note"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body was not JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "malformed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The caller could not be identified: nothing was sent to say who it is, or what was sent does not hold.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "What to come back with.",
+                "schema": {
+                  "const": "Bearer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unauthenticated"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is identified, and is known by a name no record can be kept under (it is too long, or holds what storage cannot).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "forbidden"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body was over 102400 bytes, and was not read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "too_large"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request's `Content-Type` was not `application/json`, or there was none, and the body was not read. A type that ends in `+json` is not `application/json`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unsupported_media_type"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error", "message"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body was rejected. Each issue names the value at fault by its dotted path.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "invalid"
+                    },
+                    "issues": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/NoteIssue"
+                      }
+                    }
+                  },
+                  "required": ["error", "issues"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/notes/{noteKey}": {
+      "parameters": [
+        {
+          "name": "noteKey",
+          "in": "path",
+          "required": true,
+          "description": "The note's id.",
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "readNote",
+        "summary": "Read one note",
+        "tags": ["notes"],
+        "security": [
+          {
+            "caller": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The note.",
+            "headers": {
+              "ETag": {
+                "description": "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Note"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The caller could not be identified: nothing was sent to say who it is, or what was sent does not hold.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "What to come back with.",
+                "schema": {
+                  "const": "Bearer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unauthenticated"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is identified, and is known by a name no record can be kept under (it is too long, or holds what storage cannot).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "forbidden"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No note has that key, or none the caller is given: the two are one answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "not_found"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "replaceNote",
+        "summary": "Replace a note",
+        "description": "Replaces the whole record: a field the body leaves out is gone, not kept.",
+        "tags": ["notes"],
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "The version of the record this may write over: the ETag it was read with. Left out, it writes over whatever is there. `*` is any record there is.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoteInput"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "caller": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The note, as stored.",
+            "headers": {
+              "ETag": {
+                "description": "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Note"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body was not JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "malformed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The caller could not be identified: nothing was sent to say who it is, or what was sent does not hold.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "What to come back with.",
+                "schema": {
+                  "const": "Bearer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unauthenticated"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is identified, and is given the note, which is not theirs to change, or is known by a name no record can be kept under (it is too long, or holds what storage cannot).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "forbidden"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No note has that key, or none the caller is given: the two are one answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "not_found"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The note is not the one If-Match names: it has been written to since it was read. Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "changed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body was over 102400 bytes, and was not read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "too_large"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request's `Content-Type` was not `application/json`, or there was none, and the body was not read. A type that ends in `+json` is not `application/json`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unsupported_media_type"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error", "message"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body was rejected. Each issue names the value at fault by its dotted path.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "invalid"
+                    },
+                    "issues": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/NoteIssue"
+                      }
+                    }
+                  },
+                  "required": ["error", "issues"]
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "reviseNote",
+        "summary": "Revise a note",
+        "description": "Replaces the fields the body names and keeps the rest. A field sent as null is blanked. Only the record's own fields are put in place: an object named in the body replaces the one held, whole. What results is validated as a whole record is.",
+        "tags": ["notes"],
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "The version of the record this may write over: the ETag it was read with. Left out, it writes over whatever is there. `*` is any record there is.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotePatch"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "caller": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The note, as stored.",
+            "headers": {
+              "ETag": {
+                "description": "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Note"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body was not JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "malformed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The caller could not be identified: nothing was sent to say who it is, or what was sent does not hold.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "What to come back with.",
+                "schema": {
+                  "const": "Bearer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unauthenticated"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is identified, and is given the note, which is not theirs to change, or is known by a name no record can be kept under (it is too long, or holds what storage cannot).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "forbidden"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No note has that key, or none the caller is given: the two are one answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "not_found"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The note is not the one If-Match names: it has been written to since it was read. Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "changed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body was over 102400 bytes, and was not read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "too_large"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request's `Content-Type` was not `application/json`, or there was none, and the body was not read. A type that ends in `+json` is not `application/json`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unsupported_media_type"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error", "message"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body was rejected. Each issue names the value at fault by its dotted path.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "invalid"
+                    },
+                    "issues": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/NoteIssue"
+                      }
+                    }
+                  },
+                  "required": ["error", "issues"]
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteNote",
+        "summary": "Delete a note",
+        "tags": ["notes"],
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "The version of the record this may write over: the ETag it was read with. Left out, it writes over whatever is there. `*` is any record there is.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "caller": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "401": {
+            "description": "The caller could not be identified: nothing was sent to say who it is, or what was sent does not hold.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "What to come back with.",
+                "schema": {
+                  "const": "Bearer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unauthenticated"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is identified, and is given the note, which is not theirs to delete, or is known by a name no record can be kept under (it is too long, or holds what storage cannot).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "forbidden"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No note has that key, or none the caller is given: the two are one answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "not_found"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The note is not the one If-Match names: it has been written to since it was read. Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "changed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/shelves": {
+      "get": {
+        "operationId": "listShelves",
+        "summary": "List shelves",
+        "tags": ["shelves"],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many to return. Out of range, it is brought back into range.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "How many to skip. Not with `after`, which is another way to say where a page starts.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Where to read on from: the `next` a page of this list answered, handed back as it came. The shelves returned are the ones that follow that place in the order the list is in. Read this way to its end, a list shows once every one of the shelves that was there when the reading began and is still there. One written meanwhile may be shown or not. With no `sort` the list is in the order of its keys, and a new one lands anywhere in it: to watch a list for new ones, read it again, and not on from a `next` that was kept. A cursor is good for the order it was made under (the same `sort`, or none), and is refused with `offset`. Refused under a `sort` by `owner`: no page in that order gives a cursor, and it is read on by `offset`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "What to put the shelves in order of: a field's name for the smallest first, and with a `-` before it for the largest first. Those that are equal in it come in the order of their keys, and one that holds nothing in it comes last either way. Left out, the list is in its own order. By `owner` the list has no cursor, since a cursor holds the value and text with no maximum length, or one over 256 characters, would make it too long to send back: such a list is read on by `offset`.",
+            "schema": {
+              "type": "string",
+              "enum": ["code", "-code", "owner", "-owner"]
+            }
+          },
+          {
+            "name": "code",
+            "in": "query",
+            "description": "Only the shelves that hold exactly this value.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "code.contains",
+            "in": "query",
+            "description": "Only the shelves whose `code` contains this text, anywhere in it. The letters A to Z match in either case, and nothing else is folded or normalised (an accented letter does not match its capital), and no character is a pattern. One that holds nothing there is left out, and empty text matches every one that holds some.",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "security": [
+          {
+            "caller": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of shelves.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShelfPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The caller could not be identified: nothing was sent to say who it is, or what was sent does not hold.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "What to come back with.",
+                "schema": {
+                  "const": "Bearer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unauthenticated"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is identified, and holds no role this is open to.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "forbidden"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The query was rejected: a parameter this list does not have, one given more than once, a value its field could not hold, an order it cannot be put in, or a cursor it cannot be read on from. Each issue names the parameter in `path`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "invalid"
+                    },
+                    "issues": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ShelfIssue"
+                      }
+                    }
+                  },
+                  "required": ["error", "issues"]
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createShelf",
+        "summary": "Create a shelf",
+        "tags": ["shelves"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShelfInput"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "caller": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "The shelf, as stored.",
+            "headers": {
+              "Location": {
+                "description": "Where it now lives.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Shelf"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body was not JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "malformed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The caller could not be identified: nothing was sent to say who it is, or what was sent does not hold.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "What to come back with.",
+                "schema": {
+                  "const": "Bearer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unauthenticated"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is identified, and is known by a name no record can be kept under (it is too long, or holds what storage cannot).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "forbidden"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A shelf with that key already exists.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "conflict"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body was over 102400 bytes, and was not read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "too_large"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request's `Content-Type` was not `application/json`, or there was none, and the body was not read. A type that ends in `+json` is not `application/json`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unsupported_media_type"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error", "message"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body was rejected. Each issue names the value at fault by its dotted path.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "invalid"
+                    },
+                    "issues": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ShelfIssue"
+                      }
+                    }
+                  },
+                  "required": ["error", "issues"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/shelves/{shelfKey}": {
+      "parameters": [
+        {
+          "name": "shelfKey",
+          "in": "path",
+          "required": true,
+          "description": "The shelf's code.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "readShelf",
+        "summary": "Read one shelf",
+        "tags": ["shelves"],
+        "security": [
+          {
+            "caller": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The shelf.",
+            "headers": {
+              "ETag": {
+                "description": "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Shelf"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The caller could not be identified: nothing was sent to say who it is, or what was sent does not hold.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "What to come back with.",
+                "schema": {
+                  "const": "Bearer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unauthenticated"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is identified, and holds no role this is open to.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "forbidden"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No shelf has that key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "not_found"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "replaceShelf",
+        "summary": "Replace a shelf",
+        "description": "Replaces the whole record: a field the body leaves out is gone, not kept.",
+        "tags": ["shelves"],
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "The version of the record this may write over: the ETag it was read with. Left out, it writes over whatever is there. `*` is any record there is.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShelfInput"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "caller": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The shelf, as stored.",
+            "headers": {
+              "ETag": {
+                "description": "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Shelf"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body was not JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "malformed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The caller could not be identified: nothing was sent to say who it is, or what was sent does not hold.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "What to come back with.",
+                "schema": {
+                  "const": "Bearer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unauthenticated"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is identified, and is given the shelf, which is not theirs to change, or is known by a name no record can be kept under (it is too long, or holds what storage cannot).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "forbidden"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No shelf has that key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "not_found"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The shelf is not the one If-Match names: it has been written to since it was read. Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "changed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body was over 102400 bytes, and was not read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "too_large"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request's `Content-Type` was not `application/json`, or there was none, and the body was not read. A type that ends in `+json` is not `application/json`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unsupported_media_type"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error", "message"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body was rejected. Each issue names the value at fault by its dotted path.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "invalid"
+                    },
+                    "issues": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ShelfIssue"
+                      }
+                    }
+                  },
+                  "required": ["error", "issues"]
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "reviseShelf",
+        "summary": "Revise a shelf",
+        "description": "Replaces the fields the body names and keeps the rest. A field sent as null is blanked. Only the record's own fields are put in place: an object named in the body replaces the one held, whole. What results is validated as a whole record is.",
+        "tags": ["shelves"],
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "The version of the record this may write over: the ETag it was read with. Left out, it writes over whatever is there. `*` is any record there is.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShelfPatch"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "caller": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The shelf, as stored.",
+            "headers": {
+              "ETag": {
+                "description": "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Shelf"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body was not JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "malformed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The caller could not be identified: nothing was sent to say who it is, or what was sent does not hold.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "What to come back with.",
+                "schema": {
+                  "const": "Bearer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unauthenticated"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is identified, and is given the shelf, which is not theirs to change, or is known by a name no record can be kept under (it is too long, or holds what storage cannot).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "forbidden"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No shelf has that key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "not_found"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The shelf is not the one If-Match names: it has been written to since it was read. Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "changed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body was over 102400 bytes, and was not read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "too_large"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The request's `Content-Type` was not `application/json`, or there was none, and the body was not read. A type that ends in `+json` is not `application/json`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unsupported_media_type"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error", "message"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body was rejected. Each issue names the value at fault by its dotted path.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "invalid"
+                    },
+                    "issues": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ShelfIssue"
+                      }
+                    }
+                  },
+                  "required": ["error", "issues"]
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteShelf",
+        "summary": "Delete a shelf",
+        "tags": ["shelves"],
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "The version of the record this may write over: the ETag it was read with. Left out, it writes over whatever is there. `*` is any record there is.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "caller": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "401": {
+            "description": "The caller could not be identified: nothing was sent to say who it is, or what was sent does not hold.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "What to come back with.",
+                "schema": {
+                  "const": "Bearer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "unauthenticated"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is identified, and is given the shelf, which is not theirs to delete, or is known by a name no record can be kept under (it is too long, or holds what storage cannot).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "forbidden"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No shelf has that key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "not_found"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The shelf is not the one If-Match names: it has been written to since it was read. Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "const": "changed"
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Note": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "editors": {
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "author": {
+            "type": "string"
+          }
+        },
+        "required": ["id", "text", "editors", "author"],
+        "additionalProperties": false
+      },
+      "NoteWithoutKey": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "editors": {
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "author": {
+            "type": "string"
+          }
+        },
+        "required": ["text", "editors", "author"],
+        "additionalProperties": false
+      },
+      "NoteInput": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "editors": {
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": ["text", "editors"]
+      },
+      "NotePatch": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "editors": {
+            "anyOf": [
+              {
+                "maxItems": 20,
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "NotePage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Note"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many there are in all, so a caller can page."
+          },
+          "next": {
+            "type": "string",
+            "description": "A cursor for the page after this one, to be sent back as `after`. There exactly when at least one more follows this page in the order the list is in. Never under a `sort` by `text` or `author`, which has no cursor: there a page says nothing of what follows it, and `total` says how far the list goes."
+          }
+        },
+        "required": ["items", "total"]
+      },
+      "NoteIssue": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The dotted path of the value at fault: `lines.0.sku`. For a list's query, the parameter's name."
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": ["path", "message"]
+      },
+      "Shelf": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "keepers": {
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "owner": {
+            "type": "string"
+          }
+        },
+        "required": ["code", "keepers", "owner"],
+        "additionalProperties": false
+      },
+      "ShelfInput": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "keepers": {
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": ["code", "keepers"]
+      },
+      "ShelfPatch": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "keepers": {
+            "anyOf": [
+              {
+                "maxItems": 20,
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ShelfPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Shelf"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many there are in all, so a caller can page."
+          },
+          "next": {
+            "type": "string",
+            "description": "A cursor for the page after this one, to be sent back as `after`. There exactly when at least one more follows this page in the order the list is in. Never under a `sort` by `owner`, which has no cursor: there a page says nothing of what follows it, and `total` says how far the list goes."
+          }
+        },
+        "required": ["items", "total"]
+      },
+      "ShelfIssue": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The dotted path of the value at fault: `lines.0.sku`. For a list's query, the parameter's name."
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": ["path", "message"]
+      }
+    },
+    "securitySchemes": {
+      "caller": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    }
+  }
+}

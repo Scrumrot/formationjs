@@ -2244,7 +2244,7 @@ UI kit (C#, Python, USWDS) is started until the list is done.
    answer shows: a record is read once however often it is named, and nothing is read for a
    request that is refused. No crate was added, and a project that says `"graph"` is written
    what it was, to the byte. Where the two differ is in the README and pinned in that spec.
-   No gateway was run over the Rust service.
+   No gateway was run over the Rust service then. The fifth slice runs one.
 
    Reviewed on 2027-01-01 before it was pushed, for a record read through `_entities` by
    somebody its route refuses, for a panic on what a caller sends, and for work a request
@@ -2263,16 +2263,17 @@ UI kit (C#, Python, USWDS) is started until the list is done.
    TypeScript one to the character.
    `examples/golden-java/joined` is a second Gradle project, of the schemas, the rules and the
    audit of `examples/golden-api/joined`. `examples/golden-java/spec/subgraph.test.ts` sends its
-   jar the shared list, in memory and on PostgreSQL, compares each answer and each entry with
-   the TypeScript service's, and composes the schema the running jar answers, alone and with a
-   TypeScript service's. No gateway was run over it. The kit has the same classes as for a
-   graph, with what a gateway asks written in where the project asked for it, and three of its
-   own (`GraphEntities`, `GraphRepresented`, `GraphNames`), so a project that says `"graph"`
-   is written what it was, to the byte. Two differences from TypeScript stay, both because
-   graphql-java holds every operation of a document to the schema: a name a field may not
-   have, or a cost over the limit, is refused in an operation that is not the one run, and a
-   document that hands its fields over 10,000 values is refused for that first. Both are
-   pinned in the spec. `examples/golden-app-spring-client-certificate` is created with it.
+   jar the shared list, in memory and on PostgreSQL, compares each answer and each entry
+   with the TypeScript service's, and composes the schema the running jar answers, alone and
+   with a TypeScript service's. No gateway was run over it then. The fifth slice runs one.
+   The kit has the same classes as for a graph, with what a gateway asks written in where
+   the project asked for it, and three of its own (`GraphEntities`, `GraphRepresented`,
+   `GraphNames`), so a project that says `"graph"` is written what it was, to the byte. Two
+   differences from TypeScript stay, both because graphql-java holds every operation of a
+   document to the schema: a name a field may not have, or a cost over the limit, is refused
+   in an operation that is not the one run, and a document that hands its fields over 10,000
+   values is refused for that first. Both are pinned in the spec.
+   `examples/golden-app-spring-client-certificate` is created with it.
 
    Reviewed on 2027-01-02 before it was pushed, with 9,000 queries made at random sent to the
    Java and the TypeScript service as six kinds of caller. No record was read that its route
@@ -2289,6 +2290,22 @@ UI kit (C#, Python, USWDS) is started until the list is done.
    languages are sent (`MULTIPLIED`). Rust reads a written default where it is named, by
    looking through its names: 140 ms for that request in a build that is not optimized, and
    left so.
+
+   Built, the fifth slice: **one supergraph over the three languages**, on 2027-01-02.
+   `examples/golden-api/src/supergraph.test.ts` runs the gateway of the second slice over the
+   Rust program (`examples/golden-rust/joined`: Team, Badge, Desk, Member), a jar
+   (`examples/golden-java/notes`: Note, Shelf), the TypeScript `talks` (Thread, Message) and a
+   service written by hand that holds keys of the records of all three. Each language has types
+   of its own, since two services cannot both answer a field without `@shareable`. So the Java
+   example has a third project, which the same generator makes. The schemas are read from the
+   running services and compose with no error. One query is answered from all three, and one
+   mutation writes to all three in order. Each is asked for its records by key, in a query the
+   gateway makes, and answers a key that nothing has with `null`. For each of five callers what
+   the gateway answers is what the record's route answers them, a refusal comes in the service's
+   words, and the read is on record as theirs. `pnpm golden:supergraph` builds both programs and
+   runs it, and so does the CI job `supergraph`. No difference between the three languages was
+   seen through the gateway, and no emitter was changed. Not run: Apollo's gateway and router,
+   and the three services over PostgreSQL behind a gateway.
 
    Not built: a field that points at an entity of another
    service (a stub type with `resolvable: false`), `@shareable`, `@external`, `@requires`,

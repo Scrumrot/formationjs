@@ -11,10 +11,10 @@
 //
 //   pnpm verify                          every step below
 //   pnpm verify --only golden:server     one step (repeat --only for more)
-//   pnpm verify --no-rust                all but the two steps that need cargo
+//   pnpm verify --no-rust                all but the three steps that need cargo
 //   pnpm verify --force                  take the lock from a run known to be gone
 //
-// `golden:java` and `golden:app:java` need a JDK, 17 or newer. Where there is
+// `golden:java`, `golden:app:java` and `golden:supergraph` need a JDK, 17 or newer. Where there is
 // none they are left out, and the run says so at its start and again beside
 // each step at its end.
 //
@@ -66,13 +66,15 @@ const STEPS = [
 ];
 
 /** The steps that compile Rust, which `--no-rust` leaves out for a machine with no cargo. */
-const RUST_STEPS = ["golden:app:rust", "golden:rust"];
+const RUST_STEPS = ["golden:app:rust", "golden:rust", "golden:supergraph"];
 
 /**
  * The steps that compile Java, which need a JDK of this release or a newer one.
- * In this order: the second builds offline, from what the first fetched.
+ * In this order: the second builds offline, from what the first fetched. The third
+ * compiles Rust too and is in both lists: it puts a service in each language behind
+ * one gateway.
  */
-const JAVA_STEPS = ["golden:java", "golden:app:java"];
+const JAVA_STEPS = ["golden:java", "golden:app:java", "golden:supergraph"];
 const OLDEST_JAVA = 17;
 
 // What each step writes that is committed: the paths CI's "are up to date"
@@ -159,7 +161,7 @@ const asked = () => {
       force: { type: "boolean" },
     },
   });
-  const known = [...STEPS, ...RUST_STEPS, ...JAVA_STEPS];
+  const known = [...new Set([...STEPS, ...RUST_STEPS, ...JAVA_STEPS])];
   const only = values.only ?? [];
   const unknown = only.filter((step) => !known.includes(step));
 
